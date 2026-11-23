@@ -17,6 +17,7 @@ on:
       - 'ops/**'
       - 'run/nginx/**'
       - 'scripts/ci_publish_smoke.py'
+      - 'scripts/ci_deploy_local_smoke.py'
       - '.github/workflows/package.yml'
   push:
     branches: [main]
@@ -33,6 +34,7 @@ on:
       - 'ops/**'
       - 'run/nginx/**'
       - 'scripts/ci_publish_smoke.py'
+      - 'scripts/ci_deploy_local_smoke.py'
       - '.github/workflows/package.yml'
 
 permissions:
@@ -63,6 +65,7 @@ jobs:
       - name: Validate deployment script syntax
         run: |
           bash -n publish/publish-remote.sh
+          bash -n publish/deploy-local.sh
           for script in ops/monit/check-http-live.sh ops/monit/restart-supervisor-program.sh ops/monit/test-check-http-live.sh ops/monit/test-restart-supervisor-program.sh ops/nginx/upstream-control.sh ops/nginx/test-upstream-control.sh; do
             bash -n "$script"
           done
@@ -85,6 +88,8 @@ jobs:
         run: bash ops/monit/test-restart-supervisor-program.sh
       - name: Publishing smoke tests
         run: python3 -I scripts/ci_publish_smoke.py
+      - name: Manual upload local deployment smoke tests
+        run: python3 -I scripts/ci_deploy_local_smoke.py
       # 验证完整归档的内容、ELF 架构及 Linux 执行位。
       - name: Verify Linux executable archive
         shell: bash

@@ -449,6 +449,14 @@ exec bash "$@"
                 result = self.assert_rejected()
                 self.assertIn("Unexpected archive entry:", result.stderr)
 
+    def test_auto_restart_plan_expands_for_sdk_core(self):
+        self.make_package(frontend=False, only="sdk-core")
+        result = self.run_publish(service="sdk-core", restart=True, plan="auto")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        events = self.events.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(events.count("restart sdk-core:sdk-core-1"), 1)
+        self.assertEqual(events.count("restart sdk-core:sdk-core-2"), 1)
+
     def test_bad_checksum(self):
         self.make_package()
         result = self.assert_rejected(digest="0" * 64)

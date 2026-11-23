@@ -140,6 +140,20 @@ if [[ "$restart" == 1 && "$service" != admin ]]; then
     for command in supervisorctl curl grep sleep; do
         command -v "$command" >/dev/null || { printf 'Required command not found: %s\n' "$command" >&2; exit 1; }
     done
+    # Server-local deployment supplies 'auto'; Windows publishing keeps its explicit plan.
+    # Keep this topology aligned with publish.ps1 and the Supervisor configs.
+    if [[ "$plan" == auto ]]; then
+        case "$service" in
+            all)
+                plan='config-center-1:8201,config-center-2:8202,sdk-core-1:8211,sdk-core-2:8212,sdk-service-1:8221,sdk-service-2:8222,sdk-service-3:8223,sdk-service-4:8224,sdk-admin-1:8231'
+                ;;
+            config-center) plan='config-center-1:8201,config-center-2:8202' ;;
+            config-center-access) plan='config-center-access:8291' ;;
+            sdk-core) plan='sdk-core-1:8211,sdk-core-2:8212' ;;
+            sdk-service) plan='sdk-service-1:8221,sdk-service-2:8222,sdk-service-3:8223,sdk-service-4:8224' ;;
+            sdk-admin) plan='sdk-admin-1:8231' ;;
+        esac
+    fi
     if [[ -z "$plan" || "$plan" == "-" || ${#plan} -gt 4096 ]]; then
         printf 'Missing or oversized Supervisor restart plan; no application files were changed\n' >&2
         exit 1

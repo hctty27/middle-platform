@@ -81,6 +81,48 @@ Copy-Item .\publish\rolling.config.example.json .\publish\rolling.config.json
 
 `-Service` 支持 `all`（默认）、`config-center`、`sdk-core`、`sdk-service`、`sdk-admin`、可选的 `config-center-access` 和 `admin`。单独发布后端服务时不构建 Vue；`admin` 只构建 Vue 前端，`sdk-admin` 只构建 SDK 管理 Go 服务。兼容 `-SkipFrontend`、`-Arch amd64|arm64`、`-Fast`、`-SkipBuild`、`-SkipRestart` 和覆盖服务器参数。
 
+## 手动上传发布包后在 Linux 滚动更新
+
+除了原有 Windows 一键上传发布，也支持**本地只打包 → 手动上传 tar.gz → 登录服务器执行滚动发布**。两种模式共用 `publish-remote.sh` 的归档校验、Nginx 摘流、Supervisor 重启、Ready 检查和发布锁，不安装另一套部署系统。
+
+首次使用时，先按「首次部署前必须完成」准备好 Nginx、Supervisor 和服务器上的 `ops/nginx/upstream-control.sh`，然后把仓库中的**两个脚本**安装到服务器同一目录（下面以 SSH 端口 16333 为例；请替换自己的登录信息）：
+
+```powershell
+ssh -p 16333 deploy@server 'mkdir -p /data/middle-platform/publish /data/middle-platform/uploads'
+scp -P 16333 .\publish\deploy-local.sh .\publish\publish-remote.sh deploy@server:/data/middle-platform/publish/
+ssh -p 16333 deploy@server 'chmod 755 /data/middle-platform/publish/*.sh'
+```
+
+之后正常使用本地打包命令，并用 WinSCP、SFTP 或 SCP 上传**归档文件**，不必使用 `publish.ps1` 连接服务器：
+
+```powershell
+.\publish\package.ps1 -Version v1.0.0
+scp -P 16333 .\dist\middle-platform-v1.0.0-linux-amd64.tar.gz deploy@server:/data/middle-platform/uploads/
+```
+
+服务器执行：
+
+```bash
+# 全量滚动：校验归档，替换文件并逐实例更新
+bash /data/middle-platform/publish/deploy-local.sh \
+  /data/middle-platform/uploads/middle-platform-v1.0.0-linux-amd64.tar.gz
+
+# 仅更新 SDK Service：必须上传单服务包
+# 本地先执行：.\publish\package.ps1 -Service sdk-service -Version v1.0.1
+bash /data/middle-platform/publish/deploy-local.sh \
+  /data/middle-platform/uploads/middle-platform-v1.0.1-linux-amd64.tar.gz \
+  --service sdk-service
+
+# 只更新磁盘文件，不执行 Supervisor 重启或 Nginx 摘流
+bash /data/middle-platform/publish/deploy-local.sh \
+  /data/middle-platform/uploads/middle-platform-v1.0.0-linux-amd64.tar.gz \
+  --skip-restart
+```
+
+支持 `--service all|config-center|config-center-access|sdk-core|sdk-service|sdk-admin|admin`，默认 `all`；支持 `--root /absolute/path` 自定义部署根目录，默认 `/data/middle-platform`。`admin` 为静态前端资源，不重启进程。**选择单服务时必须上传通过 `package.ps1 -Service <服务名>` 构建的单服务包**；将全量包配合单服务选择器发布会在修改文件前被拒绝。默认 `all` 重启 2/2/4/1 标准实例，不包含可选的 `config-center-access`，后者需单独打包发布。
+
+新入口要求归档为绝对路径、普通文件、非符号链接，复制到独立的私有 `.publish-<随机值>` 临时目录后计算 SHA-256，由原有发布脚本再次核验并加锁。失败时停止后续更新、清理临时目录，**上传到 `uploads/` 的原包保留**；原流程不提供自动回滚、不执行 SQL、不覆盖生产 YAML。需要更新部署逻辑时，重新复制仓库中匹配版本的两个脚本到服务器，确保入口与发布核心一致。多机器仍应逐台执行并观察健康状态；此命令只控制每台服务器内部的 Nginx/进程，不会摘除腾讯云 CLB 的整机流量。
+
 ## 滚动发布流程
 
 完整发布会先在本地构建并验证归档；服务器校验 SHA-256、架构、文件类型、服务选择器、全部 2/2/4/1 进程与 Nginx runtime include，再原子替换文件。随后按脚本定义的方式滚动更新（仅更新实际运行二进制不一致或无法验证的实例）：
