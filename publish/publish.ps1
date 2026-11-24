@@ -122,7 +122,7 @@ function Get-RestartPlan {
         }
     }
     if ($configured.ContainsKey('config-center-access') -and
-        ($SelectedService -eq 'all' -or $SelectedService -eq 'config-center-access')) {
+        $SelectedService -eq 'config-center-access') {
         $selected.Add('config-center-access:8291')
     }
     if ($selected.Count -eq 0) {
