@@ -60,11 +60,13 @@ class RemotePublishTests(unittest.TestCase):
         ))
         self.nginx_control.chmod(0o755)
 
-    def make_package(self, frontend=True, extra=None, omit=None, only=None):
+    def make_package(self, frontend=True, extra=None, omit=None, only=None, backend_only=False):
         files = {f"bin/{name}": b"#!/bin/sh\nexit 0\n" for name in BINARIES
-                 if name != omit and (only is None or name == only)}
-        files["sql/full/config_center.sql"] = b"DO NOT EXECUTE"
-        if frontend:
+                 if name != omit and (only is None or name == only)
+                 and (not backend_only or name != "config-center-access")}
+        if not backend_only:
+            files["sql/full/config_center.sql"] = b"DO NOT EXECUTE"
+        if frontend and not backend_only:
             files.update({"admin/index.html": b"new-index", "admin/config.js": b"default-config"})
         with tarfile.open(self.archive, "w:gz") as archive:
             for name, content in files.items():
@@ -170,11 +172,15 @@ exec bash "$@"
         self.assertIn("Remote publish duration:", result.stdout)
 
     def test_backend_only_does_not_touch_frontend(self):
-        self.make_package(frontend=False)
+        self.make_package(backend_only=True)
+        access = self.seed("bin/config-center-access", "old-access")
+        sql = self.seed("sql/full/config_center.sql", "old-sql")
         index = self.seed("admin/index.html", "old-index")
         result = self.run_publish()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(index.read_text(encoding="utf-8"), "old-index")
+        self.assertEqual(access.read_text(encoding="utf-8"), "old-access")
+        self.assertEqual(sql.read_text(encoding="utf-8"), "old-sql")
 
     def test_first_frontend_install_includes_config(self):
         self.make_package()
@@ -622,7 +628,11 @@ exit $code
         remote = [line for line in calls if line.startswith("ssh|")][-1]
         self.assertIn("sdk-core-2:8212", remote)
         self.assertIn("sdk-service-4:8224", remote)
-        self.assertIn("config-center-access:8291", remote)
+        self.assertNotIn("config-center-access:8291", remote)
+        (self.root / "cli-override.txt").write_text("Service=config-center-access\n", encoding="ascii")
+        result, calls = self.invoke("restart-plan")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("config-center-access:8291", calls[-1])
 
     def test_access_requires_optional_configuration(self):
         self.write_config()
