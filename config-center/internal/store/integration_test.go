@@ -175,7 +175,7 @@ func TestDatabaseWriteAndWebhookIntegration(t *testing.T) {
 	if !errors.Is(err, ErrConflict) || !errors.Is(err, ErrRegionEnvInUse) {
 		t.Fatalf("changing bound region type should conflict: %v", err)
 	}
-	// 未绑定时仅用户核验默认开启，显式渠道关闭和全局关闭均须保留。
+	// 未绑定时所有服务默认关闭，显式渠道开启、关闭和全局开关均须保留。
 	if _, err = db.ExecContext(ctx, `INSERT INTO sdk_service (id,code,name,enabled)
       VALUES (500,'user_check','用户核验',1), (501,'event_report','事件上报',1)`); err != nil {
 		t.Fatal(err)
@@ -189,7 +189,7 @@ func TestDatabaseWriteAndWebhookIntegration(t *testing.T) {
 			t.Fatalf("channel service defaults: %+v %v", items, err)
 		}
 	}
-	checkServices(true, true, false)
+	checkServices(false, false, false)
 	if err = store.UpsertSDKChannelService(ctx, app.ID, 500, "test", false, json.RawMessage(`{"keep":true}`)); err != nil {
 		t.Fatal(err)
 	}
@@ -197,6 +197,7 @@ func TestDatabaseWriteAndWebhookIntegration(t *testing.T) {
 	if err = store.UpsertSDKChannelService(ctx, app.ID, 500, "test", true, json.RawMessage("{}")); err != nil {
 		t.Fatal(err)
 	}
+	checkServices(true, true, false)
 	if err = store.UpdateSDKService(ctx, 500, false); err != nil {
 		t.Fatal(err)
 	}
