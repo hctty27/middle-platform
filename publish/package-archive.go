@@ -77,7 +77,7 @@ func writeArchive(source, output string) (err error) {
 func writeContents(writer *tar.Writer, source string) error {
 	for _, root := range []string{"bin", "sql", "admin"} {
 		dir := filepath.Join(source, root)
-		if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) && root == "admin" {
+		if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) && (root == "admin" || root == "sql") {
 			continue
 		} else if err != nil {
 			return err
