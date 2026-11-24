@@ -80,7 +80,7 @@ for binary in config-center config-center-access sdk-core sdk-service sdk-admin;
         fi
         has_binary=1
     fi
-    if [[ "$service" == all && ! -x "$stage/unpacked/bin/$binary" ]]; then
+    if [[ "$service" == all && "$binary" != config-center-access && ! -x "$stage/unpacked/bin/$binary" ]]; then
         printf 'Full package is missing binary: %s\n' "$binary" >&2
         exit 1
     fi
@@ -168,7 +168,7 @@ if [[ "$restart" == 1 && "$service" != admin ]]; then
         module="${BASH_REMATCH[1]}"
         program="${module}${BASH_REMATCH[2]:-}"
         port="${BASH_REMATCH[3]}"
-        if [[ "$service" != all && "$module" != "$service" ]]; then
+        if [[ ( "$service" != all && "$module" != "$service" ) || ( "$service" == all && "$module" == config-center-access ) ]]; then
             printf 'Supervisor plan entry outside selected service: %s\n' "$program" >&2
             exit 1
         fi
