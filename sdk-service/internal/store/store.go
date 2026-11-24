@@ -87,7 +87,7 @@ func (s *Store) Lookup(ctx context.Context, appID, env string) (model.Target, er
 		return model.Target{}, model.ErrNotFound
 	}
 	const query = `
-SELECT a.config, g.code, COALESCE(gs.config, JSON_OBJECT()), sv.enabled, COALESCE(ch.enabled, 1)
+SELECT a.config, g.code, COALESCE(gs.config, JSON_OBJECT()), sv.enabled, COALESCE(ch.enabled, 0)
 FROM sdk_channel_app a
 JOIN config_node g ON g.id=a.game_id AND g.node_type='game' AND g.status=1
 LEFT JOIN sdk_node_config gs ON gs.node_id=g.id

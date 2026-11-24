@@ -118,7 +118,7 @@ watch(() => [props.targetId, env.value], () => { void load() }, { immediate: tru
     <div class="section-heading">
       <div>
         <h3>渠道服务配置</h3>
-        <p class="muted">用户核验未单独配置时默认开启，全局或渠道环境显式关闭即跳过平台核验；其他服务未配置时默认关闭。</p>
+        <p class="muted">所有服务未配置时默认关闭；用户核验仅在全局和当前渠道环境均开启时执行平台核验。</p>
       </div>
       <div class="panel-actions">
         <el-select :model-value="env" @change="changeEnv" :disabled="savingId !== null" style="width: 130px">

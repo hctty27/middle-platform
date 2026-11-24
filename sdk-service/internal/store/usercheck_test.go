@@ -60,10 +60,10 @@ func TestLookupUserCheck(t *testing.T) {
 	db := sql.OpenDB(connector)
 	defer db.Close()
 	target, err := New(db).Lookup(context.Background(), "app1", "test")
-	if err != nil || target.AppID != "app1" || target.Env != "test" || target.AppSecret != "app-secret" || target.GameSecret != "game-secret" {
+	if err != nil || target.AppID != "app1" || target.Env != "test" || target.AppSecret != "app-secret" || target.GameSecret != "game-secret" || target.SkipUserCheck {
 		t.Fatalf("target=%+v err=%v", target, err)
 	}
-	if !strings.Contains(connector.query, "COALESCE(ch.enabled, 1)") || len(connector.args) != 4 || connector.args[0].Value != "test" || connector.args[1].Value != "test" || connector.args[2].Value != "test" || connector.args[3].Value != "app1" {
+	if !strings.Contains(connector.query, "COALESCE(ch.enabled, 0)") || len(connector.args) != 4 || connector.args[0].Value != "test" || connector.args[1].Value != "test" || connector.args[2].Value != "test" || connector.args[3].Value != "app1" {
 		t.Fatalf("unexpected query: %s, args=%v", connector.query, connector.args)
 	}
 	if _, err := New(db).Lookup(context.Background(), "app1", "bad"); !errors.Is(err, model.ErrNotFound) {
@@ -80,6 +80,11 @@ func TestLookupUserCheck(t *testing.T) {
 	connector.rows = [][]driver.Value{{[]byte(`{"appSecret":""}`), "game1", []byte(`{"gameSecret":"game-secret"}`), int64(0), int64(1)}}
 	if got, err := New(db).Lookup(context.Background(), "app1", "test"); err != nil || !got.SkipUserCheck {
 		t.Fatalf("skip without platform secret: target=%+v err=%v", got, err)
+	}
+	// 未绑定渠道服务时，SQL 返回默认值 0；无需平台密钥，但仍须游戏密钥。
+	connector.rows = [][]driver.Value{{[]byte(`{"appSecret":""}`), "game1", []byte(`{"gameSecret":"game-secret"}`), int64(1), int64(0)}}
+	if got, err := New(db).Lookup(context.Background(), "app1", "test"); err != nil || !got.SkipUserCheck {
+		t.Fatalf("default disabled without platform secret: target=%+v err=%v", got, err)
 	}
 	connector.rows = [][]driver.Value{{[]byte(`{"appSecret":""}`), "game1", []byte(`{"gameSecret":""}`), int64(0), int64(1)}}
 	if _, err := New(db).Lookup(context.Background(), "app1", "test"); !errors.Is(err, model.ErrInvalidConfig) {
