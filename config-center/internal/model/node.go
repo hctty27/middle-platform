@@ -24,6 +24,7 @@ var (
 	ErrGameHasChannelApps    = errors.New("该游戏下还有渠道应用，请先删除渠道应用")
 	ErrRegionHasServerGroups = errors.New("该大区下还有区服组，请先删除所属区服组")
 	ErrServerGroupInUse      = errors.New("该区服组仍被渠道应用绑定，请先解除绑定")
+	ErrRegionEnvInUse        = errors.New("当前大区下存在已绑定渠道的区服组，请解除渠道绑定后再修改环境")
 )
 
 type LocalDateTime time.Time

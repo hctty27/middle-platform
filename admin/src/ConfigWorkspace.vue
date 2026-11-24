@@ -24,7 +24,7 @@ import GroupBindings from './features/nodes/components/GroupBindings.vue'
 
 const props = defineProps<{ gameId: number | null }>()
 const emit = defineEmits<{ changed: []; 'open-sdk-config': [nodeId: number] }>()
-const { selectById, labels, nextType, treeProps, treeRef, treeScrollRef, treeVersion, restoredExpandedKeys, searchWord, searchMatches, searchLoading, selected, breadcrumbs, children, childTotal, childPage, childSize, childSearch, regionFilter, onRegionFilterChange, childrenLoading, drawerVisible, creating, envTypeLocked, detailLoading, saving, form, nextLabel, editorTitle, loadTree, onExpand, onCollapse, onTreeClick, onSearchInput, openMatch, openChild, navigateBreadcrumb, onChildSearch, onPageChange, openEditor, openCreate, beforeDrawerClose, closeEditor, save, removeNode, refresh } = useNodeWorkspace(emit)
+const { selectById, labels, nextType, treeProps, treeRef, treeScrollRef, treeVersion, restoredExpandedKeys, searchWord, searchMatches, searchLoading, selected, breadcrumbs, children, childTotal, childPage, childSize, childSearch, regionFilter, onRegionFilterChange, childrenLoading, drawerVisible, creating, detailLoading, saving, form, nextLabel, editorTitle, loadTree, onExpand, onCollapse, onTreeClick, onSearchInput, openMatch, openChild, navigateBreadcrumb, onChildSearch, onPageChange, openEditor, openCreate, beforeDrawerClose, closeEditor, save, removeNode, refresh } = useNodeWorkspace(emit)
 
 const activeTab = ref<'list' | 'config' | 'info'>('list')
 const nodeDetail = ref<NodeRecord | null>(null)
@@ -248,7 +248,7 @@ watch(() => [props.gameId, focusNodeRequest.value], async ([gameId]) => {
     </section>
 
     <NodeEditor v-model:visible="drawerVisible" :title="editorTitle"
-                :detail-loading="detailLoading" :saving="saving" :creating="creating" :env-type-locked="envTypeLocked"
+                :detail-loading="detailLoading" :saving="saving" :creating="creating"
                 :form="form" :labels="labels" :before-close="beforeDrawerClose"
                 @cancel="closeEditor" @save="saveAndRefresh" />
   </main>
