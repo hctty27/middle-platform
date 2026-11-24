@@ -1,6 +1,6 @@
 # 本地打包与安全滚动发布
 
-在 Windows/PowerShell 上构建 Linux ELF、Vue 静态文件和 SQL 发布包，经 SSH/SCP 上传到 Linux 服务器。生产目录统一为 `/data/middle-platform`。数据库 SQL 仅分发，不会自动执行。
+默认在 Windows/PowerShell 上只构建四个 Linux ELF 后端服务（config-center、sdk-admin、sdk-core、sdk-service），经 SSH/SCP 上传到 Linux 服务器；默认包不包含 config-center-access、Vue 前端或 SQL。显式单服务打包保留原有行为。生产目录统一为 `/data/middle-platform`。数据库 SQL 仅分发，不会自动执行。
 
 ## 生产实例拓扑
 
@@ -12,7 +12,7 @@
 "services": { "config-center-access": 8291 }
 ```
 
-旧配置中的固定实例条目仍受支持，但名称和端口必须与脚本一致。未配置 `config-center-access` 时，不会自动重启它。
+旧配置中的固定实例条目仍受支持，但名称和端口必须与脚本一致。仅显式选择 `-Service config-center-access` 时才重启它，默认 `all` 不会打包或重启接入端。
 
 ## 首次部署前必须完成
 
@@ -60,7 +60,7 @@ Copy-Item .\publish\rolling.config.example.json .\publish\rolling.config.json
 ## 使用命令
 
 ```powershell
-# 完整打包，不上传
+# 默认仅打包四个后端服务，不上传
 .\publish\package.ps1 -Version v1.0.0
 
 # 完整发布：校验、逐实例 Nginx 摘除、Supervisor 重启、Ready 验活、重新加入
@@ -79,7 +79,7 @@ Copy-Item .\publish\rolling.config.example.json .\publish\rolling.config.json
 .\publish\publish.ps1 -Version v1.0.4 -SkipRestart
 ```
 
-`-Service` 支持 `all`（默认）、`config-center`、`sdk-core`、`sdk-service`、`sdk-admin`、可选的 `config-center-access` 和 `admin`。单独发布后端服务时不构建 Vue；`admin` 只构建 Vue 前端，`sdk-admin` 只构建 SDK 管理 Go 服务。兼容 `-SkipFrontend`、`-Arch amd64|arm64`、`-Fast`、`-SkipBuild`、`-SkipRestart` 和覆盖服务器参数。
+`-Service` 支持 `all`（默认，仅四个后端二进制）、`config-center`、`sdk-core`、`sdk-service`、`sdk-admin`、可选的 `config-center-access` 和 `admin`。默认及单独发布后端服务时均不构建 Vue；`admin` 只构建 Vue 前端，`sdk-admin` 只构建 SDK 管理 Go 服务。兼容 `-SkipFrontend`、`-Arch amd64|arm64`、`-Fast`、`-SkipBuild`、`-SkipRestart` 和覆盖服务器参数。
 
 ## 手动上传发布包后在 Linux 滚动更新
 
@@ -141,11 +141,11 @@ bash /data/middle-platform/publish/deploy-local.sh \
 
 Nginx Open Source 使用被动健康检查：`max_fails=1 fail_timeout=10s`。实例故障后，真实请求触发摘除；超过失败窗口后，Nginx 会通过后续真实请求重新尝试。它不主动轮询 `/health/ready`。代理重试不启用 `non_idempotent`，避免已发送的订单登记和支付 POST 被重复提交。
 
-生产 `config/`、`logs/` 和现有 `admin/config.js` 不会覆盖；`ops/` 不打包、不上传、不覆盖，系统配置由管理员独立维护；滚动发布调用服务器现有 `upstream-control.sh` 修改 `run/nginx/` 实例状态并重载 Nginx；SQL 仅分发，不自动执行。SSH 使用 Ed25519 私钥认证优先；首次连接应先手动确认主机指纹。
+生产 `config/`、`logs/` 和现有 `admin/config.js` 不会覆盖；`ops/` 不打包、不上传、不覆盖，系统配置由管理员独立维护；滚动发布调用服务器现有 `upstream-control.sh` 修改 `run/nginx/` 实例状态并重载 Nginx；默认包不分发 SQL；显式单服务包的 SQL 仅分发，不自动执行。SSH 使用 Ed25519 私钥认证优先；首次连接应先手动确认主机指纹。
 
 ## CI 与自测
 
-`.github/workflows/package.yml` 会验证 Linux/Windows 发布归档（只允许 `bin/`、`sql/`、`admin/`）、Shell 语法、Monit 检查、Nginx upstream 排空/恢复脚本，以及无实际 SSH 的发布冒烟测试：
+`.github/workflows/package.yml` 会验证 Linux/Windows 默认发布归档（只允许 `bin/` 和四个指定的 Linux ELF 二进制）、Shell 语法、Monit 检查、Nginx upstream 排空/恢复脚本，以及无实际 SSH 的发布冒烟测试：
 
 ```bash
 python -I scripts/ci_publish_smoke.py
@@ -165,5 +165,5 @@ bash ops/nginx/test-upstream-control.sh
 
 1. 填写 `/data/middle-platform/config/sdk-admin.yaml`（数据库 DSN、连接池和与配置中心相同的至少 32 字节 `adminAuth.secret`）。SDK Core 的 YAML 应删除旧 `adminAuth` 段。
 2. 首次通过 `-Service sdk-admin -SkipRestart` 上传二进制；手动安装新版 `ops/supervisor/`、`ops/nginx/`、`ops/monit/` 配置及 `run/nginx/sdk-admin-upstream.conf`，使 `sdk-admin-1` Ready。
-3. 验证受签名的 `/api/sdk/admin/**` 和前端访问后，才使用新版前端及全量发布。`admin/config.js` 可保留现有文件：未设置 `sdkAdminApiBaseUrl` 时默认 `/api/sdk`。
+3. 验证受签名的 `/api/sdk/admin/**` 和前端访问后，才使用 `-Service admin` 单独发布新版前端，并使用默认四服务发布。`admin/config.js` 可保留现有文件：未设置 `sdkAdminApiBaseUrl` 时默认 `/api/sdk`。
 4. 不再对 `/api/core/admin/**` 提供管理接口；客户端必须同步更新签名路径。
