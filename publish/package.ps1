@@ -22,7 +22,7 @@ $ErrorActionPreference = 'Stop'
 if ($Service -eq 'admin' -and $SkipFrontend) {
     throw '只打包 admin 时不能指定 -SkipFrontend'
 }
-$buildFrontend = -not $SkipFrontend -and ($Service -eq 'all' -or $Service -eq 'admin')
+$buildFrontend = -not $SkipFrontend -and $Service -eq 'admin'
 $buildTimer = [System.Diagnostics.Stopwatch]::StartNew()
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -158,7 +158,9 @@ try {
 
     if ($Service -eq 'admin') {
         $targets = @()
-    } elseif ($Service -ne 'all') {
+    } elseif ($Service -eq 'all') {
+        $targets = @($targets | Where-Object { $_.Output -ne 'config-center-access' })
+    } else {
         $targets = @($targets | Where-Object { $_.Output -eq $Service })
     }
 
@@ -182,32 +184,35 @@ try {
         Write-Host ("$($target.Output) 构建耗时: {0:N1}s" -f $targetTimer.Elapsed.TotalSeconds)
     }
 
-    # 发布包携带人工审核的 SQL，不会在安装或运行服务时执行。
-    $sqlDir = Join-Path $stageDir 'sql'
-    $fullDir = Join-Path $sqlDir 'full'
-    $incrementalDir = Join-Path $sqlDir 'incremental'
-    New-Item -ItemType Directory -Force -Path $fullDir, $incrementalDir | Out-Null
+    # 默认四服务发布包仅包含二进制；显式单服务包保持原有 SQL 分发行为。
+    if ($Service -ne 'all') {
+        # 发布包携带人工审核的 SQL，不会在安装或运行服务时执行。
+        $sqlDir = Join-Path $stageDir 'sql'
+        $fullDir = Join-Path $sqlDir 'full'
+        $incrementalDir = Join-Path $sqlDir 'incremental'
+        New-Item -ItemType Directory -Force -Path $fullDir, $incrementalDir | Out-Null
 
-    $fullSource = Join-Path $repoRoot 'db/full'
-    $incrementalSource = Join-Path $repoRoot 'db/incremental'
-    foreach ($filename in @('config_center.sql', 'config_access.sql')) {
-        if (-not (Test-Path -LiteralPath (Join-Path $fullSource $filename) -PathType Leaf)) {
-            throw "缺少全量 SQL: $filename"
+        $fullSource = Join-Path $repoRoot 'db/full'
+        $incrementalSource = Join-Path $repoRoot 'db/incremental'
+        foreach ($filename in @('config_center.sql', 'config_access.sql')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $fullSource $filename) -PathType Leaf)) {
+                throw "缺少全量 SQL: $filename"
+            }
         }
-    }
-    Get-ChildItem -LiteralPath $fullSource -File -Filter '*.sql' | Copy-Item -Destination $fullDir
+        Get-ChildItem -LiteralPath $fullSource -File -Filter '*.sql' | Copy-Item -Destination $fullDir
 
-    $incrementalFiles = @(Get-ChildItem -LiteralPath $incrementalSource -File | Sort-Object Name)
-    $expectedVersion = 1
-    foreach ($sqlFile in $incrementalFiles) {
-        $match = [regex]::Match($sqlFile.Name, '^V([0-9]{4})__[a-z0-9_]+\.sql$')
-        if (-not $match.Success -or [int]$match.Groups[1].Value -ne $expectedVersion) {
-            throw "增量 SQL 编号不合法或不连续: $($sqlFile.Name)，预期 V$($expectedVersion.ToString('0000'))"
+        $incrementalFiles = @(Get-ChildItem -LiteralPath $incrementalSource -File | Sort-Object Name)
+        $expectedVersion = 1
+        foreach ($sqlFile in $incrementalFiles) {
+            $match = [regex]::Match($sqlFile.Name, '^V([0-9]{4})__[a-z0-9_]+\.sql$')
+            if (-not $match.Success -or [int]$match.Groups[1].Value -ne $expectedVersion) {
+                throw "增量 SQL 编号不合法或不连续: $($sqlFile.Name)，预期 V$($expectedVersion.ToString('0000'))"
+            }
+            Copy-Item -LiteralPath $sqlFile.FullName -Destination $incrementalDir
+            $expectedVersion++
         }
-        Copy-Item -LiteralPath $sqlFile.FullName -Destination $incrementalDir
-        $expectedVersion++
+        if ($incrementalFiles.Count -eq 0) { throw '未找到增量 SQL' }
     }
-    if ($incrementalFiles.Count -eq 0) { throw '未找到增量 SQL' }
 
     # npm ci 使用锁文件安装，构建失败即终止打包，避免混入旧版前端文件。
     if ($buildFrontend) {
@@ -360,7 +365,11 @@ try {
 
     Write-Host ''
     Write-Host "打包完成: $archivePath"
-    Write-Host '归档目录: bin/、sql/ 以及可选的 admin/'
+    if ($Service -eq 'all') {
+        Write-Host '归档目录: bin/（仅四个后端服务）'
+    } else {
+        Write-Host '归档目录: bin/、sql/ 以及可选的 admin/'
+    }
     Write-Host ("总耗时: {0:N1}s" -f $buildTimer.Elapsed.TotalSeconds)
     Write-Host '所有 Linux 可执行文件均设置为 0755 权限。'
 
