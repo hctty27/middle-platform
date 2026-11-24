@@ -159,11 +159,6 @@ func TestDatabaseWriteAndWebhookIntegration(t *testing.T) {
 	if err != nil || len(filtered.Items) != 1 || filtered.Items[0].EnvType == nil {
 		t.Fatalf("region env filter: %+v, %v", filtered, err)
 	}
-	rejected := "prod"
-	_, err = store.Update(ctx, region.ID, UpdateNodeRequest{EnvType: &rejected, Name: region.Name, Status: &enabled, Config: "{}"})
-	if !errorsIs(err, ErrConflict) {
-		t.Fatalf("changing categorized region type should conflict: %v", err)
-	}
 	group, err := store.Create(ctx, CreateNodeRequest{ParentID: region.ID, NodeType: "server_group", Code: "s1", Name: "Group", Status: &enabled, Config: "{}"})
 	if err != nil {
 		t.Fatal(err)
@@ -174,6 +169,11 @@ func TestDatabaseWriteAndWebhookIntegration(t *testing.T) {
 	}
 	if app.TestServerGroupID == nil || *app.TestServerGroupID != group.ID {
 		t.Fatalf("binding not saved: %+v", app)
+	}
+	rejected := "prod"
+	_, err = store.Update(ctx, region.ID, UpdateNodeRequest{EnvType: &rejected, Name: region.Name, Status: &enabled, Config: "{}"})
+	if !errors.Is(err, ErrConflict) || !errors.Is(err, ErrRegionEnvInUse) {
+		t.Fatalf("changing bound region type should conflict: %v", err)
 	}
 	// 未绑定时仅用户核验默认开启，显式渠道关闭和全局关闭均须保留。
 	if _, err = db.ExecContext(ctx, `INSERT INTO sdk_service (id,code,name,enabled)
@@ -526,6 +526,88 @@ func TestDatabaseWriteAndWebhookIntegration(t *testing.T) {
 	if _, err = store.CreateChannelApp(ctx, model.CreateChannelAppRequest{GameID: otherGame.ID, Code: "cross-game-unique", Name: "Duplicate", Status: &enabled, Config: "{}"}); !errorsIs(err, ErrConflict) {
 		t.Fatalf("expected global channel code conflict, got %v", err)
 	}
+
+	// 已解除绑定的大区即使仍有区服组，也可以变更环境；版本和增量事件必须同步。
+	t.Run("region environment change", func(t *testing.T) {
+		update := func(node Node, env string) (Node, error) {
+			return store.Update(ctx, node.ID, UpdateNodeRequest{EnvType: &env, Name: node.Name, Status: &enabled, Config: node.Config})
+		}
+		assertChange := func(node Node, env string) Node {
+			t.Helper()
+			before, err := store.Revision(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			updated, err := update(node, env)
+			if err != nil || updated.EnvType == nil || *updated.EnvType != env {
+				t.Fatalf("change region environment to %s: %+v %v", env, updated, err)
+			}
+			after, err := store.Revision(ctx)
+			if err != nil || after.Revision != before.Revision+1 {
+				t.Fatalf("environment change revision: before=%+v after=%+v err=%v", before, after, err)
+			}
+			events, err := store.Changes(ctx, before.Revision, 100)
+			if err != nil || len(events) != 1 || events[0].NodeID != node.ID || events[0].Operation != "UPSERT" {
+				t.Fatalf("environment change event: %+v %v", events, err)
+			}
+			return updated
+		}
+		region = assertChange(region, "prod")
+		region = assertChange(region, "review")
+		// 分别覆盖正式、测试、提审三个绑定字段；拒绝修改和同环境保存均不得递增版本。
+		for _, env := range []string{"prod", "test", "review"} {
+			if *region.EnvType != env {
+				region = assertChange(region, env)
+			}
+			input := model.CreateChannelAppRequest{GameID: game.ID, Code: "env-guard-"+env, Name: "Env guard", Status: &enabled, Config: "{}"}
+			switch env {
+			case "prod":
+				input.ProdServerGroupID = &group.ID
+			case "test":
+				input.TestServerGroupID = &group.ID
+			case "review":
+				input.ReviewServerGroupID = &group.ID
+			}
+			boundApp, err := store.CreateChannelApp(ctx, input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before, err := store.Revision(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			target := "test"
+			if env == target {
+				target = "prod"
+			}
+			if _, err = update(region, target); !errors.Is(err, ErrConflict) || !errors.Is(err, ErrRegionEnvInUse) {
+				t.Fatalf("bound %s region changed: %v", env, err)
+			}
+			unchanged, err := update(region, env)
+			if err != nil || unchanged.EnvType == nil || *unchanged.EnvType != env {
+				t.Fatalf("same environment rejected: %+v %v", unchanged, err)
+			}
+			after, err := store.Revision(ctx)
+			if err != nil || before != after {
+				t.Fatalf("rejected or unchanged environment changed revision: %+v %+v %v", before, after, err)
+			}
+			if _, err = store.UpdateChannelApp(ctx, boundApp.ID, model.UpdateChannelAppRequest{Name: boundApp.Name, Status: &enabled, Config: boundApp.Config}); err != nil {
+				t.Fatal(err)
+			}
+			region = assertChange(region, target)
+		}
+		env := "test"
+		empty, err := store.Create(ctx, CreateNodeRequest{ParentID: otherGame.ID, NodeType: "region", EnvType: &env, Code: "empty", Name: "Empty", Status: &enabled, Config: "{}"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		empty = assertChange(empty, "prod")
+		// 历史未分类大区首次设置环境仍然允许。
+		if _, err := db.ExecContext(ctx, "UPDATE config_node SET env_type=NULL WHERE id=?", empty.ID); err != nil {
+			t.Fatal(err)
+		}
+		assertChange(empty, "review")
+	})
 }
 
 func errorsIs(err, target error) bool {

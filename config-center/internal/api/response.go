@@ -58,6 +58,8 @@ func respond(w http.ResponseWriter, value any, err error) {
 		writeCodedError(w, http.StatusConflict, "REGION_HAS_SERVER_GROUPS", ErrRegionHasServerGroups.Error())
 	case errors.Is(err, ErrServerGroupInUse):
 		writeCodedError(w, http.StatusConflict, "SERVER_GROUP_IN_USE", ErrServerGroupInUse.Error())
+	case errors.Is(err, ErrRegionEnvInUse):
+		writeCodedError(w, http.StatusConflict, "REGION_ENV_IN_USE", ErrRegionEnvInUse.Error())
 	case errors.Is(err, ErrConflict):
 		writeCodedError(w, http.StatusConflict, "CONFLICT", "数据存在冲突，请检查后重试")
 	default:

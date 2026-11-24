@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -125,6 +126,21 @@ func TestDuplicateCodeErrorResponse(t *testing.T) {
 		t.Fatal(err)
 	}
 	if rec.Code != http.StatusConflict || payload.Code != "DUPLICATE_CODE" || payload.Error != ErrDuplicateCode.Error() {
+		t.Fatalf("status=%d payload=%+v", rec.Code, payload)
+	}
+}
+
+func TestRegionEnvInUseErrorResponse(t *testing.T) {
+	rec := httptest.NewRecorder()
+	respond(rec, nil, fmt.Errorf("%w: %w", ErrConflict, ErrRegionEnvInUse))
+	var payload struct {
+		Code  string `json:"code"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusConflict || payload.Code != "REGION_ENV_IN_USE" || payload.Error != ErrRegionEnvInUse.Error() {
 		t.Fatalf("status=%d payload=%+v", rec.Code, payload)
 	}
 }

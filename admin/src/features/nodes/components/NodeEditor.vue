@@ -4,14 +4,12 @@ import type { NodeForm, NodeType } from '../types'
 import ConfigSchemaEditor from '../../../components/ConfigSchemaEditor.vue'
 import { regionEnvLabels } from '../types'
 
-// envTypeLocked 用于限制已有大区修改环境分类，防止运行环境语义变化。
 defineProps<{
   visible: boolean
   title: string
   detailLoading: boolean
   saving: boolean
   creating: boolean
-  envTypeLocked: boolean
   form: NodeForm
   labels: Record<NodeType, string>
   beforeClose: (done: () => void) => void
@@ -42,10 +40,11 @@ const emit = defineEmits<{
             </el-radio-group>
           </el-form-item>
           <el-form-item v-if="form.nodeType === 'region'" label="大区类型" required>
-            <el-select v-model="form.envType" placeholder="请选择大区类型" :disabled="envTypeLocked" clearable>
+            <el-select v-model="form.envType" placeholder="请选择大区类型" clearable>
               <el-option v-for="(label, key) in regionEnvLabels" :key="key" :label="label" :value="key" />
             </el-select>
             <div class="muted form-tip" v-if="!creating && !form.envType">历史大区未分类，请核对用途后选择。</div>
+            <div class="muted form-tip" v-else-if="!creating">已绑定渠道的区服组所在大区需先解除绑定，才能修改环境。</div>
           </el-form-item>
           <el-form-item label="状态">
             <el-radio-group v-model="form.status">

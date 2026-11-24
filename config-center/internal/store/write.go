@@ -162,8 +162,19 @@ func (s *Store) Update(ctx context.Context, id int64, input UpdateNodeRequest) (
 			marketType = &defaultMarket
 		}
 	}
-	if current.NodeType == "region" && current.EnvType != nil && *current.EnvType != *input.EnvType {
-		return Node{}, ErrConflict
+	if current.NodeType == "region" && (current.EnvType == nil || *current.EnvType != *input.EnvType) {
+		// 渠道绑定写入也持有全局版本行锁；检查和更新必须在同一事务内完成。
+		var bound bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+			SELECT 1 FROM config_node sg JOIN sdk_channel_app a
+			ON sg.id IN (a.prod_server_group_id, a.test_server_group_id, a.review_server_group_id)
+			WHERE sg.node_type='server_group' AND sg.region_id=?
+		)`, id).Scan(&bound); err != nil {
+			return Node{}, err
+		}
+		if bound {
+			return Node{}, fmt.Errorf("%w: %w", ErrConflict, ErrRegionEnvInUse)
+		}
 	}
 	// 只有数据确实变化时才递增全局 revision，避免无意义的回调广播。
 	var unchanged sql.NullBool
