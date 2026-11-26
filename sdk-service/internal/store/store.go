@@ -20,7 +20,7 @@ type Store struct{ db *sql.DB }
 // New 使用外部提供的数据库连接池创建只读路由存储。
 func New(db *sql.DB) *Store { return &Store{db: db} }
 
-// 出站和通用路由共用环境绑定和服务开关条件，不能跨环境回退。
+// 出站和通用路由共用环境绑定和服务开关条件；test_review 是唯一同时支持 test/review 的大区类型。
 const routeBinding = `
 FROM sdk_channel_app a
 JOIN config_node g ON g.id=a.game_id
