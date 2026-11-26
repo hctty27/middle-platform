@@ -11,8 +11,9 @@ try {
     Set-Content -LiteralPath (Join-Path $publishDir 'publish.config.json') -Value '{}' -Encoding UTF8
 
     @'
-param([string]$Version, [string]$Service, [switch]$SkipFrontend, [switch]$Fast)
+param([string]$Version, [string]$Service, [switch]$SkipFrontend, [switch]$IncludeAdmin, [switch]$Fast)
 Add-Content -LiteralPath $env:ROLLING_TEST_EVENTS -Value "package:$Version"
+if ($IncludeAdmin) { Add-Content -LiteralPath $env:ROLLING_TEST_EVENTS -Value 'include-admin' }
 Set-Content -LiteralPath (Join-Path (Join-Path $PSScriptRoot '..\dist') "middle-platform-$Version-linux-amd64.tar.gz") -Value 'fake archive'
 '@ | Set-Content -LiteralPath (Join-Path $publishDir 'package.ps1') -Encoding UTF8
 
@@ -57,6 +58,16 @@ if ($env:ROLLING_TEST_FAIL_HOST -and $ServerHost -eq $env:ROLLING_TEST_FAIL_HOST
         'publish:10.0.0.11:16333:smoke:sdk-service',
         'publish:10.0.0.12:16333:smoke:sdk-service',
         'publish:10.0.0.13:16333:smoke:sdk-service'
+    )
+    Clear-Events
+
+    & $script -Version smoke -IncludeAdmin
+    Assert-Events @(
+        'package:smoke',
+        'include-admin',
+        'publish:10.0.0.11:16333:smoke:all',
+        'publish:10.0.0.12:16333:smoke:all',
+        'publish:10.0.0.13:16333:smoke:all'
     )
     Clear-Events
 
