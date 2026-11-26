@@ -63,7 +63,11 @@ func TestLookupUserCheck(t *testing.T) {
 	if err != nil || target.AppID != "app1" || target.Env != "test" || target.AppSecret != "app-secret" || target.GameSecret != "game-secret" || target.SkipUserCheck {
 		t.Fatalf("target=%+v err=%v", target, err)
 	}
-	if !strings.Contains(connector.query, "COALESCE(ch.enabled, 0)") || len(connector.args) != 4 || connector.args[0].Value != "test" || connector.args[1].Value != "test" || connector.args[2].Value != "test" || connector.args[3].Value != "app1" {
+	if !strings.Contains(connector.query, "COALESCE(ch.enabled, 0)") ||
+		!strings.Contains(connector.query, "r.env_type='test_review' AND ? IN ('test','review')") ||
+		len(connector.args) != 5 || connector.args[0].Value != "test" ||
+		connector.args[1].Value != "test" || connector.args[2].Value != "test" ||
+		connector.args[3].Value != "test" || connector.args[4].Value != "app1" {
 		t.Fatalf("unexpected query: %s, args=%v", connector.query, connector.args)
 	}
 	if _, err := New(db).Lookup(context.Background(), "app1", "bad"); !errors.Is(err, model.ErrNotFound) {
