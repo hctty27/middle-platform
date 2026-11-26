@@ -6,22 +6,24 @@ import (
 	"hitall.com/middle-platform/sdk-admin/internal/configschema"
 )
 
-func TestChannelChatAdapter(t *testing.T) {
+func TestChannelEventReportChannel(t *testing.T) {
 	status := 1
 	for _, tc := range []struct {
 		config string
 		valid  bool
 	}{
 		{`{}`, true},
-		{`{"appSecret":"secret","chatAdapter":"fangzhou","custom":42}`, true},
-		{`{"chatAdapter":"wanxin"}`, true},
-		{`{"chatAdapter":""}`, true},
-		{`{"chatAdapter":null}`, false},
-		{`{"chatAdapter":[]}`, false},
-		{`{"chatAdapter":{}}`, false},
-		{`{"chatAdapter":1}`, false},
-		{`{"chatAdapter":"other"}`, false},
-		{`{"chatAdapter":"ark"}`, false},
+		{`{"appSecret":"secret","eventReportChannel":"fangzhou","custom":42}`, true},
+		{`{"eventReportChannel":"wanxin"}`, true},
+		{`{"eventReportChannel":""}`, true},
+		{`{"eventReportChannel":null}`, false},
+		{`{"eventReportChannel":[]}`, false},
+		{`{"eventReportChannel":{}}`, false},
+		{`{"eventReportChannel":1}`, false},
+		{`{"eventReportChannel":"other"}`, false},
+		{`{"eventReportChannel":"ark"}`, false},
+		{`{"chatAdapter":"fangzhou"}`, false},
+		{`{"chatAdapter":"fangzhou","eventReportChannel":""}`, false},
 	} {
 		req := channelWrite{Name: "app", Status: &status, Config: tc.config}
 		if got := validChannelWrite(req); got != tc.valid {
@@ -33,10 +35,10 @@ func TestChannelChatAdapter(t *testing.T) {
 		t.Fatal("missing channel schema")
 	}
 	properties := result["schema"].(map[string]any)["properties"].(map[string]any)
-	chat := properties["chatAdapter"].(map[string]any)
+	chat := properties["eventReportChannel"].(map[string]any)
 	choices, ok := chat["enum"].([]string)
-	if chat["type"] != "string" || !ok || len(choices) != 3 || choices[0] != "" || choices[1] != "fangzhou" || choices[2] != "wanxin" {
-		t.Fatalf("invalid chat schema: %v", chat)
+	if chat["title"] != "上报渠道" || chat["type"] != "string" || !ok || len(choices) != 3 || choices[0] != "" || choices[1] != "fangzhou" || choices[2] != "wanxin" {
+		t.Fatalf("invalid report channel schema: %v", chat)
 	}
 }
 

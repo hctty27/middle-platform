@@ -110,6 +110,10 @@ mysql -u your_admin_user -p config_access < /data/middle-platform/sql/incrementa
 
 V0022 只修改 `config_center.config_node` 的 `chk_config_node_env_type` CHECK 约束；V0023 只修改 `config_access.config_node` 的 `chk_replica_node_env_type` 约束，不迁移或改写节点数据。执行前确认目标表存在对应约束。两个脚本分别只执行一次，不要交叉库执行，也不要按版本号把所有增量 SQL 盲目连续执行。新建空库使用 `sql/full/config_center.sql` / `sql/full/config_access.sql`，全量结构已包含 `test_review`，无需再执行对应增量。新版服务启动会校验约束，DDL 不会由应用自动执行。
 
+## 上报渠道配置键升级
+
+已有 `chatAdapter` 配置的 `config_center` 库：先备份 `sdk_channel_app` 的配置，再在协调切换窗口暂停渠道配置写入，手工执行 [V0024](../db/incremental/V0024__rename_event_report_channel.sql) 并切换新版 SDK Service 和 SDK Admin。新旧 SDK Service 分别只读自己的键，不要跨越此迁移做无缝滚动，避免上报被拒绝；游戏的旧角色事件格式也需协调切换。若回滚到旧服务，须一并恢复旧键。新库没有旧配置时无需迁移数据。
+
 ## 日志时间规范
 
 五个 Go 服务（Config Center、可选 Config Center Access、SDK Core、SDK Service）共用 `shared/logging`：日志记录自身的时间统一输出为北京时间（`Asia/Shanghai`，`+08:00`），精确到毫秒。Supervisor 收集的应用 stdout 日志保留该时间文本。Nginx access log 使用 `$time_iso8601`，并通过 `ops/systemd/nginx.service.d/10-timezone.conf` 将 `TZ=Asia/Shanghai` 仅设置给 Nginx 进程；安装步骤见 [Nginx 运维说明](nginx/README.md)。这不会修改服务器全局时区。

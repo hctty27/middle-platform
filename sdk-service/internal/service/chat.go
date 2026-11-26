@@ -218,15 +218,5 @@ func adaptChatEvent(body []byte, channel string) ([]byte, error) {
 	default:
 		return nil, model.ErrInvalidConfig
 	}
-	// The publisher's HTTP example wraps the channel event inside its outer
-	// event envelope; the channel examples describe the inner event.
-	type eventEnvelope struct {
-		Event string `json:"event"`
-		Ext   any    `json:"ext"`
-	}
-	out, err := json.Marshal(eventEnvelope{"chat", eventEnvelope{"chat", ext}})
-	if err != nil {
-		return nil, model.ErrInvalidChat
-	}
-	return out, nil
+	return marshalPublisherEvent("chat", ext)
 }

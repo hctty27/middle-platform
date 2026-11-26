@@ -7,28 +7,29 @@ import (
 )
 
 var (
-	ErrNotFound       = errors.New("渠道包不存在或未绑定环境")
-	ErrDisabled       = errors.New("当前渠道环境未启用对应服务")
-	ErrInvalidConfig  = errors.New("SDK 服务配置不合法")
-	ErrInvalidChat    = errors.New("聊天事件参数不合法或不支持")
-	ErrAdapterMissing = errors.New("SDK 服务适配器未注册")
-	ErrUpstream       = errors.New("游戏服务请求失败")
+	ErrNotFound         = errors.New("渠道包不存在或未绑定环境")
+	ErrDisabled         = errors.New("当前渠道环境未启用对应服务")
+	ErrInvalidConfig    = errors.New("SDK 服务配置不合法")
+	ErrInvalidChat      = errors.New("聊天事件参数不合法或不支持")
+	ErrInvalidRoleEvent = errors.New("角色事件参数不合法")
+	ErrAdapterMissing   = errors.New("SDK 服务适配器未注册")
+	ErrUpstream         = errors.New("游戏服务请求失败")
 )
 
 // Target 保存已验证的渠道环境路由、上下游密钥及游戏接口地址。
 type Target struct {
-	AppID          string
-	Env            string
-	GameCode       string
-	UserCheckURL   string
-	RoleQueryURL   string
-	ServerQueryURL string
-	RoleControlURL string
-	AdapterName    string
-	ChatAdapter    string
-	AppSecret      string
-	GameSecret     string
-	SkipUserCheck  bool
+	AppID              string
+	Env                string
+	GameCode           string
+	UserCheckURL       string
+	RoleQueryURL       string
+	ServerQueryURL     string
+	RoleControlURL     string
+	AdapterName        string
+	EventReportChannel string
+	AppSecret          string
+	GameSecret         string
+	SkipUserCheck      bool
 }
 
 // UserCheckRequest 表示用户核验的身份参数。

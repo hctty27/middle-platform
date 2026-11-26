@@ -150,6 +150,8 @@ func serveOutbound(w http.ResponseWriter, r *http.Request, code string,
 			status, message = 401, "游戏请求签名校验失败"
 		case errors.Is(err, model.ErrInvalidChat):
 			status, message = 400, "聊天事件参数不合法或不支持"
+		case errors.Is(err, model.ErrInvalidRoleEvent):
+			status, message = 400, "角色事件参数不合法"
 		case errors.Is(err, model.ErrInvalidConfig):
 			status, message = 422, "渠道服务配置不合法"
 		case errors.Is(err, platform.ErrPublishEndpointMissing):

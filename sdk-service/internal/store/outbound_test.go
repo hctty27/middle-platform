@@ -78,22 +78,24 @@ func testLookupOutboundRoute(t *testing.T, serviceCode string) {
 	}
 }
 
-func TestOutboundChatAdapterSharedAcrossEnvironments(t *testing.T) {
+func TestOutboundEventReportChannelSharedAcrossEnvironments(t *testing.T) {
 	for _, tc := range []struct{ config, env, want string }{
-		{`{"appSecret":"app-secret","chatAdapter":"fangzhou"}`, "prod", "fangzhou"},
-		{`{"appSecret":"app-secret","chatAdapter":"fangzhou"}`, "test", "fangzhou"},
-		{`{"appSecret":"app-secret","chatAdapter":"fangzhou"}`, "review", "fangzhou"},
-		{`{"appSecret":"app-secret","chatAdapter":"wanxin"}`, "test", "wanxin"},
-		{`{"appSecret":"app-secret","chatAdapter":123}`, "test", ""},
-		{`{"appSecret":"app-secret","chatAdapter":{"test":"fangzhou"}}`, "test", ""},
+		{`{"appSecret":"app-secret","eventReportChannel":"fangzhou"}`, "prod", "fangzhou"},
+		{`{"appSecret":"app-secret","eventReportChannel":"fangzhou"}`, "test", "fangzhou"},
+		{`{"appSecret":"app-secret","eventReportChannel":"fangzhou"}`, "review", "fangzhou"},
+		{`{"appSecret":"app-secret","eventReportChannel":"wanxin"}`, "test", "wanxin"},
+		{`{"appSecret":"app-secret","eventReportChannel":123}`, "test", ""},
+		{`{"appSecret":"app-secret","eventReportChannel":{"test":"fangzhou"}}`, "test", ""},
 		{`{"appSecret":"app-secret"}`, "test", ""},
+		{`{"appSecret":"app-secret","chatAdapter":"fangzhou"}`, "test", ""},
+		{`{"appSecret":"app-secret","chatAdapter":"fangzhou","eventReportChannel":""}`, "test", ""},
 	} {
 		connector := &checkConnector{columns: []string{"config", "game_config", "global_enabled", "channel_enabled"}, rows: [][]driver.Value{{tc.config, `{"gameSecret":"game-secret"}`, int64(1), int64(1)}}}
 		db := sql.OpenDB(connector)
 		got, err := New(db).LookupService(context.Background(), "app1", tc.env, "event_report")
 		db.Close()
-		if err != nil || got.ChatAdapter != tc.want {
-			t.Errorf("env %s: adapter %q, error %v", tc.env, got.ChatAdapter, err)
+		if err != nil || got.EventReportChannel != tc.want {
+			t.Errorf("env %s: adapter %q, error %v", tc.env, got.EventReportChannel, err)
 		}
 	}
 }

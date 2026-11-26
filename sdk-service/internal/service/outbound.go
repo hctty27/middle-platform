@@ -34,7 +34,7 @@ func (s *OutboundService) forward(r *http.Request, env, appID, code string, body
 		return err
 	}
 	if code == "event_report" {
-		body, err = adaptChatEvent(body, target.ChatAdapter)
+		body, err = adaptReportedEvent(body, target.EventReportChannel)
 		if err != nil {
 			return err
 		}

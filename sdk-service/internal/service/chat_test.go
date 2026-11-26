@@ -88,7 +88,7 @@ func TestChatRejectsUntrustedOrInvalid(t *testing.T) {
 			t.Errorf("%s: got %v want %v", tc.channel, err, tc.want)
 		}
 	}
-	original := []byte(` {"event":"login","ext":{"anything":true}} `)
+	original := []byte(` {"event":"online","ext":{"anything":true}} `)
 	out, err := adaptChatEvent(original, "")
 	if err != nil || string(out) != string(original) {
 		t.Fatalf("non-chat changed: %s %v", out, err)

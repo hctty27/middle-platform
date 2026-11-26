@@ -226,8 +226,8 @@ func (s *Store) lookupOutboundRoute(ctx context.Context, appID, env, serviceCode
 	}
 
 	var app struct {
-		AppSecret   string          `json:"appSecret"`
-		ChatAdapter json.RawMessage `json:"chatAdapter"`
+		AppSecret          string          `json:"appSecret"`
+		EventReportChannel json.RawMessage `json:"eventReportChannel"`
 	}
 	var game struct {
 		GameSecret string `json:"gameSecret"`
@@ -236,9 +236,9 @@ func (s *Store) lookupOutboundRoute(ctx context.Context, appID, env, serviceCode
 		strings.TrimSpace(app.AppSecret) == "" || strings.TrimSpace(game.GameSecret) == "" {
 		return model.Target{}, model.ErrInvalidConfig
 	}
-	// Invalid or absent chat configuration must not disrupt unrelated events or
-	// subscription messages; it leaves chat unconfigured and fails closed.
-	var chatAdapter string
-	_ = json.Unmarshal(app.ChatAdapter, &chatAdapter)
-	return model.Target{AppID: appID, Env: env, AppSecret: app.AppSecret, GameSecret: game.GameSecret, ChatAdapter: chatAdapter}, nil
+	// The stored eventReportChannel key is shared by chat and role events. Invalid or
+	// absent values must not disrupt unrelated events or subscription messages.
+	var eventReportChannel string
+	_ = json.Unmarshal(app.EventReportChannel, &eventReportChannel)
+	return model.Target{AppID: appID, Env: env, AppSecret: app.AppSecret, GameSecret: game.GameSecret, EventReportChannel: eventReportChannel}, nil
 }

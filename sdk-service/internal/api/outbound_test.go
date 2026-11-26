@@ -99,11 +99,12 @@ func TestEventReportSyncOnly(t *testing.T) {
 type eventRoutes struct{}
 
 func (eventRoutes) LookupService(_ context.Context, appID, env, _ string) (model.Target, error) {
-	return model.Target{AppID: appID, Env: env, GameSecret: "game-secret", AppSecret: "platform-secret"}, nil
+	return model.Target{AppID: appID, Env: env, GameSecret: "game-secret", AppSecret: "platform-secret", EventReportChannel: "fangzhou"}, nil
 }
 
 func TestEventWaitsForPlatformResponse(t *testing.T) {
-	const payload = `{"event":"login","ext":{}}`
+	const payload = `{"event":"login","ext":{"role":{"open_id":"u1","role_id":"r1","role_name":"role","original_server_id":"s1","original_server_name":"server"},"login_at_ms":1793700000123}}`
+	const want = `{"event":"login","ext":{"event":"login","ext":{"areaId":"s1","areaName":"server","loginTime":1793700000123,"offlineTime":0,"openId":"u1","roleId":"r1","roleName":"role","timestamp":1793700000}}}`
 	received := make(chan string, 1)
 	release := make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -138,7 +139,7 @@ func TestEventWaitsForPlatformResponse(t *testing.T) {
 	}()
 	select {
 	case body := <-received:
-		if body != payload {
+		if body != want {
 			t.Fatalf("平台收到的请求体: %s", body)
 		}
 	case <-time.After(3 * time.Second):

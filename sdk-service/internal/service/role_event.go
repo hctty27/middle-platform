@@ -1,0 +1,153 @@
+package service
+
+import (
+	"encoding/json"
+	"strings"
+
+	"hitall.com/middle-platform/sdk-service/internal/model"
+)
+
+type gameEventEnvelope struct {
+	Event string          `json:"event"`
+	Ext   json.RawMessage `json:"ext"`
+}
+
+type publisherEventEnvelope struct {
+	Event string `json:"event"`
+	Ext   any    `json:"ext"`
+}
+
+func marshalPublisherEvent(event string, ext map[string]any) ([]byte, error) {
+	return json.Marshal(publisherEventEnvelope{event, publisherEventEnvelope{event, ext}})
+}
+
+func adaptReportedEvent(body []byte, channel string) ([]byte, error) {
+	var envelope gameEventEnvelope
+	if err := json.Unmarshal(body, &envelope); err != nil {
+		return nil, model.ErrInvalidRoleEvent
+	}
+	switch envelope.Event {
+	case "chat":
+		return adaptChatEvent(body, channel)
+	case "login", "role_create", "offline":
+		if !noDuplicateKeys(body) {
+			return nil, model.ErrInvalidRoleEvent
+		}
+		return adaptRoleEvent(envelope, channel)
+	default:
+		return body, nil
+	}
+}
+
+type reportedRole struct {
+	chatParty
+	ReincarnationLevel *int64 `json:"reincarnation_level,omitempty"`
+}
+
+type roleEvent struct {
+	Role        *reportedRole `json:"role"`
+	Family      *chatFamily   `json:"family,omitempty"`
+	LoginAtMS   int64         `json:"login_at_ms,omitempty"`
+	CreatedAtMS int64         `json:"created_at_ms,omitempty"`
+	OfflineAtMS int64         `json:"offline_at_ms,omitempty"`
+	OS          string        `json:"os,omitempty"`
+	DeviceBrand string        `json:"device_brand,omitempty"`
+}
+
+var reportedRoleFields = map[string]bool{
+	"open_id": true, "role_id": true, "role_name": true,
+	"original_server_id": true, "original_server_name": true,
+	"role_level": true, "vip_level": true, "profession_id": true, "profession_name": true,
+	"reincarnation_level": true, "recharge_total_cent": true, "ip": true,
+}
+
+func adaptRoleEvent(envelope gameEventEnvelope, channel string) ([]byte, error) {
+	allowed := map[string]bool{"role": true}
+	switch envelope.Event {
+	case "role_create":
+		allowed["created_at_ms"], allowed["os"], allowed["device_brand"] = true, true, true
+	case "login", "offline":
+		allowed["login_at_ms"], allowed["family"] = true, true
+		if envelope.Event == "offline" {
+			allowed["offline_at_ms"] = true
+		}
+	}
+	fields, ok := exactObject(envelope.Ext, allowed)
+	if !ok {
+		return nil, model.ErrInvalidRoleEvent
+	}
+	if _, ok := exactObject(fields["role"], reportedRoleFields); !ok {
+		return nil, model.ErrInvalidRoleEvent
+	}
+	if family, present := fields["family"]; present {
+		if _, ok := exactObject(family, map[string]bool{"id": true, "name": true}); !ok {
+			return nil, model.ErrInvalidRoleEvent
+		}
+	}
+	var event roleEvent
+	if json.Unmarshal(envelope.Ext, &event) != nil || event.Role == nil || !validParty(&event.Role.chatParty) {
+		return nil, model.ErrInvalidRoleEvent
+	}
+	role := event.Role
+	for _, value := range []*int64{role.RoleLevel, role.VIPLevel, role.RechargeTotalCent, role.ReincarnationLevel} {
+		if value != nil && *value < 0 {
+			return nil, model.ErrInvalidRoleEvent
+		}
+	}
+	if event.Family != nil && (strings.TrimSpace(event.Family.ID) == "" || strings.TrimSpace(event.Family.Name) == "") {
+		return nil, model.ErrInvalidRoleEvent
+	}
+	var at int64
+	switch envelope.Event {
+	case "role_create":
+		at = event.CreatedAtMS
+	case "login":
+		at = event.LoginAtMS
+	case "offline":
+		at = event.OfflineAtMS
+		if event.LoginAtMS <= 0 || event.LoginAtMS > at {
+			return nil, model.ErrInvalidRoleEvent
+		}
+	}
+	if at <= 0 {
+		return nil, model.ErrInvalidRoleEvent
+	}
+	if channel != "fangzhou" {
+		return nil, model.ErrInvalidConfig
+	}
+	ext := map[string]any{
+		"areaId": role.OriginalServerID, "areaName": role.OriginalServerName,
+		"openId": role.OpenID, "roleId": role.RoleID, "roleName": role.RoleName,
+		"timestamp": at / 1000,
+	}
+	for key, value := range map[string]string{"professionId": role.ProfessionID, "professionName": role.ProfessionName} {
+		if value != "" {
+			ext[key] = value
+		}
+	}
+	if role.RoleLevel != nil {
+		ext["roleLevel"] = *role.RoleLevel
+	}
+	if envelope.Event == "role_create" {
+		ext["createTime"] = at
+		for key, value := range map[string]string{"os": event.OS, "brand": event.DeviceBrand, "ip": role.IP} {
+			if value != "" {
+				ext[key] = value
+			}
+		}
+	} else {
+		ext["loginTime"], ext["offlineTime"] = event.LoginAtMS, event.OfflineAtMS
+		for key, value := range map[string]*int64{"vipGrade": role.VIPLevel, "roleTurnup": role.ReincarnationLevel, "money": role.RechargeTotalCent} {
+			if value != nil {
+				ext[key] = *value
+			}
+		}
+		if role.IP != "" {
+			ext["loginIp"] = role.IP
+		}
+		if event.Family != nil {
+			ext["familyId"], ext["familyName"] = event.Family.ID, event.Family.Name
+		}
+	}
+	return marshalPublisherEvent(envelope.Event, ext)
+}

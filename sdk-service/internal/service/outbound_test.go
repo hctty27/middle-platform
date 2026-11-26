@@ -16,9 +16,9 @@ import (
 )
 
 type fakeOutboundRoutes struct {
-	code        string
-	enabled     bool
-	chatAdapter string
+	code               string
+	enabled            bool
+	eventReportChannel string
 }
 
 func (r *fakeOutboundRoutes) LookupService(_ context.Context, appID, env, code string) (model.Target, error) {
@@ -26,7 +26,7 @@ func (r *fakeOutboundRoutes) LookupService(_ context.Context, appID, env, code s
 	if !r.enabled {
 		return model.Target{}, model.ErrDisabled
 	}
-	return model.Target{AppID: appID, Env: env, GameSecret: "game-secret", AppSecret: "platform-secret", ChatAdapter: r.chatAdapter}, nil
+	return model.Target{AppID: appID, Env: env, GameSecret: "game-secret", AppSecret: "platform-secret", EventReportChannel: r.eventReportChannel}, nil
 }
 
 type fakePlatformSender struct {
@@ -48,7 +48,7 @@ func TestOutboundServiceChecksSignatureAndSwitch(t *testing.T) {
 		code string
 		body string
 	}{
-		{"event_report", `{"event":"login","ext":{"roleId":"r1"}}`},
+		{"event_report", `{"event":"online","ext":{"onlineCount":1}}`},
 		{"subscribe_message", ` {"templateId":"tpl","snOpenId":"u1","content":{"thing1":{"value":"礼包"}}} `},
 	} {
 		body := []byte(tc.body)
@@ -91,7 +91,7 @@ func TestOutboundServiceChecksSignatureAndSwitch(t *testing.T) {
 
 func TestChatSignedOriginalBodyAndTrustedRoute(t *testing.T) {
 	body := chatBody("private", `"recipient":`+recipient)
-	routes := &fakeOutboundRoutes{enabled: true, chatAdapter: "fangzhou"}
+	routes := &fakeOutboundRoutes{enabled: true, eventReportChannel: "fangzhou"}
 	sender := &fakePlatformSender{}
 	svc := &OutboundService{Routes: routes, Sender: sender}
 	req := httptest.NewRequest(http.MethodPost, "/api/service/events/test", nil)
@@ -109,7 +109,7 @@ func TestChatSignedOriginalBodyAndTrustedRoute(t *testing.T) {
 	if err := svc.ReportEvent(req, "test", "110006", append(body, ' ')); err != auth.ErrUnauthorized || sender.calls != 1 {
 		t.Fatal("modified signed body was forwarded")
 	}
-	routes.chatAdapter = ""
+	routes.eventReportChannel = ""
 	if err := svc.ReportEvent(req, "test", "110006", body); err != model.ErrInvalidConfig || sender.calls != 1 {
 		t.Fatal("unconfigured route forwarded chat")
 	}

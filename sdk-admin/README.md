@@ -10,12 +10,14 @@
 
 使用 `go run ./cmd/sdk-admin -config configs/config.yaml` 本地启动，运行前填入数据库 DSN 和至少 32 字节管理密钥。接口详情见 `../admin/public/docs/index.html`。
 
-## 渠道应用聊天上报渠道
+## 渠道应用上报渠道
 
-在管理后台的「渠道应用」中编辑对应 AppID，在「聊天配置」中选择「聊天上报渠道」`fangzhou` 或 `wanxin`，正式服、测试服和提审服共用；清空选择或不配置时，所有环境的聊天上报默认不转发。各环境仍需要相应的服务开关和环境绑定；聊天上报渠道只选择协议，不包含密钥。高级 JSON 等价示例（不要在文档、日志或截图中粘贴实际密钥）：
+在管理后台的「渠道应用」中编辑对应 AppID，在「事件上报」中选择「上报渠道」`fangzhou` 或 `wanxin`。聊天、登录、创角和离线共用此值，正式服、测试服和提审服也共用。清空或不配置时，这四类事件均不转发；各环境仍需要 `event_report` 服务开关和环境绑定。方舟支持家族聊天、私聊及三类角色事件；玩心目前仅支持私聊。配置只选择协议，不包含密钥。高级 JSON 等价示例：
 
 ```json
-{"chatAdapter":"fangzhou"}
+{"eventReportChannel":"fangzhou"}
 ```
 
-`chatAdapter` 仅支持 `fangzhou`、`wanxin` 或空字符串；缺失字段也表示禁用。管理接口的 config 为完整对象，调用方更新时应保留其他字段。
+`eventReportChannel` 仅支持 `fangzhou`、`wanxin` 或空字符串；缺失字段也表示禁用。管理接口的 config 为完整对象，调用方更新时应保留其他字段。
+
+已有 `chatAdapter` 配置的库，先备份，在暂停旧版渠道配置写入的协调切换窗口执行 [V0024](../db/incremental/V0024__rename_event_report_channel.sql) 并切换新版服务。脚本迁移旧键的合法值，不覆盖已存在的新键，并删除旧键；迁移后应用只读写新键。没有旧配置的新库不需要迁移数据。

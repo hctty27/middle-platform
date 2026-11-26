@@ -30,7 +30,7 @@ var fields = map[string][]Field{
 	"channel_app": {
 		{Key: "tsKey", Title: "TS Key", Description: "SDK Core 公开配置接口返回的可选字段", Group: "公开配置", Order: 1},
 		{Key: "appSecret", Title: "平台 App Secret", Description: "平台回调验签使用的服务端密钥", Group: "安全与签名", Secret: true, Order: 2},
-		{Key: "chatAdapter", Title: "聊天上报渠道", Description: "渠道应用所有环境共用；未配置时禁用聊天", Group: "聊天配置", Placeholder: "未配置（禁用）", Order: 3},
+		{Key: "eventReportChannel", Title: "上报渠道", Description: "聊天、登录、创角、离线共用，适用于所有环境；方舟支持这四类事件，玩心目前仅支持私聊；未配置时不转发", Group: "事件上报", Placeholder: "未配置（禁用）", Order: 3},
 	},
 }
 
@@ -68,7 +68,7 @@ func Schema(nodeType string) (map[string]any, bool) {
 			item["format"] = field.Format
 			item["pattern"] = "^https?://"
 		}
-		if field.Key == "chatAdapter" {
+		if field.Key == "eventReportChannel" {
 			item["enum"] = []string{"", "fangzhou", "wanxin"}
 		}
 		if field.Key == "serviceAdapters" {
@@ -106,6 +106,9 @@ func Validate(nodeType, raw string) error {
 		return errors.New("配置必须是 JSON 对象")
 	}
 	for key := range object {
+		if nodeType == "channel_app" && key == "chatAdapter" {
+			return errors.New("chatAdapter 已更名为 eventReportChannel")
+		}
 		if owner, known := owners[key]; known && owner != nodeType {
 			return fmt.Errorf("%s 不属于 %s 节点", key, nodeType)
 		}
@@ -115,10 +118,10 @@ func Validate(nodeType, raw string) error {
 		if !exists {
 			continue
 		}
-		if field.Key == "chatAdapter" {
+		if field.Key == "eventReportChannel" {
 			var adapter string
 			if string(value) == "null" || json.Unmarshal(value, &adapter) != nil || (adapter != "" && adapter != "fangzhou" && adapter != "wanxin") {
-				return errors.New("chatAdapter 必须为空、fangzhou 或 wanxin")
+				return errors.New("eventReportChannel 必须为空、fangzhou 或 wanxin")
 			}
 			continue
 		}
