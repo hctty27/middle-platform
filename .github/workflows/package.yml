@@ -185,6 +185,35 @@ jobs:
           }
 
 
+
+      - name: Build combined release from Windows PowerShell
+        shell: pwsh
+        run: .\publish\package.ps1 -Arch amd64 -Version windows-with-admin-test -IncludeAdmin
+      - name: Verify combined release archive on Windows
+        shell: pwsh
+        run: |
+          $archive = 'dist/middle-platform-windows-with-admin-test-linux-amd64.tar.gz'
+          if (-not (Test-Path $archive)) { throw "Missing archive: $archive" }
+          $names = @(& tar -tzf $archive)
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to read combined tar.gz' }
+          $expected = @('bin/', 'bin/config-center', 'bin/sdk-core', 'bin/sdk-service', 'bin/sdk-admin', 'admin/', 'admin/index.html', 'admin/docs/index.html', 'admin/docs/guide.html')
+          foreach ($item in $expected) {
+            if ($names -notcontains $item) { throw "Missing combined archive entry: $item" }
+          }
+          if ($names -contains 'bin/config-center-access' -or @($names | Where-Object { $_ -like 'sql/*' }).Count -gt 0) {
+            throw 'Combined archive unexpectedly contains config-center-access or SQL'
+          }
+          if (@($names | Where-Object { $_ -notmatch '^(bin/|admin/)' }).Count -gt 0) {
+            throw 'Combined archive contains an unexpected top-level path'
+          }
+          $details = @(& tar -tvzf $archive)
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to inspect combined tar permissions' }
+          foreach ($name in @('config-center', 'sdk-core', 'sdk-service', 'sdk-admin')) {
+            if (-not ($details | Where-Object { $_ -match '^-rwxr-xr-x\s' -and $_.Trim().EndsWith("bin/$name") })) {
+              throw "Missing executable permission in combined tar header: bin/$name"
+            }
+          }
+
   # 验证可选的组合包：四个后端二进制 + Vue 管理端静态资源。
   package-with-admin-linux-amd64:
     runs-on: ubuntu-latest
@@ -233,31 +262,3 @@ jobs:
             test "$(stat -c %a "$tmpdir/bin/$binary")" = "755"
             file "$tmpdir/bin/$binary" | grep -E 'ELF 64-bit .*x86-64'
           done
-
-      - name: Build combined release from Windows PowerShell
-        shell: pwsh
-        run: .\publish\package.ps1 -Arch amd64 -Version windows-with-admin-test -IncludeAdmin
-      - name: Verify combined release archive on Windows
-        shell: pwsh
-        run: |
-          $archive = 'dist/middle-platform-windows-with-admin-test-linux-amd64.tar.gz'
-          if (-not (Test-Path $archive)) { throw "Missing archive: $archive" }
-          $names = @(& tar -tzf $archive)
-          if ($LASTEXITCODE -ne 0) { throw 'Failed to read combined tar.gz' }
-          $expected = @('bin/', 'bin/config-center', 'bin/sdk-core', 'bin/sdk-service', 'bin/sdk-admin', 'admin/', 'admin/index.html', 'admin/docs/index.html', 'admin/docs/guide.html')
-          foreach ($item in $expected) {
-            if ($names -notcontains $item) { throw "Missing combined archive entry: $item" }
-          }
-          if ($names -contains 'bin/config-center-access' -or @($names | Where-Object { $_ -like 'sql/*' }).Count -gt 0) {
-            throw 'Combined archive unexpectedly contains config-center-access or SQL'
-          }
-          if (@($names | Where-Object { $_ -notmatch '^(bin/|admin/)' }).Count -gt 0) {
-            throw 'Combined archive contains an unexpected top-level path'
-          }
-          $details = @(& tar -tvzf $archive)
-          if ($LASTEXITCODE -ne 0) { throw 'Failed to inspect combined tar permissions' }
-          foreach ($name in @('config-center', 'sdk-core', 'sdk-service', 'sdk-admin')) {
-            if (-not ($details | Where-Object { $_ -match '^-rwxr-xr-x\s' -and $_.Trim().EndsWith("bin/$name") })) {
-              throw "Missing executable permission in combined tar header: bin/$name"
-            }
-          }
