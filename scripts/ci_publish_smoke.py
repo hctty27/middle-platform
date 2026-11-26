@@ -60,13 +60,14 @@ class RemotePublishTests(unittest.TestCase):
         ))
         self.nginx_control.chmod(0o755)
 
-    def make_package(self, frontend=True, extra=None, omit=None, only=None, backend_only=False):
+    def make_package(self, frontend=True, extra=None, omit=None, only=None, backend_only=False,
+                     include_admin=False):
         files = {f"bin/{name}": b"#!/bin/sh\nexit 0\n" for name in BINARIES
                  if name != omit and (only is None or name == only)
                  and (not backend_only or name != "config-center-access")}
         if not backend_only:
             files["sql/full/config_center.sql"] = b"DO NOT EXECUTE"
-        if frontend and not backend_only:
+        if frontend and (not backend_only or include_admin):
             files.update({"admin/index.html": b"new-index", "admin/config.js": b"default-config"})
         with tarfile.open(self.archive, "w:gz") as archive:
             for name, content in files.items():
@@ -181,6 +182,21 @@ exec bash "$@"
         self.assertEqual(index.read_text(encoding="utf-8"), "old-index")
         self.assertEqual(access.read_text(encoding="utf-8"), "old-access")
         self.assertEqual(sql.read_text(encoding="utf-8"), "old-sql")
+
+    def test_four_backends_and_admin_publish_together(self):
+        self.make_package(backend_only=True, include_admin=True)
+        access = self.seed("bin/config-center-access", "old-access")
+        sql = self.seed("sql/full/config_center.sql", "old-sql")
+        config = self.seed("admin/config.js", "keep-config")
+        result = self.run_publish()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for name in ("config-center", "sdk-core", "sdk-service", "sdk-admin"):
+            self.assertEqual((self.root / "bin" / name).read_bytes(), b"#!/bin/sh\nexit 0\n")
+        self.assertEqual((self.root / "admin/index.html").read_bytes(), b"new-index")
+        self.assertEqual(config.read_text(encoding="utf-8"), "keep-config")
+        self.assertEqual(access.read_text(encoding="utf-8"), "old-access")
+        self.assertEqual(sql.read_text(encoding="utf-8"), "old-sql")
+        self.assertFalse((self.root / "packages" / ARCHIVE).is_file() is False)
 
     def test_first_frontend_install_includes_config(self):
         self.make_package()
