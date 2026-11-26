@@ -65,7 +65,7 @@ func ValidateEnvType(nodeType string, envType *string) error {
 	}
 	// 环境用途使用稳定的英文协议值，展示文本由管理端映射为中文。
 	switch *envType {
-	case "test", "review", "prod":
+	case "test", "review", "prod", "test_review":
 		return nil
 	default:
 		return ErrInvalid
