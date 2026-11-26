@@ -230,3 +230,53 @@ jobs:
             test "$(stat -c %a "$tmpdir/bin/$binary")" = "755"
             file "$tmpdir/bin/$binary" | grep -E 'ELF 64-bit .*x86-64'
           done
+
+
+  # 验证可选的组合包：四个后端二进制 + Vue 管理端静态资源。
+  package-with-admin-linux-amd64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.27.3"
+          cache-dependency-path: '**/go.sum'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build four backend services with admin frontend
+        shell: pwsh
+        run: ./publish/package.ps1 -Arch amd64 -Version with-admin-test -IncludeAdmin
+      - name: Verify combined release archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          tarball="dist/middle-platform-with-admin-test-linux-amd64.tar.gz"
+          test -s "$tarball"
+          entries="$(tar -tzf "$tarball")"
+          for item in bin/ bin/config-center bin/sdk-core bin/sdk-service bin/sdk-admin admin/ admin/index.html admin/docs/index.html admin/docs/guide.html; do
+            grep -Fx "$item" <<< "$entries"
+          done
+          if grep -Eq '^(bin/config-center-access|sql/)' <<< "$entries"; then
+            echo "Combined release unexpectedly contains config-center-access or SQL" >&2
+            exit 1
+          fi
+          while IFS= read -r item; do
+            case "$item" in
+              bin/|bin/*|admin/|admin/*) ;;
+              *) echo "Unexpected archive entry: $item" >&2; exit 1 ;;
+            esac
+          done <<< "$entries"
+          tmpdir="$(mktemp -d)"
+          trap 'rm -rf "$tmpdir"' EXIT
+          tar -xzf "$tarball" -C "$tmpdir"
+          test "$(find "$tmpdir/bin" -maxdepth 1 -type f | wc -l)" -eq 4
+          test -s "$tmpdir/admin/index.html"
+          test -s "$tmpdir/admin/docs/index.html"
+          test -s "$tmpdir/admin/docs/guide.html"
+          for binary in config-center sdk-core sdk-service sdk-admin; do
+            test -x "$tmpdir/bin/$binary"
+            test "$(stat -c %a "$tmpdir/bin/$binary")" = "755"
+            file "$tmpdir/bin/$binary" | grep -E 'ELF 64-bit .*x86-64'
+          done
