@@ -1,6 +1,6 @@
 ﻿# 将 Go 服务和 Vue 前端交叉编译、校验，并打包为 Linux 发布归档。
 # Windows / Linux 统一生成 tar.gz，显式设置 bin/ 下 Linux ELF 的 0755 执行权限。
-# 用法：.\publish\package.ps1 [-Arch amd64|arm64] [-Version v1] [-SkipFrontend]
+# 用法：.\publish\package.ps1 [-Arch amd64|arm64] [-Version v1] [-IncludeAdmin] [-SkipFrontend]
 # 依赖：Go；启用前端构建时还需要 npm。真实凭据和生产 YAML 不打包。
 [CmdletBinding()]
 param(
@@ -10,6 +10,8 @@ param(
     [string]$Version = '',
 
     [switch]$SkipFrontend,
+
+    [switch]$IncludeAdmin,
 
     [ValidateSet('all', 'config-center', 'config-center-access', 'sdk-core', 'sdk-service', 'sdk-admin', 'admin')]
     [string]$Service = 'all',
@@ -22,7 +24,13 @@ $ErrorActionPreference = 'Stop'
 if ($Service -eq 'admin' -and $SkipFrontend) {
     throw '只打包 admin 时不能指定 -SkipFrontend'
 }
-$buildFrontend = -not $SkipFrontend -and $Service -eq 'admin'
+if ($IncludeAdmin -and $Service -ne 'all') {
+    throw '-IncludeAdmin 只能与默认的 -Service all 一起使用。'
+}
+if ($IncludeAdmin -and $SkipFrontend) {
+    throw '-IncludeAdmin 与 -SkipFrontend 不能同时使用。'
+}
+$buildFrontend = -not $SkipFrontend -and ($Service -eq 'admin' -or $IncludeAdmin)
 $buildTimer = [System.Diagnostics.Stopwatch]::StartNew()
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -366,7 +374,11 @@ try {
     Write-Host ''
     Write-Host "打包完成: $archivePath"
     if ($Service -eq 'all') {
-        Write-Host '归档目录: bin/（仅四个后端服务）'
+        if ($IncludeAdmin) {
+            Write-Host '归档目录: bin/（四个后端服务）和 admin/（Vue 管理端）'
+        } else {
+            Write-Host '归档目录: bin/（仅四个后端服务）'
+        }
     } else {
         Write-Host '归档目录: bin/、sql/ 以及可选的 admin/'
     }
