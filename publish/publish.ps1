@@ -1,13 +1,14 @@
 ﻿# Build or reuse a Linux package, upload it and optionally restart checked Supervisor services.
 # Copy publish.config.example.json to publish.config.json and fill it in.
 # That file is gitignored. Parameters override it. An empty password is typed interactively.
-# Usage: .\publish\publish.ps1 [-Arch amd64|arm64] [-Version v1] [-SkipFrontend]
+# Usage: .\publish\publish.ps1 [-Arch amd64|arm64] [-Version v1] [-IncludeAdmin] [-SkipFrontend]
 [CmdletBinding()]
 param(
     [ValidateSet('amd64', 'arm64')]
     [string]$Arch = 'amd64',
     [string]$Version = '',
     [switch]$SkipFrontend,
+    [switch]$IncludeAdmin,
     [switch]$SkipBuild,
     [switch]$SkipRestart,
     [switch]$Fast,
@@ -27,6 +28,9 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $publishTimer = [System.Diagnostics.Stopwatch]::StartNew()
 if ($Service -eq 'admin' -and $SkipFrontend) { throw '发布 admin 时不能跳过前端构建。' }
+if ($IncludeAdmin -and $Service -ne 'all') { throw '-IncludeAdmin 只能与默认的 -Service all 一起使用。' }
+if ($IncludeAdmin -and $SkipFrontend) { throw '-IncludeAdmin 与 -SkipFrontend 不能同时使用。' }
+if ($IncludeAdmin -and $SkipBuild) { throw '-IncludeAdmin 仅用于构建发布包，不能与 -SkipBuild 同时使用。' }
 if ($SkipBuild -and [string]::IsNullOrWhiteSpace($Version)) { throw '-SkipBuild 必须同时指定 -Version，以准确选择已存在的归档。' }
 
 $ConfigPath = Join-Path $PSScriptRoot 'publish.config.json'
@@ -361,7 +365,7 @@ try {
         if ($archiveBytes -contains [byte]0) {
             throw 'The archive helper contains NUL bytes. Original files were not changed.'
         }
-        & (Join-Path $PSScriptRoot 'package.ps1') -Arch $Arch -Version $Version -SkipFrontend:$SkipFrontend -Service $Service -Fast:$Fast
+        & (Join-Path $PSScriptRoot 'package.ps1') -Arch $Arch -Version $Version -SkipFrontend:$SkipFrontend -IncludeAdmin:$IncludeAdmin -Service $Service -Fast:$Fast
     } else {
         Write-Host "跳过构建，使用已存在的 $Version 归档。"
     }
