@@ -18,7 +18,7 @@
 | `run/nginx/` | upstream 初始配置，手动复制，不进入发布包 |
 | `publish/` | 应用打包、上传及滚动发布工具 |
 
-配置结构为 `game → region → server_group`，`channel_app` 独立维护；渠道包 AppID 全局唯一，每个 `prod/test/review` 环境最多绑定一个区服组。**SDK Core、SDK Service、SDK Admin 与配置中心使用同一个 `config_center` 权威库**；只有可选的接入端使用独立 `config_access` 副本库。
+配置结构为 `game → region → server_group`，`channel_app` 独立维护。大区 `env_type` 支持 `test`、`review`、`prod`、`test_review`；其中 `test_review` 大区下的区服组可同时用于测试与提审。渠道包 AppID 全局唯一，仍分别维护 `prod/test/review` 三个 SDK 运行环境绑定，每个环境最多绑定一个区服组；测试和提审绑定可以指向同一区服组，也可以分别指向不同区服组。**SDK Core、SDK Service、SDK Admin 与配置中心使用同一个 `config_center` 权威库**；只有可选的接入端使用独立 `config_access` 副本库。
 
 ## 本地运行
 

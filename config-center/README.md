@@ -18,6 +18,12 @@ go run ./cmd/config-center -config configs/config-dev.yaml
 
 检查 `GET /health/ready`。服务启动不自动执行 DDL，节点变更推进 `epoch/revision`；Webhook 只发版本通知，接入方根据修订号异步拉取。渠道包不参与三级节点同步。
 
+## 大区环境类型
+
+`region.env_type` 支持 `test`、`review`、`prod`、`test_review`。`test_review` 是大区类型，不是 SDK 请求环境；其下的区服组可同时用于渠道包的 `test` 测试绑定和 `review` 提审绑定。两个绑定字段仍独立维护，可以指向同一区服组，也可以分别指向不同区服组。
+
+已有 `config_center` 数据库升级前先备份，再手工执行一次 `db/incremental/V0022__config_center_test_review_region_type.sql`，必须在部署新版 `config-center` 前完成。新建空库使用的 `db/full/config_center.sql` 已包含新约束，不需要执行 V0022。服务启动会校验 CHECK 约束，不会自动执行迁移；未升级的旧库会被判定为结构过时。
+
 ## 内部 UTC 时间
 
 内部时间统一为 UTC 秒级：数据库字段使用 `DATETIME(0)`，SQL 当前时间使用 `UTC_TIMESTAMP()`，接口输出 RFC3339 并以 `Z` 结尾。已有权威库备份后执行 `db/incremental/V0019__config_center_second_timestamps.sql`；该脚本会先截断历史小数秒，再修改字段精度，不四舍五入。V0016 是历史毫秒迁移，不再是最终精度。发布顺序见[升级与历史数据边界](../admin/public/docs/guide.html#production-11)。

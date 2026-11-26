@@ -14,6 +14,12 @@ go run ./cmd/config-center-access -config configs/config-dev.yaml
 
 首次使用**空库**时请先手工执行 `../db/full/config_access.sql` 创建 `config_node`、`config_sync_state`；接入端启动只校验，再全量拉取快照。已有副本只做结构校验，不能在非空副本上执行初始化 SQL。已有副本升级到带游戏运营地区的版本前，先备份，再手工执行一次 `../db/incremental/V0018__add_config_access_game_market_type.sql`；游戏节点会先回填 `domestic`，随后由权威快照覆盖为 `domestic` 或 `overseas`。
 
+## 大区环境类型同步
+
+副本 `config_node.env_type` 与权威库保持一致，支持 `test`、`review`、`prod`、`test_review`。`test_review` 仅是大区类型；SDK 对外运行环境仍为 `prod`、`test`、`review`，不会新增 `test_review` 请求环境。
+
+新建空库的 `db/full/config_access.sql` 已包含该 CHECK 约束。已有 `config_access` 副本库升级前先备份，再手工执行一次 `db/incremental/V0023__config_access_test_review_region_type.sql`，必须在部署新版 `config-center-access` 前完成。该脚本只更新环境类型 CHECK 约束，不改写节点数据；接入端启动会校验约束，不会自动执行迁移。若未部署可选接入端，则无需执行 V0023。
+
 ## 同步协议
 
 - 配置中心为每个 `config_subscriber.code` 保存一条唯一且独立的 `signing_secret`。本接入端配置的 `subscriber.code`、`subscriber.secret` 必须与该记录匹配。

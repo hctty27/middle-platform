@@ -94,6 +94,22 @@ SSH 发布用户必须拥有动态 upstream 状态目录和共享发布锁的写
 
 发布前在本地 `publish/publish.config.json` 配置 SSH 连接信息，`remoteDirectory` 使用 `/data/middle-platform`。固定的 2/2/4/1 实例清单由发布脚本定义，无需重复配置；可选的 `config-center-access` 可通过 `services` 配置。默认发布会按实例逐个滚动，不执行 `supervisorctl restart all`。发布前可自动恢复选中范围内已标记 down 且 Supervisor RUNNING、连续 3 次 Ready 返回 HTTP 200 的实例，并确认 Nginx worker 换代；健康、配置或恢复检查失败则在替换应用文件前停止。维护期间不要发布仍需人为摘除的服务。若实例重启或 Ready 失败，发布停止并保持该实例从 Nginx 摘除；不会自动回滚二进制。请手动同步新版 `ops/nginx/upstream-control.sh` 以启用恢复功能。
 
+## 测试提审大区类型升级
+
+本次新增的大区类型为 `test_review`。它允许该大区下的区服组同时被渠道包的 `test` 和 `review` 两个独立绑定字段选用；SDK 对外请求环境及 `sdk_service_channel.env` 仍只有 `prod`、`test`、`review`。
+
+已有数据库升级时，先备份并核对目标库，再在部署新版服务前手工执行对应脚本：
+
+```bash
+# 权威配置库：必须执行一次
+mysql -u your_admin_user -p config_center < /data/middle-platform/sql/incremental/V0022__config_center_test_review_region_type.sql
+
+# 只有部署了可选 config-center-access 时，才在副本库执行一次
+mysql -u your_admin_user -p config_access < /data/middle-platform/sql/incremental/V0023__config_access_test_review_region_type.sql
+```
+
+V0022 只修改 `config_center.config_node` 的 `chk_config_node_env_type` CHECK 约束；V0023 只修改 `config_access.config_node` 的 `chk_replica_node_env_type` 约束，不迁移或改写节点数据。执行前确认目标表存在对应约束。两个脚本分别只执行一次，不要交叉库执行，也不要按版本号把所有增量 SQL 盲目连续执行。新建空库使用 `sql/full/config_center.sql` / `sql/full/config_access.sql`，全量结构已包含 `test_review`，无需再执行对应增量。新版服务启动会校验约束，DDL 不会由应用自动执行。
+
 ## 日志时间规范
 
 五个 Go 服务（Config Center、可选 Config Center Access、SDK Core、SDK Service）共用 `shared/logging`：日志记录自身的时间统一输出为北京时间（`Asia/Shanghai`，`+08:00`），精确到毫秒。Supervisor 收集的应用 stdout 日志保留该时间文本。Nginx access log 使用 `$time_iso8601`，并通过 `ops/systemd/nginx.service.d/10-timezone.conf` 将 `TZ=Asia/Shanghai` 仅设置给 Nginx 进程；安装步骤见 [Nginx 运维说明](nginx/README.md)。这不会修改服务器全局时区。
