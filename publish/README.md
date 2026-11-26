@@ -154,7 +154,7 @@ Nginx Open Source 使用被动健康检查：`max_fails=1 fail_timeout=10s`。�
 
 ## CI 与自测
 
-`.github/workflows/package.yml` 会验证 Linux/Windows 默认发布归档（只包含四个指定的 Linux ELF 二进制），并在 Linux 上验证 `-IncludeAdmin` 组合包（四个后端 + Vue 静态资源，且不含 config-center-access/SQL）；同时检查 Shell 语法、Monit、Nginx upstream 脚本和无实际 SSH 的发布冒烟测试：
+`.github/workflows/package.yml` 会验证 Linux/Windows 默认发布归档（只包含四个指定的 Linux ELF 二进制），并在 Linux/Windows 上验证 `-IncludeAdmin` 组合包（四个后端 + Vue 静态资源，且不含 config-center-access/SQL）；同时检查 Shell 语法、Monit、Nginx upstream 脚本和无实际 SSH 的发布冒烟测试：
 
 ```bash
 python -I scripts/ci_publish_smoke.py
