@@ -94,7 +94,21 @@ func (r channelWrite) RemarkValue() string {
 	return *r.Remark
 }
 
-// validateChannelGroups 逐一验证三个环境绑定的区服组属于同一游戏且环境一致。
+// adminRegionSupportsEnv 判断大区是否支持渠道目标环境；test_review 同时支持测试和提审。
+func adminRegionSupportsEnv(regionEnv, targetEnv string) bool {
+	switch targetEnv {
+	case "prod":
+		return regionEnv == "prod"
+	case "test":
+		return regionEnv == "test" || regionEnv == "test_review"
+	case "review":
+		return regionEnv == "review" || regionEnv == "test_review"
+	default:
+		return false
+	}
+}
+
+// validateChannelGroups 逐一验证三个环境绑定的区服组属于同一游戏且环境兼容。
 func validateChannelGroups(ctx context.Context, tx *sql.Tx, gameID int64, req channelWrite) error {
 	for _, b := range []struct {
 		env string
@@ -112,7 +126,7 @@ func validateChannelGroups(ctx context.Context, tx *sql.Tx, gameID int64, req ch
 		err := tx.QueryRowContext(ctx, `SELECT r.env_type FROM config_node sg
            JOIN config_node r ON r.id=sg.region_id AND r.node_type='region' AND r.game_id=?
            WHERE sg.id=? AND sg.node_type='server_group' AND sg.game_id=?`, gameID, *b.id, gameID).Scan(&env)
-		if err != nil || !env.Valid || env.String != b.env {
+		if err != nil || !env.Valid || !adminRegionSupportsEnv(env.String, b.env) {
 			return errors.New("区服组与游戏或环境不匹配")
 		}
 	}
@@ -331,9 +345,9 @@ func (h *adminStore) serverGroupOptions(w http.ResponseWriter, r *http.Request) 
 	rows, err := h.db.QueryContext(r.Context(), `SELECT sg.id,sg.name,sg.code,r.name FROM config_node sg
       JOIN config_node r ON r.id=sg.region_id
       WHERE sg.node_type='server_group' AND sg.game_id=? AND r.node_type='region'
-      AND r.game_id=? AND r.env_type=?
+      AND r.game_id=? AND (r.env_type=? OR (r.env_type='test_review' AND ? IN ('test','review')))
       AND (sg.name LIKE ? ESCAPE '!' OR sg.code LIKE ? ESCAPE '!')
-      ORDER BY r.id,sg.id LIMIT 100`, gameID, gameID, env, "%"+keyword+"%", "%"+keyword+"%")
+      ORDER BY r.id,sg.id LIMIT 100`, gameID, gameID, env, env, "%"+keyword+"%", "%"+keyword+"%")
 	if err != nil {
 		adminError(w, 500, "查询区服组失败")
 		return
