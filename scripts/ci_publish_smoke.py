@@ -196,7 +196,7 @@ exec bash "$@"
         self.assertEqual(config.read_text(encoding="utf-8"), "keep-config")
         self.assertEqual(access.read_text(encoding="utf-8"), "old-access")
         self.assertEqual(sql.read_text(encoding="utf-8"), "old-sql")
-        self.assertFalse((self.root / "packages" / ARCHIVE).is_file() is False)
+        self.assertTrue((self.root / "packages" / ARCHIVE).is_file())
 
     def test_first_frontend_install_includes_config(self):
         self.make_package()
