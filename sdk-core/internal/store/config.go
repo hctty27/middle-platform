@@ -60,7 +60,7 @@ JOIN config_node r
     AND r.node_type = 'region'
     AND r.status = 1
     AND r.game_id = a.game_id
-    AND r.env_type = ?
+    AND (r.env_type = ? OR (r.env_type = 'test_review' AND ? IN ('test','review')))
 LEFT JOIN sdk_node_config rs ON rs.node_id=r.id
 LEFT JOIN sdk_node_config ss ON ss.node_id=sg.id
 WHERE a.code = ?
@@ -94,7 +94,7 @@ JOIN config_node r
     AND r.node_type = 'region'
     AND r.status = 1
     AND r.game_id = a.game_id
-    AND r.env_type = ?
+    AND (r.env_type = ? OR (r.env_type = 'test_review' AND ? IN ('test','review')))
 WHERE a.code = ?
     AND a.status = 1
 LIMIT 1`
@@ -103,7 +103,7 @@ LIMIT 1`
 func (s *Store) LookupPublicConfig(ctx context.Context, appID, env string) (model.ConfigResponse, error) {
 	var result model.ConfigResponse
 	var rawTSKey []byte
-	err := s.db.QueryRowContext(ctx, publicConfigQuery, env, env, appID).
+	err := s.db.QueryRowContext(ctx, publicConfigQuery, env, env, env, appID).
 		Scan(&result.SnKey, &result.ZoneKey, &rawTSKey)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.ConfigResponse{}, model.ErrNotFound
@@ -129,7 +129,7 @@ func (s *Store) Lookup(ctx context.Context, appID, env string) (model.ChannelApp
 	var appJSON, gameJSON, gameSDKJSON, regionJSON, regionSDKJSON, groupJSON, groupSDKJSON []byte
 	group := &model.BoundGroup{}
 
-	err := s.db.QueryRowContext(ctx, configQuery, env, env, appID).Scan(
+	err := s.db.QueryRowContext(ctx, configQuery, env, env, env, appID).Scan(
 		&app.ID,
 		&app.GameID,
 		&app.Code,
@@ -166,7 +166,7 @@ func (s *Store) Lookup(ctx context.Context, appID, env string) (model.ChannelApp
 func (s *Store) VerifySchema(ctx context.Context) error {
 	// 两条查询分别服务于公开配置和订单登记，启动时都必须验证表结构。
 	for _, query := range []string{publicConfigQuery, configQuery} {
-		rows, err := s.db.QueryContext(ctx, query, "prod", "prod", "__sdk_core_schema_probe__")
+		rows, err := s.db.QueryContext(ctx, query, "prod", "prod", "prod", "__sdk_core_schema_probe__")
 		if err != nil {
 			return fmt.Errorf("检查 SDK Core 数据库表结构失败: %w", err)
 		}
