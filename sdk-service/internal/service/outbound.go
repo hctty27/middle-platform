@@ -33,6 +33,12 @@ func (s *OutboundService) forward(r *http.Request, env, appID, code string, body
 	if err := auth.VerifyGameRequest(r, appID, target.GameSecret, body, time.Now()); err != nil {
 		return err
 	}
+	if code == "event_report" {
+		body, err = adaptChatEvent(body, target.ChatAdapter)
+		if err != nil {
+			return err
+		}
+	}
 	return s.Sender.Send(r.Context(), code, appID, target.AppSecret, body)
 }
 

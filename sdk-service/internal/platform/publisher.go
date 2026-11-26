@@ -28,9 +28,9 @@ var ErrPublishRejected = errors.New("平台拒绝请求或平台调用失败")
 
 // Publisher 复用 HTTP 客户端并按服务代码选择平台上报地址。
 type Publisher struct {
-	client         *http.Client
-	eventClient    *http.Client
-	endpoints      map[string]string
+	client        *http.Client
+	eventClient   *http.Client
+	endpoints     map[string]string
 	accessEnabled bool
 	slowThreshold time.Duration
 }
@@ -41,8 +41,8 @@ type PublisherOptions struct {
 	IsolateConnections bool
 	MaxIdlePerHost     int
 	EventMaxConns      int
-	AccessEnabled bool
-	SlowThreshold time.Duration
+	AccessEnabled      bool
+	SlowThreshold      time.Duration
 }
 
 // NewPublisherWithOptions keeps the existing endpoint validation and allows
@@ -120,7 +120,7 @@ func NewPublisher(eventURL, subscribeURL string, userCheckURL ...string) (*Publi
 		}
 	}
 	return &Publisher{
-		endpoints: endpoints,
+		endpoints:     endpoints,
 		accessEnabled: true, // Keep legacy constructor behavior for callers without config.
 		client: &http.Client{
 			Timeout:       5 * time.Second,
@@ -222,7 +222,9 @@ func (p *Publisher) send(ctx context.Context, code, appID, secret string, body [
 	if truncated {
 		loggedBody = raw[:8*1024]
 	}
-	if logger.Enabled(ctx, slog.LevelDebug) {
+	// Event payloads can contain chat, including malformed or future variants.
+	// Never log their request or response bodies, even at debug level.
+	if logger.Enabled(ctx, slog.LevelDebug) && code != "event_report" {
 		logger.DebugContext(ctx, "平台接口请求和响应", "service_code", code, "http_status", status,
 			"request_body", string(body), "response_body", string(loggedBody),
 			"response_truncated", truncated, "response_read_error", err != nil)

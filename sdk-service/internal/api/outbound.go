@@ -148,6 +148,8 @@ func serveOutbound(w http.ResponseWriter, r *http.Request, code string,
 			status, message = 403, "当前渠道环境未启用对应服务"
 		case errors.Is(err, auth.ErrUnauthorized):
 			status, message = 401, "游戏请求签名校验失败"
+		case errors.Is(err, model.ErrInvalidChat):
+			status, message = 400, "聊天事件参数不合法或不支持"
 		case errors.Is(err, model.ErrInvalidConfig):
 			status, message = 422, "渠道服务配置不合法"
 		case errors.Is(err, platform.ErrPublishEndpointMissing):
@@ -158,9 +160,17 @@ func serveOutbound(w http.ResponseWriter, r *http.Request, code string,
 				status, message = 504, "平台消息处理超时"
 			}
 		}
-		logging.FromContext(r.Context()).WarnContext(r.Context(),
-			"渠道上报服务执行失败", "service_code", code, "app_id", appID,
-			"env", env, "status", status, "error", err)
+		if code == "event_report" {
+			// An upstream or injected error may echo event contents. Log only the
+			// classified outcome for events, including malformed chat variants.
+			logging.FromContext(r.Context()).WarnContext(r.Context(),
+				"渠道上报服务执行失败", "service_code", code, "app_id", appID,
+				"env", env, "status", status)
+		} else {
+			logging.FromContext(r.Context()).WarnContext(r.Context(),
+				"渠道上报服务执行失败", "service_code", code, "app_id", appID,
+				"env", env, "status", status, "error", err)
+		}
 		writeJSON(w, status, response{Code: status, Message: message})
 		return
 	}

@@ -1,8 +1,11 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -13,6 +16,7 @@ import (
 	"hitall.com/middle-platform/sdk-service/internal/model"
 	"hitall.com/middle-platform/sdk-service/internal/platform"
 	"hitall.com/middle-platform/sdk-service/internal/service"
+	"hitall.com/middle-platform/shared/logging"
 	"hitall.com/middle-platform/shared/signature"
 )
 
@@ -33,6 +37,31 @@ func (f *fakeOutbound) SendSubscribe(_ *http.Request, env, appID string, body []
 	f.subscriptions++
 	f.env, f.appID, f.raw = env, appID, string(body)
 	return nil
+}
+
+type leakingEventReporter struct{}
+
+func (leakingEventReporter) ReportEvent(_ *http.Request, _, _ string, _ []byte) error {
+	return errors.New("sensitive-upstream-error")
+}
+
+func TestEventInboundLoggingDoesNotExposePayloadOrErrors(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	defer slog.SetDefault(previous)
+	handler := logging.HTTP(logging.Default(), RouterWithPublishers(&fakeChecker{}, fakeDB{}, nil, nil, nil, leakingEventReporter{}, nil))
+	for _, payload := range []string{`{"event":"chat","ext":{"content":"sensitive-chat","open_id":"sensitive-user","ip":"192.0.2.1"}}`, `{"event":"chat","ext":{"content":"sensitive-chat"`} {
+		req := httptest.NewRequest(http.MethodPost, "/api/service/events/test", strings.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("x-app-id", "app1")
+		handler.ServeHTTP(httptest.NewRecorder(), req)
+	}
+	for _, private := range []string{"sensitive-chat", "sensitive-user", "192.0.2.1", "sensitive-upstream-error", "request_body", "response_body"} {
+		if strings.Contains(logs.String(), private) {
+			t.Fatalf("inbound log contains %q: %s", private, logs.String())
+		}
+	}
 }
 
 func TestEventReportSyncOnly(t *testing.T) {

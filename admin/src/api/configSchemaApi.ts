@@ -58,6 +58,7 @@ function validateField(value: unknown, field: FieldSchema, name: string, allowNu
       const rule = field.properties?.[key] ??
         (typeof field.additionalProperties === 'object' ? field.additionalProperties : undefined)
       if (rule) validateField(nested, rule, name + '.' + key, allowNull)
+      else if (field.additionalProperties === false) throw new Error(name + '.' + key + ' 不受支持')
     }
     return
   }

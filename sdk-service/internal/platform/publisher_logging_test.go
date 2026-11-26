@@ -79,6 +79,30 @@ func TestPublisherDoesNotLogRequestBodyAtInfo(t *testing.T) {
 	}
 }
 
+func TestEventBodiesNeverLoggedAtDebug(t *testing.T) {
+	for _, status := range []int{200, 502} {
+		var logs bytes.Buffer
+		previous := slog.Default()
+		slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`{"code":1,"message":"sensitive-response"}`))
+		}))
+		publisher, err := NewPublisher(server.URL+"/report/event", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = publisher.Send(context.Background(), "event_report", "app", "secret", []byte(`{"event":"chat","ext":{"content":"sensitive-chat","open_id":"sensitive-user","ip":"192.0.2.1"}}`))
+		server.Close()
+		slog.SetDefault(previous)
+		for _, private := range []string{"sensitive-response", "sensitive-chat", "sensitive-user", "192.0.2.1", "request_body", "response_body"} {
+			if strings.Contains(logs.String(), private) {
+				t.Fatalf("event log contains %q: %s", private, logs.String())
+			}
+		}
+	}
+}
+
 func TestPublisherLogsPlatformResponses(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -100,11 +124,11 @@ func TestPublisherLogsPlatformResponses(t *testing.T) {
 				_, _ = w.Write([]byte(tc.body))
 			}))
 			defer server.Close()
-			publisher, err := NewPublisher(server.URL+"/report/event", "")
+			publisher, err := NewPublisher("", server.URL+"/game/subscribe/send-message")
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = publisher.Send(context.Background(), "event_report", "app", "secret", []byte(`{}`))
+			err = publisher.Send(context.Background(), "subscribe_message", "app", "secret", []byte(`{}`))
 			if (err == nil) != (tc.name == "success") {
 				t.Fatalf("unexpected result: %v", err)
 			}

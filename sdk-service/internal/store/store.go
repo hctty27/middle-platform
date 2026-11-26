@@ -226,7 +226,8 @@ func (s *Store) lookupOutboundRoute(ctx context.Context, appID, env, serviceCode
 	}
 
 	var app struct {
-		AppSecret string `json:"appSecret"`
+		AppSecret   string          `json:"appSecret"`
+		ChatAdapter json.RawMessage `json:"chatAdapter"`
 	}
 	var game struct {
 		GameSecret string `json:"gameSecret"`
@@ -235,5 +236,9 @@ func (s *Store) lookupOutboundRoute(ctx context.Context, appID, env, serviceCode
 		strings.TrimSpace(app.AppSecret) == "" || strings.TrimSpace(game.GameSecret) == "" {
 		return model.Target{}, model.ErrInvalidConfig
 	}
-	return model.Target{AppID: appID, Env: env, AppSecret: app.AppSecret, GameSecret: game.GameSecret}, nil
+	// Invalid or absent chat configuration must not disrupt unrelated events or
+	// subscription messages; it leaves chat unconfigured and fails closed.
+	var chatAdapter string
+	_ = json.Unmarshal(app.ChatAdapter, &chatAdapter)
+	return model.Target{AppID: appID, Env: env, AppSecret: app.AppSecret, GameSecret: game.GameSecret, ChatAdapter: chatAdapter}, nil
 }

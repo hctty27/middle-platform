@@ -108,7 +108,7 @@ function displayValue(field: FormField): string {
                      :placeholder="field.rule['x-placeholder'] || '请选择'"
                      clearable style="width:100%"
                      @update:model-value="(value: string) => changeField(field.key, value)">
-            <el-option v-for="choice in field.rule.enum" :key="choice" :value="choice" :label="choice" />
+            <el-option v-for="choice in field.rule.enum.filter(item => item !== '')" :key="choice" :value="choice" :label="choice" />
           </el-select>
           <el-input v-else :model-value="valueOf(field.key)"
                     :placeholder="field.rule['x-placeholder'] || (typeof field.rule.default === 'string' ? '默认：' + field.rule.default : '')"

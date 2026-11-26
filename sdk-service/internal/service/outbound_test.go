@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,8 +16,9 @@ import (
 )
 
 type fakeOutboundRoutes struct {
-	code    string
-	enabled bool
+	code        string
+	enabled     bool
+	chatAdapter string
 }
 
 func (r *fakeOutboundRoutes) LookupService(_ context.Context, appID, env, code string) (model.Target, error) {
@@ -24,7 +26,7 @@ func (r *fakeOutboundRoutes) LookupService(_ context.Context, appID, env, code s
 	if !r.enabled {
 		return model.Target{}, model.ErrDisabled
 	}
-	return model.Target{AppID: appID, Env: env, GameSecret: "game-secret", AppSecret: "platform-secret"}, nil
+	return model.Target{AppID: appID, Env: env, GameSecret: "game-secret", AppSecret: "platform-secret", ChatAdapter: r.chatAdapter}, nil
 }
 
 type fakePlatformSender struct {
@@ -84,6 +86,32 @@ func TestOutboundServiceChecksSignatureAndSwitch(t *testing.T) {
 		if err := invoke(req, "test", "110006", body); err != auth.ErrUnauthorized {
 			t.Fatalf("%s 篡改签名未被拒绝: %v", tc.code, err)
 		}
+	}
+}
+
+func TestChatSignedOriginalBodyAndTrustedRoute(t *testing.T) {
+	body := chatBody("private", `"recipient":`+recipient)
+	routes := &fakeOutboundRoutes{enabled: true, chatAdapter: "fangzhou"}
+	sender := &fakePlatformSender{}
+	svc := &OutboundService{Routes: routes, Sender: sender}
+	req := httptest.NewRequest(http.MethodPost, "/api/service/events/test", nil)
+	ts, nonce := strconv.FormatInt(time.Now().Unix(), 10), "0011223344556677"
+	req.Header.Set("x-app-id", "110006")
+	req.Header.Set("x-timestamp", ts)
+	req.Header.Set("x-nonce", nonce)
+	req.Header.Set("x-signature", signature.SignGameRequest([]byte("game-secret"), req.Method, req.URL.EscapedPath(), "110006", ts, nonce, body))
+	if err := svc.ReportEvent(req, "test", "110006", body); err != nil {
+		t.Fatal(err)
+	}
+	if sender.calls != 1 || !strings.Contains(sender.body, `"chatType":"4"`) || strings.Contains(sender.body, `"chat_type":"private"`) {
+		t.Fatal("trusted route did not adapt chat")
+	}
+	if err := svc.ReportEvent(req, "test", "110006", append(body, ' ')); err != auth.ErrUnauthorized || sender.calls != 1 {
+		t.Fatal("modified signed body was forwarded")
+	}
+	routes.chatAdapter = ""
+	if err := svc.ReportEvent(req, "test", "110006", body); err != model.ErrInvalidConfig || sender.calls != 1 {
+		t.Fatal("unconfigured route forwarded chat")
 	}
 }
 

@@ -1,0 +1,96 @@
+package service
+
+import (
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+
+	"hitall.com/middle-platform/sdk-service/internal/model"
+)
+
+const party = `{"open_id":"u1","role_id":"r1","role_name":"name","role_level":10,"vip_level":0,"original_server_id":"s1","original_server_name":"server"}`
+const recipient = `{"open_id":"u2","role_id":"r2","role_name":"other","original_server_id":"s2","original_server_name":"server2"}`
+
+func chatBody(kind, extra string) []byte {
+	return []byte(`{"event":"chat","ext":{"chat_type":"` + kind + `","content":"hello","sent_at_ms":1700000000123,"sender":` + party + `,` + extra + `}}`)
+}
+func TestChatAdapters(t *testing.T) {
+	for _, tc := range []struct {
+		channel, kind, extra string
+		expected             map[string]any
+	}{
+		{"fangzhou", "family", `"family":{"id":"f1","name":"family"}`, map[string]any{"chatType": "3", "familyID": "f1", "chatTime": float64(1700000000123)}},
+		{"fangzhou", "private", `"recipient":` + recipient, map[string]any{"chatType": "4", "recOpenId": "u2", "recAreaId": "s2"}},
+		{"wanxin", "private", `"recipient":` + recipient, map[string]any{"chat_type": float64(1), "chat_at": float64(1700000000), "contents": "hello"}},
+	} {
+		t.Run(tc.channel+tc.kind, func(t *testing.T) {
+			out, err := adaptChatEvent(chatBody(tc.kind, tc.extra), tc.channel)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got struct {
+				Event string `json:"event"`
+				Ext   struct {
+					Event string         `json:"event"`
+					Ext   map[string]any `json:"ext"`
+				} `json:"ext"`
+			}
+			if json.Unmarshal(out, &got) != nil || got.Event != "chat" || got.Ext.Event != "chat" {
+				t.Fatal(string(out))
+			}
+			for k, v := range tc.expected {
+				if got.Ext.Ext[k] != v {
+					t.Errorf("%s = %v, want %v", k, got.Ext.Ext[k], v)
+				}
+			}
+		})
+	}
+}
+func TestWanxinOmitsAmbiguousMoney(t *testing.T) {
+	body := []byte(strings.Replace(string(chatBody("private", `"recipient":`+recipient)), `"role_level":10`, `"role_level":10,"recharge_total_cent":1234`, 1))
+	out, err := adaptChatEvent(body, "wanxin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var event struct {
+		Ext struct {
+			Ext map[string]any `json:"ext"`
+		} `json:"ext"`
+	}
+	if err := json.Unmarshal(out, &event); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := event.Ext.Ext["money"]; exists {
+		t.Fatal("ambiguous money encoding was forwarded")
+	}
+}
+
+func TestChatRejectsUntrustedOrInvalid(t *testing.T) {
+	family := chatBody("family", `"family":{"id":"f1","name":"family"}`)
+	for _, tc := range []struct {
+		body    []byte
+		channel string
+		want    error
+	}{
+		{family, "", model.ErrInvalidConfig}, {family, "wanxin", model.ErrInvalidConfig}, {family, "unknown", model.ErrInvalidConfig}, {family, "ark", model.ErrInvalidConfig},
+		{chatBody("world", `"family":{"id":"f1","name":"family"}`), "fangzhou", model.ErrInvalidChat},
+		{chatBody("private", `"recipient":`+recipient+`,"family":{"id":"f1","name":"family"}`), "fangzhou", model.ErrInvalidChat},
+		{[]byte(strings.Replace(string(family), `"content":"hello"`, `"content":"one","content":"two"`, 1)), "fangzhou", model.ErrInvalidChat},
+		{[]byte(`{"event":"chat","ext":{"chatType":"3"}}`), "fangzhou", model.ErrInvalidChat},
+		{[]byte(strings.Replace(string(family), `"content":"hello"`, `"Content":"hello"`, 1)), "fangzhou", model.ErrInvalidChat},
+		{[]byte(strings.Replace(string(family), `"content":"hello"`, `"content":"hello","message_id":null`, 1)), "fangzhou", model.ErrInvalidChat},
+		{[]byte(strings.Replace(string(family), `"role_level":10`, `"role_level":-1`, 1)), "fangzhou", model.ErrInvalidChat},
+		{chatBody("private", `"recipient":`+strings.Replace(recipient, `"original_server_id":"s2"`, `"original_server_id":""`, 1)), "fangzhou", model.ErrInvalidChat},
+		{chatBody("private", `"recipient":`+strings.Replace(recipient, `"role_id":"r2"`, `"role_id":"r2","vip_level":1`, 1)), "fangzhou", model.ErrInvalidChat},
+	} {
+		if _, err := adaptChatEvent(tc.body, tc.channel); !errors.Is(err, tc.want) {
+			t.Errorf("%s: got %v want %v", tc.channel, err, tc.want)
+		}
+	}
+	original := []byte(` {"event":"login","ext":{"anything":true}} `)
+	out, err := adaptChatEvent(original, "")
+	if err != nil || string(out) != string(original) {
+		t.Fatalf("non-chat changed: %s %v", out, err)
+	}
+}

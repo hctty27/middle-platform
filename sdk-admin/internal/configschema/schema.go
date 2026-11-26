@@ -30,6 +30,7 @@ var fields = map[string][]Field{
 	"channel_app": {
 		{Key: "tsKey", Title: "TS Key", Description: "SDK Core 公开配置接口返回的可选字段", Group: "公开配置", Order: 1},
 		{Key: "appSecret", Title: "平台 App Secret", Description: "平台回调验签使用的服务端密钥", Group: "安全与签名", Secret: true, Order: 2},
+		{Key: "chatAdapter", Title: "聊天上报渠道", Description: "渠道应用所有环境共用；未配置时禁用聊天", Group: "聊天配置", Placeholder: "未配置（禁用）", Order: 3},
 	},
 }
 
@@ -44,7 +45,7 @@ var owners = func() map[string]string {
 }()
 
 var adapterNames = map[string]string{
-	"role_query": "角色查询",
+	"role_query":   "角色查询",
 	"server_query": "区服查询", "role_control": "封解禁",
 }
 
@@ -66,6 +67,9 @@ func Schema(nodeType string) (map[string]any, bool) {
 		if field.Format != "" {
 			item["format"] = field.Format
 			item["pattern"] = "^https?://"
+		}
+		if field.Key == "chatAdapter" {
+			item["enum"] = []string{"", "fangzhou", "wanxin"}
 		}
 		if field.Key == "serviceAdapters" {
 			nested := make(map[string]any, len(adapterNames))
@@ -109,6 +113,13 @@ func Validate(nodeType, raw string) error {
 	for _, field := range definitions {
 		value, exists := object[field.Key]
 		if !exists {
+			continue
+		}
+		if field.Key == "chatAdapter" {
+			var adapter string
+			if string(value) == "null" || json.Unmarshal(value, &adapter) != nil || (adapter != "" && adapter != "fangzhou" && adapter != "wanxin") {
+				return errors.New("chatAdapter 必须为空、fangzhou 或 wanxin")
+			}
 			continue
 		}
 		if field.Key == "serviceAdapters" {

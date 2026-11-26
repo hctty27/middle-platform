@@ -28,6 +28,7 @@ var fields = map[string][]Field{
 	"channel_app": {
 		{Key: "tsKey", Title: "TS Key", Description: "SDK Core 公开配置接口可返回该字段（可选）", Group: "公开配置", Placeholder: "请输入 TS Key", Order: 1},
 		{Key: "appSecret", Title: "平台 App Secret", Description: "平台回调验签使用的服务端密钥", Group: "安全与签名", Placeholder: "请输入平台 App Secret", Secret: true, Order: 2},
+		{Key: "chatAdapter", Title: "聊天上报渠道", Group: "聊天配置", Order: 3},
 	},
 }
 
@@ -83,6 +84,13 @@ func Validate(nodeType, raw string) error {
 	for _, field := range definitions {
 		value, exists := object[field.Key]
 		if !exists {
+			continue
+		}
+		if field.Key == "chatAdapter" {
+			var adapter string
+			if string(value) == "null" || json.Unmarshal(value, &adapter) != nil || (adapter != "" && adapter != "fangzhou" && adapter != "wanxin") {
+				return errors.New("chatAdapter 必须为空、fangzhou 或 wanxin")
+			}
 			continue
 		}
 		var content string

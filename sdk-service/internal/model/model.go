@@ -10,6 +10,7 @@ var (
 	ErrNotFound       = errors.New("渠道包不存在或未绑定环境")
 	ErrDisabled       = errors.New("当前渠道环境未启用对应服务")
 	ErrInvalidConfig  = errors.New("SDK 服务配置不合法")
+	ErrInvalidChat    = errors.New("聊天事件参数不合法或不支持")
 	ErrAdapterMissing = errors.New("SDK 服务适配器未注册")
 	ErrUpstream       = errors.New("游戏服务请求失败")
 )
@@ -24,6 +25,7 @@ type Target struct {
 	ServerQueryURL string
 	RoleControlURL string
 	AdapterName    string
+	ChatAdapter    string
 	AppSecret      string
 	GameSecret     string
 	SkipUserCheck  bool
