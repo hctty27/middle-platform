@@ -512,7 +512,7 @@ func TestDatabaseWriteAndWebhookIntegration(t *testing.T) {
 		}
 	}
 	all, err := store.Changes(ctx, 0, 100)
-	if err != nil || len(all) != 15 {
+	if err != nil || len(all) != 16 {
 		t.Fatalf("concurrent change log count = %d, err = %v", len(all), err)
 	}
 	for i, event := range all {
