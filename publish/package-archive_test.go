@@ -64,3 +64,70 @@ func TestArchiveTimestampAndReproducibility(t *testing.T) {
 		t.Fatalf("got %d archive entries, want 4", count)
 	}
 }
+
+
+func TestArchiveIncludesFourBackendsAndAdmin(t *testing.T) {
+	root := t.TempDir()
+	binDir := filepath.Join(root, "bin")
+	adminDir := filepath.Join(root, "admin")
+	for _, dir := range []string{binDir, adminDir} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	binaries := []string{"config-center", "sdk-core", "sdk-service", "sdk-admin"}
+	for _, name := range binaries {
+		if err := os.WriteFile(filepath.Join(binDir, name), []byte("binary"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(adminDir, "index.html"), []byte("frontend"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	archivePath := filepath.Join(t.TempDir(), "combined.tar.gz")
+	if err := writeArchive(root, archivePath); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Open(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	gz, err := gzip.NewReader(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gz.Close()
+
+	expected := map[string]bool{
+		"bin/": true,
+		"admin/": true,
+		"admin/index.html": true,
+	}
+	for _, name := range binaries {
+		expected["bin/"+name] = true
+	}
+	tr := tar.NewReader(gz)
+	for {
+		header, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !expected[header.Name] {
+			t.Fatalf("unexpected archive entry: %s", header.Name)
+		}
+		delete(expected, header.Name)
+		if filepath.Base(header.Name) != "" && header.Typeflag == tar.TypeReg &&
+			len(header.Name) > len("bin/") && header.Name[:len("bin/")] == "bin/" &&
+			header.Mode != 0o755 {
+			t.Fatalf("%s: mode = %#o, want 0755", header.Name, header.Mode)
+		}
+	}
+	if len(expected) != 0 {
+		t.Fatalf("missing archive entries: %v", expected)
+	}
+}
