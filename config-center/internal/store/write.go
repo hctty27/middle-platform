@@ -163,16 +163,20 @@ func (s *Store) Update(ctx context.Context, id int64, input UpdateNodeRequest) (
 		}
 	}
 	if current.NodeType == "region" && (current.EnvType == nil || *current.EnvType != *input.EnvType) {
-		// 渠道绑定写入也持有全局版本行锁；检查和更新必须在同一事务内完成。
-		var bound bool
+		// 只阻止目标环境不再支持的既有绑定；test_review 可保留测试或提审绑定。
+		var incompatible bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
 			SELECT 1 FROM config_node sg JOIN sdk_channel_app a
-			ON sg.id IN (a.prod_server_group_id, a.test_server_group_id, a.review_server_group_id)
+			ON (
+				(sg.id = a.prod_server_group_id AND ? <> 'prod')
+				OR (sg.id = a.test_server_group_id AND ? NOT IN ('test', 'test_review'))
+				OR (sg.id = a.review_server_group_id AND ? NOT IN ('review', 'test_review'))
+			)
 			WHERE sg.node_type='server_group' AND sg.region_id=?
-		)`, id).Scan(&bound); err != nil {
+		)`, *input.EnvType, *input.EnvType, *input.EnvType, id).Scan(&incompatible); err != nil {
 			return Node{}, err
 		}
-		if bound {
+		if incompatible {
 			return Node{}, fmt.Errorf("%w: %w", ErrConflict, ErrRegionEnvInUse)
 		}
 	}

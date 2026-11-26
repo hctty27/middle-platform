@@ -158,7 +158,7 @@ func (s *Store) Children(ctx context.Context, parentID int64, page, size int, ke
 	}
 	if envType != "" {
 		switch envType {
-		case "test", "review", "prod":
+		case "test", "review", "prod", "test_review":
 		default:
 			return NodePage{}, ErrInvalid
 		}

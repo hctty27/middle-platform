@@ -60,12 +60,12 @@ func testLookupOutboundRoute(t *testing.T, serviceCode string) {
 			if connector.query != outboundRouteQuery || strings.Contains(connector.query, "rs.config") || strings.Contains(connector.query, "rs.node_id") {
 				t.Fatalf("expected outbound query without region config, got %s", connector.query)
 			}
-			for _, condition := range []string{"sg.game_id=a.game_id", "r.game_id=a.game_id", "r.env_type=?", "ch.env=?", "COALESCE(sv.enabled, 0)", "COALESCE(ch.enabled, 0)"} {
+			for _, condition := range []string{"sg.game_id=a.game_id", "r.game_id=a.game_id", "r.env_type=?", "r.env_type='test_review' AND ? IN ('test','review')", "ch.env=?", "COALESCE(sv.enabled, 0)", "COALESCE(ch.enabled, 0)"} {
 				if !strings.Contains(connector.query, condition) {
 					t.Errorf("missing SQL condition %q", condition)
 				}
 			}
-			wantArgs := []string{tc.env, tc.env, serviceCode, tc.env, "app1"}
+			wantArgs := []string{tc.env, tc.env, tc.env, serviceCode, tc.env, "app1"}
 			if len(connector.args) != len(wantArgs) {
 				t.Fatalf("query args = %v, want %v", connector.args, wantArgs)
 			}

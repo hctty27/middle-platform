@@ -204,11 +204,25 @@ func validateAppGroups(ctx context.Context, tx *sql.Tx, gameID int64, prod, test
 		if err != nil {
 			return err
 		}
-		if !env.Valid || env.String != target.env {
+		if !env.Valid || !regionSupportsEnv(env.String, target.env) {
 			return ErrInvalid
 		}
 	}
 	return nil
+}
+
+// regionSupportsEnv 判断大区类型是否支持目标渠道环境；test_review 同时支持测试和提审。
+func regionSupportsEnv(regionEnv, targetEnv string) bool {
+	switch targetEnv {
+	case "prod":
+		return regionEnv == "prod"
+	case "test":
+		return regionEnv == "test" || regionEnv == "test_review"
+	case "review":
+		return regionEnv == "review" || regionEnv == "test_review"
+	default:
+		return false
+	}
 }
 
 // ServerGroupOptions 根据环境和关键词查询可选区服组，避免管理端加载整棵树。
@@ -217,7 +231,12 @@ func (s *Store) ServerGroupOptions(ctx context.Context, gameID int64, envType, k
 		return nil, ErrInvalid
 	}
 	pattern := "%" + escaped(strings.TrimSpace(keyword)) + "%"
-	rows, err := s.DB.QueryContext(ctx, "SELECT sg.id,sg.name,sg.code,r.name FROM config_node sg JOIN config_node r ON r.id=sg.region_id WHERE sg.node_type='server_group' AND sg.game_id=? AND r.node_type='region' AND r.game_id=? AND r.env_type=? AND (sg.name LIKE ? ESCAPE '!' OR sg.code LIKE ? ESCAPE '!') ORDER BY r.id,sg.id LIMIT 100", gameID, gameID, envType, pattern, pattern)
+	rows, err := s.DB.QueryContext(ctx, `SELECT sg.id,sg.name,sg.code,r.name
+		FROM config_node sg JOIN config_node r ON r.id=sg.region_id
+		WHERE sg.node_type='server_group' AND sg.game_id=? AND r.node_type='region' AND r.game_id=?
+		AND (r.env_type=? OR (r.env_type='test_review' AND ? IN ('test','review')))
+		AND (sg.name LIKE ? ESCAPE '!' OR sg.code LIKE ? ESCAPE '!')
+		ORDER BY r.id,sg.id LIMIT 100`, gameID, gameID, envType, envType, pattern, pattern)
 	if err != nil {
 		return nil, err
 	}

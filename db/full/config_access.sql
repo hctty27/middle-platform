@@ -19,7 +19,7 @@ CREATE TABLE config_node (
     KEY idx_replica_region_type (region_id, node_type),
     CONSTRAINT chk_replica_node_type CHECK (node_type IN ('game', 'region', 'server_group')),
     CONSTRAINT chk_replica_node_env_type CHECK (
-        (node_type = 'region' AND (env_type IS NULL OR env_type IN ('test', 'review', 'prod')))
+        (node_type = 'region' AND (env_type IS NULL OR env_type IN ('test', 'review', 'prod', 'test_review')))
         OR (node_type <> 'region' AND env_type IS NULL)
     ),
     CONSTRAINT chk_replica_node_market_type CHECK (

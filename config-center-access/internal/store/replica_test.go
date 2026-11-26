@@ -54,6 +54,10 @@ func TestValidateNodeEnvironment(t *testing.T) {
 	if err := validateNode(node); err != nil {
 		t.Fatal(err)
 	}
+	env = "test_review"
+	if err := validateNode(node); err != nil {
+		t.Fatalf("test_review environment rejected: %v", err)
+	}
 	env = "production"
 	if err := validateNode(node); err == nil {
 		t.Fatal("accepted deprecated production environment")

@@ -24,7 +24,7 @@ var (
 	ErrGameHasChannelApps    = errors.New("该游戏下还有渠道应用，请先删除渠道应用")
 	ErrRegionHasServerGroups = errors.New("该大区下还有区服组，请先删除所属区服组")
 	ErrServerGroupInUse      = errors.New("该区服组仍被渠道应用绑定，请先解除绑定")
-	ErrRegionEnvInUse        = errors.New("当前大区下存在已绑定渠道的区服组，请解除渠道绑定后再修改环境")
+	ErrRegionEnvInUse        = errors.New("当前大区存在与目标环境不兼容的渠道绑定，请先调整渠道绑定后再修改环境")
 )
 
 type LocalDateTime time.Time
@@ -37,7 +37,7 @@ func (t LocalDateTime) MarshalJSON() ([]byte, error) {
 type Node struct {
 	ID       int64  `json:"id"`
 	NodeType string `json:"nodeType"`
-	// EnvType 仅大区节点使用：test 测试、review 提审、prod 正式。
+	// EnvType 仅大区节点使用：test 测试、review 提审、prod 正式、test_review 测试与提审共用。
 	EnvType *string `json:"envType"`
 	// MarketType 仅游戏节点使用：domestic 国内、overseas 海外。
 	MarketType *string       `json:"marketType"`

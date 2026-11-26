@@ -64,11 +64,14 @@ func TestLookupMySQL(t *testing.T) {
             (4,'region','region-review',1,'{"regionKey":"review"}',1,NULL,'review'),
             (5,'server_group','group-prod',1,'{"groupKey":"p"}',1,2,NULL),
             (6,'server_group','group-test',1,'{"groupKey":"t"}',1,3,NULL),
-            (7,'server_group','group-review',1,'{"groupKey":"r"}',1,4,NULL)`,
+            (7,'server_group','group-review',1,'{"groupKey":"r"}',1,4,NULL),
+            (8,'region','region-test-review',1,'{"regionKey":"test_review"}',1,NULL,'test_review'),
+            (9,'server_group','group-test-review',1,'{"groupKey":"tr"}',1,8,NULL)`,
 		`INSERT INTO sdk_node_config(node_id,config) VALUES (1,'{"gameKey":"main"}')`,
 		`INSERT INTO sdk_channel_app
             (id,game_id,code,name,status,config,prod_server_group_id,test_server_group_id,review_server_group_id)
-          VALUES (10,1,'app1001','Demo',1,'{"tsKey":"abc"}',5,6,7)`,
+          VALUES (10,1,'app1001','Demo',1,'{"tsKey":"abc"}',5,6,7),
+                 (11,1,'app-test-review','Demo Test Review',1,'{"tsKey":"abc"}',NULL,9,9)`,
 	}
 	for _, query := range schema {
 		if _, err := db.ExecContext(ctx, query); err != nil {
@@ -139,6 +142,23 @@ func TestLookupMySQL(t *testing.T) {
 				t.Fatalf("unexpected public SDK config: %+v", publicConfig)
 			}
 		})
+	}
+
+	// 同一个 test_review 区服组可以分别绑定测试和提审，两个运行环境都能读取它。
+	for _, env := range []string{"test", "review"} {
+		app, group, err := store.Lookup(ctx, "app-test-review", env)
+		if err != nil {
+			t.Fatalf("%s lookup: %v", env, err)
+		}
+		if app.ID != 11 || group.RegionCode != "region-test-review" ||
+			group.ServerGroupCode != "group-test-review" ||
+			!jsonHasRegionKey(group.RegionConfig, "test_review") {
+			t.Fatalf("%s unexpected test_review route: %+v %+v", env, app, group)
+		}
+		publicConfig, err := store.LookupPublicConfig(ctx, "app-test-review", env)
+		if err != nil || publicConfig.SnKey != "app-test-review" || publicConfig.ZoneKey != "group-test-review" {
+			t.Fatalf("%s public config: %+v, %v", env, publicConfig, err)
+		}
 	}
 
 	// 未配置的 tsKey 省略，空字符串保留，错误类型拒绝返回。

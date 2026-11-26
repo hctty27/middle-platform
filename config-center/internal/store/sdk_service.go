@@ -74,8 +74,8 @@ LEFT JOIN config_node sg ON sg.id=CASE ?
   WHEN 'review' THEN app.review_server_group_id
 END AND sg.node_type='server_group' AND sg.game_id=app.game_id
 LEFT JOIN config_node r ON r.id=sg.region_id AND r.node_type='region'
- AND r.game_id=app.game_id AND r.env_type=?
-WHERE app.id=?`, env, env, appID).
+ AND r.game_id=app.game_id AND (r.env_type=? OR (r.env_type='test_review' AND ? IN ('test','review')))
+WHERE app.id=?`, env, env, env, appID).
 		Scan(&statuses[0], &statuses[1], &statuses[2], &statuses[3])
 	if err != nil {
 		return false, err
