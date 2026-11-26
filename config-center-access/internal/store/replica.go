@@ -124,8 +124,8 @@ func (s *Replica) VerifySchema(ctx context.Context) error {
 		WHERE constraint_schema=DATABASE() AND constraint_name='chk_replica_node_env_type'`).Scan(&clause); err != nil {
 		return err
 	}
-	if strings.Contains(clause, "production") || !strings.Contains(clause, "prod") {
-		return errors.New("本地副本环境 CHECK 约束已过时，请先升级到 V6")
+	if strings.Contains(clause, "production") || !strings.Contains(clause, "prod") || !strings.Contains(clause, "test_review") {
+		return errors.New("本地副本环境 CHECK 约束已过时，请先手工执行 db/incremental/V0023__config_access_test_review_region_type.sql")
 	}
 	if err := s.DB.QueryRowContext(ctx, `SELECT check_clause FROM information_schema.check_constraints
 		WHERE constraint_schema=DATABASE() AND constraint_name='chk_replica_node_market_type'`).Scan(&clause); err != nil {
@@ -251,7 +251,7 @@ func validateNode(n remote.Node) error {
 	if n.NodeType == "region" {
 		if n.EnvType != nil {
 			switch *n.EnvType {
-			case "test", "review", "prod":
+			case "test", "review", "prod", "test_review":
 			default:
 				return fmt.Errorf("大区环境 %q 不合法", *n.EnvType)
 			}
