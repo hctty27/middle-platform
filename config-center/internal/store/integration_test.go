@@ -261,7 +261,7 @@ func TestDatabaseWriteAndWebhookIntegration(t *testing.T) {
 	}
 	// 渠道绑定存在时快照仍仅包含节点，不能暴露渠道应用配置。
 	boundSnapshot, err := store.Snapshot(ctx)
-	if err != nil || len(boundSnapshot.Nodes) != 3 || boundSnapshot.Revision != 3 {
+	if err != nil || len(boundSnapshot.Nodes) != 3 || boundSnapshot.Revision != 4 {
 		t.Fatalf("snapshot: %+v %v", boundSnapshot, err)
 	}
 	payload, err := json.Marshal(boundSnapshot)
@@ -272,8 +272,8 @@ func TestDatabaseWriteAndWebhookIntegration(t *testing.T) {
 		t.Fatalf("expected duplicate app conflict, got %v", err)
 	}
 	initial, err := store.Revision(ctx)
-	if err != nil || initial.Revision != 3 {
-		t.Fatalf("revision after 3 node creates: %+v %v", initial, err)
+	if err != nil || initial.Revision != 4 {
+		t.Fatalf("revision after region environment update: %+v %v", initial, err)
 	}
 	_, err = store.Update(ctx, group.ID, UpdateNodeRequest{Name: group.Name, Status: &enabled, Config: "{ }"})
 	if err != nil {
@@ -322,11 +322,11 @@ func TestDatabaseWriteAndWebhookIntegration(t *testing.T) {
 		t.Fatalf("channel delete changed cursor: %+v vs %+v (%v)", finalRevision, initial, err)
 	}
 	changeList, err := store.Changes(ctx, 0, 100)
-	if err != nil || len(changeList) != 3 {
+	if err != nil || len(changeList) != 4 {
 		t.Fatalf("unexpected change log: count=%d err=%v", len(changeList), err)
 	}
 	snap, err := store.Snapshot(ctx)
-	if err != nil || snap.Revision != 3 || len(snap.Nodes) != 3 {
+	if err != nil || snap.Revision != 4 || len(snap.Nodes) != 3 {
 		t.Fatalf("snapshot: %+v %v", snap, err)
 	}
 	subscribers, err := store.Subscribers(ctx)
@@ -438,7 +438,7 @@ func TestDatabaseWriteAndWebhookIntegration(t *testing.T) {
 		t.Fatalf("acknowledged claim: %+v %v", duplicate, err)
 	}
 	subscribers, err = store.Subscribers(ctx)
-	if err != nil || len(subscribers) != 1 || subscribers[0].AcknowledgedRevision != 3 {
+	if err != nil || len(subscribers) != 1 || subscribers[0].AcknowledgedRevision != 4 {
 		t.Fatalf("acknowledgment: %+v %v", subscribers, err)
 	}
 
