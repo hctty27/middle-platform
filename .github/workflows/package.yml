@@ -236,7 +236,7 @@ jobs:
 
       - name: Build combined release from Windows PowerShell
         shell: pwsh
-        run: .\\publish\\package.ps1 -Arch amd64 -Version windows-with-admin-test -IncludeAdmin
+        run: .\publish\package.ps1 -Arch amd64 -Version windows-with-admin-test -IncludeAdmin
       - name: Verify combined release archive on Windows
         shell: pwsh
         run: |
@@ -257,7 +257,7 @@ jobs:
           $details = @(& tar -tvzf $archive)
           if ($LASTEXITCODE -ne 0) { throw 'Failed to inspect combined tar permissions' }
           foreach ($name in @('config-center', 'sdk-core', 'sdk-service', 'sdk-admin')) {
-            if (-not ($details | Where-Object { $_ -match '^-rwxr-xr-x\\s' -and $_.Trim().EndsWith("bin/$name") })) {
+            if (-not ($details | Where-Object { $_ -match '^-rwxr-xr-x\s' -and $_.Trim().EndsWith("bin/$name") })) {
               throw "Missing executable permission in combined tar header: bin/$name"
             }
           }
