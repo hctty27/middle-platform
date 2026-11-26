@@ -10,6 +10,7 @@ param(
     [string]$ConfigPath = (Join-Path $PSScriptRoot 'rolling.config.json'),
     [switch]$SkipBuild,
     [switch]$SkipFrontend,
+    [switch]$IncludeAdmin,
     [switch]$Fast,
     [switch]$CheckOnly
 )
@@ -17,6 +18,9 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($Service -eq 'admin' -and $SkipFrontend) { throw 'Cannot use -SkipFrontend with admin.' }
+if ($IncludeAdmin -and $Service -ne 'all') { throw '-IncludeAdmin can only be used with -Service all.' }
+if ($IncludeAdmin -and $SkipFrontend) { throw 'Cannot combine -IncludeAdmin with -SkipFrontend.' }
+if ($IncludeAdmin -and $SkipBuild) { throw '-IncludeAdmin cannot be used with -SkipBuild.' }
 
 function Required-String {
     param($Object, [string]$Property)
@@ -95,7 +99,7 @@ try {
 try {
     if (-not $SkipBuild) {
         Write-Host "Building archive for $Version (once)..."
-        $buildArguments = @{ Version = $Version; Service = $Service; SkipFrontend = $SkipFrontend; Fast = $Fast }
+        $buildArguments = @{ Version = $Version; Service = $Service; SkipFrontend = $SkipFrontend; IncludeAdmin = $IncludeAdmin; Fast = $Fast }
         & (Join-Path $PSScriptRoot 'package.ps1') @buildArguments
         if (-not $?) { throw 'Package build failed. No server was updated.' }
     }
