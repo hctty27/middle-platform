@@ -211,7 +211,7 @@ func validateAppGroups(ctx context.Context, tx *sql.Tx, gameID int64, prod, test
 	return nil
 }
 
-// regionSupportsEnv 判断大区类型是否支持目标渠道环境；test_review 同时支持测试和提审。 
+// regionSupportsEnv 判断大区类型是否支持目标渠道环境；test_review 同时支持测试和提审。
 func regionSupportsEnv(regionEnv, targetEnv string) bool {
 	switch targetEnv {
 	case "prod":
