@@ -1,6 +1,6 @@
 # 本地打包与安全滚动发布
 
-默认在 Windows/PowerShell 上只构建四个 Linux ELF 后端服务（config-center、sdk-admin、sdk-core、sdk-service），经 SSH/SCP 上传到 Linux 服务器；默认包不包含 config-center-access、Vue 前端或 SQL。显式单服务打包保留原有行为。生产目录统一为 `/data/middle-platform`。数据库 SQL 仅分发，不会自动执行。
+默认在 Windows/PowerShell 上只构建四个 Linux ELF 后端服务（config-center、sdk-admin、sdk-core、sdk-service），经 SSH/SCP 上传到 Linux 服务器；默认包不包含 config-center-access、Vue 前端或 SQL。需要一次发布四个后端和 Vue 管理端时，使用 `-IncludeAdmin` 将前端静态资源一并放入同一个全量包。生产目录统一为 `/data/middle-platform`。数据库 SQL 仅在显式单服务打包时分发，不会自动执行。
 
 ## 生产实例拓扑
 
@@ -51,6 +51,9 @@ Copy-Item .\publish\rolling.config.example.json .\publish\rolling.config.json
 # 只更新 SDK Service
 .\publish\rolling.ps1 -Version v1.0.2 -Service sdk-service
 
+# 多台服务器一起发布四个后端和 Vue 管理端
+.\publish\rolling.ps1 -Version v1.0.3 -IncludeAdmin
+
 # 复用 dist 中同版本的现有 amd64 归档
 .\publish\rolling.ps1 -Version v1.0.2 -SkipBuild
 ```
@@ -63,8 +66,14 @@ Copy-Item .\publish\rolling.config.example.json .\publish\rolling.config.json
 # 默认仅打包四个后端服务，不上传
 .\publish\package.ps1 -Version v1.0.0
 
+# 四个后端服务 + Vue 管理端，一起打包，不上传
+.\publish\package.ps1 -IncludeAdmin -Version v1.0.0
+
 # 完整发布：校验、逐实例 Nginx 摘除、Supervisor 重启、Ready 验活、重新加入
 .\publish\publish.ps1 -Version v1.0.0
+
+# 四个后端服务 + Vue 管理端，一起打包并发布
+.\publish\publish.ps1 -IncludeAdmin -Version v1.0.1
 
 # 只滚动更新 SDK Core 的 2 个实例
 .\publish\publish.ps1 -Service sdk-core -Version v1.0.1
@@ -79,7 +88,7 @@ Copy-Item .\publish\rolling.config.example.json .\publish\rolling.config.json
 .\publish\publish.ps1 -Version v1.0.4 -SkipRestart
 ```
 
-`-Service` 支持 `all`（默认，仅四个后端二进制）、`config-center`、`sdk-core`、`sdk-service`、`sdk-admin`、可选的 `config-center-access` 和 `admin`。默认及单独发布后端服务时均不构建 Vue；`admin` 只构建 Vue 前端，`sdk-admin` 只构建 SDK 管理 Go 服务。兼容 `-SkipFrontend`、`-Arch amd64|arm64`、`-Fast`、`-SkipBuild`、`-SkipRestart` 和覆盖服务器参数。
+`-Service` 支持 `all`（默认，仅四个后端二进制）、`config-center`、`sdk-core`、`sdk-service`、`sdk-admin`、可选的 `config-center-access` 和 `admin`。默认及单独发布后端服务时均不构建 Vue；`admin` 只构建 Vue 前端，`sdk-admin` 只构建 SDK 管理 Go 服务。`-IncludeAdmin` 仅与 `-Service all` 配合使用，会在四个后端二进制之外构建并打入 `admin/` 静态资源；不会包含 `config-center-access` 或 SQL。完整发布时四个后端照常滚动更新，前端静态资源直接更新，不需要重启 Go 服务；服务器现有 `admin/config.js` 会保留。`-IncludeAdmin` 不能与 `-SkipFrontend` 或 `-SkipBuild` 同时使用。兼容 `-SkipFrontend`、`-Arch amd64|arm64`、`-Fast`、`-SkipBuild`、`-SkipRestart` 和覆盖服务器参数。
 
 ## 手动上传发布包后在 Linux 滚动更新
 
@@ -145,7 +154,7 @@ Nginx Open Source 使用被动健康检查：`max_fails=1 fail_timeout=10s`。�
 
 ## CI 与自测
 
-`.github/workflows/package.yml` 会验证 Linux/Windows 默认发布归档（只允许 `bin/` 和四个指定的 Linux ELF 二进制）、Shell 语法、Monit 检查、Nginx upstream 排空/恢复脚本，以及无实际 SSH 的发布冒烟测试：
+`.github/workflows/package.yml` 会验证 Linux/Windows 默认发布归档（只包含四个指定的 Linux ELF 二进制），并在 Linux 上验证 `-IncludeAdmin` 组合包（四个后端 + Vue 静态资源，且不含 config-center-access/SQL）；同时检查 Shell 语法、Monit、Nginx upstream 脚本和无实际 SSH 的发布冒烟测试：
 
 ```bash
 python -I scripts/ci_publish_smoke.py
@@ -165,5 +174,5 @@ bash ops/nginx/test-upstream-control.sh
 
 1. 填写 `/data/middle-platform/config/sdk-admin.yaml`（数据库 DSN、连接池和与配置中心相同的至少 32 字节 `adminAuth.secret`）。SDK Core 的 YAML 应删除旧 `adminAuth` 段。
 2. 首次通过 `-Service sdk-admin -SkipRestart` 上传二进制；手动安装新版 `ops/supervisor/`、`ops/nginx/`、`ops/monit/` 配置及 `run/nginx/sdk-admin-upstream.conf`，使 `sdk-admin-1` Ready。
-3. 验证受签名的 `/api/sdk/admin/**` 和前端访问后，才使用 `-Service admin` 单独发布新版前端，并使用默认四服务发布。`admin/config.js` 可保留现有文件：未设置 `sdkAdminApiBaseUrl` 时默认 `/api/sdk`。
+3. 验证受签名的 `/api/sdk/admin/**` 和前端访问后，可使用 `-Service admin` 单独发布前端，也可使用 `-IncludeAdmin` 将新版前端与四个后端一起发布。`admin/config.js` 可保留现有文件：未设置 `sdkAdminApiBaseUrl` 时默认 `/api/sdk`。
 4. 不再对 `/api/core/admin/**` 提供管理接口；客户端必须同步更新签名路径。
