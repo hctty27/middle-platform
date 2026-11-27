@@ -608,9 +608,9 @@
         "required": true,
         "schema": {
           "type": "string",
-          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
         },
-        "description": "渠道包 AppID。"
+        "description": "渠道包 AppID；SDK Service 路由另外限制为字母、数字、下划线和连字符，订单接口要求与路径 appid 一致。"
       },
       "XTimestamp": {
         "name": "x-timestamp",
