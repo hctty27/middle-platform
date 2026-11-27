@@ -1239,7 +1239,84 @@
                 "type": "string",
                 "description": "游戏侧消息 ID；不用于中台自动去重。"
               }
-            }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "chat_type": {
+                      "const": "family"
+                    }
+                  },
+                  "required": [
+                    "chat_type"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "family"
+                  ],
+                  "not": {
+                    "required": [
+                      "recipient"
+                    ]
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "chat_type": {
+                      "const": "private"
+                    }
+                  },
+                  "required": [
+                    "chat_type"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "recipient"
+                  ],
+                  "not": {
+                    "required": [
+                      "family"
+                    ]
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "chat_type": {
+                      "enum": [
+                        "local",
+                        "cross_server"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "chat_type"
+                  ]
+                },
+                "then": {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "family"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "recipient"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            ]
           }
         }
       },
@@ -1334,22 +1411,46 @@
           {
             "required": [
               "open_id"
-            ]
+            ],
+            "properties": {
+              "open_id": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
           },
           {
             "required": [
               "role_id"
-            ]
+            ],
+            "properties": {
+              "role_id": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
           },
           {
             "required": [
               "original_server_id"
-            ]
+            ],
+            "properties": {
+              "original_server_id": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
           },
           {
             "required": [
               "current_server_id"
-            ]
+            ],
+            "properties": {
+              "current_server_id": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
           }
         ],
         "description": "至少一个身份筛选字段去除首尾空白后非空；extension 单独提供不满足条件。身份字段最大 256 UTF-8 字节，extension 最大 2048 UTF-8 字节。"
@@ -1701,22 +1802,46 @@
               {
                 "required": [
                   "open_id"
-                ]
+                ],
+                "properties": {
+                  "open_id": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
               },
               {
                 "required": [
                   "role_id"
-                ]
+                ],
+                "properties": {
+                  "role_id": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
               },
               {
                 "required": [
                   "role_name"
-                ]
+                ],
+                "properties": {
+                  "role_name": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
               },
               {
                 "required": [
                   "ip"
-                ]
+                ],
+                "properties": {
+                  "ip": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
               }
             ]
           },
