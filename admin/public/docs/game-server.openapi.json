@@ -159,7 +159,7 @@
             "$ref": "#/components/parameters/EnvPath"
           },
           {
-            "$ref": "#/components/parameters/XAppId"
+            "$ref": "#/components/parameters/XAppIdService"
           },
           {
             "$ref": "#/components/parameters/XTimestamp"
@@ -235,7 +235,7 @@
             "$ref": "#/components/parameters/EnvPath"
           },
           {
-            "$ref": "#/components/parameters/XAppId"
+            "$ref": "#/components/parameters/XAppIdService"
           },
           {
             "$ref": "#/components/parameters/XTimestamp"
@@ -302,7 +302,7 @@
             "$ref": "#/components/parameters/EnvPath"
           },
           {
-            "$ref": "#/components/parameters/XAppId"
+            "$ref": "#/components/parameters/XAppIdService"
           },
           {
             "$ref": "#/components/parameters/XTimestamp"
@@ -426,7 +426,7 @@
         "description": "完整 URL 由 region.config.roleQueryUrl 配置。请求使用 gameSecret HMAC；响应最大 2 MiB，最多 1000 个角色。code=0、data 数组必需；message 当前实现不强制校验。",
         "parameters": [
           {
-            "$ref": "#/components/parameters/XAppId"
+            "$ref": "#/components/parameters/XAppIdService"
           },
           {
             "$ref": "#/components/parameters/XTimestamp"
@@ -479,7 +479,7 @@
         "description": "完整 URL 由 region.config.serverQueryUrl 配置。请求使用 gameSecret HMAC；响应最大 2 MiB。list 数量不得超过 page_size、1000 或 total。",
         "parameters": [
           {
-            "$ref": "#/components/parameters/XAppId"
+            "$ref": "#/components/parameters/XAppIdService"
           },
           {
             "$ref": "#/components/parameters/XTimestamp"
@@ -532,7 +532,7 @@
         "description": "完整 URL 由 region.config.roleControlUrl 配置。Body 最大 8 KiB。中台不自动重试；超时后结果未知，游戏端应实现幂等。",
         "parameters": [
           {
-            "$ref": "#/components/parameters/XAppId"
+            "$ref": "#/components/parameters/XAppIdService"
           },
           {
             "$ref": "#/components/parameters/XTimestamp"
@@ -651,6 +651,16 @@
           "const": "sync"
         },
         "description": "兼容旧调用；若提供，只允许 sync，异步模式已移除。"
+      },
+      "XAppIdService": {
+        "name": "x-app-id",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        },
+        "description": "SDK Service 接口的渠道包 AppID，1–128 位 ASCII 字母、数字、下划线或连字符。"
       }
     },
     "schemas": {
