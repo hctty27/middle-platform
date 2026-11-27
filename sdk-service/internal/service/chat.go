@@ -169,6 +169,10 @@ func adaptChatEvent(body []byte, channel string) ([]byte, error) {
 		if !validParty(chat.Recipient) || chat.Family != nil {
 			return nil, model.ErrInvalidChat
 		}
+	case "local", "cross_server":
+		if chat.Recipient != nil || chat.Family != nil {
+			return nil, model.ErrInvalidChat
+		}
 	default:
 		return nil, model.ErrInvalidChat
 	}
@@ -189,11 +193,16 @@ func adaptChatEvent(body []byte, channel string) ([]byte, error) {
 		if s.RechargeTotalCent != nil {
 			ext["totalAmount"] = *s.RechargeTotalCent
 		}
-		if chat.Type == "family" {
+		switch chat.Type {
+		case "cross_server":
+			ext["chatType"] = "1"
+		case "local":
+			ext["chatType"] = "2"
+		case "family":
 			ext["chatType"] = "3"
 			ext["familyID"] = chat.Family.ID
 			ext["familyName"] = chat.Family.Name
-		} else {
+		case "private":
 			p := chat.Recipient
 			ext["chatType"] = "4"
 			ext["recOpenId"] = p.OpenID
@@ -203,13 +212,19 @@ func adaptChatEvent(body []byte, channel string) ([]byte, error) {
 			ext["recRoleName"] = p.RoleName
 		}
 	case "wanxin":
-		// The existing Wanxin adapter explicitly maps private to 1. Family is
-		// withheld until its complete downstream payload is verified.
-		if chat.Type != "private" {
+		ext = map[string]any{"server_id": s.OriginalServerID, "server_name": s.OriginalServerName, "channel_user_id": s.OpenID, "role_id": s.RoleID, "role_name": s.RoleName, "role_level": *s.RoleLevel, "vip_level": *s.VIPLevel, "contents": chat.Content, "chat_at": chat.SentAtMS / 1000, "timestamp": chat.SentAtMS / 1000}
+		switch chat.Type {
+		case "private":
+			p := chat.Recipient
+			ext["chat_type"] = 1
+			ext["chat"] = map[string]any{"server_id": p.OriginalServerID, "channel_user_id": p.OpenID, "role_id": p.RoleID, "role_name": p.RoleName}
+		case "local":
+			ext["chat_type"] = 2
+		case "cross_server":
+			ext["chat_type"] = 10
+		default:
 			return nil, model.ErrInvalidConfig
 		}
-		p := chat.Recipient
-		ext = map[string]any{"server_id": s.OriginalServerID, "server_name": s.OriginalServerName, "channel_user_id": s.OpenID, "role_id": s.RoleID, "role_name": s.RoleName, "role_level": *s.RoleLevel, "vip_level": *s.VIPLevel, "chat_type": 1, "contents": chat.Content, "chat_at": chat.SentAtMS / 1000, "timestamp": chat.SentAtMS / 1000, "chat": map[string]any{"server_id": p.OriginalServerID, "channel_user_id": p.OpenID, "role_id": p.RoleID, "role_name": p.RoleName}}
 		if s.IP != "" {
 			ext["user_ip"] = s.IP
 		}

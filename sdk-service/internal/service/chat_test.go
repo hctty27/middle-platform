@@ -13,7 +13,10 @@ const party = `{"open_id":"u1","role_id":"r1","role_name":"name","role_level":10
 const recipient = `{"open_id":"u2","role_id":"r2","role_name":"other","original_server_id":"s2","original_server_name":"server2"}`
 
 func chatBody(kind, extra string) []byte {
-	return []byte(`{"event":"chat","ext":{"chat_type":"` + kind + `","content":"hello","sent_at_ms":1700000000123,"sender":` + party + `,` + extra + `}}`)
+	if extra != "" {
+		extra = "," + extra
+	}
+	return []byte(`{"event":"chat","ext":{"chat_type":"` + kind + `","content":"hello","sent_at_ms":1700000000123,"sender":` + party + extra + `}}`)
 }
 func TestChatAdapters(t *testing.T) {
 	for _, tc := range []struct {
@@ -23,6 +26,10 @@ func TestChatAdapters(t *testing.T) {
 		{"fangzhou", "family", `"family":{"id":"f1","name":"family"}`, map[string]any{"chatType": "3", "familyID": "f1", "chatTime": float64(1700000000123)}},
 		{"fangzhou", "private", `"recipient":` + recipient, map[string]any{"chatType": "4", "recOpenId": "u2", "recAreaId": "s2"}},
 		{"wanxin", "private", `"recipient":` + recipient, map[string]any{"chat_type": float64(1), "chat_at": float64(1700000000), "contents": "hello"}},
+		{"fangzhou", "local", "", map[string]any{"chatType": "2", "chatContent": "hello", "chatTime": float64(1700000000123), "timestamp": float64(1700000000)}},
+		{"fangzhou", "cross_server", "", map[string]any{"chatType": "1", "chatContent": "hello", "chatTime": float64(1700000000123), "timestamp": float64(1700000000)}},
+		{"wanxin", "local", "", map[string]any{"chat_type": float64(2), "contents": "hello", "chat_at": float64(1700000000), "timestamp": float64(1700000000)}},
+		{"wanxin", "cross_server", "", map[string]any{"chat_type": float64(10), "contents": "hello", "chat_at": float64(1700000000), "timestamp": float64(1700000000)}},
 	} {
 		t.Run(tc.channel+tc.kind, func(t *testing.T) {
 			out, err := adaptChatEvent(chatBody(tc.kind, tc.extra), tc.channel)
@@ -38,6 +45,13 @@ func TestChatAdapters(t *testing.T) {
 			}
 			if json.Unmarshal(out, &got) != nil || got.Event != "chat" || got.Ext.Event != "chat" {
 				t.Fatal(string(out))
+			}
+			if tc.kind == "local" || tc.kind == "cross_server" {
+				for _, key := range []string{"recOpenId", "recAreaId", "recAreaName", "recRoleId", "recRoleName", "familyID", "familyName", "chat"} {
+					if _, ok := got.Ext.Ext[key]; ok {
+						t.Errorf("broadcast includes unexpected target field %q", key)
+					}
+				}
 			}
 			for k, v := range tc.expected {
 				if got.Ext.Ext[k] != v {
@@ -75,6 +89,10 @@ func TestChatRejectsUntrustedOrInvalid(t *testing.T) {
 	}{
 		{family, "", model.ErrInvalidConfig}, {family, "wanxin", model.ErrInvalidConfig}, {family, "unknown", model.ErrInvalidConfig}, {family, "ark", model.ErrInvalidConfig},
 		{chatBody("world", `"family":{"id":"f1","name":"family"}`), "fangzhou", model.ErrInvalidChat},
+		{chatBody("local", `"recipient":`+recipient), "fangzhou", model.ErrInvalidChat},
+		{chatBody("cross_server", `"family":{"id":"f1","name":"family"}`), "wanxin", model.ErrInvalidChat},
+		{chatBody("local", ""), "", model.ErrInvalidConfig},
+		{chatBody("cross_server", ""), "unknown", model.ErrInvalidConfig},
 		{chatBody("private", `"recipient":`+recipient+`,"family":{"id":"f1","name":"family"}`), "fangzhou", model.ErrInvalidChat},
 		{[]byte(strings.Replace(string(family), `"content":"hello"`, `"content":"one","content":"two"`, 1)), "fangzhou", model.ErrInvalidChat},
 		{[]byte(`{"event":"chat","ext":{"chatType":"3"}}`), "fangzhou", model.ErrInvalidChat},
