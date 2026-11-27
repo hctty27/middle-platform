@@ -205,7 +205,7 @@ tr:last-child td{border-bottom:0}
 <div class="notice info">已提供机器可读规范：<a href="game-server.openapi.json" target="_blank">OpenAPI 3.1 JSON 完整接口定义</a>。字段类型、必填性、枚举、范围和嵌套对象以该规范及下方说明为准。</div>
 <h3>公共参数</h3><div class="table-wrap"><table><thead><tr><th>参数</th><th>类型</th><th>说明</th></tr></thead><tbody>
 <tr><td><code>env</code></td><td>string</td><td><code>prod</code> 正式、<code>test</code> 测试、<code>review</code> 提审；不接受 <code>test_review</code></td></tr>
-<tr><td><code>appid</code></td><td>string</td><td>渠道包 AppID；不同接口的校验规则见具体接口</td></tr>
+<tr><td><code>appid</code></td><td>string</td><td>渠道包 AppID。配置查询：非空、最多 128 个 Unicode 字符；订单登记：匹配 <code>^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$</code>；SDK Service 接口：匹配 <code>^[A-Za-z0-9_-]{1,128}$</code></td></tr>
 <tr><td><code>gameSecret</code></td><td>string</td><td>游戏侧与中台共用的 HMAC 密钥，仅服务端保存</td></tr>
 <tr><td><code>appSecret</code></td><td>string</td><td>平台与中台共用的密钥，由中台维护，游戏侧不使用</td></tr>
 </tbody></table></div>
