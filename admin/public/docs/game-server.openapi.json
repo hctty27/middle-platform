@@ -1,0 +1,1986 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "研发中台 · 游戏服务端 API",
+    "version": "1.0.0",
+    "description": "按 middle-platform main 分支当前实现整理。游戏侧签名使用 gameSecret；appSecret 仅用于中台与平台通信。"
+  },
+  "servers": [
+    {
+      "url": "https://api.example.com",
+      "description": "替换为部署网关域名。"
+    }
+  ],
+  "tags": [
+    {
+      "name": "游戏 → 中台"
+    },
+    {
+      "name": "中台 → 游戏"
+    }
+  ],
+  "paths": {
+    "/api/core/config/{env}/{appid}": {
+      "get": {
+        "tags": [
+          "游戏 → 中台"
+        ],
+        "operationId": "getSdkPublicConfig",
+        "summary": "查询 SDK 配置",
+        "description": "只读接口，无需签名；不返回密钥或完整配置 JSON。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/EnvPath"
+          },
+          {
+            "name": "appid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "description": "非空，最多 128 个 Unicode 字符。"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicConfigEnvelope"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "环境或 AppID 不合法。"
+          },
+          "404": {
+            "description": "渠道包不存在或未绑定环境。"
+          },
+          "409": {
+            "description": "AppID 不唯一。"
+          },
+          "500": {
+            "description": "配置不合法。"
+          },
+          "503": {
+            "description": "配置服务不可用。"
+          }
+        }
+      }
+    },
+    "/api/core/orders/{env}/{appid}": {
+      "post": {
+        "tags": [
+          "游戏 → 中台"
+        ],
+        "operationId": "registerGameOrder",
+        "summary": "登记充值订单",
+        "description": "支付前登记订单，登记成功不代表已付款。Body 最大 64 KiB；拒绝查询参数、重复字段、未知字段和 null。x-app-id 必须与路径 appid 一致。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/EnvPath"
+          },
+          {
+            "$ref": "#/components/parameters/OrderAppIDPath"
+          },
+          {
+            "$ref": "#/components/parameters/XAppId"
+          },
+          {
+            "$ref": "#/components/parameters/XTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/XNonce"
+          },
+          {
+            "$ref": "#/components/parameters/XSignature"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderRegisterRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "登记成功或幂等确认。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderRegisterResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求参数或 JSON 不合法。"
+          },
+          "401": {
+            "description": "签名失败。"
+          },
+          "404": {
+            "description": "订单或渠道包不存在。"
+          },
+          "409": {
+            "description": "订单参数冲突。"
+          },
+          "413": {
+            "description": "Body 超过 64 KiB。"
+          },
+          "422": {
+            "description": "服务配置不合法。"
+          },
+          "503": {
+            "description": "订单服务不可用。"
+          }
+        }
+      }
+    },
+    "/api/service/events/{env}": {
+      "post": {
+        "tags": [
+          "游戏 → 中台"
+        ],
+        "operationId": "reportGameEvent",
+        "summary": "上报渠道事件",
+        "description": "Body 最大 64 KiB；仅允许 event/ext 两个顶层字段，拒绝顶层重复字段。event 最多 128 UTF-8 字节。普通事件 ext 为对象；chat/login/role_create/offline 使用专用结构。同步转发，不持久化、不自动重试、不保证顺序。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/EnvPath"
+          },
+          {
+            "$ref": "#/components/parameters/XAppIdService"
+          },
+          {
+            "$ref": "#/components/parameters/XTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/XNonce"
+          },
+          {
+            "$ref": "#/components/parameters/XSignature"
+          },
+          {
+            "$ref": "#/components/parameters/ReportMode"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GameEventReport"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "平台确认接收。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BooleanSuccessResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "事件参数不合法。"
+          },
+          "401": {
+            "description": "签名失败。"
+          },
+          "403": {
+            "description": "事件上报未启用。"
+          },
+          "404": {
+            "description": "渠道包不存在或未绑定环境。"
+          },
+          "413": {
+            "description": "Body 超过 64 KiB。"
+          },
+          "422": {
+            "description": "渠道配置不合法或不支持该事件。"
+          },
+          "502": {
+            "description": "平台处理失败。"
+          },
+          "504": {
+            "description": "平台处理超时。"
+          }
+        }
+      }
+    },
+    "/api/service/user/check/{env}": {
+      "post": {
+        "tags": [
+          "游戏 → 中台"
+        ],
+        "operationId": "checkGameUser",
+        "summary": "核验用户信息",
+        "description": "Body 最大 8 KiB；只允许 open_id 单字段，不允许查询参数、重复字段或额外字段。关闭平台核验时仍校验游戏签名，再返回用户存在。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/EnvPath"
+          },
+          {
+            "$ref": "#/components/parameters/XAppIdService"
+          },
+          {
+            "$ref": "#/components/parameters/XTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/XNonce"
+          },
+          {
+            "$ref": "#/components/parameters/XSignature"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserCheckRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "用户存在和不存在均返回 HTTP 200。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserCheckResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "参数不合法。"
+          },
+          "401": {
+            "description": "签名失败。"
+          },
+          "404": {
+            "description": "渠道包不存在或未绑定环境。"
+          },
+          "502": {
+            "description": "平台核验失败。"
+          },
+          "503": {
+            "description": "平台核验服务不可用。"
+          },
+          "504": {
+            "description": "平台核验超时。"
+          }
+        }
+      }
+    },
+    "/api/service/subscribe/{env}": {
+      "post": {
+        "tags": [
+          "游戏 → 中台"
+        ],
+        "operationId": "sendSubscribeMessage",
+        "summary": "推送订阅消息",
+        "description": "Body 最大 64 KiB；只要求合法 JSON 对象，中台不校验字段名、类型或必填项，并原样转发。open_id/tpl_id/data/ext 只是常见平台协议字段示例，不是中台统一校验规则。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/EnvPath"
+          },
+          {
+            "$ref": "#/components/parameters/XAppIdService"
+          },
+          {
+            "$ref": "#/components/parameters/XTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/XNonce"
+          },
+          {
+            "$ref": "#/components/parameters/XSignature"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubscribeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "平台确认接收。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BooleanSuccessResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Body 不是合法 JSON 对象。"
+          },
+          "401": {
+            "description": "签名失败。"
+          },
+          "403": {
+            "description": "订阅消息未启用。"
+          },
+          "404": {
+            "description": "渠道包不存在或未绑定环境。"
+          },
+          "413": {
+            "description": "Body 超过 64 KiB。"
+          },
+          "502": {
+            "description": "平台处理失败。"
+          },
+          "504": {
+            "description": "平台处理超时。"
+          }
+        }
+      }
+    }
+  },
+  "webhooks": {
+    "payNotify": {
+      "post": {
+        "tags": [
+          "中台 → 游戏"
+        ],
+        "operationId": "receivePaymentDelivery",
+        "summary": "接收充值发货通知",
+        "description": "完整 URL 由 region.config.payNotifyUrl 配置，不是中台固定路径。URL 必须为 HTTP/HTTPS，不得含查询串或片段，最大 1024 字节。中台超时 5 秒；失败持久化重试，可能重复通知，游戏必须幂等。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XAppId"
+          },
+          {
+            "$ref": "#/components/parameters/XTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/XNonce"
+          },
+          {
+            "$ref": "#/components/parameters/XSignature"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GameDelivery"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "必须 HTTP 200，Content-Type text/plain，响应体逐字节等于本次 x-nonce；不得有引号、空格或换行。",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{16}$"
+                },
+                "example": "0123456789abcdef"
+              }
+            }
+          },
+          "4XX": {
+            "description": "游戏端拒绝或校验失败；中台会重试。"
+          },
+          "5XX": {
+            "description": "游戏端错误；中台会重试。"
+          }
+        }
+      },
+      "x-callback-url-source": "region.config.payNotifyUrl"
+    },
+    "roleQuery": {
+      "post": {
+        "tags": [
+          "中台 → 游戏"
+        ],
+        "operationId": "queryGameRoles",
+        "summary": "实现角色查询",
+        "description": "完整 URL 由 region.config.roleQueryUrl 配置。请求使用 gameSecret HMAC；响应最大 2 MiB，最多 1000 个角色。code=0、data 数组必需；message 当前实现不强制校验。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XAppIdService"
+          },
+          {
+            "$ref": "#/components/parameters/XTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/XNonce"
+          },
+          {
+            "$ref": "#/components/parameters/XSignature"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleQueryRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "角色查询结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleQueryResponse"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "游戏端拒绝或参数错误。"
+          },
+          "5XX": {
+            "description": "游戏端错误或超时。"
+          }
+        }
+      },
+      "x-callback-url-source": "region.config.roleQueryUrl"
+    },
+    "serverQuery": {
+      "post": {
+        "tags": [
+          "中台 → 游戏"
+        ],
+        "operationId": "queryGameServers",
+        "summary": "实现区服查询",
+        "description": "完整 URL 由 region.config.serverQueryUrl 配置。请求使用 gameSecret HMAC；响应最大 2 MiB。list 数量不得超过 page_size、1000 或 total。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XAppIdService"
+          },
+          {
+            "$ref": "#/components/parameters/XTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/XNonce"
+          },
+          {
+            "$ref": "#/components/parameters/XSignature"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServerQueryRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "区服查询结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerQueryResponse"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "游戏端拒绝或参数错误。"
+          },
+          "5XX": {
+            "description": "游戏端错误或超时。"
+          }
+        }
+      },
+      "x-callback-url-source": "region.config.serverQueryUrl"
+    },
+    "roleControl": {
+      "post": {
+        "tags": [
+          "中台 → 游戏"
+        ],
+        "operationId": "controlGameRole",
+        "summary": "实现封禁 / 解禁",
+        "description": "完整 URL 由 region.config.roleControlUrl 配置。Body 最大 8 KiB。中台不自动重试；超时后结果未知，游戏端应实现幂等。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XAppIdService"
+          },
+          {
+            "$ref": "#/components/parameters/XTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/XNonce"
+          },
+          {
+            "$ref": "#/components/parameters/XSignature"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleControlRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "必须返回 code=0、message 字符串、data=null。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleControlResponse"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "游戏端拒绝或参数错误。"
+          },
+          "5XX": {
+            "description": "游戏端错误或超时。"
+          }
+        }
+      },
+      "x-callback-url-source": "region.config.roleControlUrl"
+    }
+  },
+  "components": {
+    "parameters": {
+      "EnvPath": {
+        "name": "env",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "enum": [
+            "prod",
+            "test",
+            "review"
+          ]
+        },
+        "description": "SDK 环境；test_review 不是 SDK env。"
+      },
+      "OrderAppIDPath": {
+        "name": "appid",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "description": "订单登记接口 AppID；与 x-app-id 一致。"
+      },
+      "XAppId": {
+        "name": "x-app-id",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+        },
+        "description": "渠道包 AppID；SDK Service 路由另外限制为字母、数字、下划线和连字符，订单接口要求与路径 appid 一致。"
+      },
+      "XTimestamp": {
+        "name": "x-timestamp",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^[0-9]+$"
+        },
+        "description": "Unix 秒级时间戳，允许前后 5 分钟。"
+      },
+      "XNonce": {
+        "name": "x-nonce",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
+        "description": "8 字节随机数，小写十六进制，恰好 16 位。"
+      },
+      "XSignature": {
+        "name": "x-signature",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "description": "HMAC-SHA-256 小写十六进制，恰好 64 位。"
+      },
+      "ReportMode": {
+        "name": "X-Report-Mode",
+        "in": "header",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "const": "sync"
+        },
+        "description": "兼容旧调用；若提供，只允许 sync，异步模式已移除。"
+      },
+      "XAppIdService": {
+        "name": "x-app-id",
+        "in": "header",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,128}$"
+        },
+        "description": "SDK Service 接口的渠道包 AppID，1–128 位 ASCII 字母、数字、下划线或连字符。"
+      }
+    },
+    "schemas": {
+      "PublicConfigEnvelope": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "const": 0
+          },
+          "message": {
+            "type": "string",
+            "const": "success"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PublicConfig"
+          }
+        }
+      },
+      "PublicConfig": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "snKey",
+          "zoneKey"
+        ],
+        "properties": {
+          "snKey": {
+            "type": "string",
+            "description": "渠道包编码。"
+          },
+          "zoneKey": {
+            "type": "string",
+            "description": "当前环境绑定的区服组编码。"
+          },
+          "tsKey": {
+            "type": "string",
+            "description": "未配置或为 null 时省略；空字符串仍返回。"
+          }
+        }
+      },
+      "OrderRegisterRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "game_order_id",
+          "amount",
+          "attach"
+        ],
+        "properties": {
+          "game_order_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+            "description": "1–128 个 ASCII 字符；同一 AppID 下跨环境唯一。"
+          },
+          "amount": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "description": "金额，单位分。"
+          },
+          "attach": {
+            "type": "string",
+            "x-maxBytes": 4096,
+            "description": "允许空字符串，最大 4096 UTF-8 字节。"
+          },
+          "user_id": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 2147483647,
+            "description": "可选；必须与 area_id 同时提供。用户 ID，正整数，范围 1–2147483647。"
+          },
+          "area_id": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 2147483647,
+            "description": "可选；必须与 user_id 同时提供。下单渠道区服 ID，正整数，范围 1–2147483647。"
+          },
+          "open_id": {
+            "type": "string",
+            "minLength": 1,
+            "x-maxBytes": 256,
+            "x-noLeadingOrTrailingWhitespace": true,
+            "x-rejectControlCharacters": true,
+            "description": "可选；只能与 user_id、area_id 一同提供。必须为非空、有效 UTF-8 字符串，最多 256 UTF-8 字节，不得包含首尾空白或控制字符。"
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "user_id"
+              ]
+            },
+            "then": {
+              "required": [
+                "area_id"
+              ]
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "area_id"
+              ]
+            },
+            "then": {
+              "required": [
+                "user_id"
+              ]
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "open_id"
+              ]
+            },
+            "then": {
+              "required": [
+                "user_id",
+                "area_id"
+              ]
+            }
+          }
+        ]
+      },
+      "OrderRegisterResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "const": 0
+          },
+          "message": {
+            "type": "string",
+            "const": "success"
+          },
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "game_order_id",
+              "registration_status"
+            ],
+            "properties": {
+              "game_order_id": {
+                "type": "string"
+              },
+              "registration_status": {
+                "type": "string",
+                "const": "REGISTERED"
+              }
+            }
+          }
+        }
+      },
+      "GameDelivery": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "order_no",
+          "game_order_id",
+          "amount",
+          "attach",
+          "paid_at"
+        ],
+        "properties": {
+          "order_no": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+            "description": "平台订单号。"
+          },
+          "game_order_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+            "description": "游戏订单号。"
+          },
+          "amount": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 9007199254740991,
+            "description": "金额，单位分。"
+          },
+          "attach": {
+            "type": "string",
+            "x-maxBytes": 4096,
+            "description": "登记订单时的透传数据。"
+          },
+          "paid_at": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "description": "支付完成时间，Unix 秒。"
+          }
+        }
+      },
+      "UserCheckRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "open_id"
+        ],
+        "properties": {
+          "open_id": {
+            "type": "string",
+            "minLength": 1,
+            "x-maxBytes": 256,
+            "description": "非空字符串，最大 256 UTF-8 字节。"
+          }
+        }
+      },
+      "UserCheckResponse": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code",
+              "message",
+              "data"
+            ],
+            "properties": {
+              "code": {
+                "type": "integer",
+                "const": 0
+              },
+              "message": {
+                "type": "string",
+                "const": "ok"
+              },
+              "data": {
+                "type": "boolean",
+                "const": true
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code",
+              "message",
+              "data"
+            ],
+            "properties": {
+              "code": {
+                "type": "integer",
+                "const": 1
+              },
+              "message": {
+                "type": "string",
+                "const": "用户信息不存在"
+              },
+              "data": {
+                "type": "null"
+              }
+            }
+          }
+        ]
+      },
+      "SubscribeRequest": {
+        "type": "object",
+        "description": "任意合法 JSON 对象；中台不校验字段名、类型或必填项，原样转发。",
+        "additionalProperties": true
+      },
+      "BooleanSuccessResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "const": 0
+          },
+          "message": {
+            "type": "string",
+            "enum": [
+              "success",
+              "ok"
+            ]
+          },
+          "data": {
+            "type": "boolean",
+            "const": true
+          }
+        }
+      },
+      "GenericGameEvent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "event",
+          "ext"
+        ],
+        "properties": {
+          "event": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "x-maxBytes": 128,
+            "pattern": "^(?!(chat|login|role_create|offline)$).+",
+            "description": "普通自定义事件名，非空，最多 128 UTF-8 字节，首尾不能有空白。"
+          },
+          "ext": {
+            "type": "object",
+            "description": "普通自定义事件扩展对象，允许空对象。",
+            "additionalProperties": true
+          }
+        }
+      },
+      "RoleEventRole": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "open_id",
+          "role_id",
+          "role_name",
+          "original_server_id",
+          "original_server_name"
+        ],
+        "properties": {
+          "open_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "role_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "role_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "original_server_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "创角区服 ID，合服后保持不变。"
+          },
+          "original_server_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "role_level": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "vip_level": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "profession_id": {
+            "type": "string"
+          },
+          "profession_name": {
+            "type": "string"
+          },
+          "reincarnation_level": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "recharge_total_cent": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "累计充值金额，单位分。"
+          },
+          "ip": {
+            "type": "string"
+          }
+        }
+      },
+      "Family": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "RoleLoginEvent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "role",
+          "login_at_ms"
+        ],
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/RoleEventRole"
+          },
+          "login_at_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "description": "登录时间，Unix 毫秒。"
+          },
+          "family": {
+            "$ref": "#/components/schemas/Family"
+          }
+        }
+      },
+      "RoleCreateEvent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "role",
+          "created_at_ms"
+        ],
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/RoleEventRole"
+          },
+          "created_at_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "description": "创角时间，Unix 毫秒。"
+          },
+          "os": {
+            "type": "string"
+          },
+          "device_brand": {
+            "type": "string"
+          }
+        }
+      },
+      "RoleOfflineEvent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "role",
+          "login_at_ms",
+          "offline_at_ms"
+        ],
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/RoleEventRole"
+          },
+          "login_at_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1
+          },
+          "offline_at_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "description": "Unix 毫秒，不得早于 login_at_ms。"
+          },
+          "family": {
+            "$ref": "#/components/schemas/Family"
+          }
+        }
+      },
+      "ChatParty": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "open_id",
+          "role_id",
+          "role_name",
+          "original_server_id",
+          "original_server_name"
+        ],
+        "properties": {
+          "open_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "role_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "role_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "original_server_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "original_server_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "current_server_id": {
+            "type": "string"
+          },
+          "current_server_name": {
+            "type": "string"
+          }
+        }
+      },
+      "ChatSender": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "open_id",
+          "role_id",
+          "role_name",
+          "original_server_id",
+          "original_server_name",
+          "role_level",
+          "vip_level"
+        ],
+        "properties": {
+          "open_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "role_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "role_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "original_server_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "original_server_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "role_level": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "vip_level": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "current_server_id": {
+            "type": "string"
+          },
+          "current_server_name": {
+            "type": "string"
+          },
+          "profession_id": {
+            "type": "string"
+          },
+          "profession_name": {
+            "type": "string"
+          },
+          "recharge_total_cent": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "累计充值金额，单位分。"
+          },
+          "ip": {
+            "type": "string"
+          }
+        }
+      },
+      "ChatEvent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "event",
+          "ext"
+        ],
+        "description": "ext.chat_type=family 时必须有 family 且不得有 recipient；private 时必须有 recipient 且不得有 family；local/cross_server 两者都不得有。",
+        "properties": {
+          "event": {
+            "type": "string",
+            "const": "chat"
+          },
+          "ext": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "chat_type",
+              "content",
+              "sent_at_ms",
+              "sender"
+            ],
+            "properties": {
+              "chat_type": {
+                "type": "string",
+                "enum": [
+                  "family",
+                  "private",
+                  "local",
+                  "cross_server"
+                ]
+              },
+              "content": {
+                "type": "string",
+                "minLength": 1,
+                "description": "去除首尾空白后不能为空。"
+              },
+              "sent_at_ms": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1,
+                "description": "发送时间，Unix 毫秒。"
+              },
+              "sender": {
+                "$ref": "#/components/schemas/ChatSender"
+              },
+              "recipient": {
+                "$ref": "#/components/schemas/ChatParty"
+              },
+              "family": {
+                "$ref": "#/components/schemas/Family"
+              },
+              "message_id": {
+                "type": "string",
+                "description": "游戏侧消息 ID；不用于中台自动去重。"
+              }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "chat_type": {
+                      "const": "family"
+                    }
+                  },
+                  "required": [
+                    "chat_type"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "family"
+                  ],
+                  "not": {
+                    "required": [
+                      "recipient"
+                    ]
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "chat_type": {
+                      "const": "private"
+                    }
+                  },
+                  "required": [
+                    "chat_type"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "recipient"
+                  ],
+                  "not": {
+                    "required": [
+                      "family"
+                    ]
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "chat_type": {
+                      "enum": [
+                        "local",
+                        "cross_server"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "chat_type"
+                  ]
+                },
+                "then": {
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "family"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "recipient"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "GameEventReport": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/GenericGameEvent"
+          },
+          {
+            "$ref": "#/components/schemas/ChatEvent"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "event",
+              "ext"
+            ],
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "login"
+              },
+              "ext": {
+                "$ref": "#/components/schemas/RoleLoginEvent"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "event",
+              "ext"
+            ],
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "role_create"
+              },
+              "ext": {
+                "$ref": "#/components/schemas/RoleCreateEvent"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "event",
+              "ext"
+            ],
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "offline"
+              },
+              "ext": {
+                "$ref": "#/components/schemas/RoleOfflineEvent"
+              }
+            }
+          }
+        ]
+      },
+      "RoleQueryRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "open_id": {
+            "type": "string",
+            "x-maxBytes": 256
+          },
+          "role_id": {
+            "type": "string",
+            "x-maxBytes": 256
+          },
+          "original_server_id": {
+            "type": "string",
+            "x-maxBytes": 256
+          },
+          "current_server_id": {
+            "type": "string",
+            "x-maxBytes": 256
+          },
+          "extension": {
+            "type": "string",
+            "x-maxBytes": 2048,
+            "description": "渠道扩展字段，不能单独作为身份筛选条件。"
+          }
+        },
+        "anyOf": [
+          {
+            "required": [
+              "open_id"
+            ],
+            "properties": {
+              "open_id": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "required": [
+              "role_id"
+            ],
+            "properties": {
+              "role_id": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "required": [
+              "original_server_id"
+            ],
+            "properties": {
+              "original_server_id": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "required": [
+              "current_server_id"
+            ],
+            "properties": {
+              "current_server_id": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        ],
+        "description": "至少一个身份筛选字段去除首尾空白后非空；extension 单独提供不满足条件。身份字段最大 256 UTF-8 字节，extension 最大 2048 UTF-8 字节。"
+      },
+      "Role": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "role_id",
+          "role_name",
+          "level",
+          "original_server_id",
+          "original_server_name",
+          "current_server_id",
+          "current_server_name",
+          "created_at",
+          "level_updated_at",
+          "last_offline_at",
+          "last_login_at"
+        ],
+        "properties": {
+          "open_id": {
+            "type": "string"
+          },
+          "role_id": {
+            "type": "string"
+          },
+          "role_name": {
+            "type": "string"
+          },
+          "level": {
+            "type": "string",
+            "description": "角色等级，必须为字符串。"
+          },
+          "power": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "vip_level": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total_amount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "累计充值金额，单位分。"
+          },
+          "original_server_id": {
+            "type": "string"
+          },
+          "original_server_name": {
+            "type": "string"
+          },
+          "current_server_id": {
+            "type": "string"
+          },
+          "current_server_name": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix 秒。"
+          },
+          "level_updated_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix 秒。"
+          },
+          "last_offline_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix 秒。"
+          },
+          "last_login_at": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Unix 秒。"
+          },
+          "profession_id": {
+            "type": "string"
+          },
+          "profession_name": {
+            "type": "string"
+          },
+          "login_days": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "paly_time": {
+            "type": "integer",
+            "format": "int64",
+            "description": "按现有协议保留 paly_time 拼写。"
+          }
+        }
+      },
+      "RoleQueryResponse": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "code",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "const": 0
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "array",
+            "maxItems": 1000,
+            "items": {
+              "$ref": "#/components/schemas/Role"
+            }
+          }
+        },
+        "description": "message 当前实现不强制校验；data 必须是数组，最多 1000 个角色，完整响应最大 2 MiB。"
+      },
+      "ServerQueryRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "page"
+        ],
+        "properties": {
+          "original_server_id": {
+            "type": "string",
+            "x-maxBytes": 256
+          },
+          "current_server_id": {
+            "type": "string",
+            "x-maxBytes": 256
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "default": 1000
+          },
+          "zonekey": {
+            "type": "string",
+            "x-maxBytes": 256,
+            "description": "可选；当前实现不强制要求。"
+          }
+        },
+        "description": "page 必填 1–1,000,000；page_size 可选 1–1,000，默认 1000。字符串字段最大 256 UTF-8 字节。"
+      },
+      "ServerInfo": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "original_server_id",
+          "original_server_name",
+          "current_server_id",
+          "current_server_name",
+          "master_server_id",
+          "master_server_name",
+          "status",
+          "opened_at",
+          "open_days",
+          "close_at",
+          "role_total",
+          "role_online_total"
+        ],
+        "properties": {
+          "original_server_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "original_server_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "current_server_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "current_server_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "master_server_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "master_server_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "0",
+              "1",
+              "3",
+              "4"
+            ],
+            "description": "0 待开、1 开服、3 关服、4 维护。"
+          },
+          "opened_at": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Unix 秒。"
+          },
+          "open_days": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "merge_at": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "可选，Unix 秒。"
+          },
+          "merge_days": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "merge_count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "close_at": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "Unix 秒；未关服可按业务约定传 0。"
+          },
+          "role_total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "role_online_total": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "ServerQueryResponse": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "const": 0
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "additionalProperties": true,
+            "required": [
+              "total",
+              "list"
+            ],
+            "properties": {
+              "total": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              "list": {
+                "type": "array",
+                "maxItems": 1000,
+                "items": {
+                  "$ref": "#/components/schemas/ServerInfo"
+                }
+              }
+            }
+          }
+        },
+        "description": "list 数量不得超过请求 page_size、1000 或 total；完整响应最大 2 MiB。"
+      },
+      "RoleControlRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "close",
+              "unClose",
+              "lock",
+              "unLock"
+            ]
+          },
+          "server_id": {
+            "type": "string",
+            "x-maxBytes": 256
+          },
+          "open_id": {
+            "type": "string",
+            "x-maxBytes": 256
+          },
+          "role_id": {
+            "type": "string",
+            "x-maxBytes": 256
+          },
+          "role_name": {
+            "type": "string",
+            "x-maxBytes": 256
+          },
+          "ip": {
+            "type": "string",
+            "x-maxBytes": 256,
+            "description": "非空时必须是合法 IPv4 或 IPv6。"
+          },
+          "duration": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "秒；0 表示永久。close/lock 必填，unClose/unLock 可选。"
+          },
+          "describe": {
+            "type": "string",
+            "x-maxBytes": 2048
+          },
+          "extension": {
+            "type": "string",
+            "x-maxBytes": 2048
+          }
+        },
+        "allOf": [
+          {
+            "anyOf": [
+              {
+                "required": [
+                  "open_id"
+                ],
+                "properties": {
+                  "open_id": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              {
+                "required": [
+                  "role_id"
+                ],
+                "properties": {
+                  "role_id": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              {
+                "required": [
+                  "role_name"
+                ],
+                "properties": {
+                  "role_name": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              {
+                "required": [
+                  "ip"
+                ],
+                "properties": {
+                  "ip": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "enum": [
+                    "close",
+                    "lock"
+                  ]
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "required": [
+                "duration"
+              ]
+            }
+          }
+        ],
+        "description": "open_id/role_id/role_name/ip 至少一个非空。普通字符串最多 256 UTF-8 字节；describe/extension 最多 2048 UTF-8 字节。"
+      },
+      "RoleControlResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "const": 0
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "null",
+            "description": "必须为 JSON null。"
+          }
+        }
+      }
+    }
+  },
+  "x-signature": {
+    "algorithm": "HMAC-SHA-256",
+    "key": "gameSecret 的 UTF-8 字节",
+    "canonicalInput": "HITALK-HMAC-SHA256\\n{HTTP_METHOD}\\n{URL_ENCODED_PATH}\\n{APP_ID}\\n{TIMESTAMP}\\n{NONCE}\\n{原始请求体字节}",
+    "output": "64 位小写十六进制",
+    "timestampWindowSeconds": 300,
+    "nonce": "8 字节随机数，16 位小写十六进制；当前实现不做 nonce 去重，时间窗校验不等于防重放。",
+    "notes": [
+      "路径包含实际 base URL 路径前缀，不含查询串。",
+      "签名后不得修改 Body。",
+      "生产环境必须使用 HTTPS。",
+      "gameSecret 只保存在可信服务端；appSecret 不下发给游戏。"
+    ]
+  },
+  "x-implementation-notes": [
+    "订单、用户核验、角色查询、区服查询和封解禁拒绝未知字段及重复字段。",
+    "普通事件 ext 和订阅消息 Body 不由中台逐项校验平台字段。",
+    "x-maxBytes 表示 UTF-8 字节上限；JSON Schema maxLength 按 Unicode 字符计数。",
+    "订单登记可选 user_id、area_id 必须成对提供，均为 1–2147483647 的正整数；open_id 只能随二者一起提供，且必须为非空、最多 256 UTF-8 字节、无首尾空白及控制字符。缺失时省略，不能传 null；身份字段不进入发货通知。"
+  ]
+}
