@@ -6,6 +6,7 @@
 - 全部 `/api/sdk/admin/**` 使用现有 HMAC-SHA256 管理签名，并绑定新路径；与配置中心配置相同的 `adminAuth.secret`。
 - 默认监听 `:8231`，生产由 Supervisor 指定 `SDK_ADMIN_ADDR=127.0.0.1:8231`；可用 `SDK_ADMIN_DB_DSN` 覆盖 DSN。
 - 订单管理仍为每实例最多 2 个在途、3 秒预算；手动补偿只修改调度时间，发货由 SDK Core Worker 执行。
+- 订单详情返回登记时的 `userId`、`areaId`（整数或 null）和 `openId`（字符串或 null），列表不返回这些字段。旧库部署前需先备份并执行 [V0025](../db/incremental/V0025__config_center_order_identity.sql)。
 - 支持 `/health/live` 与 `/health/ready`；管理接口通过受控网关访问。
 
 使用 `go run ./cmd/sdk-admin -config configs/config.yaml` 本地启动，运行前填入数据库 DSN 和至少 32 字节管理密钥。接口详情见 `../admin/public/docs/index.html`。

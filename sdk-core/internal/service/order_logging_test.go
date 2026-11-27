@@ -94,7 +94,7 @@ func TestPaymentOrderRegistrationBusinessLogs(t *testing.T) {
 
 	out.Reset()
 	store.findErr = nil
-	store.found = model.Order{Env: "prod", Amount: req.Amount, Attach: req.Attach}
+	store.found = model.Order{GameID: 42, Env: "prod", Amount: req.Amount, Attach: req.Attach}
 	if err := svc.Register(context.Background(), "prod", "12345", req, verified); err != nil {
 		t.Fatal(err)
 	}

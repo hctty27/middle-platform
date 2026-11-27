@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"unicode/utf8"
 
 	"hitall.com/middle-platform/sdk-core/internal/auth"
 	"hitall.com/middle-platform/sdk-core/internal/model"
@@ -22,7 +23,10 @@ type OrderAPI interface {
 }
 
 // decodeOrderJSON 严格拒绝顶层重复键、未知字段、缺字段和非 JSON 对象。
-func decodeOrderJSON(raw []byte, required []string, target any) error {
+func decodeOrderJSON(raw []byte, required []string, target any, optional ...string) error {
+	if !utf8.Valid(raw) {
+		return errors.New("请求体不是有效 UTF-8")
+	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	start, err := decoder.Token()
 	if err != nil || start != json.Delim('{') {
@@ -31,6 +35,9 @@ func decodeOrderJSON(raw []byte, required []string, target any) error {
 	values := make(map[string]json.RawMessage)
 	allowed := make(map[string]bool, len(required))
 	for _, k := range required {
+		allowed[k] = true
+	}
+	for _, k := range optional {
 		allowed[k] = true
 	}
 	for decoder.More() {
@@ -113,7 +120,7 @@ func registerOrderRoutes(mux *http.ServeMux, svc OrderAPI, options RouterOptions
 			return
 		}
 		var req model.RegisterOrder
-		if err = decodeOrderJSON(raw, []string{"game_order_id", "amount", "attach"}, &req); err != nil {
+		if err = decodeOrderJSON(raw, []string{"game_order_id", "amount", "attach"}, &req, "user_id", "area_id", "open_id"); err != nil {
 			orderError(w, service.ErrInvalidOrder)
 			return
 		}

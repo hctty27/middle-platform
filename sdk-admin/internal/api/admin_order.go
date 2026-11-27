@@ -35,6 +35,9 @@ type adminOrderRow struct {
 type adminOrderDetail struct {
 	adminOrderRow
 	Attach string `json:"attach"`
+	UserID *int64 `json:"userId"`
+	AreaID *int64 `json:"areaId"`
+	OpenID *string `json:"openId"`
 	LastNotifyAt *time.Time `json:"lastNotifyAt"`
 	NotifySuccessAt *time.Time `json:"notifySuccessAt"`
 	NextNotifyAt *time.Time `json:"nextNotifyAt"`
@@ -199,14 +202,33 @@ func orderIdentity(r *http.Request) (int64,uint64,bool) {
 	id,e2:=strconv.ParseUint(r.PathValue("id"),10,64)
 	return game,id,e1==nil && e2==nil && game>0 && id>0
 }
+func adminOptionalInt64(value sql.NullInt64) *int64 {
+	if !value.Valid {
+		return nil
+	}
+	copied := value.Int64
+	return &copied
+}
+
+func adminOptionalString(value sql.NullString) *string {
+	if !value.Valid {
+		return nil
+	}
+	copied := value.String
+	return &copied
+}
+
 func (a *adminOrders) detail(w http.ResponseWriter,r *http.Request) {
 	game,id,ok:=orderIdentity(r)
 	if !ok {orderAdminError(w,400,"订单标识不合法");return}
 	var o adminOrderDetail
-	dests:=append(o.destinations(),&o.Attach,&o.LastNotifyAt,&o.NotifySuccessAt,&o.NextNotifyAt,&o.LastNotifyError)
-	err:=a.db.QueryRowContext(r.Context(),"SELECT "+adminOrderColumns+",attach,last_notify_at,notify_success_at,next_notify_at,last_notify_error FROM game_order WHERE id=? AND game_id=?",id,game).Scan(dests...)
+	var userID, areaID sql.NullInt64
+	var openID sql.NullString
+	dests:=append(o.destinations(),&o.Attach,&userID,&areaID,&openID,&o.LastNotifyAt,&o.NotifySuccessAt,&o.NextNotifyAt,&o.LastNotifyError)
+	err:=a.db.QueryRowContext(r.Context(),"SELECT "+adminOrderColumns+",attach,user_id,area_id,open_id,last_notify_at,notify_success_at,next_notify_at,last_notify_error FROM game_order WHERE id=? AND game_id=?",id,game).Scan(dests...)
 	if errors.Is(err,sql.ErrNoRows) {orderAdminError(w,404,"订单不存在");return}
 	if err!=nil {orderAdminDBError(w,r,err);return}
+	o.UserID, o.AreaID, o.OpenID = adminOptionalInt64(userID), adminOptionalInt64(areaID), adminOptionalString(openID)
 	writeJSON(w,200,response{Code:0,Message:"success",Data:o})
 }
 

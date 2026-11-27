@@ -175,7 +175,7 @@ func (s *OrderService) Register(ctx context.Context, env, appid string, req mode
 		logger.InfoContext(ctx, "订单登记已处理", attrs...)
 	}()
 	if !validEnv(env) || !orderIDPattern.MatchString(appid) ||
-		!orderIDPattern.MatchString(req.GameOrderID) || req.Amount <= 0 ||
+		!orderIDPattern.MatchString(req.GameOrderID) || !req.ValidIdentity() || req.Amount <= 0 ||
 		req.Amount > 9007199254740991 || len(req.Attach) > 4096 ||
 		verified.AppID != appid || verified.Env != env ||
 		verified.App.Code != appid || verified.App.GameID <= 0 {
@@ -185,7 +185,8 @@ func (s *OrderService) Register(ctx context.Context, env, appid string, req mode
 	stage = "find_order"
 	previous, lookupErr := s.Orders.Find(ctx, appid, req.GameOrderID)
 	if lookupErr == nil {
-		if previous.Env != env || previous.Amount != req.Amount || previous.Attach != req.Attach {
+		if previous.GameID != verified.App.GameID || previous.Env != env || previous.Amount != req.Amount || previous.Attach != req.Attach ||
+			!previous.SameIdentity(req.UserID, req.AreaID, req.OpenID) {
 			return model.ErrOrderConflict
 		}
 		idempotent = true
@@ -213,7 +214,7 @@ func (s *OrderService) Register(ctx context.Context, env, appid string, req mode
 	stage = "persist_order"
 	return s.Orders.Register(ctx, model.Order{
 		AppID: appid, GameID: verified.App.GameID, Env: env, GameOrderID: req.GameOrderID,
-		Amount: req.Amount, Attach: req.Attach, GameNotifyURL: url,
+		Amount: req.Amount, Attach: req.Attach, UserID: req.UserID, AreaID: req.AreaID, OpenID: req.OpenID, GameNotifyURL: url,
 	})
 }
 

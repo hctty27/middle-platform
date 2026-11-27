@@ -18,6 +18,9 @@ interface Order {
   paidAt: string | null
 }
 interface Detail extends Order {
+  userId: number | null
+  areaId: number | null
+  openId: string | null
   attach: string
   lastNotifyAt: string | null
   notifySuccessAt: string | null
@@ -276,6 +279,9 @@ onBeforeUnmount(() => { ++listSeq; ++statSeq; ++detailSeq; listController?.abort
       <div v-loading="detailLoading">
         <el-descriptions v-if="detail" border :column="1">
           <el-descriptions-item label="游戏订单号">{{ detail.gameOrderId }}</el-descriptions-item>
+          <el-descriptions-item label="用户 ID">{{ detail.userId ?? '—' }}</el-descriptions-item>
+          <el-descriptions-item label="渠道区服 ID">{{ detail.areaId ?? '—' }}</el-descriptions-item>
+          <el-descriptions-item label="OpenID">{{ detail.openId ?? '—' }}</el-descriptions-item>
           <el-descriptions-item label="平台订单号">{{ detail.platformOrderNo || '—' }}</el-descriptions-item>
           <el-descriptions-item label="渠道 / 环境">{{ detail.appid }} / {{ envLabel[detail.env] }}</el-descriptions-item>
           <el-descriptions-item label="金额">{{ money(detail.amount) }}</el-descriptions-item>

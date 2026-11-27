@@ -41,8 +41,16 @@ func TestOrderStoreLifecycle(t *testing.T) {
 	if _, err = db.ExecContext(ctx, string(schema)); err != nil {
 		t.Fatal(err)
 	}
+	migration, err := os.ReadFile(filepath.Join("..", "..", "..", "db", "incremental", "V0025__config_center_order_identity.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ExecContext(ctx, string(migration)); err != nil {
+		t.Fatal(err)
+	}
 	repo := NewOrderStore(db)
-	source := model.Order{AppID: "app1", GameID: 1, Env: "test", GameOrderID: "g1", Amount: 600, Attach: "", GameNotifyURL: "https://game.example.com/notify"}
+	userID, areaID, openID := int64(2147483647), int64(2), "openid"
+	source := model.Order{AppID: "app1", GameID: 1, Env: "test", GameOrderID: "g1", Amount: 600, Attach: "", UserID: &userID, AreaID: &areaID, OpenID: &openID, GameNotifyURL: "https://game.example.com/notify"}
 	if err = repo.Register(ctx, source); err != nil {
 		t.Fatal(err)
 	}
@@ -67,6 +75,14 @@ func TestOrderStoreLifecycle(t *testing.T) {
 	found, err := repo.Find(ctx, "app1", "g1")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !found.SameIdentity(source.UserID, source.AreaID, source.OpenID) {
+		t.Fatal("identity not persisted")
+	}
+	withoutOpenID := source
+	withoutOpenID.OpenID = nil
+	if err = repo.Register(ctx, withoutOpenID); !errors.Is(err, model.ErrOrderConflict) {
+		t.Fatalf("missing open ID must conflict: %v", err)
 	}
 	if found.GameID != source.GameID || found.GameNotifyURL != source.GameNotifyURL {
 		t.Fatal("snapshot overwritten")

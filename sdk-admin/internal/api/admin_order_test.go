@@ -1,8 +1,13 @@
 package api
 
 import (
+	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -63,6 +68,75 @@ func TestAdminOrderRouteRejectsInvalidScope(t *testing.T) {
 		rec:=httptest.NewRecorder()
 		mux.ServeHTTP(rec,httptest.NewRequest(http.MethodGet,p,nil))
 		if rec.Code!=400 {t.Fatalf("%s: %d",p,rec.Code)}
+	}
+}
+
+type orderTestConnector struct {
+	identity []driver.Value
+	queries []string
+}
+
+func (c *orderTestConnector) Connect(context.Context) (driver.Conn, error) { return &orderTestConn{c}, nil }
+func (c *orderTestConnector) Driver() driver.Driver { return orderTestDriver{} }
+type orderTestDriver struct{}
+func (orderTestDriver) Open(string) (driver.Conn, error) { return nil, fmt.Errorf("use connector") }
+type orderTestConn struct { connector *orderTestConnector }
+func (*orderTestConn) Prepare(string) (driver.Stmt, error) { return nil, fmt.Errorf("unexpected prepare") }
+func (*orderTestConn) Close() error { return nil }
+func (*orderTestConn) Begin() (driver.Tx, error) { return nil, fmt.Errorf("unexpected transaction") }
+func (c *orderTestConn) QueryContext(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+	c.connector.queries = append(c.connector.queries, query)
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	values := []driver.Value{int64(7), int64(1), "app", "test", "order", "", int64(100), int64(0), int64(0), int64(0), now, nil}
+	if strings.Contains(query, "attach,user_id,area_id,open_id") {
+		if len(args) != 2 || args[0].Value != int64(7) || args[1].Value != int64(1) { return nil, fmt.Errorf("incorrect detail scope: %v", args) }
+		values = append(values, "", c.connector.identity[0], c.connector.identity[1], c.connector.identity[2], nil, nil, nil, "")
+	}
+	return &orderTestRows{values: values}, nil
+}
+type orderTestRows struct { values []driver.Value; consumed bool }
+func (r *orderTestRows) Columns() []string { return make([]string, len(r.values)) }
+func (*orderTestRows) Close() error { return nil }
+func (r *orderTestRows) Next(dest []driver.Value) error {
+	if r.consumed { return io.EOF }
+	r.consumed = true
+	copy(dest, r.values)
+	return nil
+}
+
+func TestAdminOrderDetailIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		identity []driver.Value
+		want []any
+	}{
+		{"null", []driver.Value{nil, nil, nil}, []any{nil, nil, nil}},
+		{"values", []driver.Value{int64(123), int64(2147483647), "openid"}, []any{float64(123), float64(2147483647), "openid"}},
+		{"zero and empty", []driver.Value{int64(0), int64(0), ""}, []any{float64(0), float64(0), ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			connector := &orderTestConnector{identity: tc.identity}
+			db := sql.OpenDB(connector)
+			defer db.Close()
+			mux := http.NewServeMux()
+			registerAdminOrderRoutes(mux, db)
+			for _, path := range []string{"/api/sdk/admin/orders/7?gameId=1", "/api/sdk/admin/orders?gameId=1"} {
+				rec := httptest.NewRecorder()
+				mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+				if rec.Code != http.StatusOK { t.Fatalf("%s: %d %s", path, rec.Code, rec.Body.String()) }
+				var body struct { Data map[string]any `json:"data"` }
+				if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil { t.Fatal(err) }
+				item := body.Data
+				list := strings.Contains(path, "orders?")
+				if list { item = body.Data["items"].([]any)[0].(map[string]any) }
+				for i, key := range []string{"userId", "areaId", "openId"} {
+					value, found := item[key]
+					if list && found { t.Fatalf("list unexpectedly contains %s", key) }
+					if !list && (!found || value != tc.want[i]) { t.Errorf("%s = %v (present %v), want %v", key, value, found, tc.want[i]) }
+				}
+			}
+			if strings.Contains(connector.queries[1], "user_id") || strings.Contains(connector.queries[1], "area_id") || strings.Contains(connector.queries[1], "open_id") { t.Fatalf("identity selected in list query: %s", connector.queries[1]) }
+		})
 	}
 }
 
