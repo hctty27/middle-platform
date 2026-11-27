@@ -94,7 +94,7 @@ func (r *queueRows) Next(values []driver.Value) error {
 }
 
 func claimFixture(lease time.Time) [][]driver.Value {
-	return [][]driver.Value{{int64(42), "app", int64(7), "prod", "game-order", int64(100), "attach", "https://game.example/notify", "platform-order", lease.Add(-time.Hour), int64(1), int64(0), int64(8), lease}}
+	return [][]driver.Value{{int64(42), "app", int64(7), "prod", "game-order", int64(100), "attach", nil, nil, nil, "https://game.example/notify", "platform-order", lease.Add(-time.Hour), int64(1), int64(0), int64(8), lease}}
 }
 
 func openQueueStub(t *testing.T, stub *queueStub) *OrderStore {

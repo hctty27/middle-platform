@@ -47,7 +47,34 @@ func TestConcurrentNotifyClaims(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	migration, err := os.ReadFile(filepath.Join("..", "..", "..", "db", "incremental", "V0025__config_center_order_identity.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = first.ExecContext(ctx, string(migration)); err != nil {
+		t.Fatal(err)
+	}
+
 	stores := []*OrderStore{NewOrderStore(first), NewOrderStore(second)}
+	// Concurrent inserts exercise the unique-key duplicate path on both stores.
+	userID, areaID, openID := int64(1), int64(2), "openid"
+	base := model.Order{AppID: "race", GameID: 1, Env: "prod", GameOrderID: "same", Amount: 10, UserID: &userID, AreaID: &areaID, OpenID: &openID, GameNotifyURL: "https://game.example.com/notify"}
+	start := make(chan struct{})
+	results := make(chan error, 16)
+	for i := 0; i < 16; i++ {
+		go func(i int) { <-start; results <- stores[i%2].Register(ctx, base) }(i)
+	}
+	close(start)
+	for i := 0; i < 16; i++ {
+		if err := <-results; err != nil {
+			t.Fatalf("concurrent duplicate: %v", err)
+		}
+	}
+	changed := base
+	changed.OpenID = nil
+	if err := stores[1].Register(ctx, changed); !errors.Is(err, model.ErrOrderConflict) {
+		t.Fatalf("identity mismatch: %v", err)
+	}
 	const total = 16
 	for i := 0; i < total; i++ {
 		order := model.Order{

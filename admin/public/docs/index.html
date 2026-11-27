@@ -244,7 +244,7 @@ Host: api.example.com
   "message": "success",
   "data": {"snKey":"110006","zoneKey":"s1001","tsKey":"example-key"}
 }</code></pre></div>
-<p>AppID 不存在、环境未绑定或相关配置节点已停用通常返回 HTTP 404；参数非法为 400。</p></section><section id="g-orders" class="section"><div class="section-title"><h2>登记充值订单</h2></div><div class="summary">支付前登记游戏订单，支持幂等</div><div class="route"><span class="verb post">POST</span><code>/api/core/orders/{env}/{appid}</code></div>
+<p><code>tsKey</code> 未配置或为 null 时省略；空字符串仍返回。如果配置值不是字符串，接口返回配置错误（HTTP 500）。</p><p>AppID 不存在、环境未绑定或相关配置节点已停用通常返回 HTTP 404；参数非法为 400。</p></section><section id="g-orders" class="section"><div class="section-title"><h2>登记充值订单</h2></div><div class="summary">支付前登记游戏订单，支持幂等</div><div class="route"><span class="verb post">POST</span><code>/api/core/orders/{env}/{appid}</code></div>
 <p>游戏在支付流程中先向 Core 登记订单；登记成功不表示玩家已经付款。</p>
 <h3>请求 Header</h3><p>必须包含公共签名请求头：<code>Content-Type</code>、<code>x-app-id</code>、<code>x-timestamp</code>、<code>x-nonce</code>、<code>x-signature</code>。<code>x-app-id</code> 必须与 URL 中的 <code>appid</code> 完全一致。</p>
 <h3>路径参数</h3><div class="table-wrap"><table><thead><tr><th>参数</th><th>类型</th><th>必填</th><th>约束</th></tr></thead><tbody><tr><td><code>env</code></td><td>string</td><td>是</td><td>prod/test/review</td></tr><tr><td><code>appid</code></td><td>string</td><td>是</td><td>匹配 <code>^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$</code></td></tr></tbody></table></div>
@@ -252,7 +252,11 @@ Host: api.example.com
 <tr><td><code>game_order_id</code></td><td>string</td><td>是</td><td>匹配 <code>^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$</code>；同一 AppID 下跨环境唯一</td></tr>
 <tr><td><code>amount</code></td><td>integer / int64</td><td>是</td><td>金额，单位分；范围 1–9007199254740991</td></tr>
 <tr><td><code>attach</code></td><td>string</td><td>是</td><td>透传数据，允许空字符串，最大 4096 UTF-8 字节</td></tr>
+<tr><td><code>user_id</code></td><td>integer / int64</td><td>否</td><td>用户 ID；必须与 <code>area_id</code> 同时提供，范围 1–2147483647</td></tr>
+<tr><td><code>area_id</code></td><td>integer / int64</td><td>否</td><td>下单渠道区服 ID；必须与 <code>user_id</code> 同时提供，范围 1–2147483647</td></tr>
+<tr><td><code>open_id</code></td><td>string</td><td>否</td><td>只能与 <code>user_id</code>、<code>area_id</code> 一同提供；非空，最大 256 UTF-8 字节，不得包含首尾空白或控制字符</td></tr>
 </tbody></table></div>
+<p><code>user_id</code> 与 <code>area_id</code> 必须同时提供或同时省略；<code>open_id</code> 只能在两者都提供时出现，且不能为空。可选字段缺失时省略，不得传 <code>null</code>；这些身份字段仅用于订单详情，不会加入发货通知。</p>
 <p>Body 最大 64 KiB；拒绝查询参数、重复字段、未知字段和 <code>null</code>。签名必须使用实际发送的原始 JSON 字节。</p>
 <h3>请求示例</h3><div class="codebox"><div class="codehead"><span>HTTP</span><button class="copy" type="button" aria-label="复制示例">复制</button></div><pre><code>POST /api/core/orders/test/110006 HTTP/1.1
 Host: api.example.com
@@ -268,7 +272,7 @@ x-signature: &lt;使用 gameSecret 计算的 HMAC-SHA-256 小写签名&gt;
   "message": "success",
   "data": {"game_order_id":"G100","registration_status":"REGISTERED"}
 }</code></pre></div>
-<ul class="points"><li>同一 AppID 下相同参数重复登记为幂等成功；若环境、金额或 attach 不一致，返回 HTTP 409。</li><li>平台支付回调由 Core 接收，游戏端不要直接请求平台支付回调路由。</li></ul>
+<ul class="points"><li>同一 AppID 下相同参数重复登记为幂等成功；若环境、金额、attach 或可选身份字段（user_id、area_id、open_id）的存在状态或值不一致，返回 HTTP 409。</li><li>平台支付回调由 Core 接收，游戏端不要直接请求平台支付回调路由。</li></ul>
 <div class="notice warn">不能把 <code>REGISTERED</code> 当成发货依据；只有收到支付成功后的发货通知才能发放道具或货币。</div></section><section id="g-delivery" class="section"><div class="section-title"><h2>接收充值发货通知</h2></div><div class="summary">SDK Core 向游戏的固定通知地址 POST</div><div class="route"><span class="verb post">POST</span><code>{region.config.payNotifyUrl}</code></div>
 <p>支付平台通知 Core 成功且订单校验通过后，Core 异步向登记时保存的 <code>payNotifyUrl</code> 发货。此地址由游戏方提供，不是中台固定 API 路径；配置 URL 必须为 HTTP/HTTPS，不得包含查询串或片段，最大 1024 字节。</p>
 <h3>请求 Header</h3><p>包含 <code>Content-Type: application/json</code>、<code>x-app-id</code>、<code>x-timestamp</code>、<code>x-nonce</code>、<code>x-signature</code>。签名使用 <code>gameSecret</code>，时间窗口为前后 5 分钟。</p>
@@ -777,6 +781,9 @@ Content-Type: application/json
     &quot;createdAt&quot;: &quot;2026-11-17T02:30:00Z&quot;,
     &quot;paidAt&quot;: &quot;2026-11-17T02:35:00Z&quot;,
     &quot;attach&quot;: &quot;role=1001&quot;,
+    &quot;userId&quot;: 1001,
+    &quot;areaId&quot;: 1,
+    &quot;openId&quot;: &quot;user123&quot;,
     &quot;lastNotifyAt&quot;: &quot;2026-11-17T02:36:00Z&quot;,
     &quot;notifySuccessAt&quot;: null,
     &quot;nextNotifyAt&quot;: &quot;2026-11-17T02:45:00Z&quot;,
@@ -784,7 +791,7 @@ Content-Type: application/json
   }
 }</code></pre></div>
 <h3>响应字段（data）</h3>
-<div class="table-wrap"><table><thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead><tbody><tr><td><code>id</code></td><td>string</td><td>订单内部主键，十进制字符串，不要转换为 JavaScript Number</td></tr><tr><td><code>gameId</code></td><td>integer (int64)</td><td>登记时所属游戏节点 ID</td></tr><tr><td><code>appid</code></td><td>string</td><td>渠道包 AppID</td></tr><tr><td><code>env</code></td><td>string</td><td>prod / test / review</td></tr><tr><td><code>gameOrderId</code></td><td>string</td><td>游戏订单号</td></tr><tr><td><code>platformOrderNo</code></td><td>string</td><td>平台订单号，未绑定时为空字符串</td></tr><tr><td><code>amount</code></td><td>integer (int64)</td><td>登记金额，人民币分，不代表已支付金额</td></tr><tr><td><code>paymentStatus</code></td><td>integer</td><td>0 未支付；1 已支付</td></tr><tr><td><code>notifyStatus</code></td><td>integer</td><td>0 待通知；1 成功；2 失败。未支付时 0 表示未触发通知</td></tr><tr><td><code>notifyAttempts</code></td><td>integer</td><td>通知任务领取/尝试次数，手动调度本身不增加</td></tr><tr><td><code>createdAt</code></td><td>string (RFC3339)</td><td>订单登记时间 UTC</td></tr><tr><td><code>paidAt</code></td><td>string (RFC3339) / null</td><td>支付完成 UTC 时间，未支付时 null</td></tr><tr><td><code>attach</code></td><td>string</td><td>订单登记时的原始透传字符串，可为空</td></tr><tr><td><code>lastNotifyAt</code></td><td>string (RFC3339) / null</td><td>最近通知领取/开始 UTC 时间；未领取时 null</td></tr><tr><td><code>notifySuccessAt</code></td><td>string (RFC3339) / null</td><td>首次通知成功 UTC 时间；未成功时 null</td></tr><tr><td><code>nextNotifyAt</code></td><td>string (RFC3339) / null</td><td>下次计划执行或租约到期 UTC 时间；无计划时 null</td></tr><tr><td><code>lastNotifyError</code></td><td>string</td><td>最近脱敏通知错误，无错误内容时为空字符串</td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead><tbody><tr><td><code>id</code></td><td>string</td><td>订单内部主键，十进制字符串，不要转换为 JavaScript Number</td></tr><tr><td><code>gameId</code></td><td>integer (int64)</td><td>登记时所属游戏节点 ID</td></tr><tr><td><code>appid</code></td><td>string</td><td>渠道包 AppID</td></tr><tr><td><code>env</code></td><td>string</td><td>prod / test / review</td></tr><tr><td><code>gameOrderId</code></td><td>string</td><td>游戏订单号</td></tr><tr><td><code>platformOrderNo</code></td><td>string</td><td>平台订单号，未绑定时为空字符串</td></tr><tr><td><code>amount</code></td><td>integer (int64)</td><td>登记金额，人民币分，不代表已支付金额</td></tr><tr><td><code>paymentStatus</code></td><td>integer</td><td>0 未支付；1 已支付</td></tr><tr><td><code>notifyStatus</code></td><td>integer</td><td>0 待通知；1 成功；2 失败。未支付时 0 表示未触发通知</td></tr><tr><td><code>notifyAttempts</code></td><td>integer</td><td>通知任务领取/尝试次数，手动调度本身不增加</td></tr><tr><td><code>createdAt</code></td><td>string (RFC3339)</td><td>订单登记时间 UTC</td></tr><tr><td><code>paidAt</code></td><td>string (RFC3339) / null</td><td>支付完成 UTC 时间，未支付时 null</td></tr><tr><td><code>attach</code></td><td>string</td><td>订单登记时的原始透传字符串，可为空</td></tr><tr><td><code>userId</code></td><td>integer / null</td><td>登记时的用户 ID，缺失时为 null</td></tr><tr><td><code>areaId</code></td><td>integer / null</td><td>登记时的下单渠道区服 ID，缺失时为 null</td></tr><tr><td><code>openId</code></td><td>string / null</td><td>登记时的用户开放标识；登记时若提供则必须非空，缺失时为 null</td></tr><tr><td><code>lastNotifyAt</code></td><td>string (RFC3339) / null</td><td>最近通知领取/开始 UTC 时间；未领取时 null</td></tr><tr><td><code>notifySuccessAt</code></td><td>string (RFC3339) / null</td><td>首次通知成功 UTC 时间；未成功时 null</td></tr><tr><td><code>nextNotifyAt</code></td><td>string (RFC3339) / null</td><td>下次计划执行或租约到期 UTC 时间；无计划时 null</td></tr><tr><td><code>lastNotifyError</code></td><td>string</td><td>最近脱敏通知错误，无错误内容时为空字符串</td></tr></tbody></table></div>
 <div class="notice info">仅使用 gameId 和内部 id 定位，不需要 env 或 appid。订单不存在或不属于指定游戏均返回 404；不返回签名密钥或原始游戏回调 URL。</div>
 <div class="codebox"><div class="codehead"><span>HTTP 404</span><button class="copy" type="button" aria-label="复制示例">复制</button></div><pre><code>{
   &quot;code&quot;: 404,

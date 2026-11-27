@@ -733,8 +733,69 @@
             "type": "string",
             "x-maxBytes": 4096,
             "description": "允许空字符串，最大 4096 UTF-8 字节。"
+          },
+          "user_id": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 2147483647,
+            "description": "可选；必须与 area_id 同时提供。用户 ID，正整数，范围 1–2147483647。"
+          },
+          "area_id": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "maximum": 2147483647,
+            "description": "可选；必须与 user_id 同时提供。下单渠道区服 ID，正整数，范围 1–2147483647。"
+          },
+          "open_id": {
+            "type": "string",
+            "minLength": 1,
+            "x-maxBytes": 256,
+            "x-noLeadingOrTrailingWhitespace": true,
+            "x-rejectControlCharacters": true,
+            "description": "可选；只能与 user_id、area_id 一同提供。必须为非空、有效 UTF-8 字符串，最多 256 UTF-8 字节，不得包含首尾空白或控制字符。"
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "user_id"
+              ]
+            },
+            "then": {
+              "required": [
+                "area_id"
+              ]
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "area_id"
+              ]
+            },
+            "then": {
+              "required": [
+                "user_id"
+              ]
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "open_id"
+              ]
+            },
+            "then": {
+              "required": [
+                "user_id",
+                "area_id"
+              ]
+            }
+          }
+        ]
       },
       "OrderRegisterResponse": {
         "type": "object",
@@ -1919,6 +1980,7 @@
   "x-implementation-notes": [
     "订单、用户核验、角色查询、区服查询和封解禁拒绝未知字段及重复字段。",
     "普通事件 ext 和订阅消息 Body 不由中台逐项校验平台字段。",
-    "x-maxBytes 表示 UTF-8 字节上限；JSON Schema maxLength 按 Unicode 字符计数。"
+    "x-maxBytes 表示 UTF-8 字节上限；JSON Schema maxLength 按 Unicode 字符计数。",
+    "订单登记可选 user_id、area_id 必须成对提供，均为 1–2147483647 的正整数；open_id 只能随二者一起提供，且必须为非空、最多 256 UTF-8 字节、无首尾空白及控制字符。缺失时省略，不能传 null；身份字段不进入发货通知。"
   ]
 }

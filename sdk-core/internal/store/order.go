@@ -18,7 +18,7 @@ type OrderStore struct{ db *sql.DB }
 // NewOrderStore 使用 SDK Core 已有的 sql.DB 连接池。
 func NewOrderStore(db *sql.DB) *OrderStore { return &OrderStore{db: db} }
 
-const orderStateColumns = `id, appid, game_id, env, game_order_id, amount, attach, game_notify_url,
+const orderStateColumns = `id, appid, game_id, env, game_order_id, amount, attach, user_id, area_id, open_id, game_notify_url,
     COALESCE(platform_order_no,''), paid_at, payment_status, notify_status, notify_attempts`
 
 const orderColumns = orderStateColumns + `, next_notify_at`
@@ -28,7 +28,7 @@ func scanOrder(row interface{ Scan(...any) error }) (model.Order, error) {
 	var o model.Order
 	var paid, next sql.NullTime
 	err := row.Scan(&o.ID, &o.AppID, &o.GameID, &o.Env, &o.GameOrderID, &o.Amount, &o.Attach,
-		&o.GameNotifyURL, &o.PlatformOrderNo, &paid, &o.PaymentStatus, &o.NotifyStatus,
+		&o.UserID, &o.AreaID, &o.OpenID, &o.GameNotifyURL, &o.PlatformOrderNo, &paid, &o.PaymentStatus, &o.NotifyStatus,
 		&o.NotifyAttempts, &next)
 	if paid.Valid {
 		o.PaidAt = paid.Time
@@ -63,10 +63,10 @@ func (s *OrderStore) ByID(ctx context.Context, id int64) (model.Order, error) {
 // Register 以数据库唯一索引实现跨实例幂等，重复登记不刷新通知地址。
 func (s *OrderStore) Register(ctx context.Context, incoming model.Order) error {
 	_, err := s.db.ExecContext(ctx, `
-        INSERT INTO game_order(appid,game_id,env,game_order_id,amount,attach,game_notify_url)
-        VALUES(?,?,?,?,?,?,?)`,
+        INSERT INTO game_order(appid,game_id,env,game_order_id,amount,attach,user_id,area_id,open_id,game_notify_url)
+        VALUES(?,?,?,?,?,?,?,?,?,?)`,
 		incoming.AppID, incoming.GameID, incoming.Env, incoming.GameOrderID, incoming.Amount,
-		incoming.Attach, incoming.GameNotifyURL)
+		incoming.Attach, incoming.UserID, incoming.AreaID, incoming.OpenID, incoming.GameNotifyURL)
 	if err == nil {
 		return nil
 	}
@@ -78,7 +78,8 @@ func (s *OrderStore) Register(ctx context.Context, incoming model.Order) error {
 	if lookupErr != nil {
 		return fmt.Errorf("检查重复订单失败: %w", lookupErr)
 	}
-	if old.GameID != incoming.GameID || old.Env != incoming.Env || old.Amount != incoming.Amount || old.Attach != incoming.Attach {
+	if old.GameID != incoming.GameID || old.Env != incoming.Env || old.Amount != incoming.Amount || old.Attach != incoming.Attach ||
+		!old.SameIdentity(incoming.UserID, incoming.AreaID, incoming.OpenID) {
 		return model.ErrOrderConflict
 	}
 	return nil

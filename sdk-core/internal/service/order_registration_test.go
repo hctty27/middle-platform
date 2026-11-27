@@ -2,9 +2,11 @@ package service
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -120,6 +122,60 @@ func prepareRegistrationTest(t *testing.T, existing *model.Order) (
 		GameOrderID: "order-001",
 		Amount:      600,
 		Attach:      "purchase",
+	}
+}
+
+func TestRegisterIdentityValidationAndIdempotency(t *testing.T) {
+	id := func(n int64) *int64 { return &n }
+	str := func(s string) *string { return &s }
+	cases := []struct {
+		name       string
+		user, area *int64
+		open       *string
+		valid      bool
+	}{
+		{"absent", nil, nil, nil, true}, {"pair", id(1), id(2147483647), nil, true},
+		{"empty open", id(1), id(2), str(""), false}, {"open without pair", nil, nil, str("x"), false},
+		{"user only", id(1), nil, nil, false}, {"area only", nil, id(1), nil, false},
+		{"zero", id(0), id(1), nil, false}, {"negative", id(1), id(-1), nil, false},
+		{"overflow", id(2147483648), id(1), nil, false},
+		{"space", id(1), id(1), str(" a"), false}, {"control", id(1), id(1), str("a\nb"), false},
+		{"256 bytes", id(1), id(1), str(strings.Repeat("é", 128)), true},
+		{"too long", id(1), id(1), str(strings.Repeat("é", 129)), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _, orders, _, verified, req := prepareRegistrationTest(t, nil)
+			req.UserID, req.AreaID, req.OpenID = tc.user, tc.area, tc.open
+			err := svc.Register(context.Background(), "prod", registrationTestAppID, req, verified)
+			if tc.valid {
+				if err != nil || !orders.registered.SameIdentity(tc.user, tc.area, tc.open) {
+					t.Fatalf("registration: %v", err)
+				}
+			} else if !errors.Is(err, ErrInvalidOrder) || orders.findCalls != 0 {
+				t.Fatalf("invalid identity accepted: %v", err)
+			}
+		})
+	}
+	base := model.Order{AppID: registrationTestAppID, GameID: 42, Env: "prod", GameOrderID: "order-001", Amount: 600, Attach: "purchase", UserID: id(1), AreaID: id(2), OpenID: str("original")}
+	for _, tc := range []struct {
+		name       string
+		user, area *int64
+		open       *string
+		match      bool
+	}{
+		{"equal", id(1), id(2), str("original"), true}, {"missing pair", nil, nil, nil, false},
+		{"user changed", id(2), id(2), str("original"), false}, {"area changed", id(1), id(3), str("original"), false},
+		{"open absent", id(1), id(2), nil, false}, {"open changed", id(1), id(2), str("x"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _, _, _, verified, req := prepareRegistrationTest(t, &base)
+			req.UserID, req.AreaID, req.OpenID = tc.user, tc.area, tc.open
+			err := svc.Register(context.Background(), "prod", registrationTestAppID, req, verified)
+			if tc.match && err != nil || !tc.match && !errors.Is(err, model.ErrOrderConflict) {
+				t.Fatalf("unexpected result: %v", err)
+			}
+		})
 	}
 }
 
