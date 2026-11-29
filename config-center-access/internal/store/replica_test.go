@@ -44,7 +44,7 @@ func TestParseDateUTC(t *testing.T) {
 // TestValidateNodeEnvironment 验证副本节点只允许大区设置合法的环境类型。
 func TestValidateNodeEnvironment(t *testing.T) {
 	now := time.Now().UTC().Format("2006-01-02T15:04:05.999999")
-	env := "review"
+	env := "test"
 	node := remote.Node{ID: 1, NodeType: "region", EnvType: &env, Code: "r", Name: "Region",
 		Config: "{}", CreatedAt: now, UpdatedAt: now}
 	if err := validateNode(node); err != nil {
@@ -54,9 +54,11 @@ func TestValidateNodeEnvironment(t *testing.T) {
 	if err := validateNode(node); err != nil {
 		t.Fatal(err)
 	}
-	env = "test_review"
-	if err := validateNode(node); err != nil {
-		t.Fatalf("test_review environment rejected: %v", err)
+	for _, legacy := range []string{"review", "test_review"} {
+		env = legacy
+		if err := validateNode(node); err == nil {
+			t.Fatalf("accepted legacy environment %s", legacy)
+		}
 	}
 	env = "production"
 	if err := validateNode(node); err == nil {
@@ -66,7 +68,7 @@ func TestValidateNodeEnvironment(t *testing.T) {
 	if err := validateNode(node); err == nil {
 		t.Fatal("accepted bad environment")
 	}
-	env = "review"
+	env = "test"
 	node.NodeType = "game"
 	if err := validateNode(node); err == nil {
 		t.Fatal("accepted environment on game")

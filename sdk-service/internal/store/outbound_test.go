@@ -30,8 +30,9 @@ func testLookupOutboundRoute(t *testing.T, serviceCode string) {
 		{"ignores unrelated adapter configuration", "test", []driver.Value{appConfig, gameConfig, int64(1), int64(1)}, nil},
 		{"missing environment binding", "prod", nil, model.ErrNotFound},
 		{"invalid environment", "invalid", nil, model.ErrNotFound},
-		{"global switch off", "review", []driver.Value{appConfig, gameConfig, int64(0), int64(1)}, model.ErrDisabled},
-		{"channel switch off", "review", []driver.Value{appConfig, gameConfig, int64(1), int64(0)}, model.ErrDisabled},
+		{"legacy environment belongs only at SDK entry", "review", nil, model.ErrNotFound},
+		{"global switch off", "test", []driver.Value{appConfig, gameConfig, int64(0), int64(1)}, model.ErrDisabled},
+		{"channel switch off", "test", []driver.Value{appConfig, gameConfig, int64(1), int64(0)}, model.ErrDisabled},
 		{"missing app secret", "test", []driver.Value{`{}`, gameConfig, int64(1), int64(1)}, model.ErrInvalidConfig},
 		{"blank game secret", "test", []driver.Value{appConfig, `{"gameSecret":" "}`, int64(1), int64(1)}, model.ErrInvalidConfig},
 		{"invalid game secret type", "test", []driver.Value{appConfig, `{"gameSecret":123}`, int64(1), int64(1)}, model.ErrInvalidConfig},
@@ -51,7 +52,7 @@ func testLookupOutboundRoute(t *testing.T, serviceCode string) {
 			if tc.want == nil && (got.AppID != "app1" || got.Env != tc.env || got.AppSecret != "app-secret" || got.GameSecret != "game-secret" || got.AdapterName != "" || got.RoleQueryURL != "") {
 				t.Fatal("unexpected outbound routing fields")
 			}
-			if tc.env == "invalid" {
+			if tc.env == "invalid" || tc.env == "review" {
 				if connector.query != "" {
 					t.Fatal("invalid environment reached the database")
 				}
@@ -60,12 +61,12 @@ func testLookupOutboundRoute(t *testing.T, serviceCode string) {
 			if connector.query != outboundRouteQuery || strings.Contains(connector.query, "rs.config") || strings.Contains(connector.query, "rs.node_id") {
 				t.Fatalf("expected outbound query without region config, got %s", connector.query)
 			}
-			for _, condition := range []string{"sg.game_id=a.game_id", "r.game_id=a.game_id", "r.env_type=?", "r.env_type='test_review' AND ? IN ('test','review')", "ch.env=?", "COALESCE(sv.enabled, 0)", "COALESCE(ch.enabled, 0)"} {
+			for _, condition := range []string{"sg.game_id=a.game_id", "r.game_id=a.game_id", "r.env_type=?", "ch.env=?", "COALESCE(sv.enabled, 0)", "COALESCE(ch.enabled, 0)"} {
 				if !strings.Contains(connector.query, condition) {
 					t.Errorf("missing SQL condition %q", condition)
 				}
 			}
-			wantArgs := []string{tc.env, tc.env, tc.env, serviceCode, tc.env, "app1"}
+			wantArgs := []string{tc.env, tc.env, serviceCode, tc.env, "app1"}
 			if len(connector.args) != len(wantArgs) {
 				t.Fatalf("query args = %v, want %v", connector.args, wantArgs)
 			}
@@ -82,7 +83,6 @@ func TestOutboundEventReportChannelSharedAcrossEnvironments(t *testing.T) {
 	for _, tc := range []struct{ config, env, want string }{
 		{`{"appSecret":"app-secret","eventReportChannel":"fangzhou"}`, "prod", "fangzhou"},
 		{`{"appSecret":"app-secret","eventReportChannel":"fangzhou"}`, "test", "fangzhou"},
-		{`{"appSecret":"app-secret","eventReportChannel":"fangzhou"}`, "review", "fangzhou"},
 		{`{"appSecret":"app-secret","eventReportChannel":"wanxin"}`, "test", "wanxin"},
 		{`{"appSecret":"app-secret","eventReportChannel":123}`, "test", ""},
 		{`{"appSecret":"app-secret","eventReportChannel":{"test":"fangzhou"}}`, "test", ""},

@@ -64,10 +64,10 @@ func TestLookupUserCheck(t *testing.T) {
 		t.Fatalf("target=%+v err=%v", target, err)
 	}
 	if !strings.Contains(connector.query, "COALESCE(ch.enabled, 0)") ||
-		!strings.Contains(connector.query, "r.env_type='test_review' AND ? IN ('test','review')") ||
-		len(connector.args) != 5 || connector.args[0].Value != "test" ||
+		!strings.Contains(connector.query, "r.env_type=?") ||
+		len(connector.args) != 4 || connector.args[0].Value != "test" ||
 		connector.args[1].Value != "test" || connector.args[2].Value != "test" ||
-		connector.args[3].Value != "test" || connector.args[4].Value != "app1" {
+		connector.args[3].Value != "app1" {
 		t.Fatalf("unexpected query: %s, args=%v", connector.query, connector.args)
 	}
 	if _, err := New(db).Lookup(context.Background(), "app1", "bad"); !errors.Is(err, model.ErrNotFound) {
@@ -107,7 +107,7 @@ func TestLookupUserCheck(t *testing.T) {
 		{int64(1), int64(2), false, true},
 	} {
 		connector.rows = [][]driver.Value{{[]byte(`{"appSecret":"app-secret"}`), "game1", []byte(`{"gameSecret":"game-secret"}`), tc.global, tc.channel}}
-		got, err := New(db).Lookup(context.Background(), "app1", "review")
+		got, err := New(db).Lookup(context.Background(), "app1", "test")
 		if tc.invalid {
 			if !errors.Is(err, model.ErrInvalidConfig) {
 				t.Fatalf("invalid switches: %v", err)
