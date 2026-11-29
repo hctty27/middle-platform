@@ -338,6 +338,73 @@ CREATE DATABASE manual_seconds_access CHARACTER SET utf8mb4 COLLATE utf8mb4_0900
     mysql(database="manual_seconds_center", script=source("db/incremental/V0019__config_center_second_timestamps.sql"))
     mysql(database="manual_seconds_access", script=source("db/incremental/V0020__config_access_second_timestamps.sql"))
 
+    # 从上一版真实约束形态重建旧库，验证冲突拦截、数据保留与副本全量刷新。
+    mysql("CREATE DATABASE manual_review CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;")
+    mysql(database="manual_review", script=init)
+    mysql(database="manual_review", script=source("db/incremental/V0022__config_center_test_review_region_type.sql"))
+    mysql(database="manual_review", script="""ALTER TABLE sdk_channel_app
+      ADD COLUMN review_server_group_id BIGINT NULL,
+      ADD CONSTRAINT fk_app_review_group FOREIGN KEY(review_server_group_id) REFERENCES config_node(id) ON DELETE RESTRICT;
+    ALTER TABLE sdk_service_channel DROP CHECK chk_sdk_channel_env,
+      ADD CONSTRAINT chk_sdk_channel_env CHECK(env IN ('prod','test','review'));
+    INSERT INTO config_node(id,game_id,region_id,node_type,env_type,market_type,code,name,status,config,created_at,updated_at) VALUES
+      (1,NULL,NULL,'game',NULL,'domestic','g','Game',1,'{}',UTC_TIMESTAMP(),UTC_TIMESTAMP()),
+      (2,1,NULL,'region','test',NULL,'t','Test',1,'{}',UTC_TIMESTAMP(),UTC_TIMESTAMP()),
+      (3,1,NULL,'region','review',NULL,'r','Review',1,'{}',UTC_TIMESTAMP(),UTC_TIMESTAMP()),
+      (4,1,NULL,'region','test_review',NULL,'s','Shared',1,'{}',UTC_TIMESTAMP(),UTC_TIMESTAMP()),
+      (5,1,NULL,'region','prod',NULL,'p','Prod',1,'{}',UTC_TIMESTAMP(),UTC_TIMESTAMP()),
+      (10,1,2,'server_group',NULL,NULL,'tg','Test group',1,'{}',UTC_TIMESTAMP(),UTC_TIMESTAMP()),
+      (11,1,3,'server_group',NULL,NULL,'rg','Review group',1,'{}',UTC_TIMESTAMP(),UTC_TIMESTAMP()),
+      (12,1,4,'server_group',NULL,NULL,'sg','Shared group',1,'{}',UTC_TIMESTAMP(),UTC_TIMESTAMP()),
+      (13,1,5,'server_group',NULL,NULL,'pg','Prod group',1,'{}',UTC_TIMESTAMP(),UTC_TIMESTAMP());
+    INSERT INTO sdk_channel_app(id,game_id,code,name,status,config,created_at,updated_at,prod_server_group_id,test_server_group_id,review_server_group_id) VALUES
+      (101,1,'review-only','Review only',1,'{}',UTC_TIMESTAMP(),UTC_TIMESTAMP(),13,NULL,11),
+      (102,1,'same','Same',1,'{}',UTC_TIMESTAMP(),UTC_TIMESTAMP(),13,12,12),
+      (103,1,'conflict','Conflict',1,'{}',UTC_TIMESTAMP(),UTC_TIMESTAMP(),NULL,10,11);
+    INSERT INTO sdk_service_channel(service_id,channel_app_id,env,enabled,config)
+      SELECT id,101,'review',1,JSON_OBJECT('keep',true) FROM sdk_service WHERE code='user_check';
+    INSERT INTO sdk_service_channel(service_id,channel_app_id,env,enabled,config)
+      SELECT id,102,'review',1,JSON_OBJECT() FROM sdk_service WHERE code='user_check';
+    INSERT INTO sdk_service_channel(service_id,channel_app_id,env,enabled,config)
+      SELECT id,102,'test',0,JSON_OBJECT() FROM sdk_service WHERE code='user_check';
+    INSERT INTO game_order(appid,game_id,env,game_order_id,amount,attach,game_notify_url)
+      VALUES('review-only',1,'review','historic-order',100,'','https://game.example.com/pay');""")
+    migration = source("db/incremental/V0026__config_center_test_prod.sql")
+    old_epoch = mysql("SELECT epoch FROM manual_review.config_revision WHERE id=1")
+    mysql(database="manual_review", script=migration, ok=False)
+    assert_sql("SELECT test_server_group_id,review_server_group_id FROM manual_review.sdk_channel_app WHERE id=103", "10\t11")
+    assert_sql("SELECT env_type FROM manual_review.config_node WHERE id=3", "review")
+    mysql("UPDATE manual_review.sdk_channel_app SET review_server_group_id=NULL WHERE id=103")
+    mysql(database="manual_review", script=migration, ok=False)
+    assert_sql("SELECT COUNT(*) FROM manual_review.sdk_service_channel WHERE env='review'", "2")
+    mysql("UPDATE manual_review.sdk_service_channel SET enabled=1 WHERE channel_app_id=102 AND env='test'")
+    mysql(database="manual_review", script=migration)
+    assert_sql("SELECT test_server_group_id,prod_server_group_id FROM manual_review.sdk_channel_app WHERE id=101", "11\t13")
+    assert_sql("SELECT COUNT(*) FROM manual_review.config_node WHERE env_type IN ('review','test_review')", "0")
+    assert_sql("SELECT COUNT(*) FROM manual_review.sdk_service_channel WHERE env='review'", "0")
+    assert_sql("SELECT enabled,JSON_UNQUOTE(JSON_EXTRACT(config,'$.keep')) FROM manual_review.sdk_service_channel WHERE channel_app_id=101 AND env='test'", "1\ttrue")
+    assert_sql("SELECT COUNT(*) FROM manual_review.sdk_service_channel WHERE channel_app_id=102", "1")
+    assert_sql("SELECT env,game_notify_url FROM manual_review.game_order WHERE game_order_id='historic-order'", "review\thttps://game.example.com/pay")
+    assert_sql("SELECT revision FROM manual_review.config_revision WHERE id=1", "2")
+    assert_sql("SELECT COUNT(*) FROM manual_review.config_node_change_log WHERE operation='UPSERT'", "2")
+    if mysql("SELECT epoch FROM manual_review.config_revision WHERE id=1") == old_epoch:
+        raise AssertionError("迁移未切换同步世代")
+    assert_sql("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='manual_review' AND table_name='sdk_channel_app' AND column_name='review_server_group_id'", "0")
+    mysql("UPDATE manual_review.config_node SET env_type='review' WHERE id=3", ok=False)
+    mysql("UPDATE manual_review.sdk_service_channel SET env='review' WHERE channel_app_id=101", ok=False)
+
+    mysql("CREATE DATABASE manual_review_access CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;")
+    mysql(database="manual_review_access", script=replica)
+    mysql(database="manual_review_access", script=source("db/incremental/V0023__config_access_test_review_region_type.sql"))
+    mysql(database="manual_review_access", script="""INSERT INTO config_node
+      (id,game_id,region_id,node_type,env_type,market_type,code,name,status,config,created_at,updated_at)
+      VALUES(3,1,NULL,'region','review',NULL,'r','Review',1,'{}',UTC_TIMESTAMP(),UTC_TIMESTAMP());
+      UPDATE config_sync_state SET epoch=UUID(),revision=5 WHERE id=1;""")
+    mysql(database="manual_review_access", script=source("db/incremental/V0027__config_access_test_prod.sql"))
+    assert_sql("SELECT env_type FROM manual_review_access.config_node WHERE id=3", "test")
+    assert_sql("SELECT epoch,revision FROM manual_review_access.config_sync_state WHERE id=1", "NULL\t0")
+    mysql("UPDATE manual_review_access.config_node SET env_type='test_review' WHERE id=3", ok=False)
+
     print("通过：手动 SQL 初始化、升级、现有事件绑定保留、GTID 与数据库约束", flush=True)
 
 

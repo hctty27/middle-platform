@@ -204,31 +204,36 @@ export default function () {
   write('DELETE /api/config/admin/nodes/{id}', '/api/config/admin/nodes/' + region, null);
   write('DELETE /api/config/admin/nodes/{id}', '/api/config/admin/nodes/' + game, null);
 
-  // SDK public business routes; simulated external endpoints remain on loopback.
-  get('GET /api/core/config/{env}/{appid}', '/api/core/config/test/' + app, '',
+  // SDK public business routes: both external aliases exercise the same test bindings.
+  for (const env of ['test', 'review']) {
+  get('GET /api/core/config/{env}/{appid}', '/api/core/config/' + env + '/' + app, '',
     d => success(d) && d.data.snKey === app);
-  test('POST /api/service/user/check/{env}', '/api/service/user/check/test',
+  test('POST /api/service/user/check/{env}', '/api/service/user/check/' + env,
     { open_id: 'load-user' }, 'game', 200, d => success(d) && d.data === true);
-  test('POST /api/service/events/{env}', '/api/service/events/test',
+  test('POST /api/service/events/{env}', '/api/service/events/' + env,
     { event: 'login', ext: { role: { open_id: 'load-user', role_id: 'load-role', role_name: 'Load role', original_server_id: 'load-server', original_server_name: 'Load server' }, login_at_ms: Date.now() } },
     'game', 200, d => success(d) && d.data === true);
-  test('POST /api/service/subscribe/{env}', '/api/service/subscribe/test',
+  test('POST /api/service/subscribe/{env}', '/api/service/subscribe/' + env,
     { open_id: 'load-user', tpl_id: 'runner-template' }, 'game', 200,
     d => success(d) && d.data === true);
-  test('POST /api/service/role/query/{env}', '/api/service/role/query/test',
+  test('POST /api/service/role/query/{env}', '/api/service/role/query/' + env,
     { open_id: 'load-user' }, 'platform', 200, d => success(d) && Array.isArray(d.data),
     ['load-user']);
-  test('POST /api/service/server/query/{env}', '/api/service/server/query/test',
+  test('POST /api/service/server/query/{env}', '/api/service/server/query/' + env,
     { page: 1, page_size: 10, zonekey: 'load-group' }, 'platform', 200,
     d => success(d) && d.data && Array.isArray(d.data.list),
     ['1', '10', 'load-group']);
-  test('POST /api/service/role/control/{env}', '/api/service/role/control/test',
+  test('POST /api/service/role/control/{env}', '/api/service/role/control/' + env,
     { type: 'lock', role_id: 'load-role', duration: 0 }, 'platform', 200, success,
     ['lock', 'load-role', '0']);
+  }
 
   // Orders, payment callback and all order-admin endpoints.
   const orderID = 'cov-' + suffix;
   test('POST /api/core/orders/{env}/{appid}', '/api/core/orders/test/' + app,
+    { game_order_id: orderID, amount: 100, attach: 'runner-test' }, 'game', 200,
+    d => success(d) && d.data.game_order_id === orderID);
+  test('POST /api/core/orders/{env}/{appid}', '/api/core/orders/review/' + app,
     { game_order_id: orderID, amount: 100, attach: 'runner-test' }, 'game', 200,
     d => success(d) && d.data.game_order_id === orderID);
   const orderNo = 'p-' + orderID;
@@ -241,7 +246,7 @@ export default function () {
   const orders = get('GET /api/sdk/admin/orders',
     '/api/sdk/admin/orders?gameId=1&gameOrderId=' + orderID, 'admin',
     d => success(d) && Array.isArray(d.data.items)).data;
-  if (!orders || !orders.data.items.length) throw new Error('order missing in admin list');
+  if (!orders || orders.data.items.length !== 1 || orders.data.items[0].env !== 'test') throw new Error('expected exactly one canonical test order');
   const storedID = orders.data.items[0].id;
   get('GET /api/sdk/admin/orders/stats', '/api/sdk/admin/orders/stats?gameId=1', 'admin',
     d => success(d) && typeof d.data.registered === 'number');

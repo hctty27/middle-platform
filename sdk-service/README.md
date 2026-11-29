@@ -55,3 +55,7 @@ go build ./cmd/sdk-service
 用户核验使用独立 HTTP transport，事件/订阅共用另一 transport。默认每目标最大空闲连接数 32（`platform.maxIdlePerHost` 可调 1～256），事件每目标连接数上限 0（`platform.eventMaxConns` 可调 0～4096，0 表示不额外限制）；不主动拒绝、不新增重试。两池仍共享进程 CPU、数据库和网络，不是完整隔离。
 
 `log.accessEnabled: false` 默认关闭正常的 HTTP 入站成功访问日志，以及平台出站事件上报、用户核验和订阅消息的快速成功日志；HTTP 异常、平台失败和超过 `slowThreshold` 的慢调用照常记录。`accessEnabled: true` 则开启正常请求日志全量输出。订单、支付、发货、配置同步等独立业务日志不受此开关控制。原有全部 `*SampleEvery` 参数已删除，生产私有 YAML 必须移除旧字段，并清理旧的 `LOG_*_SAMPLE_EVERY`、`LOG_FORMAT`、`LOG_OUTPUT`、`LOG_SLOW_THRESHOLD` 环境变量（残留时会在配置校验阶段报错）。DEBUG 请求/响应内容维持现有行为，配置缓存默认 5s；更新线上密钥或开关时要注意缓存可见性延迟。
+
+## 环境兼容
+
+外部 SDK Service 路径支持 `prod/test/review`，其中 review 是 test 的兼容别名。测试与提审请求共用测试区服组、SDK 服务开关及缓存，原始请求路径用于验签；正式环境独立。

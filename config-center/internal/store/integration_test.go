@@ -147,13 +147,19 @@ func TestDatabaseWriteAndWebhookIntegration(t *testing.T) {
 	if game.MarketType == nil || *game.MarketType != "overseas" {
 		t.Fatalf("game market not persisted: %+v", game)
 	}
-	regionEnv := "test"
+	regionEnv := "prod"
 	region, err := store.Create(ctx, CreateNodeRequest{ParentID: game.ID, NodeType: "region", EnvType: &regionEnv, Code: "r1", Name: "Region", Status: &enabled, Config: "{}"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if region.EnvType == nil || *region.EnvType != "test" {
+	if region.EnvType == nil || *region.EnvType != "prod" {
 		t.Fatalf("region env not persisted: %+v", region)
+	}
+	// 合法的大区用途修改应产生一个同步版本，之后再绑定测试渠道。
+	testEnv := "test"
+	region, err = store.Update(ctx, region.ID, UpdateNodeRequest{EnvType: &testEnv, Name: region.Name, Status: &enabled, Config: "{}"})
+	if err != nil || region.EnvType == nil || *region.EnvType != testEnv {
+		t.Fatalf("change unbound region to test: %+v %v", region, err)
 	}
 	filtered, err := store.Children(ctx, game.ID, 1, 20, "", "test")
 	if err != nil || len(filtered.Items) != 1 || filtered.Items[0].EnvType == nil {
