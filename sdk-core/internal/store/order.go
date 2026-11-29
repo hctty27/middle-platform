@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 	"hitall.com/middle-platform/sdk-core/internal/model"
+	"hitall.com/middle-platform/shared/environment"
 )
 
 // OrderStore 在共享的 config_center 连接池中读写 game_order，不修改配置表。
@@ -78,7 +79,7 @@ func (s *OrderStore) Register(ctx context.Context, incoming model.Order) error {
 	if lookupErr != nil {
 		return fmt.Errorf("检查重复订单失败: %w", lookupErr)
 	}
-	if old.GameID != incoming.GameID || old.Env != incoming.Env || old.Amount != incoming.Amount || old.Attach != incoming.Attach ||
+	if old.GameID != incoming.GameID || !environment.Equivalent(old.Env, incoming.Env) || old.Amount != incoming.Amount || old.Attach != incoming.Attach ||
 		!old.SameIdentity(incoming.UserID, incoming.AreaID, incoming.OpenID) {
 		return model.ErrOrderConflict
 	}

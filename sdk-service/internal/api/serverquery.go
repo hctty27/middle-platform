@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"hitall.com/middle-platform/sdk-service/internal/model"
+	"hitall.com/middle-platform/shared/environment"
 	"hitall.com/middle-platform/shared/logging"
 )
 
@@ -100,7 +101,8 @@ func parseServerBody(w http.ResponseWriter, r *http.Request) (model.ServerQueryR
 func serverQueryHandler(query ServerQuerier) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		env, appID := r.PathValue("env"), r.Header.Get("x-app-id")
-		if (env != "prod" && env != "test" && env != "review") || !appIDPattern.MatchString(appID) {
+		env, validEnv := environment.Normalize(env)
+		if !validEnv || !appIDPattern.MatchString(appID) {
 			writeJSON(w, http.StatusBadRequest, response{Code: 400, Message: "环境或渠道 AppID 不合法"})
 			return
 		}

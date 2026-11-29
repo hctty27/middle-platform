@@ -17,10 +17,13 @@ func (fakeDB) PingContext(context.Context) error { return nil }
 type fakeChecker struct {
 	exists bool
 	calls  int
+	env    string
+	path   string
 }
 
-func (f *fakeChecker) Check(_ *http.Request, _, _ string, _ model.UserCheckRequest) (model.UserCheckResult, error) {
+func (f *fakeChecker) Check(r *http.Request, env, _ string, _ model.UserCheckRequest) (model.UserCheckResult, error) {
 	f.calls++
+	f.env, f.path = env, r.URL.EscapedPath()
 	return model.UserCheckResult{Exists: f.exists}, nil
 }
 
@@ -52,5 +55,18 @@ func TestUserCheckRouter(t *testing.T) {
 				t.Fatalf("响应不符合预期: %d, %s, calls=%d", rec.Code, rec.Body.String(), checker.calls)
 			}
 		})
+	}
+}
+
+func TestReviewUserCheckUsesTestWithoutRewritingPath(t *testing.T) {
+	checker := &fakeChecker{exists: true}
+	const path = "/api/service/user/check/review"
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"open_id":"x"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("x-app-id", "110006")
+	rec := httptest.NewRecorder()
+	Router(checker, fakeDB{}).ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || checker.env != "test" || checker.path != path {
+		t.Fatalf("status=%d env=%q path=%q", rec.Code, checker.env, checker.path)
 	}
 }
