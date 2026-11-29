@@ -210,7 +210,7 @@ export default function () {
   test('POST /api/service/user/check/{env}', '/api/service/user/check/test',
     { open_id: 'load-user' }, 'game', 200, d => success(d) && d.data === true);
   test('POST /api/service/events/{env}', '/api/service/events/test',
-    { event: 'login', ext: { open_id: 'load-user', roleId: 'load-role' } },
+    { event: 'login', ext: { role: { open_id: 'load-user', role_id: 'load-role', role_name: 'Load role', original_server_id: 'load-server', original_server_name: 'Load server' }, login_at_ms: Date.now() } },
     'game', 200, d => success(d) && d.data === true);
   test('POST /api/service/subscribe/{env}', '/api/service/subscribe/test',
     { open_id: 'load-user', tpl_id: 'runner-template' }, 'game', 200,
