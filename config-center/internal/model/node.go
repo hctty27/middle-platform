@@ -37,7 +37,7 @@ func (t LocalDateTime) MarshalJSON() ([]byte, error) {
 type Node struct {
 	ID       int64  `json:"id"`
 	NodeType string `json:"nodeType"`
-	// EnvType 仅大区节点使用：test 测试、review 提审、prod 正式、test_review 测试与提审共用。
+	// EnvType 仅大区节点使用：test 测试（兼容外部 review）、prod 正式。
 	EnvType *string `json:"envType"`
 	// MarketType 仅游戏节点使用：domestic 国内、overseas 海外。
 	MarketType *string       `json:"marketType"`

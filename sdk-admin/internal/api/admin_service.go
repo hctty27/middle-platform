@@ -19,7 +19,7 @@ type serviceEntry struct {
 	UpdatedAt   time.Time `json:"updatedAt"`
 }
 
-func validAdminEnv(env string) bool { return env == "prod" || env == "test" || env == "review" }
+func validAdminEnv(env string) bool { return env == "prod" || env == "test" }
 
 func registerServiceAdminRoutes(mux *http.ServeMux, h *adminStore) {
 	mux.HandleFunc("GET /api/sdk/admin/services", h.services)

@@ -163,17 +163,16 @@ func (s *Store) Update(ctx context.Context, id int64, input UpdateNodeRequest) (
 		}
 	}
 	if current.NodeType == "region" && (current.EnvType == nil || *current.EnvType != *input.EnvType) {
-		// 只阻止目标环境不再支持的既有绑定；test_review 可保留测试或提审绑定。
+		// 只阻止目标环境不再支持的既有绑定。
 		var incompatible bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
 			SELECT 1 FROM config_node sg JOIN sdk_channel_app a
 			ON (
 				(sg.id = a.prod_server_group_id AND ? <> 'prod')
-				OR (sg.id = a.test_server_group_id AND ? NOT IN ('test', 'test_review'))
-				OR (sg.id = a.review_server_group_id AND ? NOT IN ('review', 'test_review'))
+				OR (sg.id = a.test_server_group_id AND ? <> 'test')
 			)
 			WHERE sg.node_type='server_group' AND sg.region_id=?
-		)`, *input.EnvType, *input.EnvType, *input.EnvType, id).Scan(&incompatible); err != nil {
+		)`, *input.EnvType, *input.EnvType, id).Scan(&incompatible); err != nil {
 			return Node{}, err
 		}
 		if incompatible {
@@ -258,7 +257,7 @@ func (s *Store) Delete(ctx context.Context, id int64) error {
 		}
 	}
 	if current.NodeType == "server_group" {
-		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM sdk_channel_app WHERE prod_server_group_id=? OR test_server_group_id=? OR review_server_group_id=?", id, id, id).Scan(&count); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM sdk_channel_app WHERE prod_server_group_id=? OR test_server_group_id=?", id, id).Scan(&count); err != nil {
 			return err
 		}
 		if count > 0 {

@@ -20,7 +20,7 @@ type Store struct{ db *sql.DB }
 // New 使用外部提供的数据库连接池创建只读路由存储。
 func New(db *sql.DB) *Store { return &Store{db: db} }
 
-// 出站和通用路由共用环境绑定和服务开关条件；test_review 是唯一同时支持 test/review 的大区类型。
+// 出站和通用路由共用环境绑定和服务开关条件。
 const routeBinding = `
 FROM sdk_channel_app a
 JOIN config_node g ON g.id=a.game_id
@@ -29,12 +29,11 @@ LEFT JOIN sdk_node_config gs ON gs.node_id=g.id
 JOIN config_node sg ON sg.id=CASE ?
     WHEN 'prod' THEN a.prod_server_group_id
     WHEN 'test' THEN a.test_server_group_id
-    WHEN 'review' THEN a.review_server_group_id
     ELSE NULL END
     AND sg.node_type='server_group' AND sg.game_id=a.game_id AND sg.status=1
 JOIN config_node r ON r.id=sg.region_id
     AND r.node_type='region' AND r.game_id=a.game_id
-    AND r.status=1 AND (r.env_type=? OR (r.env_type='test_review' AND ? IN ('test','review')))`
+    AND r.status=1 AND r.env_type=?`
 
 const routeSwitches = `
 LEFT JOIN sdk_service sv ON sv.code=?
@@ -54,7 +53,7 @@ SELECT a.config, COALESCE(gs.config, JSON_OBJECT()),
 // VerifySchema 检查服务所需的表结构和服务目录是否已初始化。
 // 缺少必要服务时明确报错，不在启动阶段自动执行数据库迁移。
 func (s *Store) VerifySchema(ctx context.Context) error {
-	rows, err := s.db.QueryContext(ctx, routeQuery+" LIMIT 0", "prod", "prod", "prod", "role_query", "prod", "__probe__")
+	rows, err := s.db.QueryContext(ctx, routeQuery+" LIMIT 0", "prod", "prod", "role_query", "prod", "__probe__")
 	if err != nil {
 		return fmt.Errorf("核验功能依赖的数据库结构不完整: %w", err)
 	}
@@ -83,7 +82,7 @@ func (s *Store) VerifySchema(ctx context.Context) error {
 
 // Lookup 查询用户核验的渠道环境、密钥和开关。
 func (s *Store) Lookup(ctx context.Context, appID, env string) (model.Target, error) {
-	if env != "prod" && env != "test" && env != "review" {
+	if env != "prod" && env != "test" {
 		return model.Target{}, model.ErrNotFound
 	}
 	const query = `
@@ -94,11 +93,10 @@ LEFT JOIN sdk_node_config gs ON gs.node_id=g.id
 JOIN config_node sg ON sg.id=CASE ?
     WHEN 'prod' THEN a.prod_server_group_id
     WHEN 'test' THEN a.test_server_group_id
-    WHEN 'review' THEN a.review_server_group_id
     ELSE NULL END
     AND sg.node_type='server_group' AND sg.game_id=a.game_id AND sg.status=1
 JOIN config_node r ON r.id=sg.region_id
-    AND r.node_type='region' AND r.game_id=a.game_id AND r.status=1 AND (r.env_type=? OR (r.env_type='test_review' AND ? IN ('test','review')))
+    AND r.node_type='region' AND r.game_id=a.game_id AND r.status=1 AND r.env_type=?
 LEFT JOIN sdk_service sv ON sv.code='user_check'
 LEFT JOIN sdk_service_channel ch ON ch.service_id=sv.id AND ch.channel_app_id=a.id AND ch.env=?
 WHERE a.code=? AND a.status=1`
@@ -106,7 +104,7 @@ WHERE a.code=? AND a.status=1`
 	var gameCode string
 	var globalEnabled sql.NullInt64
 	var channelEnabled int
-	err := s.db.QueryRowContext(ctx, query, env, env, env, env, appID).Scan(&appJSON, &gameCode, &gameJSON, &globalEnabled, &channelEnabled)
+	err := s.db.QueryRowContext(ctx, query, env, env, env, appID).Scan(&appJSON, &gameCode, &gameJSON, &globalEnabled, &channelEnabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.Target{}, model.ErrNotFound
 	}
@@ -138,7 +136,7 @@ func (s *Store) LookupService(ctx context.Context, appID, env, serviceCode strin
 		serviceCode != "event_report" && serviceCode != "subscribe_message" {
 		return model.Target{}, model.ErrInvalidConfig
 	}
-	if env != "prod" && env != "test" && env != "review" {
+	if env != "prod" && env != "test" {
 		return model.Target{}, model.ErrNotFound
 	}
 	if serviceCode == "event_report" || serviceCode == "subscribe_message" {
@@ -147,7 +145,7 @@ func (s *Store) LookupService(ctx context.Context, appID, env, serviceCode strin
 	var appJSON, gameJSON, regionJSON []byte
 	var gameCode string
 	var globalEnabled, channelEnabled int
-	err := s.db.QueryRowContext(ctx, routeQuery, env, env, env, serviceCode, env, appID).Scan(
+	err := s.db.QueryRowContext(ctx, routeQuery, env, env, serviceCode, env, appID).Scan(
 		&appJSON, &gameCode, &gameJSON, &regionJSON, &globalEnabled, &channelEnabled,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -212,7 +210,7 @@ func (s *Store) LookupService(ctx context.Context, appID, env, serviceCode strin
 func (s *Store) lookupOutboundRoute(ctx context.Context, appID, env, serviceCode string) (model.Target, error) {
 	var appJSON, gameJSON []byte
 	var globalEnabled, channelEnabled int
-	err := s.db.QueryRowContext(ctx, outboundRouteQuery, env, env, env, serviceCode, env, appID).Scan(
+	err := s.db.QueryRowContext(ctx, outboundRouteQuery, env, env, serviceCode, env, appID).Scan(
 		&appJSON, &gameJSON, &globalEnabled, &channelEnabled,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
