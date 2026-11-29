@@ -69,3 +69,5 @@ traffic 比较正常平台请求日志开/关与路由 TTL 0s/1s，连接池隔�
 `traffic-multi` 手动档模拟 16 个游戏、256 个渠道包（各游戏独立 GameSecret，每渠道独立 AppSecret），按均匀轮转选择渠道，固定 1:1:2，比较 TTL=0s/1s，均关闭正常请求日志、独立连接池32、不限制事件连接；再探索总 2000/3000/5000 QPS，失败停止升档，低档和恢复必须通过。原单热点、订单和支付场景不变。日常 `traffic-quick` 仅额外执行 10 秒 16 渠道回归，不开启长测。所有游戏、密钥和 SQL 均为临时 Runner 合成数据，不使用生产。该档使用 loadtest 构建与独立回环诊断端口，报告每阶段 DB 连接等待差值、GC 次数/暂停、堆内存和 goroutine 数，并保留 CPU/RSS、MySQL 计数；pprof 采样有开销，不能视为正式配置容量。正式构建无诊断接口。
 
 独立 Windows 压测见 [执行手册](INDEPENDENT.md)。与仅回环 Runner 脚本隔离，须手动指定授权测试 HTTPS 入口和仓库外测试渠道 JSON，逐档人工升压；CI 不运行该脚本。
+
+登录事件压测使用 `ext.role` / `login_at_ms` 协议，合成渠道配置显式包含 `eventReportChannel: fangzhou`。

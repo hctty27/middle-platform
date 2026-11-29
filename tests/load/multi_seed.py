@@ -19,7 +19,7 @@ def generate():
         secrets.append(f"({game},JSON_OBJECT('gameSecret','runner-load-game-only-{g}'))")
     for i in range(APPS):
         g = i % GAMES
-        apps.append(f"({1000+i},{100+3*g},'load-app-{i}','Fixture App {i}',1,JSON_OBJECT('appSecret','runner-load-platform-only-{i}','tsKey','load-ts-{i}'),{102+3*g},UTC_TIMESTAMP(),UTC_TIMESTAMP())")
+        apps.append(f"({1000+i},{100+3*g},'load-app-{i}','Fixture App {i}',1,JSON_OBJECT('appSecret','runner-load-platform-only-{i}','tsKey','load-ts-{i}','eventReportChannel','fangzhou'),{102+3*g},UTC_TIMESTAMP(),UTC_TIMESTAMP())")
     return "\n".join([
         "START TRANSACTION;",
         "INSERT INTO config_node (id,game_id,region_id,node_type,env_type,market_type,code,name,status,config,created_at,updated_at) VALUES " + ",\n".join(nodes) + ";",

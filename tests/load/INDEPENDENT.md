@@ -58,3 +58,5 @@ Windows Runner 已验证可以读取本机安装的 k6；JSON 只放 Runner 本�
 - 独立脚本只能校验客户端结果，不读取远端 Mock 计数，不开启远程 pprof。GC/DB 细项先在 Runner 的 traffic-multi 档验证。没有现成生产指标端点；生产监控/告警需单独设计与部署。
 
 测试完成清理本地测试数据与报告，移除环境变量。正式服务器未经维护窗口、隔离容量和真实平台配额确认，不直接发高压测试。
+
+登录事件压测渠道须配置 `eventReportChannel: fangzhou`（渠道应用 JSON 配置），并开启 test 环境的事件上报服务。该脚本使用现行 `ext.role` 与 `login_at_ms` 协议。
