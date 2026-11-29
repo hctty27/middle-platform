@@ -16,7 +16,7 @@ CREATE TABLE config_node (
     game_id BIGINT NULL,
     region_id BIGINT NULL,
     node_type VARCHAR(20) NOT NULL,
-    env_type VARCHAR(16) COLLATE utf8mb4_bin NULL COMMENT 'test/review/prod/test_review; NULL=legacy unclassified',
+    env_type VARCHAR(16) COLLATE utf8mb4_bin NULL COMMENT 'test/prod; NULL=legacy unclassified',
     market_type VARCHAR(16) COLLATE utf8mb4_bin NULL COMMENT '游戏运营地区：domestic国内，overseas海外',
     code VARCHAR(128) COLLATE utf8mb4_bin NOT NULL,
     name VARCHAR(128) NOT NULL,
@@ -36,7 +36,7 @@ CREATE TABLE config_node (
     ),
     CONSTRAINT chk_config_node_status CHECK (status IN (0, 1)),
     CONSTRAINT chk_config_node_env_type CHECK (
-        (node_type = 'region' AND (env_type IS NULL OR env_type IN ('test', 'review', 'prod', 'test_review')))
+        (node_type = 'region' AND (env_type IS NULL OR env_type IN ('test', 'prod')))
         OR (node_type <> 'region' AND env_type IS NULL)
     ),
     CONSTRAINT chk_config_node_market_type CHECK (
@@ -100,13 +100,11 @@ CREATE TABLE sdk_channel_app (
     updated_at DATETIME(0) NOT NULL,
     prod_server_group_id BIGINT NULL COMMENT '正式服区服组',
     test_server_group_id BIGINT NULL COMMENT '测试服区服组',
-    review_server_group_id BIGINT NULL COMMENT '提审服区服组',
     UNIQUE KEY uq_channel_app_code (code),
     KEY idx_channel_app_game (game_id),
     CONSTRAINT chk_channel_app_status CHECK (status IN (0, 1)),
     CONSTRAINT fk_app_prod_group FOREIGN KEY (prod_server_group_id) REFERENCES config_node(id) ON DELETE RESTRICT,
-    CONSTRAINT fk_app_test_group FOREIGN KEY (test_server_group_id) REFERENCES config_node(id) ON DELETE RESTRICT,
-    CONSTRAINT fk_app_review_group FOREIGN KEY (review_server_group_id) REFERENCES config_node(id) ON DELETE RESTRICT
+    CONSTRAINT fk_app_test_group FOREIGN KEY (test_server_group_id) REFERENCES config_node(id) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
   COMMENT='游戏级渠道应用公共配置';
 
@@ -116,7 +114,7 @@ CREATE TABLE game_order (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '内部主键',
     appid VARCHAR(128) COLLATE utf8mb4_bin NOT NULL COMMENT '应用 Code',
     game_id BIGINT NOT NULL COMMENT '登记时所属游戏 ID，通知补偿固定读取该游戏的主密钥',
-    env VARCHAR(16) COLLATE utf8mb4_bin NOT NULL COMMENT 'prod/test/review',
+    env VARCHAR(16) COLLATE utf8mb4_bin NOT NULL COMMENT 'prod/test; review retained for historical orders',
     game_order_id VARCHAR(128) COLLATE utf8mb4_bin NOT NULL COMMENT '游戏订单号',
     amount BIGINT UNSIGNED NOT NULL COMMENT '预期实付，人民币分',
     attach TEXT NOT NULL COMMENT '原始透传字符串',
@@ -167,7 +165,7 @@ CREATE TABLE sdk_service_channel (
     id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
     service_id BIGINT NOT NULL COMMENT '关联 sdk_service.id',
     channel_app_id BIGINT NOT NULL COMMENT '关联 config_channel_app.id',
-    env VARCHAR(16) COLLATE utf8mb4_bin NOT NULL COMMENT 'prod/test/review',
+    env VARCHAR(16) COLLATE utf8mb4_bin NOT NULL COMMENT 'prod/test',
     enabled TINYINT NOT NULL DEFAULT 0 COMMENT '目标开关',
     config JSON NOT NULL COMMENT '服务扩展配置',
     created_at DATETIME(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -176,7 +174,7 @@ CREATE TABLE sdk_service_channel (
     KEY idx_sdk_channel_app_env (channel_app_id,env),
     CONSTRAINT fk_sdk_channel_service FOREIGN KEY (service_id)
         REFERENCES sdk_service(id) ON DELETE RESTRICT,
-    CONSTRAINT chk_sdk_channel_env CHECK (env IN ('prod','test','review')),
+    CONSTRAINT chk_sdk_channel_env CHECK (env IN ('prod','test')),
     CONSTRAINT chk_sdk_channel_enabled CHECK (enabled IN (0,1)),
     CONSTRAINT chk_sdk_channel_config CHECK (JSON_TYPE(config)='OBJECT')
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='SDK 渠道包功能绑定';

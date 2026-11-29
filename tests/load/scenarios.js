@@ -137,7 +137,7 @@ export function runEndpoint(selected) {
       break;
     case 'event-report':
       path = '/api/service/events/test';
-      body = JSON.stringify({ event: 'login', ext: { roleId: 'load-role-' + index, open_id: 'load-user-' + index, server_id: selectedFixture.zone } });
+      body = JSON.stringify({ event: 'login', ext: { role: { role_id: 'load-role-' + index, open_id: 'load-user-' + index, role_name: 'Load role', original_server_id: String(selectedFixture.zone), original_server_name: 'Load server' }, login_at_ms: Date.now() } });
       res = http.post(base + path, body, { headers: gameHeaders(path, body, selectedFixture.app, selectedFixture.gameSecret), tags: { name: selected }, timeout: '5s' });
       record(res, selected, jsonOK(res, j => j.code === 0 && j.data === true));
       break;

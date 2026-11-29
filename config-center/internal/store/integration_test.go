@@ -147,13 +147,19 @@ func TestDatabaseWriteAndWebhookIntegration(t *testing.T) {
 	if game.MarketType == nil || *game.MarketType != "overseas" {
 		t.Fatalf("game market not persisted: %+v", game)
 	}
-	regionEnv := "test"
+	regionEnv := "prod"
 	region, err := store.Create(ctx, CreateNodeRequest{ParentID: game.ID, NodeType: "region", EnvType: &regionEnv, Code: "r1", Name: "Region", Status: &enabled, Config: "{}"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if region.EnvType == nil || *region.EnvType != "test" {
+	if region.EnvType == nil || *region.EnvType != "prod" {
 		t.Fatalf("region env not persisted: %+v", region)
+	}
+	// 合法的大区用途修改应产生一个同步版本，之后再绑定测试渠道。
+	testEnv := "test"
+	region, err = store.Update(ctx, region.ID, UpdateNodeRequest{EnvType: &testEnv, Name: region.Name, Status: &enabled, Config: "{}"})
+	if err != nil || region.EnvType == nil || *region.EnvType != testEnv {
+		t.Fatalf("change unbound region to test: %+v %v", region, err)
 	}
 	filtered, err := store.Children(ctx, game.ID, 1, 20, "", "test")
 	if err != nil || len(filtered.Items) != 1 || filtered.Items[0].EnvType == nil {
@@ -175,43 +181,21 @@ func TestDatabaseWriteAndWebhookIntegration(t *testing.T) {
 	if !errors.Is(err, ErrConflict) || !errors.Is(err, ErrRegionEnvInUse) {
 		t.Fatalf("changing a test-bound region to prod should conflict: %v", err)
 	}
-	// 测试大区可以升级为测试提审；原测试绑定继续有效，且同一区服组可同时绑定提审。
-	shared := "test_review"
-	region, err = store.Update(ctx, region.ID, UpdateNodeRequest{EnvType: &shared, Name: region.Name, Status: &enabled, Config: "{}"})
-	if err != nil || region.EnvType == nil || *region.EnvType != shared {
-		t.Fatalf("changing a test-bound region to test_review should succeed: %+v, %v", region, err)
-	}
-	app, err = store.UpdateChannelApp(ctx, app.ID, model.UpdateChannelAppRequest{
-		Name: app.Name, Status: &enabled, Config: app.Config, Remark: app.Remark,
-		TestServerGroupID: &group.ID, ReviewServerGroupID: &group.ID,
-	})
-	if err != nil {
-		t.Fatalf("binding one test_review group to test and review should succeed: %v", err)
-	}
-	for _, env := range []string{"test", "review"} {
-		options, optionErr := store.ServerGroupOptions(ctx, game.ID, env, "")
-		if optionErr != nil {
-			t.Fatalf("%s options: %v", env, optionErr)
+	// 管理端只能使用 test/prod；废弃的独立提审类型不再可写或查询。
+	for _, legacy := range []string{"review", "test_review"} {
+		if _, err = store.Update(ctx, region.ID, UpdateNodeRequest{EnvType: &legacy, Name: region.Name, Status: &enabled, Config: "{}"}); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("accepted legacy region type %s: %v", legacy, err)
 		}
-		found := false
-		for _, option := range options {
-			if option.ID == group.ID {
-				found = true
-				break
-			}
+		if _, err = store.ServerGroupOptions(ctx, game.ID, legacy, ""); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("accepted legacy group environment %s: %v", legacy, err)
 		}
-		if !found {
-			t.Fatalf("test_review group %d missing from %s options: %+v", group.ID, env, options)
+		if _, err = store.Children(ctx, game.ID, 1, 20, "", legacy); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("accepted legacy region filter %s: %v", legacy, err)
 		}
 	}
-	filtered, err = store.Children(ctx, game.ID, 1, 20, "", "test_review")
-	if err != nil || len(filtered.Items) != 1 || filtered.Items[0].EnvType == nil || *filtered.Items[0].EnvType != "test_review" {
-		t.Fatalf("test_review region filter: %+v, %v", filtered, err)
-	}
-	// 当同一大区已有提审绑定时，改回纯测试类型必须被拒绝。
-	_, err = store.Update(ctx, region.ID, UpdateNodeRequest{EnvType: func() *string { v := "test"; return &v }(), Name: region.Name, Status: &enabled, Config: "{}"})
-	if !errors.Is(err, ErrConflict) || !errors.Is(err, ErrRegionEnvInUse) {
-		t.Fatalf("changing a test_review region with review binding to test should conflict: %v", err)
+	options, err := store.ServerGroupOptions(ctx, game.ID, "test", "")
+	if err != nil || len(options) != 1 || options[0].ID != group.ID {
+		t.Fatalf("test group options: %+v %v", options, err)
 	}
 	// 未绑定时所有服务默认关闭，显式渠道开启、关闭和全局开关均须保留。
 	if _, err = db.ExecContext(ctx, `INSERT INTO sdk_service (id,code,name,enabled)
@@ -592,9 +576,9 @@ func TestDatabaseWriteAndWebhookIntegration(t *testing.T) {
 			return updated
 		}
 		region = assertChange(region, "prod")
-		region = assertChange(region, "review")
-		// 分别覆盖正式、测试、提审三个绑定字段；拒绝修改和同环境保存均不得递增版本。
-		for _, env := range []string{"prod", "test", "review"} {
+		region = assertChange(region, "test")
+		// 分别覆盖正式、测试两个绑定字段；拒绝修改和同环境保存均不得递增版本。
+		for _, env := range []string{"prod", "test"} {
 			if *region.EnvType != env {
 				region = assertChange(region, env)
 			}
@@ -604,8 +588,6 @@ func TestDatabaseWriteAndWebhookIntegration(t *testing.T) {
 				input.ProdServerGroupID = &group.ID
 			case "test":
 				input.TestServerGroupID = &group.ID
-			case "review":
-				input.ReviewServerGroupID = &group.ID
 			}
 			boundApp, err := store.CreateChannelApp(ctx, input)
 			if err != nil {
@@ -645,7 +627,7 @@ func TestDatabaseWriteAndWebhookIntegration(t *testing.T) {
 		if _, err := db.ExecContext(ctx, "UPDATE config_node SET env_type=NULL WHERE id=?", empty.ID); err != nil {
 			t.Fatal(err)
 		}
-		assertChange(empty, "review")
+		assertChange(empty, "test")
 	})
 }
 
@@ -677,7 +659,7 @@ var integrationSchema = []string{
 		CONSTRAINT chk_config_node_type CHECK(node_type IN ('game','region','server_group')),
 		CONSTRAINT chk_config_node_status CHECK(status IN(0,1)),
         CONSTRAINT chk_config_node_env_type CHECK(
-            (node_type='region' AND (env_type IS NULL OR env_type IN ('test','review','prod','test_review')))
+            (node_type='region' AND (env_type IS NULL OR env_type IN ('test','prod')))
             OR (node_type<>'region' AND env_type IS NULL)
         ),
         CONSTRAINT chk_config_node_market_type CHECK(
@@ -718,7 +700,7 @@ var integrationSchema = []string{
 		id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,game_id BIGINT NOT NULL,
 		code VARCHAR(128) COLLATE utf8mb4_bin NOT NULL,name VARCHAR(128) NOT NULL,
 		status TINYINT NOT NULL,config JSON NOT NULL,remark VARCHAR(500) NULL,
-        prod_server_group_id BIGINT NULL,test_server_group_id BIGINT NULL,review_server_group_id BIGINT NULL,
+        prod_server_group_id BIGINT NULL,test_server_group_id BIGINT NULL,
         created_at DATETIME(3) NOT NULL,updated_at DATETIME(3) NOT NULL,
         UNIQUE KEY uq_channel_app_code(code)
 	) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,

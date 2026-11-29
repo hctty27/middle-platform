@@ -18,12 +18,14 @@ const registrationTestAppID = "app1001"
 
 type countingRegistrationConfigReader struct {
 	calls int
+	env   string
 	app   model.ChannelApp
 	group *model.BoundGroup
 }
 
-func (r *countingRegistrationConfigReader) Lookup(_ context.Context, _, _ string) (model.ChannelApp, *model.BoundGroup, error) {
+func (r *countingRegistrationConfigReader) Lookup(_ context.Context, _, env string) (model.ChannelApp, *model.BoundGroup, error) {
 	r.calls++
+	r.env = env
 	return r.app, r.group, nil
 }
 
@@ -224,5 +226,36 @@ func TestRegisterDuplicateOrderReusesVerifiedConfig(t *testing.T) {
 	}
 	if notifier.validateCalls != 0 {
 		t.Fatalf("重复订单不应重新读取或校验通知配置: got=%d", notifier.validateCalls)
+	}
+}
+
+func TestReviewRegistrationUsesTestAndPreservesOriginalSignature(t *testing.T) {
+	svc, reader, orders, _, _, req := prepareRegistrationTest(t, nil)
+	body := []byte(`{"game_order_id":"order-001","amount":600,"attach":"purchase"}`)
+	r := httptest.NewRequest(http.MethodPost, "/api/core/orders/review/"+registrationTestAppID, nil)
+	r.SetPathValue("env", "review")
+	r.SetPathValue("appid", registrationTestAppID)
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
+	nonce := "0123456789abcdee"
+	r.Header.Set("x-app-id", registrationTestAppID)
+	r.Header.Set("x-timestamp", ts)
+	r.Header.Set("x-nonce", nonce)
+	r.Header.Set("x-signature", signature.SignGameRequest([]byte("game-secret"), r.Method, r.URL.EscapedPath(), registrationTestAppID, ts, nonce, body))
+	verified, err := svc.VerifyRegistration(r, body, "review", registrationTestAppID)
+	if err != nil || verified.Env != "test" || reader.env != "test" {
+		t.Fatalf("review verify: %+v %v env=%q", verified, err, reader.env)
+	}
+	if err := svc.Register(context.Background(), "review", registrationTestAppID, req, verified); err != nil || orders.registered.Env != "test" {
+		t.Fatalf("review register: %v env=%q", err, orders.registered.Env)
+	}
+	old := orders.registered
+	old.Env = "review"
+	orders.existing = &old
+	if err := svc.Register(context.Background(), "test", registrationTestAppID, req, verified); err != nil || orders.registerCalls != 1 {
+		t.Fatalf("historical review retry: %v registrations=%d", err, orders.registerCalls)
+	}
+	old.Env = "prod"
+	if err := svc.Register(context.Background(), "test", registrationTestAppID, req, verified); !errors.Is(err, model.ErrOrderConflict) {
+		t.Fatalf("production must remain isolated: %v", err)
 	}
 }

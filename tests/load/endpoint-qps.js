@@ -136,7 +136,7 @@ function requestPlan(seq) {
   case 'service-user-check': return { ...base, mode:'game', path:'/api/service/user/check/test',
     body:{open_id:'load-user'} };
   case 'service-event': return { ...base, mode:'game', path:'/api/service/events/test',
-    body:{event:'login',ext:{open_id:'load-user',roleId:'load-role'}} };
+    body:{event:'login',ext:{role:{open_id:'load-user',role_id:'load-role',role_name:'Load role',original_server_id:'load-server',original_server_name:'Load server'},login_at_ms:Date.now()}} };
   case 'service-subscribe': return { ...base, mode:'game', path:'/api/service/subscribe/test',
     body:{open_id:'load-user',tpl_id:'runner-template'} };
   case 'service-role-query': return { ...base, mode:'platform', path:'/api/service/role/query/test',

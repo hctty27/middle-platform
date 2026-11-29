@@ -14,6 +14,7 @@ import (
 	"hitall.com/middle-platform/sdk-core/internal/auth"
 	"hitall.com/middle-platform/sdk-core/internal/model"
 	"hitall.com/middle-platform/sdk-core/internal/payment"
+	"hitall.com/middle-platform/shared/environment"
 	"hitall.com/middle-platform/shared/logging"
 )
 
@@ -121,6 +122,7 @@ func (s *OrderService) VerifyRegistration(r *http.Request, body []byte, env, app
 	if !validEnv(env) || !orderIDPattern.MatchString(appid) {
 		return VerifiedRegistration{}, ErrInvalidOrder
 	}
+	env, _ = environment.Normalize(env)
 	app, group, err := s.ConfigReader.Lookup(r.Context(), appid, env)
 	if err != nil {
 		return VerifiedRegistration{}, err
@@ -143,10 +145,16 @@ func (s *OrderService) VerifyRegistration(r *http.Request, body []byte, env, app
 	}, nil
 }
 
-func validEnv(env string) bool { return env == "prod" || env == "test" || env == "review" }
+func validEnv(env string) bool {
+	_, ok := environment.Normalize(env)
+	return ok
+}
 
 // Register 将游戏订单和大区通知地址存为快照，重复请求必须保持业务参数一致。
 func (s *OrderService) Register(ctx context.Context, env, appid string, req model.RegisterOrder, verified VerifiedRegistration) (resultErr error) {
+	if normalized, ok := environment.Normalize(env); ok {
+		env = normalized
+	}
 	started := time.Now()
 	stage := "validate"
 	idempotent := false
@@ -185,7 +193,7 @@ func (s *OrderService) Register(ctx context.Context, env, appid string, req mode
 	stage = "find_order"
 	previous, lookupErr := s.Orders.Find(ctx, appid, req.GameOrderID)
 	if lookupErr == nil {
-		if previous.GameID != verified.App.GameID || previous.Env != env || previous.Amount != req.Amount || previous.Attach != req.Attach ||
+		if previous.GameID != verified.App.GameID || !environment.Equivalent(previous.Env, env) || previous.Amount != req.Amount || previous.Attach != req.Attach ||
 			!previous.SameIdentity(req.UserID, req.AreaID, req.OpenID) {
 			return model.ErrOrderConflict
 		}

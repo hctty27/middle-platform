@@ -100,8 +100,8 @@ func validateSchema(ctx context.Context, conn *sql.Conn) error {
 		WHERE constraint_schema=DATABASE() AND constraint_name='chk_config_node_env_type'`).Scan(&clause); err != nil {
 		return err
 	}
-	if strings.Contains(clause, "production") || !strings.Contains(clause, "prod") || !strings.Contains(clause, "test_review") {
-		return errors.New("大区环境 CHECK 约束已过时，请手工执行 db/incremental/V0022__config_center_test_review_region_type.sql")
+	if strings.Contains(clause, "production") || !strings.Contains(clause, "prod") || !strings.Contains(clause, "test") || strings.Contains(clause, "review") {
+		return errors.New("大区环境 CHECK 约束已过时，请手工执行 db/incremental/V0026__config_center_test_prod.sql")
 	}
 	{
 		var count int

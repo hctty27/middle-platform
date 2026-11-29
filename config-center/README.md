@@ -20,9 +20,9 @@ go run ./cmd/config-center -config configs/config-dev.yaml
 
 ## 大区环境类型
 
-`region.env_type` 支持 `test`、`review`、`prod`、`test_review`。`test_review` 是大区类型，不是 SDK 请求环境；其下的区服组可同时用于渠道包的 `test` 测试绑定和 `review` 提审绑定。两个绑定字段仍独立维护，可以指向同一区服组，也可以分别指向不同区服组。
+`region.env_type` 只支持 `test` 和 `prod`。渠道应用只维护测试、正式两个区服组绑定，外部 SDK 请求 `review` 作为 `test` 别名。
 
-已有 `config_center` 数据库升级前先备份，再手工执行一次 `db/incremental/V0022__config_center_test_review_region_type.sql`，必须在部署新版 `config-center` 前完成。新建空库使用的 `db/full/config_center.sql` 已包含新约束，不需要执行 V0022。服务启动会校验 CHECK 约束，不会自动执行迁移；未升级的旧库会被判定为结构过时。
+存量库须先备份、检查冲突，并停止所有旧版本实例后执行 `db/incremental/V0026__config_center_test_prod.sql`。详细顺序和迁移策略见 [提审环境迁移](../ops/REVIEW-ENVIRONMENT-MIGRATION.md)。新建空库使用 `db/full/config_center.sql`，不执行旧增量脚本。
 
 ## 内部 UTC 时间
 

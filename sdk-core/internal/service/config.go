@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"hitall.com/middle-platform/sdk-core/internal/model"
+	"hitall.com/middle-platform/shared/environment"
 )
 
 // Reader 只提供公开配置接口需要的三个字段，不参与订单登记的配置查询。
@@ -29,11 +30,13 @@ func (s *ConfigService) Get(ctx context.Context, env, appID string) (model.Confi
 	if !validPublicConfigRequest(env, appID) {
 		return model.ConfigResponse{}, model.ErrInvalidRequest
 	}
+	env, _ = environment.Normalize(env)
 	return s.reader.LookupPublicConfig(ctx, appID, env)
 }
 
 func validPublicConfigRequest(env, appID string) bool {
-	return (env == "test" || env == "review" || env == "prod") &&
+	_, ok := environment.Normalize(env)
+	return ok &&
 		strings.TrimSpace(appID) != "" && utf8.RuneCountInString(appID) <= 128
 }
 
@@ -42,6 +45,7 @@ func (s *ConfigService) GetJSON(ctx context.Context, env, appID string) (string,
 	if !validPublicConfigRequest(env, appID) {
 		return "", model.ErrInvalidRequest
 	}
+	env, _ = environment.Normalize(env)
 	if reader, ok := s.reader.(interface {
 		LookupPublicConfigJSON(context.Context, string, string) (string, error)
 	}); ok {

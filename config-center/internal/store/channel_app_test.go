@@ -27,10 +27,10 @@ func TestRegionSupportsEnv(t *testing.T) {
 		{"prod", "test", false},
 		{"test", "test", true},
 		{"test", "review", false},
-		{"review", "review", true},
+		{"review", "review", false},
 		{"review", "test", false},
-		{"test_review", "test", true},
-		{"test_review", "review", true},
+		{"test_review", "test", false},
+		{"test_review", "review", false},
 		{"test_review", "prod", false},
 		{"test_review", "test_review", false},
 	} {

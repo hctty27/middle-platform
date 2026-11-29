@@ -37,7 +37,11 @@ func TestGetUsesFixedFieldsForEveryEnvironment(t *testing.T) {
 		if !reflect.DeepEqual(got, reader.config) {
 			t.Fatalf("%s: got %+v, want %+v", env, got, reader.config)
 		}
-		if reader.calls != 1 || reader.env != env || reader.appID != "app1001" {
+		wantEnv := env
+		if wantEnv == "review" {
+			wantEnv = "test"
+		}
+		if reader.calls != 1 || reader.env != wantEnv || reader.appID != "app1001" {
 			t.Fatalf("%s: unexpected query args: %+v", env, reader)
 		}
 	}
@@ -82,5 +86,18 @@ func TestConfigResponseOptionalTSKey(t *testing.T) {
 	}
 	if string(encoded) != `{"snKey":"app1001","zoneKey":"group1001","tsKey":""}` {
 		t.Fatalf("empty tsKey must be retained: %s", encoded)
+	}
+}
+
+func TestGetJSONReviewUsesTest(t *testing.T) {
+	reader := &fakeReader{config: model.ConfigResponse{SnKey: "app", ZoneKey: "test-group"}}
+	svc := NewConfigService(reader)
+	got, err := svc.GetJSON(context.Background(), "review", "app")
+	if err != nil || reader.env != "test" {
+		t.Fatalf("review: %q %v env=%q", got, err, reader.env)
+	}
+	want, err := svc.GetJSON(context.Background(), "test", "app")
+	if err != nil || got != want {
+		t.Fatalf("test: %q %v", want, err)
 	}
 }

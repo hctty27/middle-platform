@@ -15,6 +15,7 @@ import (
 	"hitall.com/middle-platform/sdk-service/internal/auth"
 	"hitall.com/middle-platform/sdk-service/internal/model"
 	"hitall.com/middle-platform/sdk-service/internal/platform"
+	"hitall.com/middle-platform/shared/environment"
 	"hitall.com/middle-platform/shared/logging"
 )
 
@@ -134,7 +135,8 @@ func routerServices(checker UserChecker, db Pinger, role RoleQuerier, server Ser
 	registerWithTimeout(mux, "POST /api/service/user/check/{env}", options.RequestTimeout, func(w http.ResponseWriter, r *http.Request) {
 		env := r.PathValue("env")
 		appID := r.Header.Get("x-app-id")
-		if (env != "prod" && env != "test" && env != "review") || !appIDPattern.MatchString(appID) {
+		env, validEnv := environment.Normalize(env)
+		if !validEnv || !appIDPattern.MatchString(appID) {
 			writeJSON(w, http.StatusBadRequest, response{Code: 400, Message: "环境或渠道 AppID 不合法"})
 			return
 		}

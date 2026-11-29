@@ -590,7 +590,7 @@
             "review"
           ]
         },
-        "description": "SDK 环境；test_review 不是 SDK env。"
+        "description": "SDK 对外环境：prod 为正式，test 为测试，review 与 test 等效。签名使用原始请求路径；test_review 不合法。"
       },
       "OrderAppIDPath": {
         "name": "appid",

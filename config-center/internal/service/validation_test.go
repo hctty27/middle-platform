@@ -5,10 +5,10 @@ import (
 	"testing"
 )
 
-// TestRegionEnvironmentValidation 覆盖测试服、提审服、正式服、测试提审服以及非法环境分类。
+// TestRegionEnvironmentValidation 覆盖测试服、正式服以及废弃/非法环境分类。
 func TestRegionEnvironmentValidation(t *testing.T) {
 	status := 1
-	for _, env := range []string{"test", "review", "prod", "test_review"} {
+	for _, env := range []string{"test", "prod"} {
 		n := model.CreateNodeRequest{ParentID: 1, NodeType: "region", EnvType: &env, Code: "r", Name: "Region", Status: &status, Config: "{}"}
 		if err := ValidateCreate(n); err != nil {
 			t.Fatalf("%s: %v", env, err)
@@ -16,10 +16,13 @@ func TestRegionEnvironmentValidation(t *testing.T) {
 	}
 	invalid := "staging"
 	legacy := "production"
+	review, shared := "review", "test_review"
 	for _, n := range []model.CreateNodeRequest{
 		{ParentID: 1, NodeType: "region", Code: "r", Name: "Region", Status: &status, Config: "{}"},
 		{ParentID: 1, NodeType: "region", EnvType: &invalid, Code: "r", Name: "Region", Status: &status, Config: "{}"},
 		{ParentID: 1, NodeType: "region", EnvType: &legacy, Code: "r", Name: "Region", Status: &status, Config: "{}"},
+		{ParentID: 1, NodeType: "region", EnvType: &review, Code: "r", Name: "Region", Status: &status, Config: "{}"},
+		{ParentID: 1, NodeType: "region", EnvType: &shared, Code: "r", Name: "Region", Status: &status, Config: "{}"},
 		{NodeType: "game", EnvType: &invalid, Code: "g", Name: "Game", Status: &status, Config: "{}"},
 	} {
 		if err := ValidateCreate(n); err == nil {

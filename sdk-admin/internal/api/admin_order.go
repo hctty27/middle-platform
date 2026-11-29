@@ -102,9 +102,15 @@ func orderScope(r *http.Request) (string, []any, bool) {
 	args:=[]any{game}
 	env:=q.Get("env")
 	if env!="" {
-		if env!="prod" && env!="test" && env!="review" {return "",nil,false}
-		where+=" AND env=?"
-		args=append(args,env)
+		switch env {
+		case "prod":
+			where+=" AND env=?"
+			args=append(args,env)
+		case "test", "review":
+			where+=" AND env IN ('test','review')"
+		default:
+			return "",nil,false
+		}
 	}
 	if app:=q.Get("appid");app!="" {
 		if len(app)>128 {return "",nil,false}

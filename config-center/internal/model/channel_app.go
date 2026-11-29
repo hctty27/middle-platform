@@ -11,7 +11,6 @@ type ChannelApp struct {
 	Remark              *string       `json:"remark"`
 	ProdServerGroupID   *int64        `json:"prodServerGroupId"`
 	TestServerGroupID   *int64        `json:"testServerGroupId"`
-	ReviewServerGroupID *int64        `json:"reviewServerGroupId"`
 	CreatedAt           LocalDateTime `json:"createdAt"`
 	UpdatedAt           LocalDateTime `json:"updatedAt"`
 }
@@ -44,7 +43,6 @@ type CreateChannelAppRequest struct {
 	Remark              *string `json:"remark"`
 	ProdServerGroupID   *int64  `json:"prodServerGroupId"`
 	TestServerGroupID   *int64  `json:"testServerGroupId"`
-	ReviewServerGroupID *int64  `json:"reviewServerGroupId"`
 }
 
 // UpdateChannelAppRequest 表示更新渠道应用元数据及区服组绑定。
@@ -55,5 +53,4 @@ type UpdateChannelAppRequest struct {
 	Remark              *string `json:"remark"`
 	ProdServerGroupID   *int64  `json:"prodServerGroupId"`
 	TestServerGroupID   *int64  `json:"testServerGroupId"`
-	ReviewServerGroupID *int64  `json:"reviewServerGroupId"`
 }

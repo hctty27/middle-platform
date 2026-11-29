@@ -56,3 +56,7 @@ go build ./cmd/sdk-core
 
 ## SDK 配置热点路径
 生产模板设置 `log.accessEnabled: false`：普通成功的 HTTP 访问日志默认不输出；请求错误、panic 和慢请求仍记录，`X-Request-ID` 照常返回。若显式开启 `accessEnabled: true`，所有 HTTP 访问均记录，不再配置按路由采样；请避免在高 QPS 正式环境长期开启。订单登记、支付确认和发货结果的业务日志由各自业务逻辑控制，不受访问日志开关影响。删除了旧的 `sdkConfigSampleEvery` / `LOG_SDK_CONFIG_SAMPLE_EVERY`，私有 YAML 和环境变量需同步清理，配置变更后重启生效。
+
+## 环境兼容
+
+外部 SDK 配置查询及订单登记仍支持 `prod/test/review`；`review` 归一化为 `test` 后读取测试绑定、共用缓存并按 test 保存新订单。原请求路径用于验签。历史 review 订单及通知地址保留，幂等重试与 test 等价；prod 始终独立。

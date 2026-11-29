@@ -11,15 +11,15 @@ import (
 	"hitall.com/middle-platform/config-center/internal/service"
 )
 
-const appColumns = "id,game_id,code,name,status,config,remark,prod_server_group_id,test_server_group_id,review_server_group_id,created_at,updated_at"
+const appColumns = "id,game_id,code,name,status,config,remark,prod_server_group_id,test_server_group_id,created_at,updated_at"
 
 // scanApp 统一从数据库读取游戏级应用。
 func scanApp(row interface{ Scan(...any) error }) (model.ChannelApp, error) {
 	var a model.ChannelApp
 	var remark sql.NullString
-	var prod, test, review sql.NullInt64
+	var prod, test sql.NullInt64
 	var created, updated time.Time
-	err := row.Scan(&a.ID, &a.GameID, &a.Code, &a.Name, &a.Status, &a.Config, &remark, &prod, &test, &review, &created, &updated)
+	err := row.Scan(&a.ID, &a.GameID, &a.Code, &a.Name, &a.Status, &a.Config, &remark, &prod, &test, &created, &updated)
 	if remark.Valid {
 		a.Remark = &remark.String
 	}
@@ -28,9 +28,6 @@ func scanApp(row interface{ Scan(...any) error }) (model.ChannelApp, error) {
 	}
 	if test.Valid {
 		a.TestServerGroupID = &test.Int64
-	}
-	if review.Valid {
-		a.ReviewServerGroupID = &review.Int64
 	}
 	a.CreatedAt, a.UpdatedAt = model.LocalDateTime(created), model.LocalDateTime(updated)
 	return a, err
@@ -98,10 +95,10 @@ func (s *Store) CreateChannelApp(ctx context.Context, input model.CreateChannelA
 	if err = tx.QueryRowContext(ctx, "SELECT node_type FROM config_node WHERE id=?", input.GameID).Scan(&kind); err != nil || kind != "game" {
 		return model.ChannelApp{}, ErrInvalid
 	}
-	if err := validateAppGroups(ctx, tx, input.GameID, input.ProdServerGroupID, input.TestServerGroupID, input.ReviewServerGroupID); err != nil {
+	if err := validateAppGroups(ctx, tx, input.GameID, input.ProdServerGroupID, input.TestServerGroupID); err != nil {
 		return model.ChannelApp{}, err
 	}
-	res, err := tx.ExecContext(ctx, "INSERT INTO sdk_channel_app(game_id,code,name,status,config,remark,prod_server_group_id,test_server_group_id,review_server_group_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(),UTC_TIMESTAMP())", input.GameID, input.Code, input.Name, *input.Status, input.Config, input.Remark, input.ProdServerGroupID, input.TestServerGroupID, input.ReviewServerGroupID)
+	res, err := tx.ExecContext(ctx, "INSERT INTO sdk_channel_app(game_id,code,name,status,config,remark,prod_server_group_id,test_server_group_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,UTC_TIMESTAMP(),UTC_TIMESTAMP())", input.GameID, input.Code, input.Name, *input.Status, input.Config, input.Remark, input.ProdServerGroupID, input.TestServerGroupID)
 	if err != nil {
 		return model.ChannelApp{}, databaseError(err)
 	}
@@ -133,10 +130,10 @@ func (s *Store) UpdateChannelApp(ctx context.Context, id int64, input model.Upda
 	if err != nil {
 		return model.ChannelApp{}, err
 	}
-	if err := validateAppGroups(ctx, tx, existing.GameID, input.ProdServerGroupID, input.TestServerGroupID, input.ReviewServerGroupID); err != nil {
+	if err := validateAppGroups(ctx, tx, existing.GameID, input.ProdServerGroupID, input.TestServerGroupID); err != nil {
 		return model.ChannelApp{}, err
 	}
-	_, err = tx.ExecContext(ctx, "UPDATE sdk_channel_app SET name=?,status=?,config=?,remark=?,prod_server_group_id=?,test_server_group_id=?,review_server_group_id=?,updated_at=UTC_TIMESTAMP() WHERE id=?", input.Name, *input.Status, input.Config, input.Remark, input.ProdServerGroupID, input.TestServerGroupID, input.ReviewServerGroupID, id)
+	_, err = tx.ExecContext(ctx, "UPDATE sdk_channel_app SET name=?,status=?,config=?,remark=?,prod_server_group_id=?,test_server_group_id=?,updated_at=UTC_TIMESTAMP() WHERE id=?", input.Name, *input.Status, input.Config, input.Remark, input.ProdServerGroupID, input.TestServerGroupID, id)
 	if err != nil {
 		return model.ChannelApp{}, databaseError(err)
 	}
@@ -167,7 +164,7 @@ func (s *Store) DeleteChannelApp(ctx context.Context, id int64) error {
 	if count == 0 {
 		return sql.ErrNoRows
 	}
-	if err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM sdk_channel_app WHERE id=? AND (prod_server_group_id IS NOT NULL OR test_server_group_id IS NOT NULL OR review_server_group_id IS NOT NULL)", id).Scan(&count); err != nil {
+	if err = tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM sdk_channel_app WHERE id=? AND (prod_server_group_id IS NOT NULL OR test_server_group_id IS NOT NULL)", id).Scan(&count); err != nil {
 		return err
 	}
 	if count != 0 {
@@ -184,11 +181,11 @@ func (s *Store) DeleteChannelApp(ctx context.Context, id int64) error {
 }
 
 // validateAppGroups 逐环境验证目标区服组的大区类型和游戏归属；在版本锁内与节点删除串行。
-func validateAppGroups(ctx context.Context, tx *sql.Tx, gameID int64, prod, test, review *int64) error {
+func validateAppGroups(ctx context.Context, tx *sql.Tx, gameID int64, prod, test *int64) error {
 	targets := []struct {
 		env string
 		id  *int64
-	}{{"prod", prod}, {"test", test}, {"review", review}}
+	}{{"prod", prod}, {"test", test}}
 	for _, target := range targets {
 		if target.id == nil {
 			continue
@@ -211,15 +208,13 @@ func validateAppGroups(ctx context.Context, tx *sql.Tx, gameID int64, prod, test
 	return nil
 }
 
-// regionSupportsEnv 判断大区类型是否支持目标渠道环境；test_review 同时支持测试和提审。
+// regionSupportsEnv 判断大区类型是否支持目标渠道环境。
 func regionSupportsEnv(regionEnv, targetEnv string) bool {
 	switch targetEnv {
 	case "prod":
 		return regionEnv == "prod"
 	case "test":
-		return regionEnv == "test" || regionEnv == "test_review"
-	case "review":
-		return regionEnv == "review" || regionEnv == "test_review"
+		return regionEnv == "test"
 	default:
 		return false
 	}
@@ -227,16 +222,16 @@ func regionSupportsEnv(regionEnv, targetEnv string) bool {
 
 // ServerGroupOptions 根据环境和关键词查询可选区服组，避免管理端加载整棵树。
 func (s *Store) ServerGroupOptions(ctx context.Context, gameID int64, envType, keyword string) ([]model.ServerGroupOption, error) {
-	if gameID <= 0 || (envType != "prod" && envType != "test" && envType != "review") || len([]rune(keyword)) > 128 {
+	if gameID <= 0 || (envType != "prod" && envType != "test") || len([]rune(keyword)) > 128 {
 		return nil, ErrInvalid
 	}
 	pattern := "%" + escaped(strings.TrimSpace(keyword)) + "%"
 	rows, err := s.DB.QueryContext(ctx, `SELECT sg.id,sg.name,sg.code,r.name
 		FROM config_node sg JOIN config_node r ON r.id=sg.region_id
 		WHERE sg.node_type='server_group' AND sg.game_id=? AND r.node_type='region' AND r.game_id=?
-		AND (r.env_type=? OR (r.env_type='test_review' AND ? IN ('test','review')))
+		AND r.env_type=?
 		AND (sg.name LIKE ? ESCAPE '!' OR sg.code LIKE ? ESCAPE '!')
-		ORDER BY r.id,sg.id LIMIT 100`, gameID, gameID, envType, envType, pattern, pattern)
+		ORDER BY r.id,sg.id LIMIT 100`, gameID, gameID, envType, pattern, pattern)
 	if err != nil {
 		return nil, err
 	}
@@ -257,7 +252,7 @@ func (s *Store) ServerGroupBindings(ctx context.Context, groupID int64) ([]model
 	if groupID <= 0 {
 		return nil, ErrInvalid
 	}
-	rows, err := s.DB.QueryContext(ctx, "SELECT a.id,a.name,a.code,a.status,a.config FROM sdk_channel_app a WHERE a.prod_server_group_id=? OR a.test_server_group_id=? OR a.review_server_group_id=? ORDER BY a.name,a.id", groupID, groupID, groupID)
+	rows, err := s.DB.QueryContext(ctx, "SELECT a.id,a.name,a.code,a.status,a.config FROM sdk_channel_app a WHERE a.prod_server_group_id=? OR a.test_server_group_id=? ORDER BY a.name,a.id", groupID, groupID)
 	if err != nil {
 		return nil, err
 	}

@@ -16,9 +16,9 @@ go run ./cmd/config-center-access -config configs/config-dev.yaml
 
 ## 大区环境类型同步
 
-副本 `config_node.env_type` 与权威库保持一致，支持 `test`、`review`、`prod`、`test_review`。`test_review` 仅是大区类型；SDK 对外运行环境仍为 `prod`、`test`、`review`，不会新增 `test_review` 请求环境。
+副本 `config_node.env_type` 与权威库保持一致，只支持 `test`、`prod`。外部 SDK 的 `review` 仅为 `test` 的兼容别名。
 
-新建空库的 `db/full/config_access.sql` 已包含该 CHECK 约束。已有 `config_access` 副本库升级前先备份，再手工执行一次 `db/incremental/V0023__config_access_test_review_region_type.sql`，必须在部署新版 `config-center-access` 前完成。该脚本只更新环境类型 CHECK 约束，不改写节点数据；接入端启动会校验约束，不会自动执行迁移。若未部署可选接入端，则无需执行 V0023。
+已有副本库须备份并停止旧接入实例后执行 `db/incremental/V0027__config_access_test_prod.sql`；新建空库使用 `db/full/config_access.sql`。迁移后完整同步权威库，见 [提审环境迁移](../ops/REVIEW-ENVIRONMENT-MIGRATION.md)。未部署接入端无需执行。
 
 ## 同步协议
 

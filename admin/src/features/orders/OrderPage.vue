@@ -60,7 +60,7 @@ let listController: AbortController | undefined
 let statController: AbortController | undefined
 let detailController: AbortController | undefined
 
-const envLabel: Record<string, string> = { prod: '正式', test: '测试', review: '审核' }
+const envLabel: Record<string, string> = { prod: '正式', test: '测试', review: '测试（历史提审）' }
 const displayTime = (value?: string | null) => value ? new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
   hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
@@ -227,7 +227,7 @@ onBeforeUnmount(() => { ++listSeq; ++statSeq; ++detailSeq; listController?.abort
       <el-form-item label="环境">
         <el-select v-model="env" style="width: 110px">
           <el-option label="全部" value="" /><el-option label="正式" value="prod" />
-          <el-option label="测试" value="test" /><el-option label="审核" value="review" />
+          <el-option label="测试" value="test" />
         </el-select>
       </el-form-item>
       <el-form-item label="渠道"><el-input v-model="appid" placeholder="精确 AppID" clearable maxlength="128" style="width: 160px" /></el-form-item>

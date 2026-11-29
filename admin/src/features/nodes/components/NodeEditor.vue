@@ -44,7 +44,7 @@ const emit = defineEmits<{
               <el-option v-for="(label, key) in regionEnvLabels" :key="key" :label="label" :value="key" />
             </el-select>
             <div class="muted form-tip" v-if="!creating && !form.envType">历史大区未分类，请核对用途后选择。</div>
-            <div class="muted form-tip" v-else-if="!creating">测试提审大区可同时绑定测试和提审；修改类型时，已有渠道绑定必须与目标类型兼容。</div>
+            <div class="muted form-tip" v-else-if="!creating">外部 review 请求共用测试服；修改类型时，已有渠道绑定必须与目标类型兼容。</div>
           </el-form-item>
           <el-form-item label="状态">
             <el-radio-group v-model="form.status">

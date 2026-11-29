@@ -15,7 +15,7 @@ INSERT INTO sdk_node_config(node_id,config) VALUES
 
 INSERT INTO sdk_channel_app
 (id,game_id,code,name,status,config,test_server_group_id,created_at,updated_at)
-VALUES(1,1,'load-app','Load App',1,JSON_OBJECT('appSecret','runner-load-platform-only','tsKey','load-ts'),3,UTC_TIMESTAMP(),UTC_TIMESTAMP());
+VALUES(1,1,'load-app','Load App',1,JSON_OBJECT('appSecret','runner-load-platform-only','tsKey','load-ts','eventReportChannel','fangzhou'),3,UTC_TIMESTAMP(),UTC_TIMESTAMP());
 
 -- All six SDK services are exercised through local signed mocks in api-coverage;
 -- the original user-check and event workloads remain unchanged.

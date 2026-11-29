@@ -54,24 +54,21 @@ func TestLookupMySQL(t *testing.T) {
             status TINYINT NOT NULL,
             config JSON NOT NULL,
             prod_server_group_id BIGINT NULL,
-            test_server_group_id BIGINT NULL,
-            review_server_group_id BIGINT NULL
+            test_server_group_id BIGINT NULL
         ) ENGINE=InnoDB`,
 		`INSERT INTO config_node (id,node_type,code,status,config,game_id,region_id,env_type) VALUES
             (1,'game','game1001',1,'{"gameKey":"main","login":{"sdk":{"enabled":true}}}',NULL,NULL,NULL),
             (2,'region','region-prod',1,'{"regionKey":"prod","login":{"url":"https://prod.example.com"}}',1,NULL,'prod'),
             (3,'region','region-test',1,'{"regionKey":"test"}',1,NULL,'test'),
-            (4,'region','region-review',1,'{"regionKey":"review"}',1,NULL,'review'),
             (5,'server_group','group-prod',1,'{"groupKey":"p"}',1,2,NULL),
             (6,'server_group','group-test',1,'{"groupKey":"t"}',1,3,NULL),
-            (7,'server_group','group-review',1,'{"groupKey":"r"}',1,4,NULL),
-            (8,'region','region-test-review',1,'{"regionKey":"test_review"}',1,NULL,'test_review'),
-            (9,'server_group','group-test-review',1,'{"groupKey":"tr"}',1,8,NULL)`,
+            (8,'region','region-extra-test',1,'{"regionKey":"extra-test"}',1,NULL,'test'),
+            (9,'server_group','group-extra-test',1,'{"groupKey":"tr"}',1,8,NULL)`,
 		`INSERT INTO sdk_node_config(node_id,config) VALUES (1,'{"gameKey":"main"}')`,
 		`INSERT INTO sdk_channel_app
-            (id,game_id,code,name,status,config,prod_server_group_id,test_server_group_id,review_server_group_id)
-          VALUES (10,1,'app1001','Demo',1,'{"tsKey":"abc"}',5,6,7),
-                 (11,1,'app-test-review','Demo Test Review',1,'{"tsKey":"abc"}',NULL,9,9)`,
+            (id,game_id,code,name,status,config,prod_server_group_id,test_server_group_id)
+          VALUES (10,1,'app1001','Demo',1,'{"tsKey":"abc"}',5,6),
+                 (11,1,'app-extra-test','Demo Extra Test',1,'{"tsKey":"abc"}',NULL,9)`,
 	}
 	for _, query := range schema {
 		if _, err := db.ExecContext(ctx, query); err != nil {
@@ -108,7 +105,6 @@ func TestLookupMySQL(t *testing.T) {
 	for _, tc := range []struct{ env, regionCode, groupCode, regionKey string }{
 		{"prod", "region-prod", "group-prod", "prod"},
 		{"test", "region-test", "group-test", "test"},
-		{"review", "region-review", "group-review", "review"},
 	} {
 		t.Run(tc.env, func(t *testing.T) {
 			app, group, err := store.Lookup(ctx, "app1001", tc.env)
@@ -144,21 +140,13 @@ func TestLookupMySQL(t *testing.T) {
 		})
 	}
 
-	// 同一个 test_review 区服组可以分别绑定测试和提审，两个运行环境都能读取它。
-	for _, env := range []string{"test", "review"} {
-		app, group, err := store.Lookup(ctx, "app-test-review", env)
-		if err != nil {
-			t.Fatalf("%s lookup: %v", env, err)
-		}
-		if app.ID != 11 || group.RegionCode != "region-test-review" ||
-			group.ServerGroupCode != "group-test-review" ||
-			!jsonHasRegionKey(group.RegionConfig, "test_review") {
-			t.Fatalf("%s unexpected test_review route: %+v %+v", env, app, group)
-		}
-		publicConfig, err := store.LookupPublicConfig(ctx, "app-test-review", env)
-		if err != nil || publicConfig.SnKey != "app-test-review" || publicConfig.ZoneKey != "group-test-review" {
-			t.Fatalf("%s public config: %+v, %v", env, publicConfig, err)
-		}
+	// 测试专属渠道不应回退到正式环境；review 只在 SDK 入口归一化。
+	app, group, err := store.Lookup(ctx, "app-extra-test", "test")
+	if err != nil || app.ID != 11 || group.RegionCode != "region-extra-test" || group.ServerGroupCode != "group-extra-test" {
+		t.Fatalf("test-only route: %+v %+v %v", app, group, err)
+	}
+	if _, _, err := store.Lookup(ctx, "app-extra-test", "prod"); !errors.Is(err, model.ErrNotFound) {
+		t.Fatalf("production must not fall back to test: %v", err)
 	}
 
 	// 未配置的 tsKey 省略，空字符串保留，错误类型拒绝返回。
@@ -192,9 +180,6 @@ func TestLookupMySQL(t *testing.T) {
 	}
 
 	// 未绑定、区服组禁用、大区禁用、游戏禁用、渠道禁用均不可返回配置。
-	if _, err := db.ExecContext(ctx, "UPDATE sdk_channel_app SET review_server_group_id=NULL WHERE id=10"); err != nil {
-		t.Fatal(err)
-	}
 	assertLookupNotFound(t, store, "review")
 	assertPublicConfigNotFound(t, store, "review")
 	if _, err := db.ExecContext(ctx, "UPDATE config_node SET status=0 WHERE id=5"); err != nil {

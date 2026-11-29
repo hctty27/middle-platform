@@ -12,6 +12,7 @@ import (
 	"hitall.com/middle-platform/sdk-service/internal/auth"
 	"hitall.com/middle-platform/sdk-service/internal/model"
 	"hitall.com/middle-platform/sdk-service/internal/platform"
+	"hitall.com/middle-platform/shared/environment"
 	"hitall.com/middle-platform/shared/logging"
 )
 
@@ -126,7 +127,8 @@ func serveEventReport(w http.ResponseWriter, r *http.Request, events EventReport
 func serveOutbound(w http.ResponseWriter, r *http.Request, code string,
 	send func(*http.Request, string, string, []byte) error) {
 	env, appID := r.PathValue("env"), r.Header.Get("x-app-id")
-	if (env != "prod" && env != "test" && env != "review") || !appIDPattern.MatchString(appID) {
+	env, validEnv := environment.Normalize(env)
+	if !validEnv || !appIDPattern.MatchString(appID) {
 		writeJSON(w, 400, response{Code: 400, Message: "环境或渠道 AppID 不合法"})
 		return
 	}

@@ -27,6 +27,8 @@ func TestAdminOrderFilter(t *testing.T) {
 		ok bool
 	}{
 		{"gameId=1&env=prod", "env=?", true},
+		{"gameId=1&env=test", "env IN ('test','review')", true},
+		{"gameId=1&env=review", "env IN ('test','review')", true},
 		{"gameId=1", "game_id=?", true},
 		{"gameId=1&gameOrderId=abc", "game_order_id=?", true},
 		{"gameId=1&notifyStatus=2", "payment_status=1", true},

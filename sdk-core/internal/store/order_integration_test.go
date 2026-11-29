@@ -69,8 +69,12 @@ func TestOrderStoreLifecycle(t *testing.T) {
 	}
 	duplicateEnv := source
 	duplicateEnv.Env = "review"
+	if err = repo.Register(ctx, duplicateEnv); err != nil {
+		t.Fatalf("review alias should be idempotent: %v", err)
+	}
+	duplicateEnv.Env = "prod"
 	if err = repo.Register(ctx, duplicateEnv); !errors.Is(err, model.ErrOrderConflict) {
-		t.Fatalf("cross-env key not enforced: %v", err)
+		t.Fatalf("production must remain isolated: %v", err)
 	}
 	found, err := repo.Find(ctx, "app1", "g1")
 	if err != nil {

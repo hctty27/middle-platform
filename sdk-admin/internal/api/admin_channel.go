@@ -22,7 +22,6 @@ type channelApp struct {
 	Remark              *string   `json:"remark"`
 	ProdServerGroupID   *int64    `json:"prodServerGroupId"`
 	TestServerGroupID   *int64    `json:"testServerGroupId"`
-	ReviewServerGroupID *int64    `json:"reviewServerGroupId"`
 	CreatedAt           time.Time `json:"createdAt"`
 	UpdatedAt           time.Time `json:"updatedAt"`
 }
@@ -37,11 +36,10 @@ type channelWrite struct {
 	Remark              *string `json:"remark"`
 	ProdServerGroupID   *int64  `json:"prodServerGroupId"`
 	TestServerGroupID   *int64  `json:"testServerGroupId"`
-	ReviewServerGroupID *int64  `json:"reviewServerGroupId"`
 }
 
 // channelColumns 必须与 scanChannel 的扫描顺序一致。
-const channelColumns = "id,game_id,code,name,status,config,remark,prod_server_group_id,test_server_group_id,review_server_group_id,created_at,updated_at"
+const channelColumns = "id,game_id,code,name,status,config,remark,prod_server_group_id,test_server_group_id,created_at,updated_at"
 
 // registerChannelAdminRoutes 注册渠道包管理及环境区服组绑定查询接口。
 func registerChannelAdminRoutes(mux *http.ServeMux, h *adminStore) {
@@ -57,9 +55,9 @@ func registerChannelAdminRoutes(mux *http.ServeMux, h *adminStore) {
 func scanChannel(row interface{ Scan(...any) error }) (channelApp, error) {
 	var a channelApp
 	var remark sql.NullString
-	var prod, test, review sql.NullInt64
+	var prod, test sql.NullInt64
 	err := row.Scan(&a.ID, &a.GameID, &a.Code, &a.Name, &a.Status, &a.Config, &remark,
-		&prod, &test, &review, &a.CreatedAt, &a.UpdatedAt)
+		&prod, &test, &a.CreatedAt, &a.UpdatedAt)
 	if remark.Valid {
 		a.Remark = &remark.String
 	}
@@ -68,9 +66,6 @@ func scanChannel(row interface{ Scan(...any) error }) (channelApp, error) {
 	}
 	if test.Valid {
 		a.TestServerGroupID = &test.Int64
-	}
-	if review.Valid {
-		a.ReviewServerGroupID = &review.Int64
 	}
 	return a, err
 }
@@ -94,27 +89,25 @@ func (r channelWrite) RemarkValue() string {
 	return *r.Remark
 }
 
-// adminRegionSupportsEnv 判断大区是否支持渠道目标环境；test_review 同时支持测试和提审。
+// adminRegionSupportsEnv 判断大区是否支持渠道目标环境。
 func adminRegionSupportsEnv(regionEnv, targetEnv string) bool {
 	switch targetEnv {
 	case "prod":
 		return regionEnv == "prod"
 	case "test":
-		return regionEnv == "test" || regionEnv == "test_review"
-	case "review":
-		return regionEnv == "review" || regionEnv == "test_review"
+		return regionEnv == "test"
 	default:
 		return false
 	}
 }
 
-// validateChannelGroups 逐一验证三个环境绑定的区服组属于同一游戏且环境兼容。
+// validateChannelGroups 逐一验证两个环境绑定的区服组属于同一游戏且环境兼容。
 func validateChannelGroups(ctx context.Context, tx *sql.Tx, gameID int64, req channelWrite) error {
 	for _, b := range []struct {
 		env string
 		id  *int64
 	}{
-		{"prod", req.ProdServerGroupID}, {"test", req.TestServerGroupID}, {"review", req.ReviewServerGroupID},
+		{"prod", req.ProdServerGroupID}, {"test", req.TestServerGroupID},
 	} {
 		if b.id == nil {
 			continue
@@ -195,10 +188,10 @@ func (h *adminStore) createChannelApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result, err := tx.ExecContext(ctx, `INSERT INTO sdk_channel_app
-      (game_id,code,name,status,config,remark,prod_server_group_id,test_server_group_id,review_server_group_id,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,?,?,?,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))`,
+      (game_id,code,name,status,config,remark,prod_server_group_id,test_server_group_id,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))`,
 		req.GameID, req.Code, req.Name, *req.Status, req.Config, nullableText(req.Remark),
-		nullableID(req.ProdServerGroupID), nullableID(req.TestServerGroupID), nullableID(req.ReviewServerGroupID))
+		nullableID(req.ProdServerGroupID), nullableID(req.TestServerGroupID))
 	if err != nil {
 		adminError(w, 409, "渠道包编码重复或违反数据库约束")
 		return
@@ -261,9 +254,9 @@ func (h *adminStore) updateChannelApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE sdk_channel_app SET name=?,status=?,config=?,remark=?,
-      prod_server_group_id=?,test_server_group_id=?,review_server_group_id=?,
+      prod_server_group_id=?,test_server_group_id=?,
       updated_at=UTC_TIMESTAMP(3) WHERE id=?`, req.Name, *req.Status, req.Config, nullableText(req.Remark),
-		nullableID(req.ProdServerGroupID), nullableID(req.TestServerGroupID), nullableID(req.ReviewServerGroupID), id)
+		nullableID(req.ProdServerGroupID), nullableID(req.TestServerGroupID), id)
 	if err != nil {
 		adminError(w, 409, "更新渠道包违反数据库约束")
 		return
@@ -298,9 +291,9 @@ func (h *adminStore) deleteChannelApp(w http.ResponseWriter, r *http.Request) {
 		adminError(w, 500, "锁定配置版本失败")
 		return
 	}
-	var prod, test, review sql.NullInt64
-	err = tx.QueryRowContext(ctx, `SELECT prod_server_group_id,test_server_group_id,review_server_group_id
-        FROM sdk_channel_app WHERE id=? FOR UPDATE`, id).Scan(&prod, &test, &review)
+	var prod, test sql.NullInt64
+	err = tx.QueryRowContext(ctx, `SELECT prod_server_group_id,test_server_group_id
+        FROM sdk_channel_app WHERE id=? FOR UPDATE`, id).Scan(&prod, &test)
 	if errors.Is(err, sql.ErrNoRows) {
 		adminError(w, 404, "渠道包不存在")
 		return
@@ -309,8 +302,8 @@ func (h *adminStore) deleteChannelApp(w http.ResponseWriter, r *http.Request) {
 		adminError(w, 500, "查询渠道包失败")
 		return
 	}
-	if prod.Valid || test.Valid || review.Valid {
-		adminError(w, 409, "请先解除三个环境的绑定")
+	if prod.Valid || test.Valid {
+		adminError(w, 409, "请先解除两个环境的绑定")
 		return
 	}
 	if _, err = tx.ExecContext(ctx, "DELETE FROM sdk_service_channel WHERE channel_app_id=?", id); err != nil {
@@ -345,9 +338,9 @@ func (h *adminStore) serverGroupOptions(w http.ResponseWriter, r *http.Request) 
 	rows, err := h.db.QueryContext(r.Context(), `SELECT sg.id,sg.name,sg.code,r.name FROM config_node sg
       JOIN config_node r ON r.id=sg.region_id
       WHERE sg.node_type='server_group' AND sg.game_id=? AND r.node_type='region'
-      AND r.game_id=? AND (r.env_type=? OR (r.env_type='test_review' AND ? IN ('test','review')))
+      AND r.game_id=? AND r.env_type=?
       AND (sg.name LIKE ? ESCAPE '!' OR sg.code LIKE ? ESCAPE '!')
-      ORDER BY r.id,sg.id LIMIT 100`, gameID, gameID, env, env, "%"+keyword+"%", "%"+keyword+"%")
+      ORDER BY r.id,sg.id LIMIT 100`, gameID, gameID, env, "%"+keyword+"%", "%"+keyword+"%")
 	if err != nil {
 		adminError(w, 500, "查询区服组失败")
 		return
@@ -378,8 +371,8 @@ func (h *adminStore) serverGroupBindings(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	rows, err := h.db.QueryContext(r.Context(), `SELECT id,name,code,status,config FROM sdk_channel_app
-        WHERE prod_server_group_id=? OR test_server_group_id=? OR review_server_group_id=?
-        ORDER BY name,id`, id, id, id)
+        WHERE prod_server_group_id=? OR test_server_group_id=?
+        ORDER BY name,id`, id, id)
 	if err != nil {
 		adminError(w, 500, "查询关联渠道包失败")
 		return
