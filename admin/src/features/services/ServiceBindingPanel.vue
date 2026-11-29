@@ -4,7 +4,7 @@ import { ElMessage } from 'element-plus'
 import { confirmDiscardChanges, registerUnsavedChecker } from '../../app/unsavedChanges'
 import { sdkAdminApi, apiErrorMessage } from '../../api/http'
 
-type Env = 'prod' | 'test' | 'review'
+type Env = 'prod' | 'test'
 interface ServiceEntry {
   serviceId: number
   code: string
@@ -124,7 +124,6 @@ watch(() => [props.targetId, env.value], () => { void load() }, { immediate: tru
         <el-select :model-value="env" @change="changeEnv" :disabled="savingId !== null" style="width: 130px">
           <el-option label="测试环境" value="test" />
           <el-option label="正式环境" value="prod" />
-          <el-option label="提审环境" value="review" />
         </el-select>
         <el-button @click="refresh">刷新</el-button>
       </div>

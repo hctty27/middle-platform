@@ -50,7 +50,6 @@ watch(() => props.gameId, () => void load(), { immediate: true })
     <div class="metric-grid">
       <div class="metric-card"><span>大区总数</span><strong>{{ total }}</strong><small>当前游戏</small></div>
       <div class="metric-card"><span>正式服大区</span><strong>{{ regions.filter(x => x.envType === 'prod').length }}</strong><small>Production</small></div>
-      <div class="metric-card"><span>提审服大区</span><strong>{{ regions.filter(x => x.envType === 'review').length }}</strong><small>Review</small></div>
       <div class="metric-card"><span>测试服大区</span><strong>{{ regions.filter(x => x.envType === 'test').length }}</strong><small>Test</small></div>
     </div>
     <section class="overview-panel" v-loading="busy">

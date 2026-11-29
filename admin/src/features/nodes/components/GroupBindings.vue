@@ -31,7 +31,7 @@ watch(() => [props.groupId, props.gameId], () => { void reload() }, { immediate:
   <div class="group-bindings">
     <div class="section-heading">
       <div><h3>关联的渠道应用</h3>
-        <p class="muted">绑定关系由渠道应用的三个环境字段统一管理。请在「渠道应用」页面修改。</p></div>
+        <p class="muted">绑定关系由渠道应用的两个环境字段统一管理。请在「渠道应用」页面修改。</p></div>
       <el-button @click="reload">刷新</el-button>
     </div>
     <el-table v-loading="loading" :data="apps" stripe empty-text="暂无关联的渠道应用">

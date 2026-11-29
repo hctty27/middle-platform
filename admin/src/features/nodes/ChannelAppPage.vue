@@ -8,15 +8,14 @@ import ServiceBindingPanel from '../services/ServiceBindingPanel.vue'
 import { getConfigSchema, parseConfigObject, validateConfigAgainstSchema } from '../../api/configSchemaApi'
 import type { SdkEnvType } from './types'
 
-type GroupField = 'prodServerGroupId' | 'testServerGroupId' | 'reviewServerGroupId'
+type GroupField = 'prodServerGroupId' | 'testServerGroupId'
 type AppForm = { code: string; name: string; status: number; config: string; remark: string } & Record<GroupField, number | null>
 interface ChannelApp extends AppForm { id: number; gameId: number }
 interface GroupOption { id: number; name: string; code: string; regionName: string }
-// 三种环境绑定使用固定字段映射，每个 AppID 在每种环境最多选择一个区服组。
+// 两种环境绑定使用固定字段映射，每个 AppID 在每种环境最多选择一个区服组。
 const environments: { key: SdkEnvType; field: GroupField; label: string }[] = [
   { key: 'prod', field: 'prodServerGroupId', label: '正式服' },
   { key: 'test', field: 'testServerGroupId', label: '测试服' },
-  { key: 'review', field: 'reviewServerGroupId', label: '提审服' }
 ]
 const props = defineProps<{ gameId: number | null }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -27,10 +26,10 @@ const loading = ref(false)
 const saving = ref(false)
 const visible = ref(false)
 const editing = ref<number | null>(null)
-const groupOptions = reactive<Record<SdkEnvType, GroupOption[]>>({ prod: [], test: [], review: [] })
-const groupLoading = reactive<Record<SdkEnvType, boolean>>({ prod: false, test: false, review: false })
+const groupOptions = reactive<Record<SdkEnvType, GroupOption[]>>({ prod: [], test: [] })
+const groupLoading = reactive<Record<SdkEnvType, boolean>>({ prod: false, test: false })
 // 各环境独立维护请求序号，避免旧搜索结果覆盖用户最新选择。
-const groupSequences: Record<SdkEnvType, number> = { prod: 0, test: 0, review: 0 }
+const groupSequences: Record<SdkEnvType, number> = { prod: 0, test: 0 }
 const form = ref<AppForm>(emptyForm())
 const originalForm = ref(JSON.stringify(form.value))
 const unregisterUnsaved = registerUnsavedChecker(
@@ -44,7 +43,7 @@ const filteredApps = computed(() => apps.value.filter(item =>
 
 function emptyForm(): AppForm {
   return { code: '', name: '', status: 1, config: '{}', remark: '',
-    prodServerGroupId: null, testServerGroupId: null, reviewServerGroupId: null }
+    prodServerGroupId: null, testServerGroupId: null }
 }
 function pretty(value: string): string {
   try { return JSON.stringify(JSON.parse(value), null, 2) } catch { return value }
@@ -86,8 +85,7 @@ function openEditor(app?: ChannelApp) {
   form.value = app ? {
     code: app.code, name: app.name, status: app.status, config: pretty(app.config),
     remark: app.remark ?? '',
-    prodServerGroupId: app.prodServerGroupId, testServerGroupId: app.testServerGroupId,
-    reviewServerGroupId: app.reviewServerGroupId
+    prodServerGroupId: app.prodServerGroupId, testServerGroupId: app.testServerGroupId
   } : emptyForm()
   originalForm.value = JSON.stringify(form.value)
   for (const env of environments) void loadOptions(env.key)
@@ -156,7 +154,7 @@ watch(() => props.gameId, () => { active.value = null; appSearch.value = ''; voi
   <main class="channel-page">
     <div class="page-heading">
       <div><div class="eyebrow">CHANNEL APPLICATIONS</div><h1>渠道应用</h1>
-        <p class="muted">一个 AppID 统一管理正式服、测试服、提审服；三个环境共用一份 JSON 配置。</p></div>
+        <p class="muted">一个 AppID 统一管理正式服、测试服；外部 review 请求共用测试服绑定，两个环境共用一份 JSON 配置。</p></div>
       <el-button type="primary" :disabled="!gameId" @click="openEditor()">+ 新增渠道应用</el-button>
     </div>
     <div class="channel-layout">
