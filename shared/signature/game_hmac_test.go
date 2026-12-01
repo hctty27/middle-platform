@@ -83,3 +83,63 @@ func TestGameHMACBindsRequest(t *testing.T) {
 		})
 	}
 }
+
+func TestVerifyGameHMACResultReasons(t *testing.T) {
+	now := time.Unix(1793700000, 0)
+	ts := strconv.FormatInt(now.Unix(), 10)
+	nonce := "0123456789abcdef"
+	body := []byte(`{"amount":100}`)
+	makeRequest := func() *http.Request {
+		r := httptest.NewRequest("POST", "/api/core/orders/test/110006", nil)
+		r.Header.Set("x-app-id", "110006")
+		r.Header.Set("x-timestamp", ts)
+		r.Header.Set("x-nonce", nonce)
+		r.Header.Set("x-signature", SignGameRequest([]byte("secret"), "POST", r.URL.EscapedPath(), "110006", ts, nonce, body))
+		return r
+	}
+
+	if res := VerifyGameHMACResult(makeRequest(), []byte("secret"), "110006", body, now); !res.OK || res.Reason != GameHMACValid || res.SkewSeconds != 0 {
+		t.Fatalf("expected valid result, got %+v", res)
+	}
+
+	badHeader := makeRequest()
+	badHeader.Header.Set("x-nonce", "bad")
+	if res := VerifyGameHMACResult(badHeader, []byte("secret"), "110006", body, now); res.OK || res.Reason != GameHMACInvalidHeader {
+		t.Fatalf("expected invalid_header, got %+v", res)
+	}
+
+	futureSkew := VerifyGameHMACResult(makeRequest(), []byte("secret"), "110006", body, now.Add(-10*time.Minute))
+	if futureSkew.OK || futureSkew.Reason != GameHMACTimestampSkew || futureSkew.SkewSeconds != 600 {
+		t.Fatalf("expected future timestamp_skew +600, got %+v", futureSkew)
+	}
+
+	pastSkew := VerifyGameHMACResult(makeRequest(), []byte("secret"), "110006", body, now.Add(10*time.Minute))
+	if pastSkew.OK || pastSkew.Reason != GameHMACTimestampSkew || pastSkew.SkewSeconds != -600 {
+		t.Fatalf("expected past timestamp_skew -600, got %+v", pastSkew)
+	}
+
+	mismatch := VerifyGameHMACResult(makeRequest(), []byte("other-secret"), "110006", body, now)
+	if mismatch.OK || mismatch.Reason != GameHMACSignatureMismatch {
+		t.Fatalf("expected signature_mismatch, got %+v", mismatch)
+	}
+}
+
+func TestCheckHeadersReasons(t *testing.T) {
+	now := time.Unix(1793700000, 0)
+	ts := strconv.FormatInt(now.Unix(), 10)
+	nonce := "0123456789abcdef"
+	sha1Hex := strings.Repeat("a", 40)
+
+	if reason, skew := CheckHeaders(ts, nonce, sha1Hex, now); reason != GameHMACValid || skew != 0 {
+		t.Fatalf("expected valid headers, got reason=%q skew=%d", reason, skew)
+	}
+	if reason, _ := CheckHeaders(ts, "short", sha1Hex, now); reason != GameHMACInvalidHeader {
+		t.Fatalf("expected invalid_header, got %q", reason)
+	}
+	if reason, skew := CheckHeaders(ts, nonce, sha1Hex, now.Add(-420*time.Second)); reason != GameHMACTimestampSkew || skew != 420 {
+		t.Fatalf("expected timestamp_skew +420, got reason=%q skew=%d", reason, skew)
+	}
+	if reason, skew := CheckHeaders(ts, nonce, sha1Hex, now.Add(420*time.Second)); reason != GameHMACTimestampSkew || skew != -420 {
+		t.Fatalf("expected timestamp_skew -420, got reason=%q skew=%d", reason, skew)
+	}
+}

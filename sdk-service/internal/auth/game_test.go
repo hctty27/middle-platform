@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"errors"
 	"net/http/httptest"
 	"strconv"
 	"testing"
@@ -22,13 +23,25 @@ func TestGameRequestSignature(t *testing.T) {
 	if err := VerifyGameRequest(req, "110006", "game-secret", body, now); err != nil {
 		t.Fatal(err)
 	}
-	if err := VerifyGameRequest(req, "110006", "game-secret", []byte(`{"event":"logout"}`), now); err == nil {
+	err := VerifyGameRequest(req, "110006", "game-secret", []byte(`{"event":"logout"}`), now)
+	if !errors.Is(err, ErrUnauthorized) {
 		t.Fatal("tampered body accepted")
 	}
-	if err := VerifyGameRequest(req, "110006", "game-secret", body, now.Add(6*time.Minute)); err == nil {
+	if reason, _, ok := FailureReason(err); !ok || reason != signature.GameHMACSignatureMismatch {
+		t.Fatalf("expected signature_mismatch, got ok=%v reason=%q", ok, reason)
+	}
+	err = VerifyGameRequest(req, "110006", "game-secret", body, now.Add(6*time.Minute))
+	if !errors.Is(err, ErrUnauthorized) {
 		t.Fatal("expired request accepted")
 	}
-	if err := VerifyGameRequest(req, "another", "game-secret", body, now); err == nil {
+	if reason, skew, ok := FailureReason(err); !ok || reason != signature.GameHMACTimestampSkew || skew >= 0 {
+		t.Fatalf("expected negative timestamp_skew, got ok=%v reason=%q skew=%d", ok, reason, skew)
+	}
+	err = VerifyGameRequest(req, "another", "game-secret", body, now)
+	if !errors.Is(err, ErrUnauthorized) {
 		t.Fatal("wrong app accepted")
+	}
+	if reason, _, ok := FailureReason(err); !ok || reason != signature.GameHMACInvalidHeader {
+		t.Fatalf("expected invalid_header, got ok=%v reason=%q", ok, reason)
 	}
 }

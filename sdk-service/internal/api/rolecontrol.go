@@ -127,8 +127,8 @@ func roleControlHandler(control RoleController) http.HandlerFunc {
 		}
 		if err := control.Execute(r, env, appID, input); err != nil {
 			status, message := mapServiceError(err, "封解禁")
-			logging.FromContext(r.Context()).WarnContext(r.Context(), "封解禁执行失败",
-				"app_id", appID, "env", env, "type", input.Type, "status", status, "error", err)
+			attrs := appendPlatformErrorReason([]any{"app_id", appID, "env", env, "type", input.Type, "status", status, "error", err}, err)
+			logging.FromContext(r.Context()).WarnContext(r.Context(), "封解禁执行失败", attrs...)
 			writeJSON(w, status, response{Code: status, Message: message})
 			return
 		}

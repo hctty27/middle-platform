@@ -11,10 +11,11 @@ import (
 func VerifyGameRequest(r *http.Request, rawBody, secret []byte, env, appID string) error {
 	if r.Method != http.MethodPost || env == "" || r.PathValue("env") != env ||
 		appID == "" || r.Header.Get("x-app-id") != appID {
-		return ErrUnauthorized
+		return &VerificationError{Reason: signature.GameHMACInvalidHeader}
 	}
-	if !signature.VerifyGameHMAC(r, secret, appID, rawBody, time.Now()) {
-		return ErrUnauthorized
+	res := signature.VerifyGameHMACResult(r, secret, appID, rawBody, time.Now())
+	if !res.OK {
+		return &VerificationError{Reason: res.Reason, SkewSeconds: res.SkewSeconds}
 	}
 	return nil
 }

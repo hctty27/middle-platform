@@ -1,0 +1,51 @@
+plugins {
+    id 'java'
+    id 'com.github.johnrengelman.shadow' version '5.2.0'
+    id 'maven-publish'
+}
+
+group = 'com.hitalk.sdk'
+version = '1.0.0'
+
+sourceCompatibility = 1.8
+targetCompatibility = 1.8
+
+tasks.withType(JavaCompile) {
+    options.encoding = 'UTF-8'
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    compile 'com.fasterxml.jackson.core:jackson-databind:2.16.1'
+    compile 'com.squareup.okhttp3:okhttp:4.12.0'
+    testCompile 'junit:junit:4.12'
+}
+
+jar {
+    classifier = 'plain'
+}
+
+shadowJar {
+    classifier = null
+    relocate 'com.fasterxml.jackson', 'com.hitalk.sdk.internal.jackson'
+    relocate 'okhttp3', 'com.hitalk.sdk.internal.okhttp3'
+    relocate 'okio', 'com.hitalk.sdk.internal.okio'
+    relocate 'kotlin', 'com.hitalk.sdk.internal.kotlin'
+    relocate 'org.intellij.lang.annotations', 'com.hitalk.sdk.internal.annotations.intellij'
+    relocate 'org.jetbrains.annotations', 'com.hitalk.sdk.internal.annotations.jetbrains'
+    exclude 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA', 'module-info.class', 'META-INF/versions/**'
+    exclude 'META-INF/services/com.fasterxml.jackson.*'
+}
+
+assemble.dependsOn shadowJar
+
+publishing {
+    publications {
+        mavenJava(MavenPublication) {
+            artifact shadowJar
+        }
+    }
+}

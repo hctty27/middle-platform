@@ -13,6 +13,7 @@
 | `sdk-service/` | 平台主动核验/查询/封解禁、游戏事件上报与订阅消息转发 |
 | `admin/` | Vue 3 管理端与静态接口/运维文档 |
 | `shared/` | Go 公共基础能力：数据库启动、YAML 读取、结构化日志和签名 |
+| `sdk-client/` | SDK 客户端集合（`x-game-java/` Java 8 shaded jar；`x-login-node/` Node.js 零依赖单文件客户端） |
 | `scripts/` | CI 测试辅助脚本 |
 | `ops/` | 运维配置和控制脚本，手动部署，不进入发布包 |
 | `run/nginx/` | upstream 初始配置，手动复制，不进入发布包 |
@@ -39,7 +40,7 @@
 
 **开发与运维**：[开发与运维手册](admin/public/docs/guide.html)（架构 / 数据库 / 本地开发 / 生产运维）
 
-**模块**：[配置中心](config-center/README.md) · [配置接入端](config-center-access/README.md) · [SDK Core](sdk-core/README.md) · [SDK Admin](sdk-admin/README.md) · [SDK Service](sdk-service/README.md)
+**模块**：[配置中心](config-center/README.md) · [配置接入端](config-center-access/README.md) · [SDK Core](sdk-core/README.md) · [SDK Admin](sdk-admin/README.md) · [SDK Service](sdk-service/README.md) · [SDK Client (x-game-java)](sdk-client/x-game-java/README.md) · [SDK Client (x-login-node)](sdk-client/x-login-node/README.md)
 
 ## 安全与部署边界
 

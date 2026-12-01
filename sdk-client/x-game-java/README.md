@@ -1,0 +1,115 @@
+# SDK Client (x-game-java)
+
+Java 8 纯中台协议客户端，内置 Jackson 2.16.1 与 OkHttp 4.12.0，并通过 Shadow JAR 将运行时依赖重定位到 `com.hitalk.sdk.internal.*` 私有包名，避免与宿主游戏工程依赖冲突。本模块仅负责中台协议通信与签名验签；配置读取、业务参数组装与订单落库由游戏侧完成。
+
+## 构建与分发
+
+本模块为独立 Gradle 工程（位于 `middle-platform/sdk-client/x-game-java/`），使用 **JDK 8** 执行以下命令运行单测并构建隔离产物：
+
+```bash
+./gradlew test shadowJar
+```
+
+隔离产物位于 `build/libs/hitalk-sdk-client-1.0.0.jar`（`*-plain.jar` 不是可独立分发的隔离产物）。游戏工程将该 JAR 复制到 `hitalk-h5-gameserver/libs/hitalk-sdk-client-1.0.0.jar`，并在 `build.gradle` 中通过 `compile files('libs/hitalk-sdk-client-1.0.0.jar')` 引入。如需本机联调 Maven 仓库，也可执行 `./gradlew publishToMavenLocal`。
+
+## 初始化与基础配置
+
+```java
+SdkConfig config = SdkConfig.of(sdkUrl, sdkSecret, isProduct ? SdkEnv.PROD : SdkEnv.TEST);
+SdkClient sdk = new SdkClient(config);
+```
+
+也可直接调用 `new SdkClient(sdkUrl, sdkSecret, "prod")` 或 `"test"`：
+
+- `sdkUrl` 须为合法的 `http` / `https` 地址，不允许包含用户信息、查询串、锚点、反斜杠、空白字符及路径穿越片段（如 `..`、`/.`、`%2e`、`%2f`、`%5c`）；末尾多余斜杠会被自动规范化去除，路径前缀保留。
+- `sdkSecret` 不可为空或仅包含空白字符，且保留原始字符不做静默裁剪。
+- `env` 严格匹配 `"prod"` 或 `"test"`（也可使用 `SdkEnv.PROD` / `SdkEnv.TEST`），不提供默认回退。
+- `appId` 须匹配 `^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`。
+
+## 核心接口
+
+### 1. 订单登记与支付通知地址
+
+```java
+sdk.registerOrder(appId, gameOrderId, amount, attach,
+        new SdkClient.OrderIdentity(userId, areaId, openId));
+String notifyUrl = sdk.paymentNotifyUrl(appId);
+```
+
+- `amount` 单位为分（`1 <= amount <= 9007199254740991`），`attach` 不可为 `null`（UTF-8 编码不超过 4096 字节）。
+- 旧版四参数重载 `registerOrder(appId, gameOrderId, amount, attach)` 仍可使用，不发送身份字段；同一订单重试时须保持首次登记的身份字段不变。
+- 带 `OrderIdentity` 重载将 `userId` 和 `areaId` 作为 JSON 整数发送；`openId` 为 `null`、空或仅空白时省略，否则原样发送。
+- 仅当服务端返回 HTTP 200、`code == 0` 且 `data.game_order_id` 一致、`data.registration_status == "REGISTERED"` 时正常返回，否则抛出 `SdkException`。
+
+### 2. 事件上报与订阅消息
+
+```java
+sdk.reportEvent(appId, "login", extMap);
+sdk.sendSubscribe(appId, subscribeBody);
+Map<String, Object> raw = sdk.post("/api/service/custom/test", appId, payload);
+```
+
+- `reportEvent` 调用 `POST /api/service/events/{env}`，要求序列化后的请求体不超过 **64 KiB**；仅 HTTP 200 且 `{code: 0, data: true}` 时正常返回。
+- `sendSubscribe` 调用 `POST /api/service/subscribe/{env}`（使用更长的读取超时 Profile），同样要求 HTTP 200 且 `{code: 0, data: true}`。
+- 所有请求均禁止重定向与自动重试，同步执行；超时或网络异常不代表中台未收到，是否重试由调用方根据业务幂等规则决定。
+
+## 请求签名与入站验签
+
+游戏与中台之间的订单登记、发货通知、事件、订阅及业务回调统一使用 `HITALK-HMAC-SHA256`，随请求携带 `x-app-id`、`x-timestamp`（Unix 秒）、`x-nonce`（16 位小写十六进制）和 `x-signature`（64 位小写十六进制）。HMAC 密钥为 `sdk_secret` 的 UTF-8 字节，签名原文为以下 UTF-8 文本在最后一个换行后直接拼接**实际发送的原始请求体字节**：
+
+```text
+HITALK-HMAC-SHA256\n请求方法\nURL编码路径\nAppID\n时间戳\nNonce\n请求体
+```
+
+验签工具 `SdkRequestVerifier.verify(secret, expectedAppId, method, requestTarget, appId, timestamp, nonce, signature, body)` 要求：
+- `method` 为 `POST`，`requestTarget` 取服务器实际收到的原始编码路径（不可含 `?`、`#` 或换行，不得信任客户端转发头）。
+- `body` 为限制大小后读取的原始字节，不可反序列化后重新编码。
+- 校验前后 5 分钟时间窗口，但不内置 nonce 去重，防重放与业务幂等需由接收方处理。
+
+## 支付发货通知接入（`SdkPayNotification`）
+
+`SdkPayNotification` 与具体 Web 框架解耦。HTTP 适配层须先校验路径且拒绝查询串，再限量读取原始请求体构造 `SdkPayNotification.Request`：
+
+```java
+byte[] body = SdkPayNotification.readBody(inputStream);
+SdkPayNotification.Request sdkRequest = new SdkPayNotification.Request(
+        method, rawPath, contentType, contentEncoding,
+        appId, timestamp, nonce, signature, body);
+
+final SdkPayNotification notification;
+try {
+    notification = SdkPayNotification.verify(sdkRequest, candidateSecrets);
+} catch (SdkPayNotification.InvalidNotificationException e) {
+    // 使用 e.getStatus() 返回 400 或 401 非成功响应
+    return;
+}
+
+if (!notification.verifyTarget(targetSecret, expectedAppId)) {
+    // 返回 401/403，拒绝处理
+    return;
+}
+
+boolean accepted = gameConfirmPayment(notification); // 游戏核对本地订单、金额、渠道并确认到账或幂等已处理
+// 成功返回 HTTP 200，响应体直接写入 notification.getNonce()；失败返回非 200
+```
+
+- `candidateSecrets` 与 `targetSecret`、`expectedAppId` 必须来自可信本地配置，不可直接信任请求头或未认证的 `attach`。
+- `verifyTarget` 通过后仍须在业务层核对 `notification.getGameOrderId()`、`notification.getAmount()`、`notification.getAttach()` 和 `notification.getAppId()` 是否与本地订单记录一致。
+
+## 错误处理
+
+请求失败时抛出继承自 `IOException` 的 `SdkException`：
+
+```java
+try {
+    sdk.registerOrder(appId, gameOrderId, amount, attach);
+} catch (SdkException e) {
+    // 推荐直接记录 e.toLogFields()，或按 e.getCategory()、e.getHttpStatus()、e.getBusinessCode() 处理
+} catch (IOException e) {
+    // 兼容按 IOException 捕获的旧调用点
+}
+```
+
+- `getCategory()` 区分 `NETWORK`、`TIMEOUT`、`HTTP`、`BUSINESS`、`INVALID_RESPONSE`、`ORDER_NOT_CONFIRMED`。
+- `toLogFields()` 输出经过脱敏与长度限制的安全诊断字段（`category`、`httpStatus`、`businessCode`、`reason`、`requestId`、`cause`、`msg`），绝不包含密钥、签名头、请求参数或非 JSON 原始响应体。
+- 入参或配置不合法直接抛出 `IllegalArgumentException`。

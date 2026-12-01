@@ -1,0 +1,227 @@
+package com.hitalk.h5.game.sdk;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import okhttp3.HttpUrl;
+
+import java.io.IOException;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/** 中台 SDK 服务端客户端（线程安全，支持 Java 8）。 */
+public final class SdkClient {
+    private static final class PostResult {
+        final JsonNode root;
+        final String requestId;
+
+        PostResult(JsonNode root, String requestId) {
+            this.root = root;
+            this.requestId = requestId;
+        }
+    }
+
+    private final SdkConfig config;
+
+    public SdkClient(SdkConfig config) {
+        if (config == null) {
+            throw new IllegalArgumentException("SDK配置不合法");
+        }
+        this.config = config;
+    }
+
+    public SdkClient(String baseUrl, String secret, SdkEnv env) {
+        this(SdkConfig.of(baseUrl, secret, env));
+    }
+
+    /**
+     * @param baseUrl SDK 服务地址
+     * @param secret  游戏密钥，对应 sdk_secret
+     * @param env     环境：prod 或 test
+     */
+    public SdkClient(String baseUrl, String secret, String env) {
+        this(SdkConfig.of(baseUrl, secret, env));
+    }
+
+    public SdkConfig getConfig() {
+        return config;
+    }
+
+    /** 构造中台支付回调通知地址。 */
+    public String paymentNotifyUrl(String appId) {
+        return config.paymentNotifyUrl(appId);
+    }
+
+    /**
+     * 登记订单；仅在服务端确认相同订单已登记后正常返回。
+     *
+     * @param appId   渠道 AppID，本游戏使用 snKey
+     * @param orderId 游戏订单号
+     * @param amount  金额，单位为分
+     * @param attach  透传数据，不可为 null
+     * @throws IOException 请求失败或登记结果未确认
+     */
+    public void registerOrder(String appId, String orderId, long amount, String attach) throws IOException {
+        registerOrderInternal(appId, orderId, amount, attach, null, null, null);
+    }
+
+    /** 订单所属游戏用户和区服；OpenID 可为空。 */
+    public static final class OrderIdentity {
+        private final int userId;
+        private final int areaId;
+        private final String openId;
+
+        public OrderIdentity(int userId, int areaId, String openId) {
+            this.userId = userId;
+            this.areaId = areaId;
+            this.openId = openId;
+        }
+    }
+
+    /** 登记订单并提供游戏身份；attach 仍用于原有路由。 */
+    public void registerOrder(String appId, String orderId, long amount, String attach,
+                              OrderIdentity identity) throws IOException {
+        if (identity == null) {
+            throw new IllegalArgumentException("订单身份不合法");
+        }
+        registerOrderInternal(appId, orderId, amount, attach, identity.userId, identity.areaId, identity.openId);
+    }
+
+    private void registerOrderInternal(String appId, String orderId, long amount, String attach,
+                                       Integer userId, Integer areaId, String openId) throws IOException {
+        SdkValidation.requireOrderParams(orderId, amount, attach);
+        String validAppId = SdkValidation.requireAppId(appId);
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("game_order_id", orderId);
+        body.put("amount", amount);
+        body.put("attach", attach);
+        if (userId != null) {
+            body.put("user_id", userId);
+            body.put("area_id", areaId);
+            if (openId != null && !openId.trim().isEmpty()) {
+                body.put("open_id", openId);
+            }
+        }
+
+        String path = "/api/core/orders/" + config.getEnv().value() + "/" + validAppId;
+        PostResult result = postInternal(path, validAppId, body, SdkHttp.Profile.STANDARD);
+        JsonNode data = result.root.get("data");
+        if (data == null || !data.isObject()) {
+            throw new SdkException(SdkException.OrderConfirmationReason.INVALID_DATA, result.requestId);
+        }
+        JsonNode orderIdNode = data.get("game_order_id");
+        if (orderIdNode == null || !orderIdNode.isTextual() || !orderId.equals(orderIdNode.textValue())) {
+            throw new SdkException(SdkException.OrderConfirmationReason.ORDER_ID_MISMATCH, result.requestId);
+        }
+        JsonNode statusNode = data.get("registration_status");
+        if (statusNode == null || !statusNode.isTextual() || !"REGISTERED".equals(statusNode.textValue())) {
+            throw new SdkException(SdkException.OrderConfirmationReason.STATUS_NOT_REGISTERED, result.requestId);
+        }
+    }
+
+    /**
+     * 上报一个事件；仅在中台确认平台接收后正常返回。
+     *
+     * @param appId 渠道 AppID
+     * @param event 事件名称
+     * @param ext   事件数据
+     * @throws IOException 请求失败或上报结果未确认
+     */
+    public void reportEvent(String appId, String event, Map<String, ?> ext) throws IOException {
+        SdkValidation.requireEventName(event);
+        if (ext == null) {
+            throw new IllegalArgumentException("事件参数不合法");
+        }
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("event", event);
+        body.put("ext", ext);
+        byte[] encoded = SdkJson.encodeBytes(body);
+        if (encoded.length > SdkValidation.MAX_EVENT_BODY_BYTES) {
+            throw new IllegalArgumentException("事件内容超过64 KiB");
+        }
+
+        String path = "/api/service/events/" + config.getEnv().value();
+        PostResult result = postEncoded(path, appId, encoded, SdkHttp.Profile.STANDARD);
+        requireBooleanTrueData(result);
+    }
+
+    /** 发送订阅消息，只有中台确认平台接收后才正常返回。 */
+    public void sendSubscribe(String appId, Map<String, ?> body) throws IOException {
+        String path = "/api/service/subscribe/" + config.getEnv().value();
+        PostResult result = postInternal(path, appId, body, SdkHttp.Profile.SUBSCRIBE);
+        requireBooleanTrueData(result);
+    }
+
+    /**
+     * 发送带签名的 SDK 请求；path 必须以 /api/ 开头。
+     *
+     * @throws IOException HTTP、响应格式或业务状态异常
+     */
+    public Map<String, Object> post(String path, String appId, Map<String, ?> body) throws IOException {
+        return SdkJson.toMap(postInternal(path, appId, body, SdkHttp.Profile.STANDARD).root);
+    }
+
+    private PostResult postInternal(String path, String appId, Map<String, ?> body,
+                                    SdkHttp.Profile profile) throws IOException {
+        String validAppId = SdkValidation.requireAppId(appId);
+        SdkValidation.requireApiPath(path);
+        if (body == null) {
+            throw new IllegalArgumentException("请求体不合法");
+        }
+        return postEncoded(path, validAppId, SdkJson.encodeBytes(body), profile);
+    }
+
+    private PostResult postEncoded(String path, String appId, byte[] encoded,
+                                   SdkHttp.Profile profile) throws IOException {
+        String validAppId = SdkValidation.requireAppId(appId);
+        SdkValidation.requireApiPath(path);
+
+        HttpUrl url = HttpUrl.get(config.getBaseUrl() + path);
+        if (url.query() != null || url.fragment() != null) {
+            throw new IllegalArgumentException("请求路径不合法");
+        }
+
+        String timestamp = Long.toString(System.currentTimeMillis() / 1000L);
+        String nonce = SdkSigner.nonce();
+        String signature = SdkSigner.sign(config.getSecret(), "POST", url.encodedPath(),
+                validAppId, timestamp, nonce, encoded);
+
+        SdkHttp.HttpResult httpResult = SdkHttp.post(url, encoded, validAppId, timestamp, nonce, signature, profile);
+        return new PostResult(parseAndCheckBusinessCode(httpResult.body, httpResult.requestId), httpResult.requestId);
+    }
+
+    private static JsonNode parseAndCheckBusinessCode(byte[] responseBytes, String requestId) throws SdkException {
+        final JsonNode root;
+        try {
+            root = SdkJson.readTree(responseBytes);
+        } catch (IOException e) {
+            throw new SdkException(SdkException.Category.INVALID_RESPONSE, null, null, requestId, null, null);
+        }
+        if (root == null || !root.isObject()) {
+            throw new SdkException(SdkException.Category.INVALID_RESPONSE, null, null, requestId, null, null);
+        }
+
+        JsonNode codeNode = root.get("code");
+        if (codeNode == null || !codeNode.isIntegralNumber() || !codeNode.canConvertToLong()) {
+            throw new SdkException(SdkException.Category.INVALID_RESPONSE, null, null, requestId, null, null);
+        }
+        long businessCode = codeNode.longValue();
+        if (businessCode != 0L) {
+            JsonNode msgNode = root.get("message");
+            String serverMessage = msgNode != null && msgNode.isTextual()
+                    ? SdkHttp.sanitizeServerMessage(msgNode.textValue())
+                    : null;
+            throw new SdkException(SdkException.Category.BUSINESS, 200,
+                    businessCode, requestId, serverMessage, null);
+        }
+        return root;
+    }
+
+    private static void requireBooleanTrueData(PostResult result) throws SdkException {
+        JsonNode data = result.root.get("data");
+        if (data == null || !data.isBoolean() || !data.booleanValue()) {
+            throw new SdkException(SdkException.Category.INVALID_RESPONSE, null, null,
+                    result.requestId, null, null);
+        }
+    }
+}

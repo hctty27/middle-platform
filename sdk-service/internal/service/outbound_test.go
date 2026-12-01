@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -83,7 +84,7 @@ func TestOutboundServiceChecksSignatureAndSwitch(t *testing.T) {
 		}
 		routes.enabled = true
 		req.Header.Set("x-signature", "0000000000000000000000000000000000000000")
-		if err := invoke(req, "test", "110006", body); err != auth.ErrUnauthorized {
+		if err := invoke(req, "test", "110006", body); !errors.Is(err, auth.ErrUnauthorized) {
 			t.Fatalf("%s 篡改签名未被拒绝: %v", tc.code, err)
 		}
 	}
@@ -106,7 +107,7 @@ func TestChatSignedOriginalBodyAndTrustedRoute(t *testing.T) {
 	if sender.calls != 1 || !strings.Contains(sender.body, `"chatType":"4"`) || strings.Contains(sender.body, `"chat_type":"private"`) {
 		t.Fatal("trusted route did not adapt chat")
 	}
-	if err := svc.ReportEvent(req, "test", "110006", append(body, ' ')); err != auth.ErrUnauthorized || sender.calls != 1 {
+	if err := svc.ReportEvent(req, "test", "110006", append(body, ' ')); !errors.Is(err, auth.ErrUnauthorized) || sender.calls != 1 {
 		t.Fatal("modified signed body was forwarded")
 	}
 	routes.eventReportChannel = ""

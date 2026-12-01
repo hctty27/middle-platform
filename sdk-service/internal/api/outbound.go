@@ -14,6 +14,7 @@ import (
 	"hitall.com/middle-platform/sdk-service/internal/platform"
 	"hitall.com/middle-platform/shared/environment"
 	"hitall.com/middle-platform/shared/logging"
+	"hitall.com/middle-platform/shared/signature"
 )
 
 // EventReporter 定义事件上报的业务入口。
@@ -123,6 +124,35 @@ func serveEventReport(w http.ResponseWriter, r *http.Request, events EventReport
 	})
 }
 
+func classifyOutboundFailure(err error) (failure string, reason string, skew int64, hasSkew bool) {
+	switch {
+	case errors.Is(err, model.ErrNotFound):
+		return "not_found", "", 0, false
+	case errors.Is(err, model.ErrDisabled):
+		return "service_disabled", "", 0, false
+	case errors.Is(err, auth.ErrUnauthorized):
+		if authReason, authSkew, ok := auth.FailureReason(err); ok {
+			return "signature_invalid", string(authReason), authSkew, authReason == signature.GameHMACTimestampSkew
+		}
+		return "signature_invalid", "", 0, false
+	case errors.Is(err, model.ErrInvalidChat):
+		return "invalid_chat", "", 0, false
+	case errors.Is(err, model.ErrInvalidRoleEvent):
+		return "invalid_role_event", "", 0, false
+	case errors.Is(err, model.ErrInvalidConfig):
+		return "invalid_config", "", 0, false
+	case errors.Is(err, platform.ErrPublishEndpointMissing):
+		return "endpoint_missing", "", 0, false
+	case errors.Is(err, platform.ErrPublishRejected):
+		if errors.Is(err, context.DeadlineExceeded) {
+			return "platform_timeout", "", 0, false
+		}
+		return "platform_rejected", "", 0, false
+	default:
+		return "internal_error", "", 0, false
+	}
+}
+
 // serveOutbound 统一处理环境校验、请求解析、服务错误映射及成功响应。
 func serveOutbound(w http.ResponseWriter, r *http.Request, code string,
 	send func(*http.Request, string, string, []byte) error) {
@@ -134,11 +164,15 @@ func serveOutbound(w http.ResponseWriter, r *http.Request, code string,
 	}
 	body, err := parseOutbound(w, r, code)
 	if err != nil {
+		failure := "invalid_body"
 		if errors.Is(err, errOutboundTooLarge) {
+			failure = "payload_too_large"
 			writeJSON(w, 413, response{Code: 413, Message: "请求体超过 64KiB"})
 		} else {
 			writeJSON(w, 400, response{Code: 400, Message: "事件上报或订阅消息参数不合法"})
 		}
+		logging.FromContext(r.Context()).InfoContext(r.Context(),
+			"渠道上报参数校验失败", "service_code", code, "app_id", appID, "env", env, "failure", failure)
 		return
 	}
 	if err := send(r, env, appID, body); err != nil {
@@ -149,7 +183,7 @@ func serveOutbound(w http.ResponseWriter, r *http.Request, code string,
 		case errors.Is(err, model.ErrDisabled):
 			status, message = 403, "当前渠道环境未启用对应服务"
 		case errors.Is(err, auth.ErrUnauthorized):
-			status, message = 401, "游戏请求签名校验失败"
+			status, message = 401, auth.ClientMessage(err)
 		case errors.Is(err, model.ErrInvalidChat):
 			status, message = 400, "聊天事件参数不合法或不支持"
 		case errors.Is(err, model.ErrInvalidRoleEvent):
@@ -164,17 +198,20 @@ func serveOutbound(w http.ResponseWriter, r *http.Request, code string,
 				status, message = 504, "平台消息处理超时"
 			}
 		}
-		if code == "event_report" {
+		failure, reason, skew, hasSkew := classifyOutboundFailure(err)
+		attrs := []any{"service_code", code, "app_id", appID, "env", env, "status", status, "failure", failure}
+		if reason != "" {
+			attrs = append(attrs, "reason", reason)
+		}
+		if hasSkew {
+			attrs = append(attrs, "skew_seconds", skew)
+		}
+		if code != "event_report" {
 			// An upstream or injected error may echo event contents. Log only the
 			// classified outcome for events, including malformed chat variants.
-			logging.FromContext(r.Context()).WarnContext(r.Context(),
-				"渠道上报服务执行失败", "service_code", code, "app_id", appID,
-				"env", env, "status", status)
-		} else {
-			logging.FromContext(r.Context()).WarnContext(r.Context(),
-				"渠道上报服务执行失败", "service_code", code, "app_id", appID,
-				"env", env, "status", status, "error", err)
+			attrs = append(attrs, "error", err)
 		}
+		logging.FromContext(r.Context()).WarnContext(r.Context(), "渠道上报服务执行失败", attrs...)
 		writeJSON(w, status, response{Code: status, Message: message})
 		return
 	}

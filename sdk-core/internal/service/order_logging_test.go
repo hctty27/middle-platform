@@ -7,13 +7,26 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"hitall.com/middle-platform/sdk-core/internal/model"
 	"hitall.com/middle-platform/sdk-core/internal/payment"
+	"hitall.com/middle-platform/shared/signature"
 )
+
+type businessLogConfigReader struct {
+	app   model.ChannelApp
+	group *model.BoundGroup
+	err   error
+}
+
+func (r *businessLogConfigReader) Lookup(context.Context, string, string) (model.ChannelApp, *model.BoundGroup, error) {
+	return r.app, r.group, r.err
+}
 
 type businessLogOrderStore struct {
 	found      model.Order
@@ -132,11 +145,75 @@ func TestPaymentCallbackFailureLogSafe(t *testing.T) {
 	}
 	record := orderLogRecord(t, out)
 	if record["msg"] != "支付回调处理失败" || record["stage"] != "verify_signature" || record["failure"] != "signature_invalid" ||
+		record["reason"] != string(signature.GameHMACInvalidHeader) ||
 		record["order_id"] != float64(77) || record["platform_order_no"] != "platform-987" {
 		t.Fatalf("callback failure log: %v", record)
 	}
 	if strings.Contains(out.String(), callback.Attach) || strings.Contains(out.String(), "test-secret-not-for-logs") {
 		t.Fatalf("sensitive payment material was logged: %s", out.String())
+	}
+}
+
+func TestVerifyRegistrationFailureLogs(t *testing.T) {
+	out := captureOrderBusinessLogs(t)
+	body := []byte(`{"game_order_id":"game-123","amount":600,"attach":"private-attach"}`)
+	secret := "test-secret-do-not-log"
+	config := &businessLogConfigReader{
+		app:   model.ChannelApp{Code: "12345", GameID: 42, GameSDKConfig: json.RawMessage(`{"gameSecret":"` + secret + `"}`)},
+		group: &model.BoundGroup{RegionSDKConfig: json.RawMessage(`{"payNotifyUrl":"https://example.com/notify"}`)},
+	}
+	svc := &OrderService{ConfigReader: config}
+
+	makeReq := func(ts string, signSecret string) *http.Request {
+		req := httptest.NewRequest(http.MethodPost, "/api/core/orders/test/12345", nil)
+		req.SetPathValue("env", "test")
+		req.SetPathValue("appid", "12345")
+		nonce := "0123456789abcdef"
+		req.Header.Set("x-app-id", "12345")
+		req.Header.Set("x-timestamp", ts)
+		req.Header.Set("x-nonce", nonce)
+		req.Header.Set("x-signature", signature.SignGameRequest([]byte(signSecret), http.MethodPost, req.URL.EscapedPath(), "12345", ts, nonce, body))
+		return req
+	}
+
+	// 1. Timestamp skew
+	skewedTs := strconv.FormatInt(time.Now().Add(10*time.Minute).Unix(), 10)
+	if _, err := svc.VerifyRegistration(makeReq(skewedTs, secret), body, "test", "12345"); err == nil {
+		t.Fatal("expected timestamp skew failure")
+	}
+	record := orderLogRecord(t, out)
+	if record["msg"] != "订单登记鉴权失败" || record["stage"] != "verify_signature" ||
+		record["failure"] != "signature_invalid" || record["reason"] != string(signature.GameHMACTimestampSkew) {
+		t.Fatalf("skew log: %v", record)
+	}
+	if _, hasSkew := record["skew_seconds"]; !hasSkew {
+		t.Fatalf("expected skew_seconds in log: %v", record)
+	}
+	if strings.Contains(out.String(), secret) || strings.Contains(out.String(), "private-attach") {
+		t.Fatalf("sensitive data leaked: %s", out.String())
+	}
+
+	// 2. Signature mismatch
+	out.Reset()
+	nowTs := strconv.FormatInt(time.Now().Unix(), 10)
+	if _, err := svc.VerifyRegistration(makeReq(nowTs, "wrong-secret"), body, "test", "12345"); err == nil {
+		t.Fatal("expected signature mismatch")
+	}
+	record = orderLogRecord(t, out)
+	if record["failure"] != "signature_invalid" || record["reason"] != string(signature.GameHMACSignatureMismatch) {
+		t.Fatalf("mismatch log: %v", record)
+	}
+
+	// 3. Missing game secret
+	out.Reset()
+	config.app.GameSDKConfig = json.RawMessage(`{}`)
+	if _, err := svc.VerifyRegistration(makeReq(nowTs, secret), body, "test", "12345"); err == nil {
+		t.Fatal("expected missing secret failure")
+	}
+	record = orderLogRecord(t, out)
+	if record["level"] != "ERROR" || record["stage"] != "parse_game_secret" ||
+		record["failure"] != "invalid_config" || record["reason"] != "missing_game_secret" {
+		t.Fatalf("missing secret log: %v", record)
 	}
 }
 

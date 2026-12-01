@@ -17,6 +17,7 @@ import (
 	"hitall.com/middle-platform/sdk-service/internal/platform"
 	"hitall.com/middle-platform/shared/environment"
 	"hitall.com/middle-platform/shared/logging"
+	"hitall.com/middle-platform/shared/signature"
 )
 
 // UserChecker 定义用户核验 HTTP 接口依赖的业务能力。
@@ -27,7 +28,7 @@ type UserChecker interface {
 // Pinger 定义就绪探针使用的数据库连通性检查。
 type Pinger interface{ PingContext(context.Context) error }
 
-var appIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+var appIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 var errInvalidBody = errors.New("请求体必须只包含非空 open_id 字符串")
 
 type response struct {
@@ -153,7 +154,7 @@ func routerServices(checker UserChecker, db Pinger, role RoleQuerier, server Ser
 			case errors.Is(err, model.ErrNotFound):
 				status, code, message = 404, 404, "渠道包不存在或未绑定该环境"
 			case errors.Is(err, auth.ErrUnauthorized):
-				status, code, message = 401, 401, "游戏请求签名验证失败"
+				status, code, message = 401, 401, auth.ClientMessage(err)
 			case errors.Is(err, model.ErrInvalidConfig):
 				status, code, message = 422, 422, "渠道服务配置不合法"
 			case errors.Is(err, platform.ErrPublishEndpointMissing):
@@ -164,8 +165,14 @@ func routerServices(checker UserChecker, db Pinger, role RoleQuerier, server Ser
 					status, code, message = 504, 504, "平台核验接口请求超时"
 				}
 			}
-			logging.FromContext(r.Context()).WarnContext(r.Context(),
-				"用户核验失败", "app_id", appID, "env", env, "status", status, "error", err)
+			attrs := []any{"app_id", appID, "env", env, "status", status, "error", err}
+			if reason, skew, ok := auth.FailureReason(err); ok {
+				attrs = append(attrs, "reason", string(reason))
+				if reason == signature.GameHMACTimestampSkew {
+					attrs = append(attrs, "skew_seconds", skew)
+				}
+			}
+			logging.FromContext(r.Context()).WarnContext(r.Context(), "用户核验失败", attrs...)
 			writeJSON(w, status, response{Code: code, Message: message})
 			return
 		}

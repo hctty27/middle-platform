@@ -1,0 +1,10 @@
+{
+  "name": "hitalk-sdk-login-node",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Zero-dependency Node.js middle-platform SDK protocol client for login and chat services",
+  "main": "index.js",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}

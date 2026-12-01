@@ -16,11 +16,60 @@ import (
 	"hitall.com/middle-platform/sdk-core/internal/payment"
 	"hitall.com/middle-platform/shared/environment"
 	"hitall.com/middle-platform/shared/logging"
+	"hitall.com/middle-platform/shared/signature"
 )
 
 // ErrInvalidOrder 表示登记或回调的订单参数不符合约束。
 var ErrInvalidOrder = errors.New("订单请求参数不合法")
 var orderIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+
+// ConfigError 携带订单相关配置错误的安全分类和面向调用方的安全文案。
+type ConfigError struct {
+	Reason  string
+	Message string
+}
+
+func (e *ConfigError) Error() string { return e.Message }
+func (e *ConfigError) Unwrap() error { return model.ErrInvalidConfig }
+
+// ConfigFailureReason 提取配置错误的细化原因枚举。
+func ConfigFailureReason(err error) (string, bool) {
+	var ce *ConfigError
+	if errors.As(err, &ce) && ce != nil && ce.Reason != "" {
+		return ce.Reason, true
+	}
+	return "", false
+}
+
+// ConfigClientMessage 返回配置错误对应的安全 HTTP 422 提示文案。
+func ConfigClientMessage(err error) string {
+	var ce *ConfigError
+	if errors.As(err, &ce) && ce != nil && ce.Message != "" {
+		return ce.Message
+	}
+	return "服务器配置不合法"
+}
+
+func appendOrderErrorReason(attrs []any, err error) []any {
+	if reason, skew, ok := auth.FailureReason(err); ok {
+		attrs = append(attrs, "reason", string(reason))
+		if reason == signature.GameHMACTimestampSkew {
+			attrs = append(attrs, "skew_seconds", skew)
+		}
+		return attrs
+	}
+	if reason, skew, ok := payment.FailureReason(err); ok {
+		attrs = append(attrs, "reason", string(reason))
+		if reason == signature.GameHMACTimestampSkew {
+			attrs = append(attrs, "skew_seconds", skew)
+		}
+		return attrs
+	}
+	if reason, ok := ConfigFailureReason(err); ok {
+		return append(attrs, "reason", reason)
+	}
+	return attrs
+}
 
 // Only accepted business identifiers are included in logs. Never log the raw
 // callback, headers, signing material, notify URL, or untrusted error strings.
@@ -118,11 +167,32 @@ type OrderService struct {
 }
 
 // VerifyRegistration 读取一次渠道配置并完成验签，返回当前请求可复用的配置快照。
-func (s *OrderService) VerifyRegistration(r *http.Request, body []byte, env, appid string) (VerifiedRegistration, error) {
+func (s *OrderService) VerifyRegistration(r *http.Request, body []byte, env, appid string) (_ VerifiedRegistration, resultErr error) {
+	started := time.Now()
+	stage := "validate_path"
+	defer func() {
+		if resultErr == nil {
+			return
+		}
+		loggedEnv := ""
+		if normalized, ok := environment.Normalize(env); ok {
+			loggedEnv = normalized
+		}
+		attrs := []any{
+			"app_id", safeOrderLogID(appid),
+			"env", loggedEnv,
+			"duration_ms", time.Since(started).Milliseconds(),
+			"stage", stage,
+			"failure", orderLogFailure(resultErr),
+		}
+		attrs = appendOrderErrorReason(attrs, resultErr)
+		logging.FromContext(r.Context()).Log(r.Context(), orderLogLevel(resultErr), "订单登记鉴权失败", attrs...)
+	}()
 	if !validEnv(env) || !orderIDPattern.MatchString(appid) {
 		return VerifiedRegistration{}, ErrInvalidOrder
 	}
 	env, _ = environment.Normalize(env)
+	stage = "lookup_config"
 	app, group, err := s.ConfigReader.Lookup(r.Context(), appid, env)
 	if err != nil {
 		return VerifiedRegistration{}, err
@@ -130,10 +200,12 @@ func (s *OrderService) VerifyRegistration(r *http.Request, body []byte, env, app
 	if group == nil {
 		return VerifiedRegistration{}, model.ErrNotFound
 	}
+	stage = "parse_game_secret"
 	secret, err := auth.ParseGameSecret(app.GameSDKConfig)
 	if err != nil {
-		return VerifiedRegistration{}, model.ErrInvalidConfig
+		return VerifiedRegistration{}, &ConfigError{Reason: "missing_game_secret", Message: "游戏签名密钥未配置或为空"}
 	}
+	stage = "verify_signature"
 	if err = auth.VerifyRegistration(r, body, secret); err != nil {
 		return VerifiedRegistration{}, err
 	}
@@ -171,7 +243,9 @@ func (s *OrderService) Register(ctx context.Context, env, appid string, req mode
 		}
 		logger := logging.FromContext(ctx)
 		if resultErr != nil {
-			logger.Log(ctx, orderLogLevel(resultErr), "订单登记失败", append(attrs, "stage", stage, "failure", orderLogFailure(resultErr))...)
+			errAttrs := append(attrs, "stage", stage, "failure", orderLogFailure(resultErr))
+			errAttrs = appendOrderErrorReason(errAttrs, resultErr)
+			logger.Log(ctx, orderLogLevel(resultErr), "订单登记失败", errAttrs...)
 			return
 		}
 		if idempotent {
@@ -206,18 +280,18 @@ func (s *OrderService) Register(ctx context.Context, env, appid string, req mode
 	stage = "load_notify_config"
 	var config map[string]json.RawMessage
 	if err := json.Unmarshal(verified.Group.RegionSDKConfig, &config); err != nil {
-		return model.ErrInvalidConfig
+		return &ConfigError{Reason: "invalid_region_config", Message: "大区SDK配置格式不合法"}
 	}
 	raw, ok := config["payNotifyUrl"]
 	if !ok {
-		return model.ErrInvalidConfig
+		return &ConfigError{Reason: "missing_pay_notify_url", Message: "大区支付回调地址未配置"}
 	}
 	var url string
 	if err := json.Unmarshal(raw, &url); err != nil || url == "" {
-		return model.ErrInvalidConfig
+		return &ConfigError{Reason: "missing_pay_notify_url", Message: "大区支付回调地址未配置"}
 	}
 	if err := s.Notifier.ValidateTarget(url); err != nil {
-		return model.ErrInvalidConfig
+		return &ConfigError{Reason: "invalid_pay_notify_url", Message: "大区支付回调地址配置不合法"}
 	}
 	stage = "persist_order"
 	return s.Orders.Register(ctx, model.Order{
@@ -248,7 +322,9 @@ func (s *OrderService) Receive(ctx context.Context, appid string, h http.Header,
 		}
 		logger := logging.FromContext(ctx)
 		if resultErr != nil {
-			logger.Log(ctx, orderLogLevel(resultErr), "支付回调处理失败", append(attrs, "stage", stage, "failure", orderLogFailure(resultErr))...)
+			errAttrs := append(attrs, "stage", stage, "failure", orderLogFailure(resultErr))
+			errAttrs = appendOrderErrorReason(errAttrs, resultErr)
+			logger.Log(ctx, orderLogLevel(resultErr), "支付回调处理失败", errAttrs...)
 			return
 		}
 		if previouslyPaid {

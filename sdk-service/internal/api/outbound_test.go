@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -229,5 +230,57 @@ func TestEventAndSubscribeRoutes(t *testing.T) {
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("缺少业务依赖时不应注册路由: %s", path)
 		}
+	}
+}
+
+func TestOutboundAuthFailureLogsSafeReasonAndRefinesMessage(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo})))
+	defer slog.SetDefault(previous)
+
+	outbound := &service.OutboundService{Routes: eventRoutes{}}
+	handler := logging.HTTP(logging.Default(), RouterWithPublishers(&fakeChecker{}, fakeDB{}, nil, nil, nil, outbound, outbound))
+	payload := `{"event":"login","ext":{"content":"sensitive-chat-do-not-log"}}`
+
+	send := func(ts, signSecret string) (int, map[string]any) {
+		logs.Reset()
+		req := httptest.NewRequest(http.MethodPost, "/api/service/events/test", strings.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("x-app-id", "110006")
+		req.Header.Set("x-timestamp", ts)
+		req.Header.Set("x-nonce", "0011223344556677")
+		req.Header.Set("x-signature", signature.SignGameRequest([]byte(signSecret), req.Method, req.URL.EscapedPath(), "110006", ts, "0011223344556677", []byte(payload)))
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		var resp map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("decode response %s: %v", rec.Body.String(), err)
+		}
+		return rec.Code, resp
+	}
+
+	skewTs := strconv.FormatInt(time.Now().Add(10*time.Minute).Unix(), 10)
+	code, resp := send(skewTs, "game-secret")
+	if code != 401 || resp["message"] != "游戏请求时间戳偏差超过允许范围" {
+		t.Fatalf("skew resp: code=%d resp=%v", code, resp)
+	}
+	if !strings.Contains(logs.String(), `"failure":"signature_invalid"`) ||
+		!strings.Contains(logs.String(), `"reason":"timestamp_skew"`) ||
+		!strings.Contains(logs.String(), `"skew_seconds":`) {
+		t.Fatalf("expected structured skew log, got %s", logs.String())
+	}
+	if strings.Contains(logs.String(), "sensitive-chat-do-not-log") || strings.Contains(logs.String(), "game-secret") {
+		t.Fatalf("sensitive payload/secret leaked in log: %s", logs.String())
+	}
+
+	nowTs := strconv.FormatInt(time.Now().Unix(), 10)
+	code, resp = send(nowTs, "wrong-secret")
+	if code != 401 || resp["message"] != "游戏请求签名不匹配" {
+		t.Fatalf("mismatch resp: code=%d resp=%v", code, resp)
+	}
+	if !strings.Contains(logs.String(), `"failure":"signature_invalid"`) ||
+		!strings.Contains(logs.String(), `"reason":"signature_mismatch"`) {
+		t.Fatalf("expected structured mismatch log, got %s", logs.String())
 	}
 }

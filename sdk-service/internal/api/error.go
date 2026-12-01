@@ -7,7 +7,18 @@ import (
 
 	"hitall.com/middle-platform/sdk-service/internal/model"
 	"hitall.com/middle-platform/sdk-service/internal/platform"
+	"hitall.com/middle-platform/shared/signature"
 )
+
+func appendPlatformErrorReason(attrs []any, err error) []any {
+	if reason, skew, ok := platform.FailureReason(err); ok {
+		attrs = append(attrs, "reason", string(reason))
+		if reason == signature.GameHMACTimestampSkew {
+			attrs = append(attrs, "skew_seconds", skew)
+		}
+	}
+	return attrs
+}
 
 // mapServiceError 将 SDK Service 通用异常映射为保持兼容的 HTTP 状态与业务文案。
 func mapServiceError(err error, feature string) (int, string) {

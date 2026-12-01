@@ -114,8 +114,8 @@ func serverQueryHandler(query ServerQuerier) http.HandlerFunc {
 		data, err := query.Query(r, env, appID, input)
 		if err != nil {
 			status, message := mapServiceError(err, "区服查询")
-			logging.FromContext(r.Context()).WarnContext(r.Context(),
-				"区服查询失败", "app_id", appID, "env", env, "status", status, "error", err)
+			attrs := appendPlatformErrorReason([]any{"app_id", appID, "env", env, "status", status, "error", err}, err)
+			logging.FromContext(r.Context()).WarnContext(r.Context(), "区服查询失败", attrs...)
 			writeJSON(w, status, response{Code: status, Message: message})
 			return
 		}

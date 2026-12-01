@@ -70,3 +70,28 @@ func TestReviewUserCheckUsesTestWithoutRewritingPath(t *testing.T) {
 		t.Fatalf("status=%d env=%q path=%q", rec.Code, checker.env, checker.path)
 	}
 }
+
+func TestUserCheckRouterAppIDValidation(t *testing.T) {
+	for _, appID := range []string{"app.1:2", "app_1-2"} {
+		checker := &fakeChecker{exists: true}
+		req := httptest.NewRequest(http.MethodPost, "/api/service/user/check/prod", strings.NewReader(`{"open_id":"x"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("x-app-id", appID)
+		rec := httptest.NewRecorder()
+		Router(checker, fakeDB{}).ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || checker.calls != 1 {
+			t.Fatalf("appID=%q 应通过校验: status=%d calls=%d body=%s", appID, rec.Code, checker.calls, rec.Body.String())
+		}
+	}
+	for _, appID := range []string{"_app", "-app", ".app", "bad/app", ""} {
+		checker := &fakeChecker{exists: true}
+		req := httptest.NewRequest(http.MethodPost, "/api/service/user/check/prod", strings.NewReader(`{"open_id":"x"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("x-app-id", appID)
+		rec := httptest.NewRecorder()
+		Router(checker, fakeDB{}).ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest || checker.calls != 0 {
+			t.Fatalf("appID=%q 应返回 400: status=%d calls=%d body=%s", appID, rec.Code, checker.calls, rec.Body.String())
+		}
+	}
+}
