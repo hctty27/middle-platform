@@ -240,3 +240,94 @@ func (s *Store) lookupOutboundRoute(ctx context.Context, appID, env, serviceCode
 	_ = json.Unmarshal(app.EventReportChannel, &eventReportChannel)
 	return model.Target{AppID: appID, Env: env, AppSecret: app.AppSecret, GameSecret: game.GameSecret, EventReportChannel: eventReportChannel}, nil
 }
+
+
+// serverOpenRouteQuery resolves the game/region/server-group path and all channel apps
+// bound to the server group for the region's configured environment.
+const serverOpenRouteQuery = `
+SELECT g.status, r.status, sg.status, r.env_type, COALESCE(gs.config, JSON_OBJECT()),
+    a.id, a.code, a.status, a.config, COALESCE(sv.enabled, 0), COALESCE(ch.enabled, 0)
+FROM config_node g
+JOIN config_node r ON r.node_type='region' AND r.game_id=g.id AND r.code=?
+JOIN config_node sg ON sg.node_type='server_group' AND sg.region_id=r.id AND sg.game_id=g.id AND sg.code=?
+LEFT JOIN sdk_node_config gs ON gs.node_id=g.id
+LEFT JOIN sdk_channel_app a ON a.game_id=g.id
+    AND CASE r.env_type
+        WHEN 'prod' THEN a.prod_server_group_id
+        WHEN 'test' THEN a.test_server_group_id
+        ELSE NULL
+    END=sg.id
+LEFT JOIN sdk_service sv ON sv.code='event_report'
+LEFT JOIN sdk_service_channel ch ON ch.service_id=sv.id
+    AND ch.channel_app_id=a.id AND ch.env=r.env_type
+WHERE g.node_type='game' AND g.code=?
+ORDER BY a.id`
+
+// LookupServerOpen resolves a game-level open notice without an environment path parameter.
+// The region's env_type determines which channel-app server-group binding is selected.
+func (s *Store) LookupServerOpen(ctx context.Context, gameCode, regionCode, serverGroupCode string) (model.ServerOpenRoute, error) {
+	rows, err := s.db.QueryContext(ctx, serverOpenRouteQuery, regionCode, serverGroupCode, gameCode)
+	if err != nil {
+		return model.ServerOpenRoute{}, fmt.Errorf("查询开服通知路由失败: %w", err)
+	}
+	defer rows.Close()
+
+	var route model.ServerOpenRoute
+	var initialized bool
+	for rows.Next() {
+		var gameStatus, regionStatus, groupStatus int
+		var env sql.NullString
+		var gameJSON []byte
+		var appID, appStatus sql.NullInt64
+		var appCode sql.NullString
+		var appJSON []byte
+		var globalEnabled, channelEnabled int
+		if err := rows.Scan(&gameStatus, &regionStatus, &groupStatus, &env, &gameJSON,
+			&appID, &appCode, &appStatus, &appJSON, &globalEnabled, &channelEnabled); err != nil {
+			return model.ServerOpenRoute{}, err
+		}
+		if !initialized {
+			initialized = true
+			if gameStatus != 1 || regionStatus != 1 || groupStatus != 1 {
+				return model.ServerOpenRoute{}, model.ErrDisabled
+			}
+			if !env.Valid || (env.String != "prod" && env.String != "test") {
+				return model.ServerOpenRoute{}, model.ErrInvalidConfig
+			}
+			var game struct {
+				GameSecret string `json:"gameSecret"`
+			}
+			if json.Unmarshal(gameJSON, &game) != nil || strings.TrimSpace(game.GameSecret) == "" {
+				return model.ServerOpenRoute{}, model.ErrInvalidConfig
+			}
+			route.Env, route.GameSecret = env.String, game.GameSecret
+		}
+		if !appID.Valid {
+			continue
+		}
+		target := model.ServerOpenTarget{
+			AppCode: appCode.String, AppStatus: int(appStatus.Int64),
+			GlobalEnabled: globalEnabled, ChannelEnabled: channelEnabled,
+		}
+		var app struct {
+			AppSecret          string `json:"appSecret"`
+			EventReportChannel string `json:"eventReportChannel"`
+			WanxinAppKey       string `json:"wanxinAppKey"`
+		}
+		if appStatus.Valid && appCode.Valid && strings.TrimSpace(appCode.String) != "" &&
+			json.Unmarshal(appJSON, &app) == nil {
+			target.ConfigValid = true
+			target.AppSecret = app.AppSecret
+			target.EventReportChannel = app.EventReportChannel
+			target.WanxinAppKey = app.WanxinAppKey
+		}
+		route.Targets = append(route.Targets, target)
+	}
+	if err := rows.Err(); err != nil {
+		return model.ServerOpenRoute{}, fmt.Errorf("读取开服通知路由失败: %w", err)
+	}
+	if !initialized {
+		return model.ServerOpenRoute{}, model.ErrNotFound
+	}
+	return route, nil
+}

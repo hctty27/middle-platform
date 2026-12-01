@@ -184,3 +184,50 @@ func (r RoleControlRequest) SignatureValues() []string {
 	}
 	return append(values, r.Describe, r.Extension)
 }
+
+ 
+// ServerOpenRequest 表示游戏级区服开服通知，环境由大区节点自动确定。
+type ServerOpenRequest struct {
+	GameCode        string `json:"game_code"`
+	RegionCode      string `json:"region_code"`
+	ServerGroupCode string `json:"server_group_code"`
+	ServerID        string `json:"server_id"`
+	ServerName      string `json:"server_name"`
+	OpenTime        int64  `json:"open_time"`
+}
+
+// ServerOpenTarget 保存绑定当前区服组的渠道包及其上报配置。
+type ServerOpenTarget struct {
+	AppCode            string
+	AppStatus          int
+	GlobalEnabled      int
+	ChannelEnabled     int
+	EventReportChannel string
+	AppSecret          string
+	WanxinAppKey       string
+	ConfigValid        bool
+}
+
+// ServerOpenRoute 是按游戏、大区、区服组三个 code 解析出的上报路由。
+type ServerOpenRoute struct {
+	Env        string
+	GameSecret string
+	Targets    []ServerOpenTarget
+}
+
+// ServerOpenTargetResult 描述单个渠道包的同步分发结果。
+type ServerOpenTargetResult struct {
+	AppCode string `json:"app_code"`
+	Status  string `json:"status"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+// ServerOpenReport 汇总本次同步分发结果；不持久化投递记录。
+type ServerOpenReport struct {
+	Env     string                   `json:"-"`
+	Total   int                      `json:"total"`
+	Success int                      `json:"success"`
+	Failed  int                      `json:"failed"`
+	Skipped int                      `json:"skipped"`
+	Results []ServerOpenTargetResult `json:"results"`
+}

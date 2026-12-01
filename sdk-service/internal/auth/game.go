@@ -42,6 +42,10 @@ func ClientMessage(err error) string {
 		return "游戏请求签名头缺失或格式不合法"
 	case signature.GameHMACSignatureMismatch:
 		return "游戏请求签名不匹配"
+	case signature.GameHMACNonceReplay:
+		return "游戏请求 nonce 已使用"
+	case signature.GameHMACNonceStoreUnavailable:
+		return "游戏请求防重放校验暂不可用"
 	default:
 		return "游戏请求签名验证失败"
 	}
@@ -49,6 +53,17 @@ func ClientMessage(err error) string {
 
 func VerifyGameRequest(r *http.Request, appID, secret string, body []byte, now time.Time) error {
 	res := signature.VerifyGameHMACResult(r, []byte(secret), appID, body, now)
+	if !res.OK {
+		return &VerificationError{Reason: res.Reason, SkewSeconds: res.SkewSeconds}
+	}
+	return nil
+}
+
+
+// VerifyGameBodyRequest verifies a game-level request whose identity is carried
+// in the signed body rather than x-app-id or x-game-code.
+func VerifyGameBodyRequest(r *http.Request, secret, gameCode string, body []byte, now time.Time) error {
+	res := signature.VerifyGameBodyHMACResult(r, []byte(secret), gameCode, body, now)
 	if !res.OK {
 		return &VerificationError{Reason: res.Reason, SkewSeconds: res.SkewSeconds}
 	}
