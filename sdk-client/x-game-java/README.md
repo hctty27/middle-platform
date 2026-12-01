@@ -41,7 +41,7 @@ String notifyUrl = sdk.paymentNotifyUrl(appId);
 - 带 `OrderIdentity` 重载将 `userId` 和 `areaId` 作为 JSON 整数发送；`openId` 为 `null`、空或仅空白时省略，否则原样发送。
 - 仅当服务端返回 HTTP 200、`code == 0` 且 `data.game_order_id` 一致、`data.registration_status == "REGISTERED"` 时正常返回，否则抛出 `SdkException`。
 
-### 2. 事件上报与订阅消息
+### 2. 普通事件上报、区服事件上报与订阅消息
 
 ```java
 sdk.reportEvent(appId, "login", extMap);
@@ -50,12 +50,36 @@ Map<String, Object> raw = sdk.post("/api/service/custom/test", appId, payload);
 ```
 
 - `reportEvent` 调用 `POST /api/service/events/{env}`，要求序列化后的请求体不超过 **64 KiB**；仅 HTTP 200 且 `{code: 0, data: true}` 时正常返回。
+- `reportServerEvent` 调用固定路径 `POST /api/service/events/server`，传入 `gameCode`、`regionCode`、`serverGroupCode`、`event` 和 `ext`；环境由中台从大区节点确定，不在 URL 或请求体中传环境。返回值为 `data` 中的逐渠道包分发结果（`total`、`success`、`failed`、`skipped`、`results`）。请求体上限同为 **64 KiB**；当前中台仅实现 `server_open`，其 `ext` 为 `server_id`、`server_name`、`open_at_ms`（Unix 毫秒）。
 - `sendSubscribe` 调用 `POST /api/service/subscribe/{env}`（使用更长的读取超时 Profile），同样要求 HTTP 200 且 `{code: 0, data: true}`。
 - 所有请求均禁止重定向与自动重试，同步执行；超时或网络异常不代表中台未收到，是否重试由调用方根据业务幂等规则决定。
 
+区服事件调用示例（Java 8）：
+
+```java
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+Map<String, Object> ext = new LinkedHashMap<>();
+ext.put("server_id", "1001");
+ext.put("server_name", "一区");
+ext.put("open_at_ms", System.currentTimeMillis());
+
+Map<String, Object> report = sdk.reportServerEvent(
+        "game001", "region001", "group001", "server_open", ext);
+```
+
+区服事件上报使用游戏级签名，不发送 `x-app-id` 或 `x-game-code`，也不在路径中包含环境；游戏身份由签名覆盖的请求体携带。签名原文为：
+
+```text
+HITALK-HMAC-SHA256\nPOST\nURL编码路径\n时间戳\nNonce\n请求体
+```
+
+密钥为客户端配置中的游戏密钥（`sdk_secret`），请求头仅包含 `x-timestamp`（Unix 秒）、`x-nonce`（16 位小写十六进制）和 `x-signature`（64 位小写十六进制）。参与签名的请求体字节与实际发送字节完全一致。
+
 ## 请求签名与入站验签
 
-游戏与中台之间的订单登记、发货通知、事件、订阅及业务回调统一使用 `HITALK-HMAC-SHA256`，随请求携带 `x-app-id`、`x-timestamp`（Unix 秒）、`x-nonce`（16 位小写十六进制）和 `x-signature`（64 位小写十六进制）。HMAC 密钥为 `sdk_secret` 的 UTF-8 字节，签名原文为以下 UTF-8 文本在最后一个换行后直接拼接**实际发送的原始请求体字节**：
+游戏与中台之间的订单登记、发货通知、事件、订阅及业务回调统一使用 `HITALK-HMAC-SHA256`，普通游戏接口随请求携带 `x-app-id`、`x-timestamp`（Unix 秒）、`x-nonce`（16 位小写十六进制）和 `x-signature`（64 位小写十六进制）。HMAC 密钥为 `sdk_secret` 的 UTF-8 字节，签名原文为以下 UTF-8 文本在最后一个换行后直接拼接**实际发送的原始请求体字节**：
 
 ```text
 HITALK-HMAC-SHA256\n请求方法\nURL编码路径\nAppID\n时间戳\nNonce\n请求体

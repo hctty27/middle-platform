@@ -81,6 +81,16 @@ final class SdkHttp {
 
     static HttpResult post(HttpUrl url, byte[] bytes, String appId, String timestamp,
                            String nonce, String signature, Profile profile) throws IOException {
+        return postInternal(url, bytes, appId, timestamp, nonce, signature, profile);
+    }
+
+    static HttpResult postGameBody(HttpUrl url, byte[] bytes, String timestamp,
+                                   String nonce, String signature, Profile profile) throws IOException {
+        return postInternal(url, bytes, null, timestamp, nonce, signature, profile);
+    }
+
+    private static HttpResult postInternal(HttpUrl url, byte[] bytes, String appId, String timestamp,
+                                           String nonce, String signature, Profile profile) throws IOException {
         RequestBody requestBody = new RequestBody() {
             @Override
             public MediaType contentType() {
@@ -104,10 +114,13 @@ final class SdkHttp {
             }
         };
 
-        Request request = new Request.Builder()
+        Request.Builder requestBuilder = new Request.Builder()
                 .url(url)
-                .post(requestBody)
-                .header("x-app-id", appId)
+                .post(requestBody);
+        if (appId != null) {
+            requestBuilder.header("x-app-id", appId);
+        }
+        Request request = requestBuilder
                 .header("x-timestamp", timestamp)
                 .header("x-nonce", nonce)
                 .header("x-signature", signature)

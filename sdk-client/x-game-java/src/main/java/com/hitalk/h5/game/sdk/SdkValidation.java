@@ -110,6 +110,14 @@ final class SdkValidation {
         }
     }
 
+    static String requireServerEventCode(String code) {
+        if (code == null || code.isEmpty() || !code.equals(code.trim())
+                || code.codePointCount(0, code.length()) > 128) {
+            throw new IllegalArgumentException("区服事件参数不合法");
+        }
+        return code;
+    }
+
     static boolean isValidNonce(String nonce) {
         return nonce != null && NONCE_PATTERN.matcher(nonce).matches();
     }

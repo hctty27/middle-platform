@@ -145,6 +145,47 @@ public final class SdkClient {
         requireBooleanTrueData(result);
     }
 
+    /**
+     * 上报区服组级事件。环境由中台根据大区节点确定，不需要 AppID。
+     *
+     * @param gameCode 游戏 code
+     * @param regionCode 大区 code
+     * @param serverGroupCode 区服组 code
+     * @param event 事件名称，例如 server_open
+     * @param ext 事件业务参数
+     * @return 中台逐渠道包分发结果
+     */
+    public Map<String, Object> reportServerEvent(String gameCode, String regionCode,
+                                                  String serverGroupCode, String event,
+                                                  Map<String, ?> ext) throws IOException {
+        String validGameCode = SdkValidation.requireServerEventCode(gameCode);
+        String validRegionCode = SdkValidation.requireServerEventCode(regionCode);
+        String validServerGroupCode = SdkValidation.requireServerEventCode(serverGroupCode);
+        SdkValidation.requireEventName(event);
+        if (ext == null) {
+            throw new IllegalArgumentException("区服事件参数不合法");
+        }
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("game_code", validGameCode);
+        body.put("region_code", validRegionCode);
+        body.put("server_group_code", validServerGroupCode);
+        body.put("event", event);
+        body.put("ext", ext);
+        byte[] encoded = SdkJson.encodeBytes(body);
+        if (encoded.length > SdkValidation.MAX_EVENT_BODY_BYTES) {
+            throw new IllegalArgumentException("区服事件内容超过64 KiB");
+        }
+
+        PostResult result = postGameBodyEncoded("/api/service/events/server", encoded, SdkHttp.Profile.STANDARD);
+        JsonNode data = result.root.get("data");
+        if (data == null || !data.isObject()) {
+            throw new SdkException(SdkException.Category.INVALID_RESPONSE, null, null,
+                    result.requestId, null, null);
+        }
+        return SdkJson.toMap(data);
+    }
+
     /** 发送订阅消息，只有中台确认平台接收后才正常返回。 */
     public void sendSubscribe(String appId, Map<String, ?> body) throws IOException {
         String path = "/api/service/subscribe/" + config.getEnv().value();
@@ -187,6 +228,21 @@ public final class SdkClient {
                 validAppId, timestamp, nonce, encoded);
 
         SdkHttp.HttpResult httpResult = SdkHttp.post(url, encoded, validAppId, timestamp, nonce, signature, profile);
+        return new PostResult(parseAndCheckBusinessCode(httpResult.body, httpResult.requestId), httpResult.requestId);
+    }
+
+    private PostResult postGameBodyEncoded(String path, byte[] encoded, SdkHttp.Profile profile) throws IOException {
+        SdkValidation.requireApiPath(path);
+        HttpUrl url = HttpUrl.get(config.getBaseUrl() + path);
+        if (url.query() != null || url.fragment() != null) {
+            throw new IllegalArgumentException("请求路径不合法");
+        }
+
+        String timestamp = Long.toString(System.currentTimeMillis() / 1000L);
+        String nonce = SdkSigner.nonce();
+        String signature = SdkSigner.signGameBody(config.getSecret(), "POST", url.encodedPath(),
+                timestamp, nonce, encoded);
+        SdkHttp.HttpResult httpResult = SdkHttp.postGameBody(url, encoded, timestamp, nonce, signature, profile);
         return new PostResult(parseAndCheckBusinessCode(httpResult.body, httpResult.requestId), httpResult.requestId);
     }
 

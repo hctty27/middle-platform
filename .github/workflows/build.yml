@@ -101,6 +101,26 @@ jobs:
           test -s dist/docs/index.html
           test -s dist/docs/guide.html
 
+  sdk-client-java:
+    name: Java game SDK client
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: sdk-client/x-game-java
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+          cache: gradle
+          cache-dependency-path: sdk-client/x-game-java/**/*.gradle*
+      - name: Run SDK tests and build shaded JAR
+        run: bash ./gradlew --no-daemon test shadowJar
+      - name: Verify distributable JAR
+        run: test -s build/libs/hitalk-sdk-client-1.0.0.jar
+
   integration:
     name: Go MySQL manual SQL + two instances + Webhook E2E
     runs-on: ubuntu-24.04
@@ -147,7 +167,7 @@ jobs:
 
   ci-gate:
     name: CI Gate
-    needs: [go, access, admin, integration]
+    needs: [go, access, admin, integration, sdk-client-java]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
@@ -155,7 +175,7 @@ jobs:
         env:
           RESULTS: ${{ join(needs.*.result, ',') }}
         run: |
-          if [[ "$RESULTS" != "success,success,success,success" ]]; then
+          if [[ "$RESULTS" != "success,success,success,success,success" ]]; then
             echo "::error::One or more checks failed or were skipped: $RESULTS"
             exit 1
           fi

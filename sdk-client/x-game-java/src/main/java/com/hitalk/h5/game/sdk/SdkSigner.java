@@ -38,6 +38,23 @@ final class SdkSigner {
         }
     }
 
+    static String signGameBody(String secret, String method, String path,
+                               String timestamp, String nonce, byte[] body) {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            String prefix = "HITALK-HMAC-SHA256\n"
+                    + method + "\n"
+                    + path + "\n"
+                    + timestamp + "\n"
+                    + nonce + "\n";
+            mac.update(prefix.getBytes(StandardCharsets.UTF_8));
+            return hex(mac.doFinal(body));
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("当前JVM不支持HMAC-SHA-256", e);
+        }
+    }
+
     private static String hex(byte[] bytes) {
         StringBuilder out = new StringBuilder(bytes.length * 2);
         for (byte b : bytes) {
