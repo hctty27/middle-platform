@@ -203,7 +203,8 @@ func (p *Publisher) send(ctx context.Context, code, appID, secret string, body [
 	req.Header.Set("x-timestamp", timestamp)
 	req.Header.Set("x-nonce", nonce)
 	// 平台开放服务仅签 Header 四值，不包含业务 Body。
-	req.Header.Set("x-signature", signature.SignValues(secret, appID, timestamp, nonce))
+	sig := signature.SignValues(secret, appID, timestamp, nonce)
+	req.Header.Set("x-signature", sig)
 	failure = "transport"
 	client := p.client
 	if code != "user_check" && p.eventClient != nil {
@@ -222,10 +223,11 @@ func (p *Publisher) send(ctx context.Context, code, appID, secret string, body [
 	if truncated {
 		loggedBody = raw[:8*1024]
 	}
-	// Event payloads can contain chat, including malformed or future variants.
-	// Never log their request or response bodies, even at debug level.
-	if logger.Enabled(ctx, slog.LevelDebug) && code != "event_report" {
+	// Debug mode logs a reproducible curl (with one-time x-signature, never app_secret)
+	// and the response body for troubleshooting; disabled at default info level.
+	if logger.Enabled(ctx, slog.LevelDebug) {
 		logger.DebugContext(ctx, "平台接口请求和响应", "service_code", code, "http_status", status,
+			"curl", formatPlatformCurl(p.endpoints[code], appID, timestamp, nonce, sig, body),
 			"request_body", string(body), "response_body", string(loggedBody),
 			"response_truncated", truncated, "response_read_error", err != nil)
 	}
@@ -249,4 +251,20 @@ func (p *Publisher) send(ctx context.Context, code, appID, secret string, body [
 		return false, fmt.Errorf("%w: 平台业务返回不成功", ErrPublishRejected)
 	}
 	return true, nil
+}
+
+func shellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
+}
+
+func formatPlatformCurl(endpoint, appID, timestamp, nonce, sig string, body []byte) string {
+	return fmt.Sprintf(
+		"curl -X POST %s -H 'Content-Type: application/json' -H %s -H %s -H %s -H %s --data-raw %s",
+		shellQuote(endpoint),
+		shellQuote("x-app-id: "+appID),
+		shellQuote("x-timestamp: "+timestamp),
+		shellQuote("x-nonce: "+nonce),
+		shellQuote("x-signature: "+sig),
+		shellQuote(string(body)),
+	)
 }

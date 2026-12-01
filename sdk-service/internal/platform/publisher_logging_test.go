@@ -3,6 +3,7 @@ package platform
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -36,7 +37,24 @@ func TestPublisherLogsRequestBodyAtDebug(t *testing.T) {
 	req.Header.Set(logging.RequestIDHeader, "trace-123")
 	handler.ServeHTTP(httptest.NewRecorder(), req)
 	output := logs.String()
-	for _, expected := range []string{`"request_id":"trace-123"`, `"service_code":"user_check"`, `"path":"/cp/user/check"`, `"http_status":200`, `"business_code":123`, `"failure":"business_rejected"`, `private-user`, `private-token`, `"request_body":`, `"response_body":`, `private-response`, `"response_truncated":false`} {
+	for _, expected := range []string{
+		`"request_id":"trace-123"`,
+		`"service_code":"user_check"`,
+		`"path":"/cp/user/check"`,
+		`"http_status":200`,
+		`"business_code":123`,
+		`"failure":"business_rejected"`,
+		`private-user`,
+		`private-token`,
+		`"curl":`,
+		`curl -X POST`,
+		`-H 'x-app-id: app-123'`,
+		`-H 'x-signature: `,
+		`"request_body":`,
+		`"response_body":`,
+		`private-response`,
+		`"response_truncated":false`,
+	} {
 		if !strings.Contains(output, expected) {
 			t.Errorf("log missing %s: %s", expected, output)
 		}
@@ -50,7 +68,7 @@ func TestPublisherLogsRequestBodyAtDebug(t *testing.T) {
 	if combined != 1 {
 		t.Fatalf("expected one combined request and response log: %s", output)
 	}
-	for _, sensitive := range []string{"private-secret", "x-signature"} {
+	for _, sensitive := range []string{"private-secret"} {
 		if strings.Contains(output, sensitive) {
 			t.Errorf("log contains sensitive value %q: %s", sensitive, output)
 		}
@@ -74,31 +92,86 @@ func TestPublisherDoesNotLogRequestBodyAtInfo(t *testing.T) {
 	if err := publisher.Send(context.Background(), "event_report", "app", "secret", []byte(`{"event":"private-value"}`)); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(logs.String(), "private-value") || strings.Contains(logs.String(), "request_body") || strings.Contains(logs.String(), "response_body") {
-		t.Fatalf("request body logged at info level: %s", logs.String())
+	output := logs.String()
+	for _, unexpected := range []string{"private-value", "request_body", "response_body", "curl", "x-signature", "secret"} {
+		if strings.Contains(output, unexpected) {
+			t.Fatalf("log contains %q at info level: %s", unexpected, output)
+		}
 	}
 }
 
-func TestEventBodiesNeverLoggedAtDebug(t *testing.T) {
+func TestEventReportLogsCurlAndResponseAtDebug(t *testing.T) {
 	for _, status := range []int{200, 502} {
 		var logs bytes.Buffer
 		previous := slog.Default()
 		slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+
+		var gotTimestamp, gotNonce, gotSignature string
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotTimestamp = r.Header.Get("x-timestamp")
+			gotNonce = r.Header.Get("x-nonce")
+			gotSignature = r.Header.Get("x-signature")
 			w.WriteHeader(status)
-			_, _ = w.Write([]byte(`{"code":1,"message":"sensitive-response"}`))
+			_, _ = w.Write([]byte(`{"code":2,"message":"invalid param"}`))
 		}))
 		publisher, err := NewPublisher(server.URL+"/report/event", "")
 		if err != nil {
+			server.Close()
+			slog.SetDefault(previous)
 			t.Fatal(err)
 		}
-		_ = publisher.Send(context.Background(), "event_report", "app", "secret", []byte(`{"event":"chat","ext":{"content":"sensitive-chat","open_id":"sensitive-user","ip":"192.0.2.1"}}`))
+		_ = publisher.Send(context.Background(), "event_report", "app", "private-secret", []byte(`{"event":"chat","ext":{"content":"o'clock"}}`))
 		server.Close()
 		slog.SetDefault(previous)
-		for _, private := range []string{"sensitive-response", "sensitive-chat", "sensitive-user", "192.0.2.1", "request_body", "response_body"} {
-			if strings.Contains(logs.String(), private) {
-				t.Fatalf("event log contains %q: %s", private, logs.String())
+
+		output := logs.String()
+		if strings.Contains(output, "private-secret") {
+			t.Fatalf("event log contains private-secret: %s", output)
+		}
+
+		var matched struct {
+			Msg          string `json:"msg"`
+			Curl         string `json:"curl"`
+			ResponseBody string `json:"response_body"`
+		}
+		found := false
+		for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
+			if line == "" {
+				continue
 			}
+			var entry struct {
+				Msg          string `json:"msg"`
+				Curl         string `json:"curl"`
+				ResponseBody string `json:"response_body"`
+			}
+			if err := json.Unmarshal([]byte(line), &entry); err != nil {
+				t.Fatalf("failed to parse log line %q: %v", line, err)
+			}
+			if entry.Msg == "平台接口请求和响应" {
+				matched = entry
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("missing debug log entry for status %d: %s", status, output)
+		}
+		for _, expected := range []string{
+			"curl -X POST",
+			server.URL + "/report/event",
+			"-H 'Content-Type: application/json'",
+			"-H 'x-app-id: app'",
+			"-H 'x-timestamp: " + gotTimestamp + "'",
+			"-H 'x-nonce: " + gotNonce + "'",
+			"-H 'x-signature: " + gotSignature + "'",
+			`--data-raw '{"event":"chat","ext":{"content":"o'\''clock"}}'`,
+		} {
+			if !strings.Contains(matched.Curl, expected) {
+				t.Fatalf("curl missing %q for status %d: %s", expected, status, matched.Curl)
+			}
+		}
+		if matched.ResponseBody != `{"code":2,"message":"invalid param"}` {
+			t.Fatalf("unexpected response_body for status %d: %q", status, matched.ResponseBody)
 		}
 	}
 }

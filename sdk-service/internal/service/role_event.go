@@ -18,7 +18,7 @@ type publisherEventEnvelope struct {
 }
 
 func marshalPublisherEvent(event string, ext map[string]any) ([]byte, error) {
-	return json.Marshal(publisherEventEnvelope{event, publisherEventEnvelope{event, ext}})
+	return json.Marshal(publisherEventEnvelope{event, ext})
 }
 
 func adaptReportedEvent(body []byte, channel string) ([]byte, error) {

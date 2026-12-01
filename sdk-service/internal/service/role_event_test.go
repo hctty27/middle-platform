@@ -35,7 +35,7 @@ func TestFangzhouRoleEvents(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := `{"event":"` + tc.event + `","ext":{"event":"` + tc.event + `","ext":{` + common + tc.want + `}}}`
+			want := `{"event":"` + tc.event + `","ext":{` + common + tc.want + `}}`
 			var expected, actual any
 			if json.Unmarshal([]byte(want), &expected) != nil || json.Unmarshal(out, &actual) != nil || !reflect.DeepEqual(expected, actual) {
 				t.Fatalf("got %s, want %s", out, want)

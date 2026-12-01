@@ -3,7 +3,9 @@ package service
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
 	"hitall.com/middle-platform/sdk-service/internal/model"
@@ -140,6 +142,17 @@ func validChatShape(raw json.RawMessage) bool {
 func validParty(p *chatParty) bool {
 	return p != nil && strings.TrimSpace(p.OpenID) != "" && strings.TrimSpace(p.RoleID) != "" && strings.TrimSpace(p.RoleName) != "" && strings.TrimSpace(p.OriginalServerID) != "" && strings.TrimSpace(p.OriginalServerName) != ""
 }
+
+func formatYuanFromCents(cents int64) string {
+	yuan, rem := cents/100, cents%100
+	if rem == 0 {
+		return strconv.FormatInt(yuan, 10)
+	}
+	if rem%10 == 0 {
+		return fmt.Sprintf("%d.%d", yuan, rem/10)
+	}
+	return fmt.Sprintf("%d.%02d", yuan, rem)
+}
 func adaptChatEvent(body []byte, channel string) ([]byte, error) {
 	var envelope struct {
 		Event string          `json:"event"`
@@ -228,8 +241,9 @@ func adaptChatEvent(body []byte, channel string) ([]byte, error) {
 		if s.IP != "" {
 			ext["user_ip"] = s.IP
 		}
-		// The sample encodes money as a string, while the legacy adapter emits
-		// an integer in cents. Omit it until the wire contract is confirmed.
+		if s.RechargeTotalCent != nil {
+			ext["money"] = formatYuanFromCents(*s.RechargeTotalCent)
+		}
 	default:
 		return nil, model.ErrInvalidConfig
 	}

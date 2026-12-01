@@ -37,46 +37,78 @@ func TestChatAdapters(t *testing.T) {
 				t.Fatal(err)
 			}
 			var got struct {
-				Event string `json:"event"`
-				Ext   struct {
-					Event string         `json:"event"`
-					Ext   map[string]any `json:"ext"`
-				} `json:"ext"`
+				Event string         `json:"event"`
+				Ext   map[string]any `json:"ext"`
 			}
-			if json.Unmarshal(out, &got) != nil || got.Event != "chat" || got.Ext.Event != "chat" {
+			if json.Unmarshal(out, &got) != nil || got.Event != "chat" {
 				t.Fatal(string(out))
+			}
+			for _, nestedKey := range []string{"event", "ext"} {
+				if _, ok := got.Ext[nestedKey]; ok {
+					t.Fatalf("unexpected nested %q wrapper in ext: %s", nestedKey, out)
+				}
 			}
 			if tc.kind == "local" || tc.kind == "cross_server" {
 				for _, key := range []string{"recOpenId", "recAreaId", "recAreaName", "recRoleId", "recRoleName", "familyID", "familyName", "chat"} {
-					if _, ok := got.Ext.Ext[key]; ok {
+					if _, ok := got.Ext[key]; ok {
 						t.Errorf("broadcast includes unexpected target field %q", key)
 					}
 				}
 			}
 			for k, v := range tc.expected {
-				if got.Ext.Ext[k] != v {
-					t.Errorf("%s = %v, want %v", k, got.Ext.Ext[k], v)
+				if got.Ext[k] != v {
+					t.Errorf("%s = %v, want %v", k, got.Ext[k], v)
 				}
 			}
 		})
 	}
 }
-func TestWanxinOmitsAmbiguousMoney(t *testing.T) {
-	body := []byte(strings.Replace(string(chatBody("private", `"recipient":`+recipient)), `"role_level":10`, `"role_level":10,"recharge_total_cent":1234`, 1))
-	out, err := adaptChatEvent(body, "wanxin")
+func TestWanxinFormatsMoneyInYuan(t *testing.T) {
+	for _, tc := range []struct {
+		kind  string
+		extra string
+		cents string
+		want  string
+	}{
+		{"private", `"recipient":` + recipient, "0", "0"},
+		{"local", "", "100", "1"},
+		{"cross_server", "", "123400", "1234"},
+		{"private", `"recipient":` + recipient, "1234", "12.34"},
+		{"local", "", "105", "1.05"},
+		{"cross_server", "", "150", "1.5"},
+		{"local", "", "5", "0.05"},
+	} {
+		t.Run(tc.kind+"_"+tc.cents, func(t *testing.T) {
+			body := []byte(strings.Replace(string(chatBody(tc.kind, tc.extra)), `"role_level":10`, `"role_level":10,"recharge_total_cent":`+tc.cents, 1))
+			out, err := adaptChatEvent(body, "wanxin")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var event struct {
+				Ext map[string]any `json:"ext"`
+			}
+			if err := json.Unmarshal(out, &event); err != nil {
+				t.Fatal(err)
+			}
+			got, ok := event.Ext["money"].(string)
+			if !ok || got != tc.want {
+				t.Fatalf("money = %#v (%T), want %q", event.Ext["money"], event.Ext["money"], tc.want)
+			}
+		})
+	}
+
+	out, err := adaptChatEvent(chatBody("local", ""), "wanxin")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var event struct {
-		Ext struct {
-			Ext map[string]any `json:"ext"`
-		} `json:"ext"`
+		Ext map[string]any `json:"ext"`
 	}
 	if err := json.Unmarshal(out, &event); err != nil {
 		t.Fatal(err)
 	}
-	if _, exists := event.Ext.Ext["money"]; exists {
-		t.Fatal("ambiguous money encoding was forwarded")
+	if _, exists := event.Ext["money"]; exists {
+		t.Fatalf("unexpected money field when recharge_total_cent is omitted: %#v", event.Ext["money"])
 	}
 }
 
