@@ -21,12 +21,13 @@ const expectedResponses = {
   201: http.expectedStatuses(201),
   202: http.expectedStatuses(202),
   204: http.expectedStatuses(204),
+  400: http.expectedStatuses(400),
   409: http.expectedStatuses(409),
 };
 
 export const options = {
   scenarios: { full_api: { executor: 'shared-iterations', vus: 1, iterations: 1, maxDuration: '90s' } },
-  thresholds: { full_api_failed: ['count==0'], full_api_covered: ['count>=59'] },
+  thresholds: { full_api_failed: ['count==0'], full_api_covered: ['count>=62'] },
   summaryTrendStats: ['avg', 'med', 'p(95)', 'p(99)', 'max'],
   maxRedirects: 0,
 };
@@ -52,6 +53,9 @@ function headers(kind, method, path, body, extra) {
     out['x-app-id'] = app;
     out['x-signature'] = crypto.hmac('sha256', gameSecret,
       ['HITALK-HMAC-SHA256', method, purePath, app, x.ts, x.nonce, ''].join('\n') + body, 'hex');
+  } else if (kind === 'game-open') {
+    out['x-signature'] = crypto.hmac('sha256', gameSecret,
+      ['HITALK-HMAC-SHA256', method, purePath, x.ts, x.nonce, ''].join('\n') + body, 'hex');
   } else if (kind === 'platform') {
     out['x-app-id'] = app;
     out['x-signature'] = crypto.sha1([platformSecret, app, x.ts, x.nonce].concat(extra || [])
@@ -227,6 +231,27 @@ export default function () {
     { type: 'lock', role_id: 'load-role', duration: 0 }, 'platform', 200, success,
     ['lock', 'load-role', '0']);
   }
+
+  // Dedicated fixtures: same group code in test and prod must not cross environments.
+  test('POST /api/service/events/server', '/api/service/events/server',
+    { game_code: 'load-open-game', region_code: 'load-open-test', server_group_code: 'load-open-group',
+      event: 'server_open', ext: { server_id: 'open-test', server_name: 'Open test server', open_at_ms: Date.now() } },
+    'game-open', 200, d => success(d) && d.data.total === 3 && d.data.success === 2 &&
+      d.data.failed === 0 && d.data.skipped === 1 &&
+      d.data.results.some(r => r.app_code === 'load-open-a' && r.status === 'success') &&
+      d.data.results.some(r => r.app_code === 'load-open-b' && r.status === 'success') &&
+      d.data.results.some(r => r.app_code === 'load-open-skip' && r.status === 'skipped'));
+  test('POST /api/service/events/server', '/api/service/events/server',
+    { game_code: 'load-open-game', region_code: 'load-open-prod', server_group_code: 'load-open-group',
+      event: 'server_open', ext: { server_id: 'open-prod', server_name: 'Open prod server', open_at_ms: Date.now() } },
+    'game-open', 200, d => success(d) && d.data.total === 1 && d.data.success === 1 &&
+      d.data.failed === 0 && d.data.skipped === 0 &&
+      d.data.results[0].app_code === 'load-open-prod');
+
+  test('POST /api/service/events/server', '/api/service/events/server',
+    { game_code: 'load-open-game', region_code: 'load-open-test', server_group_code: 'load-open-group',
+      event: 'server_online', ext: { server_id: 'open-test', online_count: 0, reported_at_ms: Date.now() } },
+    'game-open', 400, d => d && d.code === 400);
 
   // Orders, payment callback and all order-admin endpoints.
   const orderID = 'cov-' + suffix;

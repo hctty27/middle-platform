@@ -6,12 +6,12 @@
 
 在原有 **Runner Load Test** 工作流中选择 profile=endpoint-qps，只用 GitHub 托管 Ubuntu Runner，启动临时 MySQL、Nginx、Supervisor、配置中心、SDK Core、SDK Service、配置接入端和本地签名 Mock；不访问任何外部业务域名。标题包含 QPS 的 PR 会额外跑全部接口基础档，其他 PR 保留原有快速回归；手动工作流提供这些输入：
 
-- group：quick（单接口快速验证）/ read（32 个只读或查询类场景）/ write（20 个写入、上报、回调场景）/ all（52 类路由）。
-- tiers：basic 读 50/200/500 QPS、写 10/30/60 QPS；high 读 100/500/1000/3000/5000/10000/20000 QPS、写 20/50/100/250 QPS。每个接口前一档失败就停止升级、保留失败指标；quick 固定 50/200/500 QPS。高档仅为探索目标。
+- group：quick（单接口快速验证）/ read（32 个只读或查询类场景）/ write（21 个写入、上报、回调场景）/ all（53 类路由）。
+- tiers：basic 读 50/200/500 QPS、写 10/30/60 QPS；high 读 100/500/1000/3000/5000/10000/20000 QPS、写 20/50/100/250 QPS。每个接口前一档失败就停止升级、保留失败指标；quick 固定 50/200/500 QPS。高档仅为探索目标。开服上报独立场景固定 1/5/10 QPS，不参与现有高频混合流量。
 - topology：compact（2/1/1）或 cluster（2/4/6），每实例 GOMEMLIMIT=128MiB。
 - seconds：每档 3–15 秒。endpoint：可填 tests/load/endpoint-qps-catalog.json 中某个接口 ID 单独测试。
 
-执行前先跑一次 api-coverage.js，要求 52/52 合约成功；之后单接口逐档固定 arrival-rate，**每次迭代只发一次被测 API 请求**。记录目标 QPS、实际 HTTP/s、P95、P99、业务失败率、未启动迭代、MySQL 行锁等待增量和进程 CPU/RSS；导出 endpoint-qps-summary.csv/json 与各档原始日志。
+执行前先跑一次 api-coverage.js，要求 53/53 合约成功；之后单接口逐档固定 arrival-rate，**每次迭代只发一次被测 API 请求**。记录目标 QPS、实际 HTTP/s、P95、P99、业务失败率、未启动迭代、MySQL 行锁等待增量和进程 CPU/RSS；导出 endpoint-qps-summary.csv/json 与各档原始日志。
 
 合格门槛：错误率小于 1%，P95 小于 500ms，P99 小于 1500ms，完成请求达到计划的 99%，丢弃率不超过 0.1%。最低档失败使任务失败；高档失败记录容量边界并停止加压。最高通过档仅代表此 Runner、此测试时长下通过的**已测试目标**，不是准确容量上限。
 
@@ -21,8 +21,8 @@
 
 Actions → Runner Load Test → Run workflow：选择 profile=api-coverage、topology=compact、scenario=all。该任务只在 GitHub 托管 Ubuntu Runner 上运行，所有 HTTP 目标固定为 127.0.0.1。它会启动配置中心、SDK Core、SDK Service、Nginx、MySQL、模拟游戏/平台，以及带独立临时 config_access 数据库的 config-center-access。
 
-- 通过 k6 api-coverage.js 验证当前注册的 **52 种 HTTP 方法 + 路由组合**（包含 4 个服务的健康检查）；每个路由必须有可判定的 HTTP/业务结果，不把 401/404 当成成功压测。
-- 覆盖完整配置同步、基础配置增删改查、订阅者管理、SDK 节点配置与渠道包、服务开关、订单管理、支付回调、角色/区服查询、封解禁、事件、订阅消息、接入端签名查询与 Webhook。
+- 通过 k6 api-coverage.js 验证当前注册的 **53 种 HTTP 方法 + 路由组合**（包含 4 个服务的健康检查）；每个路由必须有可判定的 HTTP/业务结果，不把 401/404 当成成功压测。
+- 覆盖完整配置同步、基础配置增删改查、订阅者管理、SDK 节点配置与渠道包、服务开关、订单管理、支付回调、角色/区服查询、封解禁、事件、区服组事件上报（server_open）、订阅消息、接入端签名查询与 Webhook。
 - 使用一次性合成游戏/大区/区服组/渠道/订单，CRUD 在同次运行中有序创建、读取和清理；对本地模拟游戏/发行平台执行真实签名和协议校验；接入端需要在回调后追平版本。
 - tests/load/test_api_coverage.py 对照 Go 实际注册路由与 k6 覆盖调用；新增/删除 HTTP 路由若未同步维护压测场景，CI 直接失败。
 - 此 profile 是**全接口正确性和覆盖率检查**，不是把所有危险的增删改操作同时放大到高 QPS。原有 stress/traffic/capacity/soak 才提供高频性能数据；后续可针对具体读写链路做独立、可重复的负载档位。
@@ -31,7 +31,7 @@ Actions → Runner Load Test → Run workflow：选择 profile=api-coverage、to
 ## 运行
 在 Actions → Runner Load Test → Run workflow 选择参数。涉及服务、共享模块、数据库、Nginx 或压测脚本的 PR 自动执行 compact/cluster smoke 与 compact traffic-quick；完整压力测试按需手动触发。
 
-- profile: api-coverage（52 类接口覆盖和业务断言，仅单次）、smoke（5 次迭代/s × 10 秒）、traffic-quick（四档 × 10 秒）、baseline（25/50/100 × 30 秒）、stress（100/250/500/1000 × 30 秒）、capacity、traffic、soak（50 次迭代/s × 30 分钟）、soak2h（50 次迭代/s × 2 小时）。capacity / traffic / traffic-quick 固定场景，忽略 scenario；soak 默认 mixed。
+- profile: api-coverage（53 类接口覆盖和业务断言，仅单次）、smoke（5 次迭代/s × 10 秒）、traffic-quick（四档 × 10 秒）、baseline（25/50/100 × 30 秒）、stress（100/250/500/1000 × 30 秒）、capacity、traffic、soak（50 次迭代/s × 30 分钟）、soak2h（50 次迭代/s × 2 小时）。capacity / traffic / traffic-quick 固定场景，忽略 scenario；soak 默认 mixed。
 - topology: compact (2/1/1) 或 cluster (2/4/6)，both 对比二者，每个 Go 实例 GOMEMLIMIT=128MiB（软目标）。
 - scenario: all（逐项运行）或 config-sync、sdk-config、user-check、order、duplicate、payment、mixed。所有场景固定访问 127.0.0.1，不能指定外部地址。
 

@@ -127,6 +127,11 @@ func routerServices(checker UserChecker, db Pinger, role RoleQuerier, server Ser
 		registerWithTimeout(mux, "POST /api/service/events/{env}", options.RequestTimeout, func(w http.ResponseWriter, r *http.Request) {
 			serveEventReport(w, r, events)
 		})
+		if serverEvent, ok := events.(ServerEventNotifier); ok {
+			registerWithTimeout(mux, "POST /api/service/events/server", options.RequestTimeout, func(w http.ResponseWriter, r *http.Request) {
+				serveServerEvent(w, r, serverEvent)
+			})
+		}
 	}
 	if subscriptions != nil {
 		registerWithTimeout(mux, "POST /api/service/subscribe/{env}", options.RequestTimeout, func(w http.ResponseWriter, r *http.Request) {

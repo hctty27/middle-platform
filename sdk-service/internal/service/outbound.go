@@ -15,9 +15,14 @@ type PlatformSender interface {
 }
 
 // OutboundService 负责将游戏上报的事件和订阅消息转发给平台。
+type ServerEventRouteReader interface {
+	LookupServerEvent(context.Context, string, string, string) (model.ServerEventRoute, error)
+}
+
 type OutboundService struct {
-	Routes ServiceRouteReader
-	Sender PlatformSender
+	Routes           ServiceRouteReader
+	ServerEventRoutes ServerEventRouteReader
+	Sender            PlatformSender
 }
 
 // forward 先检查渠道服务开关和环境绑定，再校验游戏签名。

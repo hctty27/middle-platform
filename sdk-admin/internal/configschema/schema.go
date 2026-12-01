@@ -30,7 +30,8 @@ var fields = map[string][]Field{
 	"channel_app": {
 		{Key: "tsKey", Title: "TS Key", Description: "SDK Core 公开配置接口返回的可选字段", Group: "公开配置", Order: 1},
 		{Key: "appSecret", Title: "平台 App Secret", Description: "平台回调验签使用的服务端密钥", Group: "安全与签名", Secret: true, Order: 2},
-		{Key: "eventReportChannel", Title: "上报渠道", Description: "聊天、登录、创角、离线共用，适用于所有环境；方舟支持这四类事件，玩心目前仅支持私聊；未配置时不转发", Group: "事件上报", Placeholder: "未配置（禁用）", Order: 3},
+		{Key: "eventReportChannel", Title: "上报渠道", Description: "聊天、登录、创角、离线共用，适用于所有环境；方舟支持这四类事件，玩心支持私聊、本服、跨服及开服通知；未配置时不转发", Group: "事件上报", Placeholder: "未配置（禁用）", Order: 3},
+		{Key: "wanxinAppKey", Title: "玩心 App Key", Description: "开服通知 ext_info.app_key 使用的应用标识", Group: "事件上报", Order: 4},
 	},
 }
 

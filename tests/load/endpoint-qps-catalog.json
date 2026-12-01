@@ -273,6 +273,13 @@
     "expected": 200
   },
   {
+    "id": "service-server-open",
+    "route": "POST /api/service/events/server",
+    "group": "write",
+    "mode": "steady",
+    "expected": 200
+  },
+  {
     "id": "service-subscribe",
     "route": "POST /api/service/subscribe/{env}",
     "group": "write",

@@ -64,6 +64,9 @@ function signature(kind, method, path, body, extras) {
     headers['x-app-id'] = app;
     headers['x-signature'] = crypto.hmac('sha256', gameSecret,
       ['HITALK-HMAC-SHA256', method, pure, app, timestamp, nonce, ''].join('\n') + body, 'hex');
+  } else if (kind === 'game-open') {
+    headers['x-signature'] = crypto.hmac('sha256', gameSecret,
+      ['HITALK-HMAC-SHA256', method, pure, timestamp, nonce, ''].join('\n') + body, 'hex');
   } else if (kind === 'platform') {
     headers['x-app-id'] = app;
     headers['x-signature'] = crypto.sha1(
@@ -137,6 +140,9 @@ function requestPlan(seq) {
     body:{open_id:'load-user'} };
   case 'service-event': return { ...base, mode:'game', path:'/api/service/events/test',
     body:{event:'login',ext:{role:{open_id:'load-user',role_id:'load-role',role_name:'Load role',original_server_id:'load-server',original_server_name:'Load server'},login_at_ms:Date.now()}} };
+  case 'service-server-open': return { ...base, mode:'game-open', path:'/api/service/events/server',
+    body:{game_code:'load-open-game',region_code:'load-open-test',server_group_code:'load-open-group',
+      event:'server_open',ext:{server_id:'open-'+unique,server_name:'Open test server',open_at_ms:Date.now()}} };
   case 'service-subscribe': return { ...base, mode:'game', path:'/api/service/subscribe/test',
     body:{open_id:'load-user',tpl_id:'runner-template'} };
   case 'service-role-query': return { ...base, mode:'platform', path:'/api/service/role/query/test',
@@ -182,6 +188,10 @@ export default function () {
           spec.id === 'core-config' || spec.id === 'core-order-register' ||
           spec.id.startsWith('core-order'))) {
         ok = data && data.code === (spec.expected === 409 ? 409 : 0);
+      }
+      if (ok && spec.id === 'service-server-open') {
+        ok = data && data.data && data.data.total === 3 && data.data.success === 2 &&
+          data.data.failed === 0 && data.data.skipped === 1;
       }
       if (ok && (plan.mode === 'admin' || plan.mode === 'sync' || plan.mode === 'access')) {
         ok = data !== null && data !== undefined;

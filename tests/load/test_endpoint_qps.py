@@ -15,7 +15,7 @@ WORKFLOW=ROOT/".github/workflows/load-test.yml"
 class TestEndpointQPS(unittest.TestCase):
     def test_every_registered_http_route_has_an_independent_case(self):
         entries=json.loads(CATALOG.read_text())
-        self.assertEqual(len(entries),52)
+        self.assertEqual(len(entries),53)
         self.assertEqual({x["route"] for x in entries},registered_routes())
         self.assertEqual(len({x["id"] for x in entries}),len(entries))
         js=SCRIPT.read_text()

@@ -29,6 +29,7 @@ var fields = map[string][]Field{
 		{Key: "tsKey", Title: "TS Key", Description: "SDK Core 公开配置接口可返回该字段（可选）", Group: "公开配置", Placeholder: "请输入 TS Key", Order: 1},
 		{Key: "appSecret", Title: "平台 App Secret", Description: "平台回调验签使用的服务端密钥", Group: "安全与签名", Placeholder: "请输入平台 App Secret", Secret: true, Order: 2},
 		{Key: "eventReportChannel", Title: "上报渠道", Group: "事件上报", Order: 3},
+		{Key: "wanxinAppKey", Title: "玩心 App Key", Description: "开服通知 ext_info.app_key 使用的应用标识", Group: "事件上报", Order: 4},
 	},
 }
 

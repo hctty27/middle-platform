@@ -358,6 +358,77 @@
           }
         }
       }
+    },
+    "/api/service/events/server": {
+      "post": {
+        "operationId": "reportServerGroupEvent",
+        "summary": "区服组事件上报",
+        "description": "游戏级区服事件，三个 code 精确定位；环境从大区读取。无需 x-app-id、x-game-code 或 env。使用 gameSecret 计算 HMAC-SHA256，原文为 HITALK-HMAC-SHA256、POST、编码路径、x-timestamp、x-nonce，分别以 LF 换行，最后接原始 Body。当前仅支持 server_open，ext 按事件类型定义，事件时间为 Unix 毫秒。未知或未实现的事件返回 HTTP 400，不透传。同步分发至支持该事件的启用渠道包，使用各包 appSecret 及 wanxinAppKey。无投递表、无自动重试；进程内 nonce 防重放不等于跨实例业务幂等。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/XNonce"
+          },
+          {
+            "$ref": "#/components/parameters/XSignature"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServerEventRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功或跳过",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerEventResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求结构、事件参数不合法或事件尚未实现"
+          },
+          "401": {
+            "description": "验签失败"
+          },
+          "403": {
+            "description": "节点禁用"
+          },
+          "404": {
+            "description": "节点不存在"
+          },
+          "413": {
+            "description": "请求过大"
+          },
+          "422": {
+            "description": "配置错误"
+          },
+          "502": {
+            "description": "渠道包上报失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerEventResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "服务不可用"
+          }
+        }
+      }
     }
   },
   "webhooks": {
@@ -1958,6 +2029,152 @@
           "data": {
             "type": "null",
             "description": "必须为 JSON null。"
+          }
+        }
+      },
+      "ServerOpenEvent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "server_id",
+          "server_name",
+          "open_at_ms"
+        ],
+        "properties": {
+          "server_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "server_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "open_at_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "description": "开服时间，Unix 毫秒"
+          }
+        }
+      },
+      "ServerEventRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "game_code",
+          "region_code",
+          "server_group_code",
+          "event",
+          "ext"
+        ],
+        "properties": {
+          "game_code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "region_code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "server_group_code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "event": {
+            "type": "string",
+            "enum": [
+              "server_open"
+            ],
+            "description": "区服事件类型，本期仅支持 server_open"
+          },
+          "ext": {
+            "$ref": "#/components/schemas/ServerOpenEvent"
+          }
+        },
+        "example": {
+          "game_code": "game001",
+          "region_code": "region001",
+          "server_group_code": "group001",
+          "event": "server_open",
+          "ext": {
+            "server_id": "1001",
+            "server_name": "一区",
+            "open_at_ms": 1793700000123
+          }
+        }
+      },
+      "ServerEventResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "required": [
+              "total",
+              "success",
+              "failed",
+              "skipped",
+              "results"
+            ],
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "success": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "failed": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "skipped": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "results": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "app_code",
+                    "status"
+                  ],
+                  "properties": {
+                    "app_code": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "success",
+                        "failed",
+                        "skipped"
+                      ]
+                    },
+                    "reason": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
