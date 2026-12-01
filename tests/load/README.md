@@ -22,7 +22,7 @@
 Actions → Runner Load Test → Run workflow：选择 profile=api-coverage、topology=compact、scenario=all。该任务只在 GitHub 托管 Ubuntu Runner 上运行，所有 HTTP 目标固定为 127.0.0.1。它会启动配置中心、SDK Core、SDK Service、Nginx、MySQL、模拟游戏/平台，以及带独立临时 config_access 数据库的 config-center-access。
 
 - 通过 k6 api-coverage.js 验证当前注册的 **53 种 HTTP 方法 + 路由组合**（包含 4 个服务的健康检查）；每个路由必须有可判定的 HTTP/业务结果，不把 401/404 当成成功压测。
-- 覆盖完整配置同步、基础配置增删改查、订阅者管理、SDK 节点配置与渠道包、服务开关、订单管理、支付回调、角色/区服查询、封解禁、事件、区服组开服通知、订阅消息、接入端签名查询与 Webhook。
+- 覆盖完整配置同步、基础配置增删改查、订阅者管理、SDK 节点配置与渠道包、服务开关、订单管理、支付回调、角色/区服查询、封解禁、事件、区服组事件上报（server_open）、订阅消息、接入端签名查询与 Webhook。
 - 使用一次性合成游戏/大区/区服组/渠道/订单，CRUD 在同次运行中有序创建、读取和清理；对本地模拟游戏/发行平台执行真实签名和协议校验；接入端需要在回调后追平版本。
 - tests/load/test_api_coverage.py 对照 Go 实际注册路由与 k6 覆盖调用；新增/删除 HTTP 路由若未同步维护压测场景，CI 直接失败。
 - 此 profile 是**全接口正确性和覆盖率检查**，不是把所有危险的增删改操作同时放大到高 QPS。原有 stress/traffic/capacity/soak 才提供高频性能数据；后续可针对具体读写链路做独立、可重复的负载档位。

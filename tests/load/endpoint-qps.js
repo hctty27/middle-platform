@@ -142,7 +142,7 @@ function requestPlan(seq) {
     body:{event:'login',ext:{role:{open_id:'load-user',role_id:'load-role',role_name:'Load role',original_server_id:'load-server',original_server_name:'Load server'},login_at_ms:Date.now()}} };
   case 'service-server-open': return { ...base, mode:'game-open', path:'/api/service/events/server',
     body:{game_code:'load-open-game',region_code:'load-open-test',server_group_code:'load-open-group',
-      server_id:'open-'+unique,server_name:'Open test server',open_time:Math.floor(Date.now()/1000)} };
+      event:'server_open',ext:{server_id:'open-'+unique,server_name:'Open test server',open_at_ms:Date.now()}} };
   case 'service-subscribe': return { ...base, mode:'game', path:'/api/service/subscribe/test',
     body:{open_id:'load-user',tpl_id:'runner-template'} };
   case 'service-role-query': return { ...base, mode:'platform', path:'/api/service/role/query/test',

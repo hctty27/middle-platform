@@ -114,7 +114,7 @@ func Run(configPath string) error {
 	}
 	defer publisher.CloseIdleConnections()
 	checker := &service.UserCheckService{Routes: routes, Sender: publisher}
-	outbound := &service.OutboundService{Routes: routes, ServerOpenRoutes: repository, Sender: publisher}
+	outbound := &service.OutboundService{Routes: routes, ServerEventRoutes: repository, Sender: publisher}
 
 	requestTimeout, _ := time.ParseDuration(cfg.Server.RequestTimeout)
 	routerOptions := api.RouterOptions{RequestTimeout: requestTimeout}

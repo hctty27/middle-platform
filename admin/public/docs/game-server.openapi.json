@@ -361,9 +361,9 @@
     },
     "/api/service/events/server": {
       "post": {
-        "operationId": "reportServerGroupOpenNotice",
-        "summary": "区服组开服通知",
-        "description": "游戏级开服通知，游戏、大区、区服组三个 code 精确定位；环境从大区读取。无需 x-app-id、x-game-code 或 env。使用 gameSecret 计算 HMAC-SHA256，原文为 HITALK-HMAC-SHA256、POST、编码路径、x-timestamp、x-nonce，分别以 LF 换行，最后接原始 Body。同步分发至启用的玩心渠道包，使用各包 appSecret 及 wanxinAppKey。无投递表、无自动重试；进程内 nonce 防重放不等于跨实例业务幂等。",
+        "operationId": "reportServerGroupEvent",
+        "summary": "区服组事件上报",
+        "description": "游戏级区服事件，三个 code 精确定位；环境从大区读取。无需 x-app-id、x-game-code 或 env。使用 gameSecret 计算 HMAC-SHA256，原文为 HITALK-HMAC-SHA256、POST、编码路径、x-timestamp、x-nonce，分别以 LF 换行，最后接原始 Body。当前仅支持 server_open，ext 按事件类型定义，事件时间为 Unix 毫秒。未知或未实现的事件返回 HTTP 400，不透传。同步分发至支持该事件的启用渠道包，使用各包 appSecret 及 wanxinAppKey。无投递表、无自动重试；进程内 nonce 防重放不等于跨实例业务幂等。",
         "parameters": [
           {
             "$ref": "#/components/parameters/XTimestamp"
@@ -380,7 +380,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ServerOpenNoticeRequest"
+                "$ref": "#/components/schemas/ServerEventRequest"
               }
             }
           }
@@ -391,13 +391,13 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServerOpenNoticeResponse"
+                  "$ref": "#/components/schemas/ServerEventResponse"
                 }
               }
             }
           },
           "400": {
-            "description": "参数不合法"
+            "description": "请求结构、事件参数不合法或事件尚未实现"
           },
           "401": {
             "description": "验签失败"
@@ -419,7 +419,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ServerOpenNoticeResponse"
+                  "$ref": "#/components/schemas/ServerEventResponse"
                 }
               }
             }
@@ -2032,16 +2032,42 @@
           }
         }
       },
-      "ServerOpenNoticeRequest": {
+      "ServerOpenEvent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "server_id",
+          "server_name",
+          "open_at_ms"
+        ],
+        "properties": {
+          "server_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "server_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "open_at_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "description": "开服时间，Unix 毫秒"
+          }
+        }
+      },
+      "ServerEventRequest": {
         "type": "object",
         "additionalProperties": false,
         "required": [
           "game_code",
           "region_code",
           "server_group_code",
-          "server_id",
-          "server_name",
-          "open_time"
+          "event",
+          "ext"
         ],
         "properties": {
           "game_code": {
@@ -2059,25 +2085,30 @@
             "minLength": 1,
             "maxLength": 128
           },
-          "server_id": {
+          "event": {
             "type": "string",
-            "minLength": 1,
-            "maxLength": 128
+            "enum": [
+              "server_open"
+            ],
+            "description": "区服事件类型，本期仅支持 server_open"
           },
-          "server_name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 256
-          },
-          "open_time": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 9223372036854776,
-            "description": "开服时间，Unix 秒"
+          "ext": {
+            "$ref": "#/components/schemas/ServerOpenEvent"
+          }
+        },
+        "example": {
+          "game_code": "game001",
+          "region_code": "region001",
+          "server_group_code": "group001",
+          "event": "server_open",
+          "ext": {
+            "server_id": "1001",
+            "server_name": "一区",
+            "open_at_ms": 1793700000123
           }
         }
       },
-      "ServerOpenNoticeResponse": {
+      "ServerEventResponse": {
         "type": "object",
         "required": [
           "code",

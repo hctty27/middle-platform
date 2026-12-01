@@ -242,9 +242,9 @@ func (s *Store) lookupOutboundRoute(ctx context.Context, appID, env, serviceCode
 }
 
 
-// serverOpenRouteQuery resolves the game/region/server-group path and all channel apps
+// serverEventRouteQuery resolves the game/region/server-group path and all channel apps
 // bound to the server group for the region's configured environment.
-const serverOpenRouteQuery = `
+const serverEventRouteQuery = `
 SELECT g.status, r.status, sg.status, r.env_type, COALESCE(gs.config, JSON_OBJECT()),
     a.id, a.code, a.status, a.config, COALESCE(sv.enabled, 0), COALESCE(ch.enabled, 0)
 FROM config_node g
@@ -263,16 +263,16 @@ LEFT JOIN sdk_service_channel ch ON ch.service_id=sv.id
 WHERE g.node_type='game' AND g.code=?
 ORDER BY a.id`
 
-// LookupServerOpen resolves a game-level open notice without an environment path parameter.
+// LookupServerEvent resolves a game-level server event without an environment path parameter.
 // The region's env_type determines which channel-app server-group binding is selected.
-func (s *Store) LookupServerOpen(ctx context.Context, gameCode, regionCode, serverGroupCode string) (model.ServerOpenRoute, error) {
-	rows, err := s.db.QueryContext(ctx, serverOpenRouteQuery, regionCode, serverGroupCode, gameCode)
+func (s *Store) LookupServerEvent(ctx context.Context, gameCode, regionCode, serverGroupCode string) (model.ServerEventRoute, error) {
+	rows, err := s.db.QueryContext(ctx, serverEventRouteQuery, regionCode, serverGroupCode, gameCode)
 	if err != nil {
-		return model.ServerOpenRoute{}, fmt.Errorf("查询开服通知路由失败: %w", err)
+		return model.ServerEventRoute{}, fmt.Errorf("查询区服事件路由失败: %w", err)
 	}
 	defer rows.Close()
 
-	var route model.ServerOpenRoute
+	var route model.ServerEventRoute
 	var initialized bool
 	for rows.Next() {
 		var gameStatus, regionStatus, groupStatus int
@@ -284,28 +284,28 @@ func (s *Store) LookupServerOpen(ctx context.Context, gameCode, regionCode, serv
 		var globalEnabled, channelEnabled int
 		if err := rows.Scan(&gameStatus, &regionStatus, &groupStatus, &env, &gameJSON,
 			&appID, &appCode, &appStatus, &appJSON, &globalEnabled, &channelEnabled); err != nil {
-			return model.ServerOpenRoute{}, err
+			return model.ServerEventRoute{}, err
 		}
 		if !initialized {
 			initialized = true
 			if gameStatus != 1 || regionStatus != 1 || groupStatus != 1 {
-				return model.ServerOpenRoute{}, model.ErrDisabled
+				return model.ServerEventRoute{}, model.ErrDisabled
 			}
 			if !env.Valid || (env.String != "prod" && env.String != "test") {
-				return model.ServerOpenRoute{}, model.ErrInvalidConfig
+				return model.ServerEventRoute{}, model.ErrInvalidConfig
 			}
 			var game struct {
 				GameSecret string `json:"gameSecret"`
 			}
 			if json.Unmarshal(gameJSON, &game) != nil || strings.TrimSpace(game.GameSecret) == "" {
-				return model.ServerOpenRoute{}, model.ErrInvalidConfig
+				return model.ServerEventRoute{}, model.ErrInvalidConfig
 			}
 			route.Env, route.GameSecret = env.String, game.GameSecret
 		}
 		if !appID.Valid {
 			continue
 		}
-		target := model.ServerOpenTarget{
+		target := model.ServerEventTarget{
 			AppCode: appCode.String, AppStatus: int(appStatus.Int64),
 			GlobalEnabled: globalEnabled, ChannelEnabled: channelEnabled,
 		}
@@ -324,10 +324,10 @@ func (s *Store) LookupServerOpen(ctx context.Context, gameCode, regionCode, serv
 		route.Targets = append(route.Targets, target)
 	}
 	if err := rows.Err(); err != nil {
-		return model.ServerOpenRoute{}, fmt.Errorf("读取开服通知路由失败: %w", err)
+		return model.ServerEventRoute{}, fmt.Errorf("读取区服事件路由失败: %w", err)
 	}
 	if !initialized {
-		return model.ServerOpenRoute{}, model.ErrNotFound
+		return model.ServerEventRoute{}, model.ErrNotFound
 	}
 	return route, nil
 }

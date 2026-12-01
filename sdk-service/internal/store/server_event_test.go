@@ -11,7 +11,7 @@ import (
 	"hitall.com/middle-platform/sdk-service/internal/model"
 )
 
-func TestLookupServerOpenUsesRegionEnvironment(t *testing.T) {
+func TestLookupServerEventUsesRegionEnvironment(t *testing.T) {
 	for _, env := range []string{"test","prod"} {
 		c := &checkConnector{
 			columns:[]string{"game_status","region_status","group_status","env","game_config","app_id","app_code","app_status","app_config","global_enabled","channel_enabled"},
@@ -21,7 +21,7 @@ func TestLookupServerOpenUsesRegionEnvironment(t *testing.T) {
 			},
 		}
 		db := sql.OpenDB(c)
-		got,err := New(db).LookupServerOpen(context.Background(),"game","region","group")
+		got,err := New(db).LookupServerEvent(context.Background(),"game","region","group")
 		db.Close()
 		if err != nil || got.Env != env || got.GameSecret != "game-secret" || len(got.Targets) != 2 || got.Targets[0].WanxinAppKey != "key1" || got.Targets[1].ChannelEnabled != 0 { t.Fatalf("unexpected route: %v %v",got,err) }
 		for _, condition := range []string{"r.game_id=g.id","sg.game_id=g.id","sg.region_id=r.id","a.game_id=g.id","a.prod_server_group_id","a.test_server_group_id","ch.env=r.env_type"} {
@@ -31,7 +31,7 @@ func TestLookupServerOpenUsesRegionEnvironment(t *testing.T) {
 	}
 }
 
-func TestLookupServerOpenNoAppsAndInvalidHierarchy(t *testing.T) {
+func TestLookupServerEventNoAppsAndInvalidHierarchy(t *testing.T) {
 	c := &checkConnector{
 		columns:[]string{"game_status","region_status","group_status","env","game_config","app_id","app_code","app_status","app_config","global_enabled","channel_enabled"},
 		rows:[][]driver.Value{{int64(1),int64(1),int64(1),"test",`{"gameSecret":"secret"}`,nil,nil,nil,nil,int64(1),int64(0)}},
@@ -39,10 +39,10 @@ func TestLookupServerOpenNoAppsAndInvalidHierarchy(t *testing.T) {
 	db := sql.OpenDB(c)
 	defer db.Close()
 	s := New(db)
-	got,err := s.LookupServerOpen(context.Background(),"game","region","group")
+	got,err := s.LookupServerEvent(context.Background(),"game","region","group")
 	if err != nil || len(got.Targets)!=0 { t.Fatalf("empty group: %v %v",got,err) }
 	c.rows[0][2] = int64(0)
-	if _,err := s.LookupServerOpen(context.Background(),"game","region","group"); !errors.Is(err,model.ErrDisabled) { t.Fatalf("disabled: %v",err) }
+	if _,err := s.LookupServerEvent(context.Background(),"game","region","group"); !errors.Is(err,model.ErrDisabled) { t.Fatalf("disabled: %v",err) }
 	c.rows = nil
-	if _,err := s.LookupServerOpen(context.Background(),"game","region","group"); !errors.Is(err,model.ErrNotFound) { t.Fatalf("not found: %v",err) }
+	if _,err := s.LookupServerEvent(context.Background(),"game","region","group"); !errors.Is(err,model.ErrNotFound) { t.Fatalf("not found: %v",err) }
 }

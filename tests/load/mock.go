@@ -53,8 +53,10 @@ func validOpenEvent(app string, ext map[string]any) bool {
 	if !idOK || !nameOK || id == "" || name == "" || !stampOK || stamp <= 0 || stamp != float64(int64(stamp)) || !timeOK || !infoOK {
 		return false
 	}
+	millis, err := strconv.ParseInt(eventTime, 10, 64)
 	var meta map[string]string
-	return eventTime == strconv.FormatInt(int64(stamp)*1000, 10) &&
+	return err == nil && millis > 0 && eventTime == strconv.FormatInt(millis, 10) &&
+		millis/1000 == int64(stamp) &&
 		json.Unmarshal([]byte(info), &meta) == nil && len(meta) == 1 && meta["app_key"] == key
 }
 

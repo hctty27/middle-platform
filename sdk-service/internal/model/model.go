@@ -2,6 +2,7 @@
 package model
 
 import (
+	"encoding/json"
 	"errors"
 	"strconv"
 )
@@ -12,6 +13,8 @@ var (
 	ErrInvalidConfig    = errors.New("SDK 服务配置不合法")
 	ErrInvalidChat      = errors.New("聊天事件参数不合法或不支持")
 	ErrInvalidRoleEvent = errors.New("角色事件参数不合法")
+	ErrInvalidServerEvent = errors.New("区服事件参数不合法")
+	ErrUnsupportedServerEvent = errors.New("不支持的区服事件")
 	ErrAdapterMissing   = errors.New("SDK 服务适配器未注册")
 	ErrUpstream         = errors.New("游戏服务请求失败")
 )
@@ -186,18 +189,24 @@ func (r RoleControlRequest) SignatureValues() []string {
 }
 
  
-// ServerOpenRequest 表示游戏级区服开服通知，环境由大区节点自动确定。
-type ServerOpenRequest struct {
-	GameCode        string `json:"game_code"`
-	RegionCode      string `json:"region_code"`
-	ServerGroupCode string `json:"server_group_code"`
-	ServerID        string `json:"server_id"`
-	ServerName      string `json:"server_name"`
-	OpenTime        int64  `json:"open_time"`
+// ServerEventRequest 表示区服组级事件，环境由大区节点自动确定。
+type ServerEventRequest struct {
+	GameCode        string          `json:"game_code"`
+	RegionCode      string          `json:"region_code"`
+	ServerGroupCode string          `json:"server_group_code"`
+	Event           string          `json:"event"`
+	Ext             json.RawMessage `json:"ext"`
 }
 
-// ServerOpenTarget 保存绑定当前区服组的渠道包及其上报配置。
-type ServerOpenTarget struct {
+// ServerOpenEvent 是 server_open 事件的业务参数，时间统一为 Unix 毫秒。
+type ServerOpenEvent struct {
+	ServerID   string `json:"server_id"`
+	ServerName string `json:"server_name"`
+	OpenAtMS   int64  `json:"open_at_ms"`
+}
+
+// ServerEventTarget 保存绑定当前区服组的渠道包及其上报配置。
+type ServerEventTarget struct {
 	AppCode            string
 	AppStatus          int
 	GlobalEnabled      int
@@ -208,26 +217,26 @@ type ServerOpenTarget struct {
 	ConfigValid        bool
 }
 
-// ServerOpenRoute 是按游戏、大区、区服组三个 code 解析出的上报路由。
-type ServerOpenRoute struct {
+// ServerEventRoute 是按游戏、大区、区服组三个 code 解析出的上报路由。
+type ServerEventRoute struct {
 	Env        string
 	GameSecret string
-	Targets    []ServerOpenTarget
+	Targets    []ServerEventTarget
 }
 
-// ServerOpenTargetResult 描述单个渠道包的同步分发结果。
-type ServerOpenTargetResult struct {
+// ServerEventTargetResult 描述单个渠道包的同步分发结果。
+type ServerEventTargetResult struct {
 	AppCode string `json:"app_code"`
 	Status  string `json:"status"`
 	Reason  string `json:"reason,omitempty"`
 }
 
-// ServerOpenReport 汇总本次同步分发结果；不持久化投递记录。
-type ServerOpenReport struct {
+// ServerEventReport 汇总本次区服事件同步分发结果；不持久化投递记录。
+type ServerEventReport struct {
 	Env     string                   `json:"-"`
 	Total   int                      `json:"total"`
 	Success int                      `json:"success"`
 	Failed  int                      `json:"failed"`
 	Skipped int                      `json:"skipped"`
-	Results []ServerOpenTargetResult `json:"results"`
+	Results []ServerEventTargetResult `json:"results"`
 }
