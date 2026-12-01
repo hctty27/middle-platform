@@ -22,12 +22,40 @@ func platformKey(app string) (string, bool) {
 	if app == "load-app" {
 		return "runner-load-platform-only", true
 	}
+	switch app {
+	case "load-open-a":
+		return "runner-open-secret-a", true
+	case "load-open-b":
+		return "runner-open-secret-b", true
+	case "load-open-prod":
+		return "runner-open-secret-prod", true
+	}
 	suffix, ok := strings.CutPrefix(app, "load-app-")
 	n, err := strconv.Atoi(suffix)
 	if !ok || err != nil || n < 0 || n >= 256 || strconv.Itoa(n) != suffix {
 		return "", false
 	}
 	return "runner-load-platform-only-" + suffix, true
+}
+
+// Accept only the exact synthetic open-server contract and its per-app key.
+func validOpenEvent(app string, ext map[string]any) bool {
+	keys := map[string]string{"load-open-a": "key-a", "load-open-b": "key-b", "load-open-prod": "key-prod"}
+	key, ok := keys[app]
+	if !ok || len(ext) != 5 {
+		return false
+	}
+	id, idOK := ext["server_id"].(string)
+	name, nameOK := ext["server_name"].(string)
+	stamp, stampOK := ext["timestamp"].(float64)
+	eventTime, timeOK := ext["event_time"].(string)
+	info, infoOK := ext["ext_info"].(string)
+	if !idOK || !nameOK || id == "" || name == "" || !stampOK || stamp <= 0 || stamp != float64(int64(stamp)) || !timeOK || !infoOK {
+		return false
+	}
+	var meta map[string]string
+	return eventTime == strconv.FormatInt(int64(stamp)*1000, 10) &&
+		json.Unmarshal([]byte(info), &meta) == nil && len(meta) == 1 && meta["app_key"] == key
 }
 
 func main() {
@@ -72,7 +100,10 @@ func main() {
 			Event string         `json:"event"`
 			Ext   map[string]any `json:"ext"`
 		}
-		if err != nil || json.Unmarshal(raw, &payload) != nil || payload.Event != "login" || payload.Ext == nil {
+		if err != nil || json.Unmarshal(raw, &payload) != nil || payload.Ext == nil ||
+			(payload.Event != "login" && payload.Event != "open_server_notice") ||
+			(payload.Event == "login" && strings.HasPrefix(app, "load-open-")) ||
+			(payload.Event == "open_server_notice" && !validOpenEvent(app, payload.Ext)) {
 			http.Error(w, "bad fixture event", http.StatusBadRequest)
 			return
 		}

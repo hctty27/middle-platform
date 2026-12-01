@@ -18,7 +18,7 @@ results = root / "results"
 results.mkdir(parents=True, exist_ok=True)
 catalog = json.loads(Path("tests/load/endpoint-qps-catalog.json").read_text())
 by_name = {case["id"]: case for case in catalog}
-if len(catalog) != 52 or len(by_name) != len(catalog):
+if len(catalog) != 53 or len(by_name) != len(catalog):
     raise SystemExit("Invalid or incomplete QPS catalog")
 group = os.environ.get("ENDPOINT_GROUP", "quick")
 tiers = os.environ.get("ENDPOINT_TIERS", "basic")
@@ -123,7 +123,7 @@ def reset_auth_nonce_cache(case_id):
                 raise RuntimeError("Auth-cache reset failed: " + address)
             time.sleep(0.25)
 
-# Prove all 52 API contracts before any load stages and create a paid order fixture.
+# Prove all 53 API contracts before any load stages and create a paid order fixture.
 preflight = results / "endpoint-qps-preflight"
 with open(str(preflight) + ".log", "w") as output:
     proc = subprocess.run(
@@ -174,6 +174,9 @@ for pos, case in enumerate(chosen):
              [20,50,100,250] if tiers == "high" else
              [50,200,500] if case["group"] == "read" else
              [10,30,60])
+    # Server openings are low-frequency fanout; never inherit high-QPS event targets.
+    if case["id"] == "service-server-open":
+        rates = [1, 5, 10]
     if case["mode"] == "delete":
         rates = [r for r in rates if r <= 250]
     for tier, rate in enumerate(rates):
