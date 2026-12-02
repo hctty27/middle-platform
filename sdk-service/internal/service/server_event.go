@@ -16,8 +16,6 @@ import (
 	"hitall.com/middle-platform/sdk-service/internal/platform"
 )
 
-const serverEventFanoutWorkers = 4
-
 type serverEventDelivery struct {
 	index  int
 	target model.ServerEventTarget
@@ -84,28 +82,22 @@ func (s *OutboundService) ReportServerEvent(r *http.Request, input model.ServerE
 				report.Results[item.index].Reason = "publisher_unavailable"
 			}
 		} else {
-			workers := min(serverEventFanoutWorkers, len(pending))
-			jobs := make(chan serverEventDelivery)
+			// Fan out every eligible channel app immediately. There is deliberately
+			// no fixed worker-pool limit; the request waits until every delivery ends.
 			var wg sync.WaitGroup
-			wg.Add(workers)
-			for range workers {
-				go func() {
-					defer wg.Done()
-					for item := range jobs {
-						err := s.Sender.Send(r.Context(), "event_report", item.target.AppCode, item.target.AppSecret, item.body)
-						if err != nil {
-							report.Results[item.index].Status = "failed"
-							report.Results[item.index].Reason = serverEventPublishFailure(err)
-						} else {
-							report.Results[item.index].Status = "success"
-						}
-					}
-				}()
-			}
+			wg.Add(len(pending))
 			for _, item := range pending {
-				jobs <- item
+				go func(item serverEventDelivery) {
+					defer wg.Done()
+					err := s.Sender.Send(r.Context(), "event_report", item.target.AppCode, item.target.AppSecret, item.body)
+					if err != nil {
+						report.Results[item.index].Status = "failed"
+						report.Results[item.index].Reason = serverEventPublishFailure(err)
+					} else {
+						report.Results[item.index].Status = "success"
+					}
+				}(item)
 			}
-			close(jobs)
 			wg.Wait()
 		}
 	}
