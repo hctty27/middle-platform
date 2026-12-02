@@ -62,7 +62,7 @@ func signedOpen(t *testing.T, body string) *http.Request {
 	return req
 }
 
-const serverOpenBody = `{"game_code":"game1","region_code":"region1","server_group_code":"group1","event":"server_open","ext":{"server_id":"1001","server_name":"一区","open_at_ms":1793700000123}}`
+const serverOpenBody = `{"game_code":"game1","region_code":"region1","server_group_code":"group1","event":"server_open","ext":{"server_id":"1001","server_name":"一区","server_open_type":1,"open_at_ms":1793700000123}}`
 
 func TestServerOpenSignedFanout(t *testing.T) {
 	target := func(code, channel string) model.ServerEventTarget {
@@ -90,8 +90,9 @@ func TestServerOpenSignedFanout(t *testing.T) {
 		var event struct { Event string; Ext map[string]any }
 		if err := json.Unmarshal([]byte(sender.calls[app]),&event); err != nil { t.Fatal(err) }
 		_, hasExtInfo := event.Ext["ext_info"]
-		if event.Event != "open_server_notice" || len(event.Ext) != 4 || hasExtInfo ||
+		if event.Event != "open_server_notice" || len(event.Ext) != 5 || hasExtInfo ||
 			event.Ext["server_id"] != "1001" || event.Ext["server_name"] != "一区" ||
+			event.Ext["server_open_type"] != float64(1) ||
 			event.Ext["event_time"] != "1793700000123" || event.Ext["timestamp"] != float64(1793700000) ||
 			sender.secrets[app] != app+"-secret" {
 			t.Fatalf("incorrect platform message: %v",event)
@@ -109,13 +110,66 @@ func TestServerOpenSignedFanout(t *testing.T) {
 	if rec.Code != 401 { t.Fatalf("bad signature accepted: %d %s",rec.Code,rec.Body) }
 }
 
+
+func TestServerOpenTypeManualIsForwardedAsInteger(t *testing.T) {
+	body := strings.Replace(serverOpenBody, `"server_open_type":1`, `"server_open_type":2`, 1)
+	routes := &openRoutes{targets: []model.ServerEventTarget{{
+		AppCode: "app-ok", AppStatus: 1, GlobalEnabled: 1, ChannelEnabled: 1,
+		ConfigValid: true, EventReportChannel: "wanxin", AppSecret: "secret",
+	}}}
+	sender := &openSender{calls: map[string]string{}, secrets: map[string]string{}}
+	outbound := &service.OutboundService{ServerEventRoutes: routes, Sender: sender}
+	handler := RouterWithPublishers(&fakeChecker{}, fakeDB{}, nil, nil, nil, outbound, nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, signedOpen(t, body))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unexpected response: %d %s", rec.Code, rec.Body)
+	}
+	var event struct {
+		Event string         `json:"event"`
+		Ext   map[string]any `json:"ext"`
+	}
+	if err := json.Unmarshal([]byte(sender.calls["app-ok"]), &event); err != nil {
+		t.Fatal(err)
+	}
+	if event.Event != "open_server_notice" || event.Ext["server_open_type"] != float64(2) {
+		t.Fatalf("manual open type was not forwarded as integer: %v", event)
+	}
+}
+
+func TestServerOpenTypeDefaultsToManualWhenOmitted(t *testing.T) {
+	body := strings.Replace(serverOpenBody, `,"server_open_type":1`, "", 1)
+	routes := &openRoutes{targets: []model.ServerEventTarget{{
+		AppCode: "app-ok", AppStatus: 1, GlobalEnabled: 1, ChannelEnabled: 1,
+		ConfigValid: true, EventReportChannel: "wanxin", AppSecret: "secret",
+	}}}
+	sender := &openSender{calls: map[string]string{}, secrets: map[string]string{}}
+	outbound := &service.OutboundService{ServerEventRoutes: routes, Sender: sender}
+	handler := RouterWithPublishers(&fakeChecker{}, fakeDB{}, nil, nil, nil, outbound, nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, signedOpen(t, body))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unexpected response: %d %s", rec.Code, rec.Body)
+	}
+	var event struct {
+		Event string         `json:"event"`
+		Ext   map[string]any `json:"ext"`
+	}
+	if err := json.Unmarshal([]byte(sender.calls["app-ok"]), &event); err != nil {
+		t.Fatal(err)
+	}
+	if event.Event != "open_server_notice" || event.Ext["server_open_type"] != float64(2) {
+		t.Fatalf("omitted open type did not default to manual type 2: %v", event)
+	}
+}
+
 func TestServerEventRejectsInvalidEnvelope(t *testing.T) {
 	for _, body := range []string{
 		strings.Replace(serverOpenBody, `"game_code":"game1"`, `"game_code":"game1","game_code":"other"`, 1),
 		strings.Replace(serverOpenBody, `"event":"server_open"`, `"event":"server_open","event":"server_online"`, 1),
 		strings.Replace(serverOpenBody, `"game_code":"game1",`, "", 1),
 		strings.Replace(serverOpenBody, `"event":"server_open",`, `"env":"prod","event":"server_open",`, 1),
-		strings.Replace(serverOpenBody, `"ext":{"server_id":"1001","server_name":"一区","open_at_ms":1793700000123}`, `"ext":null`, 1),
+		strings.Replace(serverOpenBody, `"ext":{"server_id":"1001","server_name":"一区","server_open_type":1,"open_at_ms":1793700000123}`, `"ext":null`, 1),
 		`{"game_code":"game1","region_code":"region1","server_group_code":"group1","server_id":"1001","server_name":"一区","open_time":1793700000}`,
 		serverOpenBody+"{}",
 	} {
@@ -135,6 +189,10 @@ func TestServerEventRejectsUnsupportedAndInvalidPayloadBeforeFanout(t *testing.T
 		{strings.Replace(serverOpenBody, `"server_open"`, `"server_online"`, 1), "不支持的区服事件"},
 		{strings.Replace(serverOpenBody, `"server_open"`, `"server_close"`, 1), "不支持的区服事件"},
 		{strings.Replace(serverOpenBody, `"open_at_ms":1793700000123`, `"open_at_ms":0`, 1), "区服事件参数不合法"},
+		{strings.Replace(serverOpenBody, `"server_open_type":1`, `"server_open_type":null`, 1), "区服事件参数不合法"},
+		{strings.Replace(serverOpenBody, `"server_open_type":1`, `"server_open_type":0`, 1), "区服事件参数不合法"},
+		{strings.Replace(serverOpenBody, `"server_open_type":1`, `"server_open_type":3`, 1), "区服事件参数不合法"},
+		{strings.Replace(serverOpenBody, `"server_open_type":1`, `"server_open_type":"1"`, 1), "区服事件参数不合法"},
 		{strings.Replace(serverOpenBody, `"open_at_ms":1793700000123`, `"open_at_ms":1793700000123,"role_id":"forbidden"`, 1), "区服事件参数不合法"},
 		{strings.Replace(serverOpenBody, `"open_at_ms":1793700000123`, `"open_at_ms":1,"open_at_ms":2`, 1), "区服事件参数不合法"},
 		{strings.Replace(serverOpenBody, `,"open_at_ms":1793700000123`, "", 1), "区服事件参数不合法"},

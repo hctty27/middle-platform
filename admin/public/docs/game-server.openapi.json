@@ -2051,6 +2051,14 @@
             "minLength": 1,
             "maxLength": 256
           },
+          "server_open_type": {
+            "type": "integer",
+            "enum": [
+              1,
+              2
+            ],
+            "description": "开服类型：1 自动开服，2 手动开服；可省略，省略时中台默认 2（手动开服），并以整数上报给玩心"
+          },
           "open_at_ms": {
             "type": "integer",
             "format": "int64",

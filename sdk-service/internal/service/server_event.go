@@ -16,8 +16,6 @@ import (
 	"hitall.com/middle-platform/sdk-service/internal/platform"
 )
 
-const serverEventFanoutWorkers = 4
-
 type serverEventDelivery struct {
 	index  int
 	target model.ServerEventTarget
@@ -84,28 +82,22 @@ func (s *OutboundService) ReportServerEvent(r *http.Request, input model.ServerE
 				report.Results[item.index].Reason = "publisher_unavailable"
 			}
 		} else {
-			workers := min(serverEventFanoutWorkers, len(pending))
-			jobs := make(chan serverEventDelivery)
+			// Fan out every eligible channel app immediately. There is deliberately
+			// no fixed worker-pool limit; the request waits until every delivery ends.
 			var wg sync.WaitGroup
-			wg.Add(workers)
-			for range workers {
-				go func() {
-					defer wg.Done()
-					for item := range jobs {
-						err := s.Sender.Send(r.Context(), "event_report", item.target.AppCode, item.target.AppSecret, item.body)
-						if err != nil {
-							report.Results[item.index].Status = "failed"
-							report.Results[item.index].Reason = serverEventPublishFailure(err)
-						} else {
-							report.Results[item.index].Status = "success"
-						}
-					}
-				}()
-			}
+			wg.Add(len(pending))
 			for _, item := range pending {
-				jobs <- item
+				go func(item serverEventDelivery) {
+					defer wg.Done()
+					err := s.Sender.Send(r.Context(), "event_report", item.target.AppCode, item.target.AppSecret, item.body)
+					if err != nil {
+						report.Results[item.index].Status = "failed"
+						report.Results[item.index].Reason = serverEventPublishFailure(err)
+					} else {
+						report.Results[item.index].Status = "success"
+					}
+				}(item)
 			}
-			close(jobs)
 			wg.Wait()
 		}
 	}
@@ -146,11 +138,18 @@ func prepareServerEvent(input model.ServerEventRequest) ([]byte, error) {
 		if !noDuplicateKeys(input.Ext) {
 			return nil, model.ErrInvalidServerEvent
 		}
-		fields, ok := exactObject(input.Ext, map[string]bool{"server_id": true, "server_name": true, "open_at_ms": true})
+		fields, ok := exactObject(input.Ext, map[string]bool{"server_id": true, "server_name": true, "server_open_type": true, "open_at_ms": true})
 		var event model.ServerOpenEvent
-		if !ok || len(fields) != 3 || json.Unmarshal(input.Ext, &event) != nil ||
-			!validServerEventString(event.ServerID, 128) ||
-			!validServerEventString(event.ServerName, 256) || event.OpenAtMS <= 0 {
+		if !ok || (len(fields) != 3 && len(fields) != 4) || json.Unmarshal(input.Ext, &event) != nil {
+			return nil, model.ErrInvalidServerEvent
+		}
+		if _, provided := fields["server_open_type"]; !provided {
+			// Game callers may omit the type; default to manual open for Wanxin.
+			event.ServerOpenType = 2
+		}
+		if !validServerEventString(event.ServerID, 128) ||
+			!validServerEventString(event.ServerName, 256) ||
+			(event.ServerOpenType != 1 && event.ServerOpenType != 2) || event.OpenAtMS <= 0 {
 			return nil, model.ErrInvalidServerEvent
 		}
 		return buildWanxinServerOpenNotice(event)
@@ -176,10 +175,11 @@ func supportsServerEvent(event, channel string) bool {
 // but deliberately omits user_id and all role/player information.
 func buildWanxinServerOpenNotice(input model.ServerOpenEvent) ([]byte, error) {
 	ext := map[string]any{
-		"timestamp":   input.OpenAtMS / 1000,
-		"server_id":   input.ServerID,
-		"server_name": input.ServerName,
-		"event_time":  strconv.FormatInt(input.OpenAtMS, 10),
+		"timestamp":        input.OpenAtMS / 1000,
+		"server_id":        input.ServerID,
+		"server_name":      input.ServerName,
+		"server_open_type": input.ServerOpenType,
+		"event_time":       strconv.FormatInt(input.OpenAtMS, 10),
 	}
 	return marshalPublisherEvent("open_server_notice", ext)
 }
