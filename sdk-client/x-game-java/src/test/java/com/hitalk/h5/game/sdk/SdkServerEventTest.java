@@ -56,6 +56,7 @@ public class SdkServerEventTest {
                 Map<?, ?> ext = (Map<?, ?>) parsed.get("ext");
                 assertEquals("1001", ext.get("server_id"));
                 assertEquals("一区", ext.get("server_name"));
+                assertFalse(ext.containsKey("server_open_type"));
                 assertEquals(1793700000123L, ((Number) ext.get("open_at_ms")).longValue());
             } catch (Throwable error) {
                 failure.set(error);
@@ -75,7 +76,6 @@ public class SdkServerEventTest {
             Map<String, Object> ext = new LinkedHashMap<>();
             ext.put("server_id", "1001");
             ext.put("server_name", "一区");
-            ext.put("server_open_type", 1);
             ext.put("open_at_ms", 1793700000123L);
 
             Map<String, Object> report = client.reportServerEvent(
