@@ -138,11 +138,12 @@ func prepareServerEvent(input model.ServerEventRequest) ([]byte, error) {
 		if !noDuplicateKeys(input.Ext) {
 			return nil, model.ErrInvalidServerEvent
 		}
-		fields, ok := exactObject(input.Ext, map[string]bool{"server_id": true, "server_name": true, "open_at_ms": true})
+		fields, ok := exactObject(input.Ext, map[string]bool{"server_id": true, "server_name": true, "server_open_type": true, "open_at_ms": true})
 		var event model.ServerOpenEvent
-		if !ok || len(fields) != 3 || json.Unmarshal(input.Ext, &event) != nil ||
+		if !ok || len(fields) != 4 || json.Unmarshal(input.Ext, &event) != nil ||
 			!validServerEventString(event.ServerID, 128) ||
-			!validServerEventString(event.ServerName, 256) || event.OpenAtMS <= 0 {
+			!validServerEventString(event.ServerName, 256) ||
+			(event.ServerOpenType != 1 && event.ServerOpenType != 2) || event.OpenAtMS <= 0 {
 			return nil, model.ErrInvalidServerEvent
 		}
 		return buildWanxinServerOpenNotice(event)
@@ -170,8 +171,9 @@ func buildWanxinServerOpenNotice(input model.ServerOpenEvent) ([]byte, error) {
 	ext := map[string]any{
 		"timestamp":   input.OpenAtMS / 1000,
 		"server_id":   input.ServerID,
-		"server_name": input.ServerName,
-		"event_time":  strconv.FormatInt(input.OpenAtMS, 10),
+		"server_name":      input.ServerName,
+		"server_open_type": input.ServerOpenType,
+		"event_time":       strconv.FormatInt(input.OpenAtMS, 10),
 	}
 	return marshalPublisherEvent("open_server_notice", ext)
 }
