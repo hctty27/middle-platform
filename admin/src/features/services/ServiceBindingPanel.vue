@@ -16,9 +16,10 @@ interface ServiceEntry {
   config: Record<string, unknown>
 }
 interface EditableEntry extends ServiceEntry { configText: string }
-const props = defineProps<{ targetId: number }>()
+const props = defineProps<{ targetId: number; testServerGroupId: number | null; prodServerGroupId: number | null }>()
 const endpoint = computed(() => `/admin/channel-apps/${props.targetId}/services`)
 const env = ref<Env>('test')
+const serverGroupId = computed(() => env.value === 'test' ? props.testServerGroupId : props.prodServerGroupId)
 const loading = ref(false)
 const savingId = ref<number | null>(null)
 const entries = ref<EditableEntry[]>([])
@@ -118,7 +119,9 @@ watch(() => [props.targetId, env.value], () => { void load() }, { immediate: tru
     <div class="section-heading">
       <div>
         <h3>渠道服务配置</h3>
-        <p class="muted">所有服务未配置时默认关闭；用户核验仅在全局和当前渠道环境均开启时执行平台核验。</p>
+        <p class="muted">新建渠道包的测试和正式环境均预置开启；存量包未配置的开关仍按关闭处理，全局开关优先。</p>
+        <p v-if="serverGroupId === null" class="muted">当前环境未绑定区服组，服务开关可保存，但该环境无法调用服务。</p>
+        <p v-else class="muted">开关开启不代表服务已就绪；上线前请核对渠道和游戏密钥，以及各服务所需的回调地址。</p>
       </div>
       <div class="panel-actions">
         <el-select :model-value="env" @change="changeEnv" :disabled="savingId !== null" style="width: 130px">
@@ -138,9 +141,9 @@ watch(() => [props.targetId, env.value], () => { void load() }, { immediate: tru
           </div>
           <div class="panel-actions">
             <el-tag v-if="isDirty(item)" size="small" type="warning">未保存</el-tag>
-            <el-tag v-else-if="item.effectiveEnabled" size="small" type="success">已生效</el-tag>
             <el-tag v-else-if="!item.globalEnabled" size="small" type="danger">全局已关闭</el-tag>
-            <el-tag v-else size="small" type="info">{{ item.enabled ? '未生效' : '渠道已关闭' }}</el-tag>
+            <el-tag v-else-if="item.effectiveEnabled" size="small" type="success">开关已开启</el-tag>
+            <el-tag v-else size="small" type="info">{{ item.enabled ? '渠道包已停用' : '渠道已关闭' }}</el-tag>
             <el-switch v-model="item.enabled" :disabled="!item.globalEnabled || savingId !== null" />
             <el-button type="primary" :loading="savingId === item.serviceId"
                        :disabled="savingId !== null || !item.globalEnabled" @click="save(item)">保存</el-button>

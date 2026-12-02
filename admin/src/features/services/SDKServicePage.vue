@@ -52,7 +52,7 @@ onMounted(() => void load())
       <div>
         <div class="eyebrow">SDK SERVICES</div>
         <h1>服务管理</h1>
-        <p class="muted">全局开关控制服务是否可用；每个渠道包还需独立配置环境开关。</p>
+        <p class="muted">全局开关优先；新建渠道包的测试和正式环境均预置开启，可在渠道应用页面按环境调整。</p>
       </div>
       <el-button @click="load">刷新</el-button>
     </div>
@@ -68,7 +68,7 @@ onMounted(() => void load())
           </template>
         </el-table-column>
       </el-table>
-      <p class="muted">用户核验默认开启；全局或渠道环境显式关闭时跳过平台核验。其他服务的渠道环境开关默认关闭，需在渠道应用页面单独开启。</p>
+      <p class="muted">存量渠道包不受影响，未配置的渠道环境开关仍按关闭处理。用户核验在全局或渠道环境开关关闭时不会调用平台。</p>
     </section>
   </main>
 </template>
