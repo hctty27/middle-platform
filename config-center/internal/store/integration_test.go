@@ -212,6 +212,40 @@ func TestDatabaseWriteAndWebhookIntegration(t *testing.T) {
 		}
 	}
 	checkServices(false, false, false)
+	t.Run("new channel defaults in both environments", func(t *testing.T) {
+		if err := store.UpdateSDKService(ctx, 501, false); err != nil {
+			t.Fatal(err)
+		}
+		newApp, err := store.CreateChannelApp(ctx, model.CreateChannelAppRequest{
+			GameID: game.ID, Code: "default-services", Name: "Defaults", Status: &enabled, Config: "{}", TestServerGroupID: &group.ID,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, env := range []string{"test", "prod"} {
+			items, err := store.SDKChannelServices(ctx, newApp.ID, env)
+			if err != nil || len(items) != 2 {
+				t.Fatalf("%s defaults: %+v %v", env, items, err)
+			}
+			for i, item := range items {
+				if !item.Enabled || item.GlobalEnabled != (i == 0) || item.EffectiveEnabled != (i == 0 && env == "test") || string(item.Config) != "{}" {
+					t.Fatalf("%s service defaults: %+v", env, item)
+				}
+			}
+		}
+		if _, err := store.UpdateChannelApp(ctx, newApp.ID, model.UpdateChannelAppRequest{
+			Name: newApp.Name, Status: &enabled, Config: newApp.Config,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.DeleteChannelApp(ctx, newApp.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.UpdateSDKService(ctx, 501, true); err != nil {
+			t.Fatal(err)
+		}
+	})
+	checkServices(false, false, false)
 	if err = store.UpsertSDKChannelService(ctx, app.ID, 500, "test", false, json.RawMessage(`{"keep":true}`)); err != nil {
 		t.Fatal(err)
 	}

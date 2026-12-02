@@ -203,7 +203,8 @@ watch(() => props.gameId, () => { active.value = null; appSearch.value = ''; voi
               <ConfigSchemaEditor :model-value="active.config" node-type="channel_app" scope="sdk" readonly />
             </el-tab-pane>
             <el-tab-pane label="服务配置">
-              <ServiceBindingPanel :key="active.id" :target-id="active.id" />
+              <ServiceBindingPanel :key="active.id" :target-id="active.id"
+                                   :test-server-group-id="active.testServerGroupId" :prod-server-group-id="active.prodServerGroupId" />
             </el-tab-pane>
             <el-tab-pane label="应用信息">
               <el-descriptions :column="1" border>
@@ -219,6 +220,7 @@ watch(() => props.gameId, () => { active.value = null; appSearch.value = ''; voi
     </div>
     <el-drawer v-model="visible" class="channel-app-editor-drawer" :title="editing ? '编辑渠道应用' : '新增渠道应用'" size="min(650px, 96vw)" :close-on-click-modal="false" :before-close="beforeDrawerClose">
       <el-form label-position="top" class="admin-config-form" autocomplete="off">
+        <p v-if="!editing" class="muted">新建后，测试和正式环境的服务开关均默认开启。服务仍需全局开启并完成对应环境配置才能使用。</p>
         <div class="form-grid">
           <el-form-item label="编码" required><el-input v-model="form.code" :disabled="!!editing" maxlength="128" autocomplete="off" /></el-form-item>
           <el-form-item label="名称" required><el-input v-model="form.name" maxlength="128" autocomplete="off" /></el-form-item>

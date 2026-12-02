@@ -4,11 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"hitall.com/middle-platform/sdk-admin/internal/configschema"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+
+	"hitall.com/middle-platform/sdk-admin/internal/configschema"
+	"hitall.com/middle-platform/shared/channelservice"
 )
 
 // channelApp 是管理接口返回的渠道包及环境绑定视图。
@@ -199,6 +201,10 @@ func (h *adminStore) createChannelApp(w http.ResponseWriter, r *http.Request) {
 	id, err := result.LastInsertId()
 	if err != nil {
 		adminError(w, 500, "读取新渠道包 ID 失败")
+		return
+	}
+	if err := channelservice.SeedDefaults(ctx, tx, id); err != nil {
+		adminError(w, 500, "初始化渠道包服务开关失败")
 		return
 	}
 	item, err := scanChannel(tx.QueryRowContext(ctx, "SELECT "+channelColumns+" FROM sdk_channel_app WHERE id=?", id))

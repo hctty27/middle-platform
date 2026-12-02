@@ -9,6 +9,7 @@ import (
 
 	"hitall.com/middle-platform/config-center/internal/model"
 	"hitall.com/middle-platform/config-center/internal/service"
+	"hitall.com/middle-platform/shared/channelservice"
 )
 
 const appColumns = "id,game_id,code,name,status,config,remark,prod_server_group_id,test_server_group_id,created_at,updated_at"
@@ -104,6 +105,9 @@ func (s *Store) CreateChannelApp(ctx context.Context, input model.CreateChannelA
 	}
 	id, err := res.LastInsertId()
 	if err != nil {
+		return model.ChannelApp{}, err
+	}
+	if err := channelservice.SeedDefaults(ctx, tx, id); err != nil {
 		return model.ChannelApp{}, err
 	}
 	a, err := scanApp(tx.QueryRowContext(ctx, "SELECT "+appColumns+" FROM sdk_channel_app WHERE id=?", id))
