@@ -137,6 +137,32 @@ func TestServerOpenTypeManualIsForwardedAsInteger(t *testing.T) {
 	}
 }
 
+func TestServerOpenTypeDefaultsToManualWhenOmitted(t *testing.T) {
+	body := strings.Replace(serverOpenBody, `,"server_open_type":1`, "", 1)
+	routes := &openRoutes{targets: []model.ServerEventTarget{{
+		AppCode: "app-ok", AppStatus: 1, GlobalEnabled: 1, ChannelEnabled: 1,
+		ConfigValid: true, EventReportChannel: "wanxin", AppSecret: "secret",
+	}}}
+	sender := &openSender{calls: map[string]string{}, secrets: map[string]string{}}
+	outbound := &service.OutboundService{ServerEventRoutes: routes, Sender: sender}
+	handler := RouterWithPublishers(&fakeChecker{}, fakeDB{}, nil, nil, nil, outbound, nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, signedOpen(t, body))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unexpected response: %d %s", rec.Code, rec.Body)
+	}
+	var event struct {
+		Event string         `json:"event"`
+		Ext   map[string]any `json:"ext"`
+	}
+	if err := json.Unmarshal([]byte(sender.calls["app-ok"]), &event); err != nil {
+		t.Fatal(err)
+	}
+	if event.Event != "open_server_notice" || event.Ext["server_open_type"] != float64(2) {
+		t.Fatalf("omitted open type did not default to manual type 2: %v", event)
+	}
+}
+
 func TestServerEventRejectsInvalidEnvelope(t *testing.T) {
 	for _, body := range []string{
 		strings.Replace(serverOpenBody, `"game_code":"game1"`, `"game_code":"game1","game_code":"other"`, 1),
@@ -163,6 +189,7 @@ func TestServerEventRejectsUnsupportedAndInvalidPayloadBeforeFanout(t *testing.T
 		{strings.Replace(serverOpenBody, `"server_open"`, `"server_online"`, 1), "不支持的区服事件"},
 		{strings.Replace(serverOpenBody, `"server_open"`, `"server_close"`, 1), "不支持的区服事件"},
 		{strings.Replace(serverOpenBody, `"open_at_ms":1793700000123`, `"open_at_ms":0`, 1), "区服事件参数不合法"},
+		{strings.Replace(serverOpenBody, `"server_open_type":1`, `"server_open_type":null`, 1), "区服事件参数不合法"},
 		{strings.Replace(serverOpenBody, `,"server_open_type":1`, "", 1), "区服事件参数不合法"},
 		{strings.Replace(serverOpenBody, `"server_open_type":1`, `"server_open_type":0`, 1), "区服事件参数不合法"},
 		{strings.Replace(serverOpenBody, `"server_open_type":1`, `"server_open_type":3`, 1), "区服事件参数不合法"},
