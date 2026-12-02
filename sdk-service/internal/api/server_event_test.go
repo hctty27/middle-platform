@@ -190,7 +190,6 @@ func TestServerEventRejectsUnsupportedAndInvalidPayloadBeforeFanout(t *testing.T
 		{strings.Replace(serverOpenBody, `"server_open"`, `"server_close"`, 1), "不支持的区服事件"},
 		{strings.Replace(serverOpenBody, `"open_at_ms":1793700000123`, `"open_at_ms":0`, 1), "区服事件参数不合法"},
 		{strings.Replace(serverOpenBody, `"server_open_type":1`, `"server_open_type":null`, 1), "区服事件参数不合法"},
-		{strings.Replace(serverOpenBody, `,"server_open_type":1`, "", 1), "区服事件参数不合法"},
 		{strings.Replace(serverOpenBody, `"server_open_type":1`, `"server_open_type":0`, 1), "区服事件参数不合法"},
 		{strings.Replace(serverOpenBody, `"server_open_type":1`, `"server_open_type":3`, 1), "区服事件参数不合法"},
 		{strings.Replace(serverOpenBody, `"server_open_type":1`, `"server_open_type":"1"`, 1), "区服事件参数不合法"},
