@@ -33,15 +33,15 @@ func TestValidOpenEvent(t *testing.T) {
 		"event_time": "1793700000123",
 	}
 	if !validOpenEvent("load-open-a", ext) || !validOpenEvent("load-open-b", ext) ||
-		!validOpenEvent("load-open-prod", ext) || validOpenEvent("load-app", ext) {
+		validOpenEvent("load-open-prod", ext) || validOpenEvent("load-app", ext) {
 		t.Fatal("invalid open event routing")
 	}
 	ext["server_open_type"] = float64(2)
-	if !validOpenEvent("load-open-a", ext) {
-		t.Fatal("manual open type was rejected")
+	if !validOpenEvent("load-open-prod", ext) || validOpenEvent("load-open-a", ext) {
+		t.Fatal("manual default type was not enforced for the prod fixture")
 	}
 	ext["server_open_type"] = float64(3)
-	if validOpenEvent("load-open-a", ext) {
+	if validOpenEvent("load-open-prod", ext) {
 		t.Fatal("invalid open type accepted")
 	}
 	ext["server_open_type"] = float64(1)
