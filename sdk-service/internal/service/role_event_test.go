@@ -78,8 +78,8 @@ func TestSharedReportChannelRoutesSignedChatAndRoleEvents(t *testing.T) {
 		{roleEventBody("login", roleIdentity, `"login_at_ms":1793700000123`), `"loginTime":1793700000123`, ""},
 		{roleEventBody("role_create", roleIdentity, `"created_at_ms":1793700000123`), `"createTime":1793700000123`, ""},
 		{roleEventBody("offline", roleIdentity, `"login_at_ms":1793700000123,"offline_at_ms":1793700000123`), `"offlineTime":1793700000123`, ""},
-		{roleEventBody("role_active", roleIdentity, `"effective_at_ms":1793700000123,"effective_value":1`), `"event":"role_create_effective"`, ""},
-		{roleEventBody("efficient_create_role", roleIdentity, `"active_at_ms":1793700000123,"active_value":42`), `"event":"role_login"`, ""},
+		{roleEventBody("efficient_create_role", roleIdentity, `"effective_at_ms":1793700000123,"effective_value":1`), `"event":"role_create_effective"`, ""},
+		{roleEventBody("role_active", roleIdentity, `"active_at_ms":1793700000123,"active_value":42`), `"event":"role_login"`, ""},
 	} {
 		req := httptest.NewRequest(http.MethodPost, "/api/service/events/test", nil)
 		ts, nonce := strconv.FormatInt(time.Now().Unix(), 10), "0011223344556677"
@@ -109,12 +109,12 @@ func TestSharedReportChannelRoutesSignedChatAndRoleEvents(t *testing.T) {
 func TestFangzhouEffectiveAndActiveEvents(t *testing.T) {
 	const common = `"openId":"u1","roleId":"r1","roleName":"角色甲","areaId":"s1","areaName":"一区","professionId":"p1","professionName":"战士","timestamp":1793700000,`
 	for _, tc := range []struct{ event, fields, wantEvent, wantFields string }{
-		{"role_active", `"effective_at_ms":1793700000123,"effective_value":1`, "role_create_effective", `"roleLevel":1,"vipGrade":0,"effectiveValue":1`},
-		{"role_active", `"effective_at_ms":1793700000123`, "role_create_effective", `"roleLevel":1,"vipGrade":0,"effectiveValue":1`},
-		{"role_active", `"effective_at_ms":1793700000123,"effective_value":0`, "role_create_effective", `"roleLevel":1,"vipGrade":0,"effectiveValue":0`},
-		{"role_active", `"effective_at_ms":1793700000123,"effective_value":2`, "role_create_effective", `"roleLevel":1,"vipGrade":0,"effectiveValue":2`},
-		{"efficient_create_role", `"active_at_ms":1793700000123,"active_value":42,"family":{"id":"f1","name":"家族"}`, "role_login", `"roleLevel":"1","vipGrade":"0","activeValue":"42","familyId":"f1","familyName":"家族"`},
-		{"efficient_create_role", `"active_at_ms":1793700000123,"active_value":"0"`, "role_login", `"roleLevel":"1","vipGrade":"0","activeValue":"0"`},
+		{"efficient_create_role", `"effective_at_ms":1793700000123,"effective_value":1`, "role_create_effective", `"roleLevel":1,"vipGrade":0,"effectiveValue":1`},
+		{"efficient_create_role", `"effective_at_ms":1793700000123`, "role_create_effective", `"roleLevel":1,"vipGrade":0,"effectiveValue":1`},
+		{"efficient_create_role", `"effective_at_ms":1793700000123,"effective_value":0`, "role_create_effective", `"roleLevel":1,"vipGrade":0,"effectiveValue":0`},
+		{"efficient_create_role", `"effective_at_ms":1793700000123,"effective_value":2`, "role_create_effective", `"roleLevel":1,"vipGrade":0,"effectiveValue":2`},
+		{"role_active", `"active_at_ms":1793700000123,"active_value":42,"family":{"id":"f1","name":"家族"}`, "role_login", `"roleLevel":"1","vipGrade":"0","activeValue":"42","familyId":"f1","familyName":"家族"`},
+		{"role_active", `"active_at_ms":1793700000123,"active_value":"0"`, "role_login", `"roleLevel":"1","vipGrade":"0","activeValue":"0"`},
 	} {
 		out, err := adaptReportedEvent(roleEventBody(tc.event, roleDetails, tc.fields), "fangzhou")
 		if err != nil {
@@ -130,19 +130,21 @@ func TestFangzhouEffectiveAndActiveEvents(t *testing.T) {
 
 func TestEffectiveAndActiveEventRejectInvalidShapes(t *testing.T) {
 	for _, tc := range []struct{ event, fields string }{
-		{"role_active", `"effective_at_ms":1793700000123,"effective_value":1,"active_value":42`},
-		{"role_active", `"effective_at_ms":1793700000123,"effective_value":null`},
-		{"role_active", `"effective_at_ms":1793700000123,"effective_value":-1`},
-		{"role_active", `"effective_at_ms":0,"effective_value":1`},
-		{"efficient_create_role", `"active_at_ms":1793700000123`},
-		{"efficient_create_role", `"active_at_ms":1793700000123,"active_value":42,"effective_value":1`},
-		{"efficient_create_role", `"active_at_ms":1793700000123,"active_value":-1`},
-		{"efficient_create_role", `"active_at_ms":1793700000123,"active_value":"invalid"`},
-		{"efficient_create_role", `"active_at_ms":1793700000123,"active_value":1.5`},
-		{"efficient_create_role", `"active_at_ms":1793700000123,"active_value":9223372036854775808`},
-		{"efficient_create_role", `"active_at_ms":1793700000123,"active_value":null`},
-		{"efficient_create_role", `"active_at_ms":1793700000123,"active_value":0,"active_value":1`},
-		{"efficient_create_role", `"active_at_ms":0,"active_value":1`},
+		{"role_active", `"effective_at_ms":1793700000123,"effective_value":1`},
+		{"efficient_create_role", `"active_at_ms":1793700000123,"active_value":42`},
+		{"efficient_create_role", `"effective_at_ms":1793700000123,"effective_value":1,"active_value":42`},
+		{"efficient_create_role", `"effective_at_ms":1793700000123,"effective_value":null`},
+		{"efficient_create_role", `"effective_at_ms":1793700000123,"effective_value":-1`},
+		{"efficient_create_role", `"effective_at_ms":0,"effective_value":1`},
+		{"role_active", `"active_at_ms":1793700000123`},
+		{"role_active", `"active_at_ms":1793700000123,"active_value":42,"effective_value":1`},
+		{"role_active", `"active_at_ms":1793700000123,"active_value":-1`},
+		{"role_active", `"active_at_ms":1793700000123,"active_value":"invalid"`},
+		{"role_active", `"active_at_ms":1793700000123,"active_value":1.5`},
+		{"role_active", `"active_at_ms":1793700000123,"active_value":9223372036854775808`},
+		{"role_active", `"active_at_ms":1793700000123,"active_value":null`},
+		{"role_active", `"active_at_ms":1793700000123,"active_value":0,"active_value":1`},
+		{"role_active", `"active_at_ms":0,"active_value":1`},
 	} {
 		if out, err := adaptReportedEvent(roleEventBody(tc.event, roleIdentity, tc.fields), "fangzhou"); out != nil || !errors.Is(err, model.ErrInvalidRoleEvent) {
 			t.Errorf("accepted %s: %s, %v", tc.fields, out, err)

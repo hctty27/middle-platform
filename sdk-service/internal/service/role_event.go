@@ -30,7 +30,7 @@ func adaptReportedEvent(body []byte, channel string) ([]byte, error) {
 	switch envelope.Event {
 	case "chat":
 		return adaptChatEvent(body, channel)
-	case "login", "role_create", "offline", "role_active", "efficient_create_role":
+	case "login", "role_create", "offline", "efficient_create_role", "role_active":
 		if !noDuplicateKeys(body) {
 			return nil, model.ErrInvalidRoleEvent
 		}
@@ -69,9 +69,9 @@ var reportedRoleFields = map[string]bool{
 func adaptRoleEvent(envelope gameEventEnvelope, channel string) ([]byte, error) {
 	allowed := map[string]bool{"role": true}
 	switch envelope.Event {
-	case "role_active":
-		allowed["effective_at_ms"], allowed["effective_value"] = true, true
 	case "efficient_create_role":
+		allowed["effective_at_ms"], allowed["effective_value"] = true, true
+	case "role_active":
 		allowed["active_at_ms"], allowed["active_value"], allowed["family"] = true, true, true
 	case "role_create":
 		allowed["created_at_ms"], allowed["os"], allowed["device_brand"] = true, true, true
@@ -109,7 +109,7 @@ func adaptRoleEvent(envelope gameEventEnvelope, channel string) ([]byte, error) 
 	var at int64
 	var activeValue int64
 	switch envelope.Event {
-	case "role_active":
+	case "efficient_create_role":
 		at = event.EffectiveAtMS
 		if event.EffectiveValue == nil {
 			defaultValue := int64(1)
@@ -118,7 +118,7 @@ func adaptRoleEvent(envelope gameEventEnvelope, channel string) ([]byte, error) 
 		if *event.EffectiveValue < 0 {
 			return nil, model.ErrInvalidRoleEvent
 		}
-	case "efficient_create_role":
+	case "role_active":
 		at = event.ActiveAtMS
 		var err error
 		activeValue, err = event.ActiveValue.Int64()
@@ -155,13 +155,13 @@ func adaptRoleEvent(envelope gameEventEnvelope, channel string) ([]byte, error) 
 		ext["roleLevel"] = *role.RoleLevel
 	}
 	switch envelope.Event {
-	case "role_active":
+	case "efficient_create_role":
 		if role.VIPLevel != nil {
 			ext["vipGrade"] = *role.VIPLevel
 		}
 		ext["effectiveValue"] = *event.EffectiveValue
 		return marshalPublisherEvent("role_create_effective", ext)
-	case "efficient_create_role":
+	case "role_active":
 		if role.RoleLevel != nil {
 			ext["roleLevel"] = strconv.FormatInt(*role.RoleLevel, 10)
 		}
