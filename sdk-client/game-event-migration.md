@@ -1,0 +1,106 @@
+# 游戏服务端事件上报协议迁移说明
+
+适用：游戏服务端开发、联调及测试。新协议为推荐接入方式，旧协议迁移期兼容；请在中台新版本部署到测试环境并完成验证后再切换游戏，不要双报。
+
+## 1. 接口与签名不变
+
+- 角色及聊天：POST /api/service/events/{env}，x-app-id 为渠道 AppID；沿用现有游戏 HMAC-SHA256 签名。
+- 区服：POST /api/service/events/server，无 env、x-app-id、x-game-code；game_code、region_code、server_group_code 置于 Body，使用原游戏级签名。
+- Content-Type: application/json；x-timestamp 为 Unix 秒，x-nonce 为 16 位小写十六进制，x-signature 为 64 位小写十六进制；签名覆盖实际发送的原始 Body，不能签名后修改。
+- 请求上限 64 KiB；同步上报，不自动重试，不保证顺序或业务去重。
+
+## 2. 游戏事件名与时间字段迁移
+
+|业务|旧 event|新 event|旧 ext 主时间字段|
+|---|---|---|---|
+|登录|login|role_login|login_at_ms|
+|创角|role_create|role_create|created_at_ms|
+|下线|offline|role_offline|offline_at_ms|
+|有效创角|efficient_create_role|role_create_effective|effective_at_ms|
+|活跃|role_active|role_active|active_at_ms|
+|聊天|chat|role_chat|sent_at_ms|
+|开服|server_open|server_open|open_at_ms|
+
+以上主时间全部迁移为顶层 event_time_ms（正 int64，Unix 毫秒）；下线必须保留 ext.login_at_ms（不得晚于 event_time_ms）。不允许新旧字段混用；未知标准事件返回 400。旧 event/ext 自定义透传暂时保留，但新事件名保留给标准协议。
+
+## 3. 公共字段
+
+role、sender、recipient 共用下列字段：
+
+|字段|类型|要求|
+|---|---|---|
+|open_id|非空 string|必填，渠道用户 ID|
+|role_id|非空 string|必填|
+|role_name|非空 string|必填|
+|original_server_id|非空 string|必填，创角区服，合服不变|
+|original_server_name|非空 string|必填|
+|current_server_id/current_server_name|string|可选，当前区服|
+|role_level/vip_level|非负 int64|聊天 sender 必填，其余可选|
+|profession_id/profession_name|string|可选|
+|reincarnation_level|非负 int64|可选|
+|recharge_total_cent|非负 int64|可选，累计充值金额（分）|
+|ip|string|可选|
+
+family 改为 {"family_id":"f1","family_name":"家族"}，两个字段均须为非空字符串。可选字段没有真实值时省略，不传 null；字段名严格区分大小写，不传未知或重复字段。游戏可以复用完整角色对象，中台按渠道需要提取。
+
+## 4. 新协议请求示例
+
+以下 JSON 单独复制使用，示例时间为事件发生时间，不是签名头时间。
+
+### 登录
+```json
+{"event":"role_login","event_time_ms":1793700000123,"ext":{"role":{"open_id":"u1","role_id":"r1","role_name":"角色甲","original_server_id":"s1","original_server_name":"一区"},"family":{"family_id":"f1","family_name":"家族"}}}
+```
+role 必填，family 可选。
+
+### 创角
+```json
+{"event":"role_create","event_time_ms":1793700000123,"ext":{"role":{"open_id":"u1","role_id":"r1","role_name":"角色甲","original_server_id":"s1","original_server_name":"一区"},"os":"android","device_brand":"Huawei"}}
+```
+role 必填；os、device_brand 可选。
+
+### 下线
+```json
+{"event":"role_offline","event_time_ms":1793700300456,"ext":{"role":{"open_id":"u1","role_id":"r1","role_name":"角色甲","original_server_id":"s1","original_server_name":"一区"},"login_at_ms":1793700000123}}
+```
+role、login_at_ms 必填；family 可选。
+
+### 有效创角
+```json
+{"event":"role_create_effective","event_time_ms":1793700000123,"ext":{"role":{"open_id":"u1","role_id":"r1","role_name":"角色甲","original_server_id":"s1","original_server_name":"一区"},"effective_value":1}}
+```
+role 必填；effective_value 为非负 int64，可省略（默认 1，显式 0 保留）。不要传 active_value。
+
+### 活跃
+```json
+{"event":"role_active","event_time_ms":1793700000123,"ext":{"role":{"open_id":"u1","role_id":"r1","role_name":"角色甲","original_server_id":"s1","original_server_name":"一区"},"active_value":42}}
+```
+role、active_value 必填；active_value 为非负 int64，不接受字符串；family 可选。不要传 effective_value。
+
+### 聊天
+```json
+{"event":"role_chat","event_time_ms":1793700000123,"ext":{"chat_type":"private","content":"你好","sender":{"open_id":"u1","role_id":"r1","role_name":"角色甲","original_server_id":"s1","original_server_name":"一区","role_level":80,"vip_level":5},"recipient":{"open_id":"u2","role_id":"r2","role_name":"角色乙","original_server_id":"s1","original_server_name":"一区"}}}
+```
+chat_type、content、sender 必填；private 必传 recipient，不传 family；family 必传 family，不传 recipient；local/cross_server 都不传两者；message_id 可选，不用于自动去重。发送端仅上报一次；方舟支持四种聊天类型，玩心不支持家族聊天。
+
+### 开服
+```json
+{"game_code":"game001","region_code":"01","server_group_code":"test","event":"server_open","event_time_ms":1793700000123,"ext":{"server_id":"1001","server_name":"一区","server_open_type":2}}
+```
+外层六字段必填；server_id、server_name 必填，server_open_type 可选（1 自动、2 手动，默认 2）。仅向符合条件的玩心渠道包分发；环境由大区确定。server_online 尚未实现。
+
+## 5. Java SDK
+
+```java
+sdk.reportEvent(appId, "role_login", loginAtMs, ext);
+Map<String, Object> result = sdk.reportServerEvent(
+    gameCode, regionCode, serverGroupCode, "server_open", openAtMs, ext);
+```
+
+新版 SDK 增加带 long eventTimeMs 的重载；旧重载暂时保留。ext 不再放事件主时间字段。使用实际发生时间，不要在重试时替换为当前时间。
+
+## 6. 返回与联调
+
+角色/聊天成功 HTTP 200、{"code":0,"message":"success","data":true}。参数错误 400、验签失败 401、渠道关闭 403、未找到 404、配置不支持 422、平台失败 502、超时 504。区服成功 HTTP 200，data 为 env、total、success、failed、skipped、results；存在失败时 HTTP 502 并保留逐包结果。重复上报可能重复投递；超时不代表未送达。
+
+上线顺序：中台测试环境部署 → 游戏升级 SDK/请求结构 → 七类事件联调 → 核对平台实际接收 → 游戏正式切换 → 确认无旧流量后另行移除兼容逻辑。平台 event/ext、字段类型、单位、默认值和签名不变。完整机器可读定义见 game-server.openapi.json。
