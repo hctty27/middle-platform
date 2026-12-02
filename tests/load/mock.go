@@ -40,24 +40,24 @@ func platformKey(app string) (string, bool) {
 
 // Accept only the exact synthetic open-server contract and its per-app key.
 func validOpenEvent(app string, ext map[string]any) bool {
-	keys := map[string]string{"load-open-a": "key-a", "load-open-b": "key-b", "load-open-prod": "key-prod"}
-	key, ok := keys[app]
-	if !ok || len(ext) != 5 {
+	switch app {
+	case "load-open-a", "load-open-b", "load-open-prod":
+	default:
+		return false
+	}
+	if len(ext) != 4 {
 		return false
 	}
 	id, idOK := ext["server_id"].(string)
 	name, nameOK := ext["server_name"].(string)
 	stamp, stampOK := ext["timestamp"].(float64)
 	eventTime, timeOK := ext["event_time"].(string)
-	info, infoOK := ext["ext_info"].(string)
-	if !idOK || !nameOK || id == "" || name == "" || !stampOK || stamp <= 0 || stamp != float64(int64(stamp)) || !timeOK || !infoOK {
+	if !idOK || !nameOK || id == "" || name == "" || !stampOK || stamp <= 0 || stamp != float64(int64(stamp)) || !timeOK {
 		return false
 	}
 	millis, err := strconv.ParseInt(eventTime, 10, 64)
-	var meta map[string]string
 	return err == nil && millis > 0 && eventTime == strconv.FormatInt(millis, 10) &&
-		millis/1000 == int64(stamp) &&
-		json.Unmarshal([]byte(info), &meta) == nil && len(meta) == 1 && meta["app_key"] == key
+		millis/1000 == int64(stamp)
 }
 
 func main() {

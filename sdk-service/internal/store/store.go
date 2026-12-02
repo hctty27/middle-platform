@@ -312,14 +312,12 @@ func (s *Store) LookupServerEvent(ctx context.Context, gameCode, regionCode, ser
 		var app struct {
 			AppSecret          string `json:"appSecret"`
 			EventReportChannel string `json:"eventReportChannel"`
-			WanxinAppKey       string `json:"wanxinAppKey"`
 		}
 		if appStatus.Valid && appCode.Valid && strings.TrimSpace(appCode.String) != "" &&
 			json.Unmarshal(appJSON, &app) == nil {
 			target.ConfigValid = true
 			target.AppSecret = app.AppSecret
 			target.EventReportChannel = app.EventReportChannel
-			target.WanxinAppKey = app.WanxinAppKey
 		}
 		route.Targets = append(route.Targets, target)
 	}

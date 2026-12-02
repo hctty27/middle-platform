@@ -16,14 +16,14 @@ func TestLookupServerEventUsesRegionEnvironment(t *testing.T) {
 		c := &checkConnector{
 			columns:[]string{"game_status","region_status","group_status","env","game_config","app_id","app_code","app_status","app_config","global_enabled","channel_enabled"},
 			rows:[][]driver.Value{
-				{int64(1),int64(1),int64(1),env,`{"gameSecret":"game-secret"}`,int64(1),"app1",int64(1),`{"appSecret":"secret1","eventReportChannel":"wanxin","wanxinAppKey":"key1"}`,int64(1),int64(1)},
-				{int64(1),int64(1),int64(1),env,`{"gameSecret":"game-secret"}`,int64(2),"app2",int64(1),`{"appSecret":"secret2","eventReportChannel":"wanxin","wanxinAppKey":"key2"}`,int64(1),int64(0)},
+				{int64(1),int64(1),int64(1),env,`{"gameSecret":"game-secret"}`,int64(1),"app1",int64(1),`{"appSecret":"secret1","eventReportChannel":"wanxin"}`,int64(1),int64(1)},
+				{int64(1),int64(1),int64(1),env,`{"gameSecret":"game-secret"}`,int64(2),"app2",int64(1),`{"appSecret":"secret2","eventReportChannel":"wanxin"}`,int64(1),int64(0)},
 			},
 		}
 		db := sql.OpenDB(c)
 		got,err := New(db).LookupServerEvent(context.Background(),"game","region","group")
 		db.Close()
-		if err != nil || got.Env != env || got.GameSecret != "game-secret" || len(got.Targets) != 2 || got.Targets[0].WanxinAppKey != "key1" || got.Targets[1].ChannelEnabled != 0 { t.Fatalf("unexpected route: %v %v",got,err) }
+		if err != nil || got.Env != env || got.GameSecret != "game-secret" || len(got.Targets) != 2 || got.Targets[0].AppSecret != "secret1" || got.Targets[1].ChannelEnabled != 0 { t.Fatalf("unexpected route: %v %v",got,err) }
 		for _, condition := range []string{"r.game_id=g.id","sg.game_id=g.id","sg.region_id=r.id","a.game_id=g.id","a.prod_server_group_id","a.test_server_group_id","ch.env=r.env_type"} {
 			if !strings.Contains(c.query,condition) { t.Fatalf("missing SQL predicate %s",condition) }
 		}

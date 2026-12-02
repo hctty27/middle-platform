@@ -363,7 +363,7 @@
       "post": {
         "operationId": "reportServerGroupEvent",
         "summary": "区服组事件上报",
-        "description": "游戏级区服事件，三个 code 精确定位；环境从大区读取。无需 x-app-id、x-game-code 或 env。使用 gameSecret 计算 HMAC-SHA256，原文为 HITALK-HMAC-SHA256、POST、编码路径、x-timestamp、x-nonce，分别以 LF 换行，最后接原始 Body。当前仅支持 server_open，ext 按事件类型定义，事件时间为 Unix 毫秒。未知或未实现的事件返回 HTTP 400，不透传。同步分发至支持该事件的启用渠道包，使用各包 appSecret 及 wanxinAppKey。无投递表、无自动重试；进程内 nonce 防重放不等于跨实例业务幂等。",
+        "description": "游戏级区服事件，三个 code 精确定位；环境从大区读取。无需 x-app-id、x-game-code 或 env。使用 gameSecret 计算 HMAC-SHA256，原文为 HITALK-HMAC-SHA256、POST、编码路径、x-timestamp、x-nonce，分别以 LF 换行，最后接原始 Body。当前仅支持 server_open，ext 按事件类型定义，事件时间为 Unix 毫秒。未知或未实现的事件返回 HTTP 400，不透传。同步分发至支持该事件的启用渠道包，使用各包 appSecret；平台报文不附加 ext_info 或 app_key。无投递表、无自动重试；进程内 nonce 防重放不等于跨实例业务幂等。",
         "parameters": [
           {
             "$ref": "#/components/parameters/XTimestamp"

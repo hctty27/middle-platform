@@ -40,7 +40,7 @@ func (s *OutboundService) ReportServerEvent(r *http.Request, input model.ServerE
 
 	// Decode the event-specific payload only after authenticating the original body.
 	// Unsupported events must fail before any platform call, even when no targets exist.
-	build, err := prepareServerEvent(input)
+	body, err := prepareServerEvent(input)
 	if err != nil {
 		return model.ServerEventReport{}, err
 	}
@@ -69,15 +69,10 @@ func (s *OutboundService) ReportServerEvent(r *http.Request, input model.ServerE
 			result.Status, result.Reason = "skipped", "channel_not_configured"
 		case !supportsServerEvent(input.Event, target.EventReportChannel):
 			result.Status, result.Reason = "skipped", "event_not_supported"
-		case strings.TrimSpace(target.AppSecret) == "" || strings.TrimSpace(target.WanxinAppKey) == "":
-			result.Status, result.Reason = "failed", "wanxin_config_missing"
+		case strings.TrimSpace(target.AppSecret) == "":
+			result.Status, result.Reason = "failed", "app_secret_missing"
 		default:
-			body, buildErr := build(strings.TrimSpace(target.WanxinAppKey))
-			if buildErr != nil {
-				result.Status, result.Reason = "failed", "invalid_payload"
-			} else {
-				pending = append(pending, serverEventDelivery{index: i, target: target, body: body})
-			}
+			pending = append(pending, serverEventDelivery{index: i, target: target, body: body})
 		}
 		report.Results[i] = result
 	}
@@ -145,7 +140,7 @@ func serverEventPublishFailure(err error) string {
 }
 
 // prepareServerEvent validates a supported event once, independently of its targets.
-func prepareServerEvent(input model.ServerEventRequest) (func(string) ([]byte, error), error) {
+func prepareServerEvent(input model.ServerEventRequest) ([]byte, error) {
 	switch input.Event {
 	case "server_open":
 		if !noDuplicateKeys(input.Ext) {
@@ -158,9 +153,7 @@ func prepareServerEvent(input model.ServerEventRequest) (func(string) ([]byte, e
 			!validServerEventString(event.ServerName, 256) || event.OpenAtMS <= 0 {
 			return nil, model.ErrInvalidServerEvent
 		}
-		return func(appKey string) ([]byte, error) {
-			return buildWanxinServerOpenNotice(event, appKey)
-		}, nil
+		return buildWanxinServerOpenNotice(event)
 	default:
 		return nil, model.ErrUnsupportedServerEvent
 	}
@@ -181,17 +174,12 @@ func supportsServerEvent(event, channel string) bool {
 
 // buildWanxinServerOpenNotice follows the supplied platform integration example,
 // but deliberately omits user_id and all role/player information.
-func buildWanxinServerOpenNotice(input model.ServerOpenEvent, appKey string) ([]byte, error) {
-	extInfo, err := json.Marshal(map[string]string{"app_key": appKey})
-	if err != nil {
-		return nil, err
-	}
+func buildWanxinServerOpenNotice(input model.ServerOpenEvent) ([]byte, error) {
 	ext := map[string]any{
 		"timestamp":   input.OpenAtMS / 1000,
 		"server_id":   input.ServerID,
 		"server_name": input.ServerName,
 		"event_time":  strconv.FormatInt(input.OpenAtMS, 10),
-		"ext_info":    string(extInfo),
 	}
 	return marshalPublisherEvent("open_server_notice", ext)
 }
