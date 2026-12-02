@@ -110,6 +110,8 @@ func TestFangzhouEffectiveAndActiveEvents(t *testing.T) {
 	const common = `"openId":"u1","roleId":"r1","roleName":"角色甲","areaId":"s1","areaName":"一区","professionId":"p1","professionName":"战士","timestamp":1793700000,`
 	for _, tc := range []struct{ event, fields, wantEvent, wantFields string }{
 		{"role_active", `"effective_at_ms":1793700000123,"effective_value":1`, "role_create_effective", `"roleLevel":1,"vipGrade":0,"effectiveValue":1`},
+		{"role_active", `"effective_at_ms":1793700000123`, "role_create_effective", `"roleLevel":1,"vipGrade":0,"effectiveValue":1`},
+		{"role_active", `"effective_at_ms":1793700000123,"effective_value":0`, "role_create_effective", `"roleLevel":1,"vipGrade":0,"effectiveValue":0`},
 		{"role_active", `"effective_at_ms":1793700000123,"effective_value":2`, "role_create_effective", `"roleLevel":1,"vipGrade":0,"effectiveValue":2`},
 		{"efficient_create_role", `"active_at_ms":1793700000123,"active_value":42,"family":{"id":"f1","name":"家族"}`, "role_login", `"roleLevel":"1","vipGrade":"0","activeValue":"42","familyId":"f1","familyName":"家族"`},
 		{"efficient_create_role", `"active_at_ms":1793700000123,"active_value":"0"`, "role_login", `"roleLevel":"1","vipGrade":"0","activeValue":"0"`},
@@ -128,7 +130,6 @@ func TestFangzhouEffectiveAndActiveEvents(t *testing.T) {
 
 func TestEffectiveAndActiveEventRejectInvalidShapes(t *testing.T) {
 	for _, tc := range []struct{ event, fields string }{
-		{"role_active", `"effective_at_ms":1793700000123`},
 		{"role_active", `"effective_at_ms":1793700000123,"effective_value":1,"active_value":42`},
 		{"role_active", `"effective_at_ms":1793700000123,"effective_value":null`},
 		{"role_active", `"effective_at_ms":1793700000123,"effective_value":-1`},

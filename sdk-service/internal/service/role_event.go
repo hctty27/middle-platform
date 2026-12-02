@@ -111,7 +111,11 @@ func adaptRoleEvent(envelope gameEventEnvelope, channel string) ([]byte, error) 
 	switch envelope.Event {
 	case "role_active":
 		at = event.EffectiveAtMS
-		if event.EffectiveValue == nil || *event.EffectiveValue < 0 {
+		if event.EffectiveValue == nil {
+			defaultValue := int64(1)
+			event.EffectiveValue = &defaultValue
+		}
+		if *event.EffectiveValue < 0 {
 			return nil, model.ErrInvalidRoleEvent
 		}
 	case "efficient_create_role":

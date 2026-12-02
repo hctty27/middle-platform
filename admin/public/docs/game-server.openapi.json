@@ -2225,8 +2225,7 @@
         "additionalProperties": false,
         "required": [
           "role",
-          "effective_at_ms",
-          "effective_value"
+          "effective_at_ms"
         ],
         "properties": {
           "role": {
@@ -2242,7 +2241,8 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0,
-            "description": "有效创角值，由游戏提供；中台不固定为 1，不传 activeValue。"
+            "description": "有效创角值，可选非负整数；省略时中台默认发送数字 1，显式传入 0 或其他非负整数时保留原值，不接受 null，不传 activeValue。",
+            "default": 1
           }
         }
       },
