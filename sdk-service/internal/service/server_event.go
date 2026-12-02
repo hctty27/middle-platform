@@ -169,8 +169,8 @@ func supportsServerEvent(event, channel string) bool {
 // but deliberately omits user_id and all role/player information.
 func buildWanxinServerOpenNotice(input model.ServerOpenEvent) ([]byte, error) {
 	ext := map[string]any{
-		"timestamp":   input.OpenAtMS / 1000,
-		"server_id":   input.ServerID,
+		"timestamp":        input.OpenAtMS / 1000,
+		"server_id":        input.ServerID,
 		"server_name":      input.ServerName,
 		"server_open_type": input.ServerOpenType,
 		"event_time":       strconv.FormatInt(input.OpenAtMS, 10),
