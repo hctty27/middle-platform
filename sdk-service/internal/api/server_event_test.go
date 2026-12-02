@@ -143,7 +143,7 @@ func TestServerEventRejectsInvalidEnvelope(t *testing.T) {
 		strings.Replace(serverOpenBody, `"event":"server_open"`, `"event":"server_open","event":"server_online"`, 1),
 		strings.Replace(serverOpenBody, `"game_code":"game1",`, "", 1),
 		strings.Replace(serverOpenBody, `"event":"server_open",`, `"env":"prod","event":"server_open",`, 1),
-		strings.Replace(serverOpenBody, `"ext":{"server_id":"1001","server_name":"一区","open_at_ms":1793700000123}`, `"ext":null`, 1),
+		strings.Replace(serverOpenBody, `"ext":{"server_id":"1001","server_name":"一区","server_open_type":1,"open_at_ms":1793700000123}`, `"ext":null`, 1),
 		`{"game_code":"game1","region_code":"region1","server_group_code":"group1","server_id":"1001","server_name":"一区","open_time":1793700000}`,
 		serverOpenBody+"{}",
 	} {
