@@ -2038,7 +2038,6 @@
         "required": [
           "server_id",
           "server_name",
-          "server_open_type",
           "open_at_ms"
         ],
         "properties": {
@@ -2054,8 +2053,11 @@
           },
           "server_open_type": {
             "type": "integer",
-            "enum": [1, 2],
-            "description": "开服类型：1 自动开服，2 手动开服；原样以整数上报给玩心"
+            "enum": [
+              1,
+              2
+            ],
+            "description": "开服类型：1 自动开服，2 手动开服；可省略，省略时中台默认 2（手动开服），并以整数上报给玩心"
           },
           "open_at_ms": {
             "type": "integer",
@@ -2110,7 +2112,6 @@
           "ext": {
             "server_id": "1001",
             "server_name": "一区",
-            "server_open_type": 1,
             "open_at_ms": 1793700000123
           }
         }
