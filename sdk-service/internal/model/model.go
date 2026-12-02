@@ -213,7 +213,6 @@ type ServerEventTarget struct {
 	ChannelEnabled     int
 	EventReportChannel string
 	AppSecret          string
-	WanxinAppKey       string
 	ConfigValid        bool
 }
 

@@ -15,10 +15,10 @@ INSERT INTO sdk_node_config(node_id,config) VALUES
 INSERT INTO sdk_channel_app
 (id,game_id,code,name,status,config,test_server_group_id,prod_server_group_id,created_at,updated_at)
 VALUES
-(2,4,'load-open-a','Open A',1,JSON_OBJECT('appSecret','runner-open-secret-a','eventReportChannel','wanxin','wanxinAppKey','key-a'),6,NULL,UTC_TIMESTAMP(),UTC_TIMESTAMP()),
-(3,4,'load-open-b','Open B',1,JSON_OBJECT('appSecret','runner-open-secret-b','eventReportChannel','wanxin','wanxinAppKey','key-b'),6,NULL,UTC_TIMESTAMP(),UTC_TIMESTAMP()),
+(2,4,'load-open-a','Open A',1,JSON_OBJECT('appSecret','runner-open-secret-a','eventReportChannel','wanxin'),6,NULL,UTC_TIMESTAMP(),UTC_TIMESTAMP()),
+(3,4,'load-open-b','Open B',1,JSON_OBJECT('appSecret','runner-open-secret-b','eventReportChannel','wanxin'),6,NULL,UTC_TIMESTAMP(),UTC_TIMESTAMP()),
 (4,4,'load-open-skip','Open Skip',1,JSON_OBJECT('appSecret','runner-open-secret-skip','eventReportChannel','fangzhou'),6,NULL,UTC_TIMESTAMP(),UTC_TIMESTAMP()),
-(5,4,'load-open-prod','Open Prod',1,JSON_OBJECT('appSecret','runner-open-secret-prod','eventReportChannel','wanxin','wanxinAppKey','key-prod'),NULL,8,UTC_TIMESTAMP(),UTC_TIMESTAMP());
+(5,4,'load-open-prod','Open Prod',1,JSON_OBJECT('appSecret','runner-open-secret-prod','eventReportChannel','wanxin'),NULL,8,UTC_TIMESTAMP(),UTC_TIMESTAMP());
 
 INSERT INTO sdk_service_channel(service_id,channel_app_id,env,enabled,config)
 SELECT s.id,a.id,IF(a.code='load-open-prod','prod','test'),1,JSON_OBJECT()

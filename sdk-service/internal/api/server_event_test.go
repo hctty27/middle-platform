@@ -65,12 +65,14 @@ func signedOpen(t *testing.T, body string) *http.Request {
 const serverOpenBody = `{"game_code":"game1","region_code":"region1","server_group_code":"group1","event":"server_open","ext":{"server_id":"1001","server_name":"一区","open_at_ms":1793700000123}}`
 
 func TestServerOpenSignedFanout(t *testing.T) {
-	target := func(code, channel, key string) model.ServerEventTarget {
-		return model.ServerEventTarget{AppCode:code,AppStatus:1,GlobalEnabled:1,ChannelEnabled:1,ConfigValid:true,EventReportChannel:channel,AppSecret:code+"-secret",WanxinAppKey:key}
+	target := func(code, channel string) model.ServerEventTarget {
+		return model.ServerEventTarget{AppCode:code,AppStatus:1,GlobalEnabled:1,ChannelEnabled:1,ConfigValid:true,EventReportChannel:channel,AppSecret:code+"-secret"}
 	}
-	disabled := target("disabled","wanxin","key")
+	disabled := target("disabled","wanxin")
 	disabled.ChannelEnabled = 0
-	routes := &openRoutes{targets:[]model.ServerEventTarget{target("app-ok","wanxin","key-a"),target("app-fail","wanxin","key-b"),target("fangzhou","fangzhou",""),disabled,target("missing","wanxin","")}}
+	missingSecret := target("missing","wanxin")
+	missingSecret.AppSecret = ""
+	routes := &openRoutes{targets:[]model.ServerEventTarget{target("app-ok","wanxin"),target("app-fail","wanxin"),target("fangzhou","fangzhou"),disabled,missingSecret}}
 	sender := &openSender{calls:map[string]string{},secrets:map[string]string{}}
 	outbound := &service.OutboundService{ServerEventRoutes:routes,Sender:sender}
 	handler := RouterWithPublishers(&fakeChecker{},fakeDB{},nil,nil,nil,outbound,nil)
@@ -84,10 +86,14 @@ func TestServerOpenSignedFanout(t *testing.T) {
 		t.Fatalf("unexpected response: %d %s",rec.Code,rec.Body)
 	}
 	if routes.got != [3]string{"game1","region1","group1"} || len(sender.calls) != 2 { t.Fatalf("unexpected routing: %v / %v",routes.got,sender.calls) }
-	for app,key := range map[string]string{"app-ok":"key-a","app-fail":"key-b"} {
+	for _, app := range []string{"app-ok", "app-fail"} {
 		var event struct { Event string; Ext map[string]any }
 		if err := json.Unmarshal([]byte(sender.calls[app]),&event); err != nil { t.Fatal(err) }
-		if event.Event != "open_server_notice" || len(event.Ext) != 5 || event.Ext["server_id"] != "1001" || event.Ext["server_name"] != "一区" || event.Ext["event_time"] != "1793700000123" || event.Ext["timestamp"] != float64(1793700000) || event.Ext["ext_info"] != "{\"app_key\":\""+key+"\"}" || sender.secrets[app] != app+"-secret" {
+		_, hasExtInfo := event.Ext["ext_info"]
+		if event.Event != "open_server_notice" || len(event.Ext) != 4 || hasExtInfo ||
+			event.Ext["server_id"] != "1001" || event.Ext["server_name"] != "一区" ||
+			event.Ext["event_time"] != "1793700000123" || event.Ext["timestamp"] != float64(1793700000) ||
+			sender.secrets[app] != app+"-secret" {
 			t.Fatalf("incorrect platform message: %v",event)
 		}
 	}
@@ -121,7 +127,7 @@ func TestServerEventRejectsInvalidEnvelope(t *testing.T) {
 }
 
 func TestServerEventRejectsUnsupportedAndInvalidPayloadBeforeFanout(t *testing.T) {
-	routes := &openRoutes{targets: []model.ServerEventTarget{{AppCode: "app-ok", AppStatus: 1, GlobalEnabled: 1, ChannelEnabled: 1, ConfigValid: true, EventReportChannel: "wanxin", AppSecret: "secret", WanxinAppKey: "key-a"}}}
+	routes := &openRoutes{targets: []model.ServerEventTarget{{AppCode: "app-ok", AppStatus: 1, GlobalEnabled: 1, ChannelEnabled: 1, ConfigValid: true, EventReportChannel: "wanxin", AppSecret: "secret"}}}
 	sender := &openSender{calls: map[string]string{}, secrets: map[string]string{}}
 	outbound := &service.OutboundService{ServerEventRoutes: routes, Sender: sender}
 	handler := RouterWithPublishers(&fakeChecker{}, fakeDB{}, nil, nil, nil, outbound, nil)
