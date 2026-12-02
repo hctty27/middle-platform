@@ -57,6 +57,14 @@ func validOpenEvent(app string, ext map[string]any) bool {
 		(openType != 1 && openType != 2) || !stampOK || stamp <= 0 || stamp != float64(int64(stamp)) || !timeOK {
 		return false
 	}
+	// The prod fixture intentionally omits server_open_type in its game request;
+	// it must arrive here as the server-side default (2). Test fixtures send 1.
+	if app == "load-open-prod" && openType != 2 {
+		return false
+	}
+	if app != "load-open-prod" && openType != 1 {
+		return false
+	}
 	millis, err := strconv.ParseInt(eventTime, 10, 64)
 	return err == nil && millis > 0 && eventTime == strconv.FormatInt(millis, 10) &&
 		millis/1000 == int64(stamp)
