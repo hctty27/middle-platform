@@ -45,14 +45,16 @@ func validOpenEvent(app string, ext map[string]any) bool {
 	default:
 		return false
 	}
-	if len(ext) != 4 {
+	if len(ext) != 5 {
 		return false
 	}
 	id, idOK := ext["server_id"].(string)
 	name, nameOK := ext["server_name"].(string)
+	openType, openTypeOK := ext["server_open_type"].(float64)
 	stamp, stampOK := ext["timestamp"].(float64)
 	eventTime, timeOK := ext["event_time"].(string)
-	if !idOK || !nameOK || id == "" || name == "" || !stampOK || stamp <= 0 || stamp != float64(int64(stamp)) || !timeOK {
+	if !idOK || !nameOK || id == "" || name == "" || !openTypeOK ||
+		(openType != 1 && openType != 2) || !stampOK || stamp <= 0 || stamp != float64(int64(stamp)) || !timeOK {
 		return false
 	}
 	millis, err := strconv.ParseInt(eventTime, 10, 64)
