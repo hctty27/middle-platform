@@ -29,13 +29,22 @@ func TestPlatformFixtureKey(t *testing.T) {
 
 func TestValidOpenEvent(t *testing.T) {
 	ext := map[string]any{
-		"server_id": "s1", "server_name": "Server", "timestamp": float64(1793700000),
+		"server_id": "s1", "server_name": "Server", "server_open_type": float64(1), "timestamp": float64(1793700000),
 		"event_time": "1793700000123",
 	}
 	if !validOpenEvent("load-open-a", ext) || !validOpenEvent("load-open-b", ext) ||
 		!validOpenEvent("load-open-prod", ext) || validOpenEvent("load-app", ext) {
 		t.Fatal("invalid open event routing")
 	}
+	ext["server_open_type"] = float64(2)
+	if !validOpenEvent("load-open-a", ext) {
+		t.Fatal("manual open type was rejected")
+	}
+	ext["server_open_type"] = float64(3)
+	if validOpenEvent("load-open-a", ext) {
+		t.Fatal("invalid open type accepted")
+	}
+	ext["server_open_type"] = float64(1)
 	ext["ext_info"] = `{"app_key":"not-needed"}`
 	if validOpenEvent("load-open-a", ext) {
 		t.Fatal("unexpected ext_info accepted")
