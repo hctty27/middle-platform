@@ -140,8 +140,14 @@ func prepareServerEvent(input model.ServerEventRequest) ([]byte, error) {
 		}
 		fields, ok := exactObject(input.Ext, map[string]bool{"server_id": true, "server_name": true, "server_open_type": true, "open_at_ms": true})
 		var event model.ServerOpenEvent
-		if !ok || len(fields) != 4 || json.Unmarshal(input.Ext, &event) != nil ||
-			!validServerEventString(event.ServerID, 128) ||
+		if !ok || (len(fields) != 3 && len(fields) != 4) || json.Unmarshal(input.Ext, &event) != nil {
+			return nil, model.ErrInvalidServerEvent
+		}
+		if _, provided := fields["server_open_type"]; !provided {
+			// Game callers may omit the type; default to manual open for Wanxin.
+			event.ServerOpenType = 2
+		}
+		if !validServerEventString(event.ServerID, 128) ||
 			!validServerEventString(event.ServerName, 256) ||
 			(event.ServerOpenType != 1 && event.ServerOpenType != 2) || event.OpenAtMS <= 0 {
 			return nil, model.ErrInvalidServerEvent
