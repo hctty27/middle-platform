@@ -235,7 +235,7 @@ export default function () {
   // Dedicated fixtures: same group code in test and prod must not cross environments.
   test('POST /api/service/events/server', '/api/service/events/server',
     { game_code: 'load-open-game', region_code: 'load-open-test', server_group_code: 'load-open-group',
-      event: 'server_open', ext: { server_id: 'open-test', server_name: 'Open test server', open_at_ms: Date.now() } },
+      event: 'server_open', ext: { server_id: 'open-test', server_name: 'Open test server', server_open_type: 1, open_at_ms: Date.now() } },
     'game-open', 200, d => success(d) && d.data.total === 3 && d.data.success === 2 &&
       d.data.failed === 0 && d.data.skipped === 1 &&
       d.data.results.some(r => r.app_code === 'load-open-a' && r.status === 'success') &&
@@ -243,7 +243,7 @@ export default function () {
       d.data.results.some(r => r.app_code === 'load-open-skip' && r.status === 'skipped'));
   test('POST /api/service/events/server', '/api/service/events/server',
     { game_code: 'load-open-game', region_code: 'load-open-prod', server_group_code: 'load-open-group',
-      event: 'server_open', ext: { server_id: 'open-prod', server_name: 'Open prod server', open_at_ms: Date.now() } },
+      event: 'server_open', ext: { server_id: 'open-prod', server_name: 'Open prod server', server_open_type: 2, open_at_ms: Date.now() } },
     'game-open', 200, d => success(d) && d.data.total === 1 && d.data.success === 1 &&
       d.data.failed === 0 && d.data.skipped === 0 &&
       d.data.results[0].app_code === 'load-open-prod');
