@@ -75,6 +75,7 @@ public class SdkServerEventTest {
             Map<String, Object> ext = new LinkedHashMap<>();
             ext.put("server_id", "1001");
             ext.put("server_name", "一区");
+            ext.put("server_open_type", 1);
             ext.put("open_at_ms", 1793700000123L);
 
             Map<String, Object> report = client.reportServerEvent(
