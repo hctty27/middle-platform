@@ -70,7 +70,7 @@ export function userCheck() {
 }
 export function eventReport() {
   const row = current(), path = '/api/service/events/test', i = exec.scenario.iterationInTest;
-  const body = JSON.stringify({event:'login',ext:{role:{role_id:'load-role-'+i,open_id:'load-user-'+i,role_name:'Load role',original_server_id:String(row.zoneKey),original_server_name:'Load server'},login_at_ms:Date.now()}});
+  const body = JSON.stringify({event: 'role_login', event_time_ms: Date.now(), ext:{role:{role_id:'load-role-'+i,open_id:'load-user-'+i,role_name:'Load role',original_server_id:String(row.zoneKey),original_server_name:'Load server'}}});
   const res = http.post(base + path, body, { headers:signed(path,row,body), tags:{name:'event-report'}, timeout:'5s' });
   result(res, j => j.code === 0 && j.data === true);
 }

@@ -153,7 +153,7 @@
         ],
         "operationId": "reportGameEvent",
         "summary": "上报渠道事件",
-        "description": "Body 最大 64 KiB；仅允许 event/ext 两个顶层字段，拒绝顶层重复字段。event 最多 128 UTF-8 字节。普通事件 ext 为对象；chat/login/role_create/offline/efficient_create_role/role_active 使用专用结构。同步转发，不持久化、不自动重试、不保证顺序。 efficient_create_role 映射方舟 role_create_effective，role_active 映射方舟 role_login；玩心暂不支持，返回 422。",
+        "description": "推荐标准事件：event、event_time_ms、ext 三个顶层字段。仅支持已定义的六类标准事件，不透传未知标准事件。旧 event/ext 协议暂时兼容（含旧自定义事件透传，但新事件名保留）。最大 64 KiB，签名覆盖原始 Body；同步上报、不持久化、不自动重试。",
         "parameters": [
           {
             "$ref": "#/components/parameters/EnvPath"
@@ -363,7 +363,7 @@
       "post": {
         "operationId": "reportServerGroupEvent",
         "summary": "区服组事件上报",
-        "description": "游戏级区服事件，三个 code 精确定位；环境从大区读取。无需 x-app-id、x-game-code 或 env。使用 gameSecret 计算 HMAC-SHA256，原文为 HITALK-HMAC-SHA256、POST、编码路径、x-timestamp、x-nonce，分别以 LF 换行，最后接原始 Body。当前仅支持 server_open，ext 按事件类型定义，事件时间为 Unix 毫秒。未知或未实现的事件返回 HTTP 400，不透传。同步分发至支持该事件的启用渠道包，使用各包 appSecret；平台报文不附加 ext_info 或 app_key。无投递表、无自动重试；进程内 nonce 防重放不等于跨实例业务幂等。",
+        "description": "游戏级区服事件，三个 code 精确定位；环境从大区读取。无需 x-app-id、x-game-code 或 env。使用 gameSecret 计算 HMAC-SHA256，原文为 HITALK-HMAC-SHA256、POST、编码路径、x-timestamp、x-nonce，分别以 LF 换行，最后接原始 Body。当前仅支持 server_open，ext 按事件类型定义，事件时间为 Unix 毫秒。未知或未实现的事件返回 HTTP 400，不透传。同步分发至支持该事件的启用渠道包，使用各包 appSecret；平台报文不附加 ext_info 或 app_key。无投递表、无自动重试；进程内 nonce 防重放不等于跨实例业务幂等。 推荐顶层 event_time_ms；旧 ext.open_at_ms 暂时兼容，不得同时传入。",
         "parameters": [
           {
             "$ref": "#/components/parameters/XTimestamp"
@@ -1053,7 +1053,7 @@
             "minLength": 1,
             "maxLength": 128,
             "x-maxBytes": 128,
-            "pattern": "^(?!(chat|login|role_create|offline|efficient_create_role|role_active)$).+",
+            "pattern": "^(?!(chat|login|role_create|offline|efficient_create_role|role_active|role_login|role_offline|role_create_effective|role_chat)$).+",
             "description": "普通自定义事件名，非空，最多 128 UTF-8 字节，首尾不能有空白。"
           },
           "ext": {
@@ -1464,6 +1464,9 @@
       },
       "GameEventReport": {
         "anyOf": [
+          {
+            "$ref": "#/components/schemas/StandardGameEventReport"
+          },
           {
             "$ref": "#/components/schemas/GenericGameEvent"
           },
@@ -2102,53 +2105,138 @@
         }
       },
       "ServerEventRequest": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "game_code",
-          "region_code",
-          "server_group_code",
-          "event",
-          "ext"
-        ],
-        "properties": {
-          "game_code": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 128
-          },
-          "region_code": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 128
-          },
-          "server_group_code": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 128
-          },
-          "event": {
-            "type": "string",
-            "enum": [
-              "server_open"
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "game_code",
+              "region_code",
+              "server_group_code",
+              "event",
+              "ext",
+              "event_time_ms"
             ],
-            "description": "区服事件类型，本期仅支持 server_open"
+            "properties": {
+              "game_code": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "region_code": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "server_group_code": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "event": {
+                "type": "string",
+                "enum": [
+                  "server_open"
+                ],
+                "description": "区服事件类型，本期仅支持 server_open"
+              },
+              "ext": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "server_id",
+                  "server_name"
+                ],
+                "properties": {
+                  "server_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "server_name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "server_open_type": {
+                    "type": "integer",
+                    "enum": [
+                      1,
+                      2
+                    ],
+                    "description": "开服类型：1 自动开服，2 手动开服；可省略，省略时中台默认 2（手动开服），并以整数上报给玩心"
+                  }
+                }
+              },
+              "event_time_ms": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1,
+                "description": "事件实际发生时间，Unix 毫秒；不同于签名头的秒。"
+              }
+            },
+            "example": {
+              "game_code": "game001",
+              "region_code": "region001",
+              "server_group_code": "group001",
+              "event": "server_open",
+              "ext": {
+                "server_id": "1001",
+                "server_name": "一区"
+              },
+              "event_time_ms": 1793700000123
+            }
           },
-          "ext": {
-            "$ref": "#/components/schemas/ServerOpenEvent"
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "game_code",
+              "region_code",
+              "server_group_code",
+              "event",
+              "ext"
+            ],
+            "properties": {
+              "game_code": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "region_code": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "server_group_code": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "event": {
+                "type": "string",
+                "enum": [
+                  "server_open"
+                ],
+                "description": "区服事件类型，本期仅支持 server_open"
+              },
+              "ext": {
+                "$ref": "#/components/schemas/ServerOpenEvent"
+              }
+            },
+            "example": {
+              "game_code": "game001",
+              "region_code": "region001",
+              "server_group_code": "group001",
+              "event": "server_open",
+              "ext": {
+                "server_id": "1001",
+                "server_name": "一区",
+                "open_at_ms": 1793700000123
+              }
+            }
           }
-        },
-        "example": {
-          "game_code": "game001",
-          "region_code": "region001",
-          "server_group_code": "group001",
-          "event": "server_open",
-          "ext": {
-            "server_id": "1001",
-            "server_name": "一区",
-            "open_at_ms": 1793700000123
-          }
-        }
+        ]
       },
       "ServerEventResponse": {
         "type": "object",
@@ -2282,6 +2370,507 @@
             "$ref": "#/components/schemas/Family"
           }
         }
+      },
+      "StandardRole": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "open_id",
+          "role_id",
+          "role_name",
+          "original_server_id",
+          "original_server_name"
+        ],
+        "properties": {
+          "open_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "role_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "role_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "original_server_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "创角区服 ID，合服后保持不变。"
+          },
+          "original_server_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "role_level": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "vip_level": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "profession_id": {
+            "type": "string"
+          },
+          "profession_name": {
+            "type": "string"
+          },
+          "reincarnation_level": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "recharge_total_cent": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "累计充值金额，单位分。"
+          },
+          "ip": {
+            "type": "string"
+          },
+          "current_server_id": {
+            "type": "string"
+          },
+          "current_server_name": {
+            "type": "string"
+          }
+        }
+      },
+      "StandardFamily": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "family_id",
+          "family_name"
+        ],
+        "properties": {
+          "family_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "family_name": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "StandardChatSender": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "open_id",
+          "role_id",
+          "role_name",
+          "original_server_id",
+          "original_server_name",
+          "role_level",
+          "vip_level"
+        ],
+        "properties": {
+          "open_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "role_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "role_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "original_server_id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "创角区服 ID，合服后保持不变。"
+          },
+          "original_server_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "role_level": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "vip_level": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "profession_id": {
+            "type": "string"
+          },
+          "profession_name": {
+            "type": "string"
+          },
+          "reincarnation_level": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "recharge_total_cent": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "累计充值金额，单位分。"
+          },
+          "ip": {
+            "type": "string"
+          },
+          "current_server_id": {
+            "type": "string"
+          },
+          "current_server_name": {
+            "type": "string"
+          }
+        }
+      },
+      "StandardGameEventReport": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "event",
+              "event_time_ms",
+              "ext"
+            ],
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "role_login"
+              },
+              "event_time_ms": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1,
+                "description": "事件实际发生时间，Unix 毫秒；不同于签名头的秒。"
+              },
+              "ext": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "role"
+                ],
+                "properties": {
+                  "role": {
+                    "$ref": "#/components/schemas/StandardRole"
+                  },
+                  "family": {
+                    "$ref": "#/components/schemas/StandardFamily"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "event",
+              "event_time_ms",
+              "ext"
+            ],
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "role_create"
+              },
+              "event_time_ms": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1,
+                "description": "事件实际发生时间，Unix 毫秒；不同于签名头的秒。"
+              },
+              "ext": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "role"
+                ],
+                "properties": {
+                  "role": {
+                    "$ref": "#/components/schemas/StandardRole"
+                  },
+                  "os": {
+                    "type": "string"
+                  },
+                  "device_brand": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "event",
+              "event_time_ms",
+              "ext"
+            ],
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "role_offline"
+              },
+              "event_time_ms": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1,
+                "description": "事件实际发生时间，Unix 毫秒；不同于签名头的秒。"
+              },
+              "ext": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "role",
+                  "login_at_ms"
+                ],
+                "properties": {
+                  "role": {
+                    "$ref": "#/components/schemas/StandardRole"
+                  },
+                  "login_at_ms": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 1
+                  },
+                  "family": {
+                    "$ref": "#/components/schemas/StandardFamily"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "event",
+              "event_time_ms",
+              "ext"
+            ],
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "role_create_effective"
+              },
+              "event_time_ms": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1,
+                "description": "事件实际发生时间，Unix 毫秒；不同于签名头的秒。"
+              },
+              "ext": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "role"
+                ],
+                "properties": {
+                  "role": {
+                    "$ref": "#/components/schemas/StandardRole"
+                  },
+                  "effective_value": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 0,
+                    "description": "有效创角值，可选非负整数；省略时中台默认发送数字 1，显式传入 0 或其他非负整数时保留原值，不接受 null，不传 activeValue。",
+                    "default": 1
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "event",
+              "event_time_ms",
+              "ext"
+            ],
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "role_active"
+              },
+              "event_time_ms": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1,
+                "description": "事件实际发生时间，Unix 毫秒；不同于签名头的秒。"
+              },
+              "ext": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "role",
+                  "active_value"
+                ],
+                "properties": {
+                  "role": {
+                    "$ref": "#/components/schemas/StandardRole"
+                  },
+                  "active_value": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 0,
+                    "description": "非负整数活跃值；不接受字符串。"
+                  },
+                  "family": {
+                    "$ref": "#/components/schemas/StandardFamily"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "event",
+              "ext",
+              "event_time_ms"
+            ],
+            "description": "ext.chat_type=family 时必须有 family 且不得有 recipient；private 时必须有 recipient 且不得有 family；local/cross_server 两者都不得有。",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "role_chat"
+              },
+              "ext": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "chat_type",
+                  "content",
+                  "sender"
+                ],
+                "properties": {
+                  "chat_type": {
+                    "type": "string",
+                    "enum": [
+                      "family",
+                      "private",
+                      "local",
+                      "cross_server"
+                    ]
+                  },
+                  "content": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "去除首尾空白后不能为空。"
+                  },
+                  "sender": {
+                    "$ref": "#/components/schemas/StandardChatSender"
+                  },
+                  "recipient": {
+                    "$ref": "#/components/schemas/StandardRole"
+                  },
+                  "family": {
+                    "$ref": "#/components/schemas/StandardFamily"
+                  },
+                  "message_id": {
+                    "type": "string",
+                    "description": "游戏侧消息 ID；不用于中台自动去重。"
+                  }
+                },
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "chat_type": {
+                          "const": "family"
+                        }
+                      },
+                      "required": [
+                        "chat_type"
+                      ]
+                    },
+                    "then": {
+                      "required": [
+                        "family"
+                      ],
+                      "not": {
+                        "required": [
+                          "recipient"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "chat_type": {
+                          "const": "private"
+                        }
+                      },
+                      "required": [
+                        "chat_type"
+                      ]
+                    },
+                    "then": {
+                      "required": [
+                        "recipient"
+                      ],
+                      "not": {
+                        "required": [
+                          "family"
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "chat_type": {
+                          "enum": [
+                            "local",
+                            "cross_server"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "chat_type"
+                      ]
+                    },
+                    "then": {
+                      "not": {
+                        "anyOf": [
+                          {
+                            "required": [
+                              "family"
+                            ]
+                          },
+                          {
+                            "required": [
+                              "recipient"
+                            ]
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ]
+              },
+              "event_time_ms": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1,
+                "description": "事件实际发生时间，Unix 毫秒；不同于签名头的秒。"
+              }
+            }
+          }
+        ]
       }
     }
   },

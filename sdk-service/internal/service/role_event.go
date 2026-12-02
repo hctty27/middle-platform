@@ -23,6 +23,11 @@ func marshalPublisherEvent(event string, ext map[string]any) ([]byte, error) {
 }
 
 func adaptReportedEvent(body []byte, channel string) ([]byte, error) {
+	normalized, err := normalizeGameEvent(body)
+	if err != nil {
+		return nil, err
+	}
+	body = normalized
 	var envelope gameEventEnvelope
 	if err := json.Unmarshal(body, &envelope); err != nil {
 		return nil, model.ErrInvalidRoleEvent

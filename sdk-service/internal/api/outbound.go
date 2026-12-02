@@ -67,7 +67,7 @@ func parseOutbound(w http.ResponseWriter, r *http.Request, code string) ([]byte,
 		if !ok || fields[key] != nil {
 			return nil, errInvalidOutbound
 		}
-		if code != "event_report" || (key != "event" && key != "ext") {
+		if code != "event_report" || (key != "event" && key != "ext" && key != "event_time_ms") {
 			return nil, errInvalidOutbound
 		}
 		var value json.RawMessage
@@ -86,6 +86,12 @@ func parseOutbound(w http.ResponseWriter, r *http.Request, code string) ([]byte,
 	event, ok := readOutboundString(fields["event"], 128, true)
 	if !ok || strings.TrimSpace(event) != event {
 		return nil, errInvalidOutbound
+	}
+	if rawTime, present := fields["event_time_ms"]; present {
+		var at int64
+		if json.Unmarshal(rawTime, &at) != nil || at <= 0 {
+			return nil, errInvalidOutbound
+		}
 	}
 	ext := bytes.TrimSpace(fields["ext"])
 	if len(ext) == 0 || ext[0] != '{' {
