@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 
 	"hitall.com/middle-platform/sdk-service/internal/model"
@@ -29,7 +30,7 @@ func adaptReportedEvent(body []byte, channel string) ([]byte, error) {
 	switch envelope.Event {
 	case "chat":
 		return adaptChatEvent(body, channel)
-	case "login", "role_create", "offline":
+	case "login", "role_create", "offline", "role_active", "efficient_create_role":
 		if !noDuplicateKeys(body) {
 			return nil, model.ErrInvalidRoleEvent
 		}
@@ -45,13 +46,17 @@ type reportedRole struct {
 }
 
 type roleEvent struct {
-	Role        *reportedRole `json:"role"`
-	Family      *chatFamily   `json:"family,omitempty"`
-	LoginAtMS   int64         `json:"login_at_ms,omitempty"`
-	CreatedAtMS int64         `json:"created_at_ms,omitempty"`
-	OfflineAtMS int64         `json:"offline_at_ms,omitempty"`
-	OS          string        `json:"os,omitempty"`
-	DeviceBrand string        `json:"device_brand,omitempty"`
+	Role            *reportedRole `json:"role"`
+	Family          *chatFamily   `json:"family,omitempty"`
+	LoginAtMS       int64         `json:"login_at_ms,omitempty"`
+	CreatedAtMS     int64         `json:"created_at_ms,omitempty"`
+	OfflineAtMS     int64         `json:"offline_at_ms,omitempty"`
+	OS              string        `json:"os,omitempty"`
+	DeviceBrand     string        `json:"device_brand,omitempty"`
+	EffectiveAtMS   int64         `json:"effective_at_ms,omitempty"`
+	EffectiveValue  *int64        `json:"effective_value,omitempty"`
+	ActiveAtMS      int64         `json:"active_at_ms,omitempty"`
+	ActiveValue     json.Number   `json:"active_value,omitempty"`
 }
 
 var reportedRoleFields = map[string]bool{
@@ -64,6 +69,10 @@ var reportedRoleFields = map[string]bool{
 func adaptRoleEvent(envelope gameEventEnvelope, channel string) ([]byte, error) {
 	allowed := map[string]bool{"role": true}
 	switch envelope.Event {
+	case "role_active":
+		allowed["effective_at_ms"], allowed["effective_value"] = true, true
+	case "efficient_create_role":
+		allowed["active_at_ms"], allowed["active_value"], allowed["family"] = true, true, true
 	case "role_create":
 		allowed["created_at_ms"], allowed["os"], allowed["device_brand"] = true, true, true
 	case "login", "offline":
@@ -98,7 +107,20 @@ func adaptRoleEvent(envelope gameEventEnvelope, channel string) ([]byte, error) 
 		return nil, model.ErrInvalidRoleEvent
 	}
 	var at int64
+	var activeValue int64
 	switch envelope.Event {
+	case "role_active":
+		at = event.EffectiveAtMS
+		if event.EffectiveValue == nil || *event.EffectiveValue < 0 {
+			return nil, model.ErrInvalidRoleEvent
+		}
+	case "efficient_create_role":
+		at = event.ActiveAtMS
+		var err error
+		activeValue, err = event.ActiveValue.Int64()
+		if err != nil || activeValue < 0 {
+			return nil, model.ErrInvalidRoleEvent
+		}
 	case "role_create":
 		at = event.CreatedAtMS
 	case "login":
@@ -128,14 +150,33 @@ func adaptRoleEvent(envelope gameEventEnvelope, channel string) ([]byte, error) 
 	if role.RoleLevel != nil {
 		ext["roleLevel"] = *role.RoleLevel
 	}
-	if envelope.Event == "role_create" {
+	switch envelope.Event {
+	case "role_active":
+		if role.VIPLevel != nil {
+			ext["vipGrade"] = *role.VIPLevel
+		}
+		ext["effectiveValue"] = *event.EffectiveValue
+		return marshalPublisherEvent("role_create_effective", ext)
+	case "efficient_create_role":
+		if role.RoleLevel != nil {
+			ext["roleLevel"] = strconv.FormatInt(*role.RoleLevel, 10)
+		}
+		if role.VIPLevel != nil {
+			ext["vipGrade"] = strconv.FormatInt(*role.VIPLevel, 10)
+		}
+		ext["activeValue"] = strconv.FormatInt(activeValue, 10)
+		if event.Family != nil {
+			ext["familyId"], ext["familyName"] = event.Family.ID, event.Family.Name
+		}
+		return marshalPublisherEvent("role_login", ext)
+	case "role_create":
 		ext["createTime"] = at
 		for key, value := range map[string]string{"os": event.OS, "brand": event.DeviceBrand, "ip": role.IP} {
 			if value != "" {
 				ext[key] = value
 			}
 		}
-	} else {
+	default:
 		ext["loginTime"], ext["offlineTime"] = event.LoginAtMS, event.OfflineAtMS
 		for key, value := range map[string]*int64{"vipGrade": role.VIPLevel, "roleTurnup": role.ReincarnationLevel, "money": role.RechargeTotalCent} {
 			if value != nil {

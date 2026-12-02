@@ -153,7 +153,7 @@
         ],
         "operationId": "reportGameEvent",
         "summary": "上报渠道事件",
-        "description": "Body 最大 64 KiB；仅允许 event/ext 两个顶层字段，拒绝顶层重复字段。event 最多 128 UTF-8 字节。普通事件 ext 为对象；chat/login/role_create/offline 使用专用结构。同步转发，不持久化、不自动重试、不保证顺序。",
+        "description": "Body 最大 64 KiB；仅允许 event/ext 两个顶层字段，拒绝顶层重复字段。event 最多 128 UTF-8 字节。普通事件 ext 为对象；chat/login/role_create/offline/role_active/efficient_create_role 使用专用结构。同步转发，不持久化、不自动重试、不保证顺序。 role_active 映射方舟 role_create_effective，efficient_create_role 映射方舟 role_login；玩心暂不支持，返回 422。",
         "parameters": [
           {
             "$ref": "#/components/parameters/EnvPath"
@@ -1053,7 +1053,7 @@
             "minLength": 1,
             "maxLength": 128,
             "x-maxBytes": 128,
-            "pattern": "^(?!(chat|login|role_create|offline)$).+",
+            "pattern": "^(?!(chat|login|role_create|offline|role_active|efficient_create_role)$).+",
             "description": "普通自定义事件名，非空，最多 128 UTF-8 字节，首尾不能有空白。"
           },
           "ext": {
@@ -1518,6 +1518,40 @@
               },
               "ext": {
                 "$ref": "#/components/schemas/RoleOfflineEvent"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "event",
+              "ext"
+            ],
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "role_active"
+              },
+              "ext": {
+                "$ref": "#/components/schemas/RoleEffectiveEvent"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "event",
+              "ext"
+            ],
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "efficient_create_role"
+              },
+              "ext": {
+                "$ref": "#/components/schemas/RoleActiveEvent"
               }
             }
           }
@@ -2183,6 +2217,69 @@
                 }
               }
             }
+          }
+        }
+      },
+      "RoleEffectiveEvent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "role",
+          "effective_at_ms",
+          "effective_value"
+        ],
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/RoleEventRole"
+          },
+          "effective_at_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "description": "达到有效创角条件的时间，Unix 毫秒。"
+          },
+          "effective_value": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0,
+            "description": "有效创角值，由游戏提供；中台不固定为 1，不传 activeValue。"
+          }
+        }
+      },
+      "RoleActiveEvent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "role",
+          "active_at_ms",
+          "active_value"
+        ],
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/RoleEventRole"
+          },
+          "active_at_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "description": "活跃事件发生时间，Unix 毫秒。"
+          },
+          "active_value": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0
+              },
+              {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              }
+            ],
+            "description": "游戏提供的非负 int64 活跃值；支持整数或其十进制字符串，不能超过 int64 上限，转为字符串发送 activeValue。与充值金额无关。"
+          },
+          "family": {
+            "$ref": "#/components/schemas/Family"
           }
         }
       }

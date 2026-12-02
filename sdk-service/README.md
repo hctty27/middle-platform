@@ -21,6 +21,8 @@ AppID 来自请求头 `x-app-id`。游戏节点的 `gameSecret`、`serviceAdapte
 
 事件上报仅同步转发：中台先校验渠道配置和游戏签名，再等待平台返回 HTTP 200 且业务 `code=0`、`data=true`，随后向游戏返回 `200`（`code: 0, message: "success", data: true`）。平台失败或超时按原有错误映射响应，不入库、不入队、不自动重试。`X-Report-Mode` 已不再提供异步模式；为兼容已有调用，仍接受 `X-Report-Mode: sync`，传 `async`、其他值或重复 Header 返回 `400`。订阅消息行为不变。
 
+方舟角色事件支持 `role_active`（有效创角，映射 `role_create_effective`，`effective_at_ms` 和游戏提供的非负整数 `effective_value` 必填，不传 `activeValue`）和 `efficient_create_role`（活跃，映射 `role_login`，`active_at_ms` 和游戏提供的非负 int64 `active_value` 必填，支持整数及十进制字符串，发送字符串 `activeValue`，可选 `family`）。复用现有 `role` 结构，毫秒时间转 Unix 秒；活跃值与累计充值无关。仅方舟支持这两个事件，其他渠道沿用角色事件的 422 响应。无需新增接口、SQL 或客户端方法。
+
 其余协议参数、签名算法、请求示例及响应结构统一见 [游戏接口](../admin/public/docs/index.html#g-start)、[平台接口](../admin/public/docs/index.html#p-start)、[签名规范](../admin/public/docs/index.html#sig-overview)。
 
 ## 本地启动
