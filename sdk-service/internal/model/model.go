@@ -200,9 +200,10 @@ type ServerEventRequest struct {
 
 // ServerOpenEvent 是 server_open 事件的业务参数，时间统一为 Unix 毫秒。
 type ServerOpenEvent struct {
-	ServerID   string `json:"server_id"`
-	ServerName string `json:"server_name"`
-	OpenAtMS   int64  `json:"open_at_ms"`
+	ServerID       string `json:"server_id"`
+	ServerName     string `json:"server_name"`
+	ServerOpenType int    `json:"server_open_type"`
+	OpenAtMS       int64  `json:"open_at_ms"`
 }
 
 // ServerEventTarget 保存绑定当前区服组的渠道包及其上报配置。
