@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"hitall.com/middle-platform/sdk-service/internal/model"
+	"hitall.com/middle-platform/sdk-service/internal/service"
 )
 
 type barrierServerEventSender struct {
@@ -52,10 +53,11 @@ func TestServerEventFansOutAllEligibleTargetsWithoutWorkerLimit(t *testing.T) {
 	}
 	handler := RouterWithPublishers(&fakeChecker{}, fakeDB{}, nil, nil, nil, outbound, nil)
 	rec := httptest.NewRecorder()
+	req := signedOpen(t, serverOpenBody)
 	done := make(chan struct{})
 
 	go func() {
-		handler.ServeHTTP(rec, signedOpen(t, serverOpenBody))
+		handler.ServeHTTP(rec, req)
 		close(done)
 	}()
 
