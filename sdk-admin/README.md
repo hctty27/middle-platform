@@ -38,7 +38,7 @@
 
 ## 渠道包动态功能配置
 
-渠道应用的 `config.features` 是公开给游戏端的动态 JSON 配置，按环境分别保存在 `features.test` 和 `features.prod`。每个环境必须是 JSON 对象，内部键名和值类型不设白名单，可使用字符串、数字、布尔值、对象、数组和 null；每个环境最大 64 KiB。后台使用测试/正式两个 Tab 独立编辑，保存时校验两份对象。公开配置接口按请求环境返回对应对象；缺少某个环境时返回 `features: {}`，`review` 兼容请求使用测试配置。该对象会直接返回给游戏端，严禁放入密钥、Token 或其他敏感数据。已有平铺 features 数据通过 [V0031](../db/incremental/V0031__channel_app_features_env.sql) 原样复制到测试和正式环境，不需要新增表或列。
+渠道应用的 `config.features` 是公开给游戏端的动态 JSON 配置，按环境分别保存在 `features.test` 和 `features.prod`。每个环境必须是 JSON 对象，内部键名和值类型不设白名单，可使用字符串、数字、布尔值、对象、数组和 null；每个环境最大 64 KiB。后台使用测试/正式两个 Tab 独立编辑，保存时校验两份对象。公开配置接口按请求环境返回对应对象；两个环境都可配置为空对象，未配置整个 `features` 时返回 `features: {}`，`review` 兼容请求使用测试配置。该对象会直接返回给游戏端，严禁放入密钥、Token 或其他敏感数据。已有平铺 features 数据通过 [V0031](../db/incremental/V0031__channel_app_features_env.sql) 原样复制到测试和正式环境，不需要新增表或列。
 
 ### V0030 标准事件 Schema
 
