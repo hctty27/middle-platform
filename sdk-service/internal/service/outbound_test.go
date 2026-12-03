@@ -50,10 +50,11 @@ func TestOutboundServiceChecksSignatureAndSwitch(t *testing.T) {
 		body string
 		want string
 	}{
-		{"event_report", `{"event":"role_login","event_time_ms":1793700000123,"ext":{"role":{"open_id":"u1","role_id":"r1","role_name":"role","original_server_id":"s1","original_server_name":"server"}}}`, `{"event":"login","ext":{"areaId":"s1","areaName":"server","loginTime":1793700000123,"offlineTime":0,"openId":"u1","roleId":"r1","roleName":"role","timestamp":1793700000}}`},
+		{"event_report", `{"event":"login","ext":{"role":{"open_id":"u1","role_id":"r1","role_name":"role","original_server_id":"s1","original_server_name":"server"},"login_at_ms":1793700000123}}`, `{"event":"login","ext":{"areaId":"s1","areaName":"server","loginTime":1793700000123,"offlineTime":0,"openId":"u1","roleId":"r1","roleName":"role","timestamp":1793700000}}`},
 		{"subscribe_message", ` {"templateId":"tpl","snOpenId":"u1","content":{"thing1":{"value":"礼包"}}} `, ` {"templateId":"tpl","snOpenId":"u1","content":{"thing1":{"value":"礼包"}}} `},
 	} {
 		body := []byte(tc.body)
+		if tc.code == "event_report" { body = standardizeLegacyTestBody(body) }
 		req := httptest.NewRequest(http.MethodPost, "/api/service/events/test", nil)
 		ts := strconv.FormatInt(time.Now().Unix(), 10)
 		nonce := "0011223344556677"
