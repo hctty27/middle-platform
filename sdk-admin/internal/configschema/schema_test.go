@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestFeaturesSchemaAllowsArbitraryJSON(t *testing.T) {
+func TestFeaturesSchemaDefinesOptionalSwitchesAndAllowsExtensions(t *testing.T) {
 	response, ok := Schema("channel_app")
 	if !ok {
 		t.Fatal("channel_app schema missing")
@@ -15,8 +15,20 @@ func TestFeaturesSchemaAllowsArbitraryJSON(t *testing.T) {
 	properties := root["properties"].(map[string]any)
 	features := properties["features"].(map[string]any)
 	if features["type"] != "object" || features["additionalProperties"] != true ||
-		features["x-editor"] != "json" || features["x-maxBytes"] != MaxFeaturesBytes {
+		features["x-maxBytes"] != MaxFeaturesBytes || features["x-editor"] != nil {
 		t.Fatalf("unexpected features schema: %#v", features)
+	}
+	nested := features["properties"].(map[string]any)
+	for key, title := range map[string]string{"checkText": "检测文本", "pay": "支付"} {
+		field := nested[key].(map[string]any)
+		choices, ok := field["enum"].([]int)
+		if field["type"] != "integer" || field["title"] != title || field["x-editor"] != "switch" ||
+			!ok || len(choices) != 2 || choices[0] != 0 || choices[1] != 1 {
+			t.Errorf("unexpected %s switch schema: %#v", key, field)
+		}
+	}
+	if _, required := features["required"]; required {
+		t.Fatal("feature switches must remain optional")
 	}
 }
 
@@ -24,6 +36,35 @@ func TestValidateFeaturesAcceptsAllJSONValueTypes(t *testing.T) {
 	raw := `{"features":{"checkText":1,"ratio":1.5,"mode":"strict","enabled":true,"nothing":null,"nested":{"enabled":false},"list":[1,"two",true,null]}}`
 	if err := Validate("channel_app", raw); err != nil {
 		t.Fatalf("valid dynamic features rejected: %v", err)
+	}
+}
+
+func TestValidateFeaturesChecksKnownSwitches(t *testing.T) {
+	for _, raw := range []string{
+		"{\"features\":{}}",
+		"{\"features\":{\"checkText\":0}}",
+		"{\"features\":{\"pay\":1}}",
+		"{\"features\":{\"checkText\":1,\"pay\":0,\"custom\":{\"enabled\":true}}}",
+	} {
+		if err := Validate("channel_app", raw); err != nil {
+			t.Errorf("valid optional switches rejected: %s: %v", raw, err)
+		}
+	}
+	for _, raw := range []string{
+		"{\"features\":{\"checkText\":\"1\"}}",
+		"{\"features\":{\"checkText\":true}}",
+		"{\"features\":{\"checkText\":null}}",
+		"{\"features\":{\"checkText\":2}}",
+		"{\"features\":{\"checkText\":-1}}",
+		"{\"features\":{\"checkText\":1.0}}",
+		"{\"features\":{\"checkText\":1e0}}",
+		"{\"features\":{\"pay\":\"0\"}}",
+		"{\"features\":{\"pay\":false}}",
+		"{\"features\":{\"pay\":2}}",
+	} {
+		if err := Validate("channel_app", raw); err == nil {
+			t.Errorf("invalid feature switch accepted: %s", raw)
+		}
 	}
 }
 

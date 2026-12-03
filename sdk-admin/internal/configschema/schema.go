@@ -35,7 +35,7 @@ var fields = map[string][]Field{
 		{Key: "tsKey", Title: "TS Key", Description: "SDK Core 公开配置接口返回的可选字段", Group: "公开配置", Order: 1},
 		{Key: "appSecret", Title: "平台 App Secret", Description: "平台回调验签使用的服务端密钥", Group: "安全与签名", Secret: true, Order: 2},
 		{Key: "eventReportChannel", Title: "上报渠道", Description: "所有事件共用，适用于所有环境；选项来自事件平台目录，未配置时不转发", Group: "事件上报", Placeholder: "未配置（禁用）", Order: 3},
-		{Key: "features", Title: "功能配置", Description: "公开给游戏端的动态 JSON 配置；禁止存放密钥、Token 等敏感信息", Group: "功能配置", Order: 4},
+		{Key: "features", Title: "功能配置", Description: "可选功能开关和自定义扩展配置；禁止存放密钥、Token 等敏感信息", Group: "功能配置", Order: 4},
 	},
 }
 
@@ -71,8 +71,17 @@ func Schema(nodeType string) (map[string]any, bool) {
 		if field.Key == "features" {
 			item["type"] = "object"
 			item["additionalProperties"] = true
-			item["x-editor"] = "json"
 			item["x-maxBytes"] = MaxFeaturesBytes
+			item["properties"] = map[string]any{
+				"checkText": map[string]any{
+					"type": "integer", "title": "检测文本", "description": "1 开启，0 关闭；选填",
+					"enum": []int{0, 1}, "x-editor": "switch", "x-order": 1,
+				},
+				"pay": map[string]any{
+					"type": "integer", "title": "支付", "description": "1 开启，0 关闭；选填",
+					"enum": []int{0, 1}, "x-editor": "switch", "x-order": 2,
+				},
+			}
 		}
 		if field.Secret {
 			item["writeOnly"] = true
@@ -142,6 +151,17 @@ func Validate(nodeType, raw string) error {
 			}
 			if compact.Len() > MaxFeaturesBytes {
 				return fmt.Errorf("features 不能超过 %d 字节", MaxFeaturesBytes)
+			}
+			for _, key := range []string{"checkText", "pay"} {
+				item, exists := features[key]
+				if !exists {
+					continue
+				}
+				switch string(bytes.TrimSpace(item)) {
+				case "0", "1":
+				default:
+					return fmt.Errorf("features.%s 必须是数字 0 或 1", key)
+				}
 			}
 			continue
 		}
