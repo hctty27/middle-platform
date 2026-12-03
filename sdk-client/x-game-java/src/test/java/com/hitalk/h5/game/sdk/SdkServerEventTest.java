@@ -98,7 +98,6 @@ public class SdkServerEventTest {
         Map<String, Object> ext = new LinkedHashMap<>();
         ext.put("server_id", "1001");
         ext.put("server_name", "一区");
-        ext.put("open_at_ms", 1793700000123L);
 
         assertInvalid(() -> client.reportServerEvent("", "region001", "group001", "server_open", 1793700000123L, ext));
         assertInvalid(() -> client.reportServerEvent("game001", " region001", "group001", "server_open", 1793700000123L, ext));

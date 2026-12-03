@@ -155,7 +155,7 @@ func TestEffectiveAndActiveEventRejectInvalidShapes(t *testing.T) {
 		{"role_active", `"active_at_ms":0,"active_value":1`},
 	} {
 		if _, _, _, err := validateRoleEvent(internalRoleEnvelope(roleEventBody(tc.event, roleIdentity, tc.fields))); !errors.Is(err, model.ErrInvalidRoleEvent) {
-			t.Errorf("accepted %s: %s, %v", tc.fields, out, err)
+			t.Errorf("accepted invalid role fields %s: %v", tc.fields, err)
 		}
 	}
 }

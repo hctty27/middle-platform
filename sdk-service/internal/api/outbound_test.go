@@ -52,7 +52,7 @@ func TestEventInboundLoggingDoesNotExposePayloadOrErrors(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	defer slog.SetDefault(previous)
 	handler := logging.HTTP(logging.Default(), RouterWithPublishers(&fakeChecker{}, fakeDB{}, nil, nil, nil, leakingEventReporter{}, nil))
-	for _, payload := range []string{`{"event":"chat","ext":{"content":"sensitive-chat","open_id":"sensitive-user","ip":"192.0.2.1"}}`, `{"event":"chat","ext":{"content":"sensitive-chat"`} {
+	for _, payload := range []string{`{"event":"role_chat","event_time_ms":1,"ext":{"content":"sensitive-chat","open_id":"sensitive-user","ip":"192.0.2.1"}}`, `{"event":"role_chat","event_time_ms":1,"ext":{"content":"sensitive-chat"`} {
 		req := httptest.NewRequest(http.MethodPost, "/api/service/events/test", strings.NewReader(payload))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("x-app-id", "app1")

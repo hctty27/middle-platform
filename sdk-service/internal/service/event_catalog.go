@@ -387,7 +387,7 @@ func (d *eventDefinition) prepareGame(raw []byte,data map[string]any)(map[string
  return data,nil
 }
 func (s *eventSnapshot) game(raw []byte,channel string)([]byte,error){
- // Every event must be registered; old aliases are resolved by the same catalog.
+ // Every event must be registered under its canonical event name.
  var envelope gameEventEnvelope
  if json.Unmarshal(raw,&envelope)!=nil{return nil,model.ErrInvalidRoleEvent}
  d:=s.definitions["game/"+envelope.Event]
