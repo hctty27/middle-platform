@@ -5,19 +5,14 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - 'config-center/**'
-      - 'config-center-access/**'
-      - 'sdk-core/**'
-      - 'sdk-service/**'
-      - 'sdk-admin/**'
-      - 'shared/**'
-      - 'admin/**'
       - 'publish/**'
-      - '.gitattributes'
       - 'ops/**'
       - 'run/nginx/**'
+      - 'admin/**'
+      - '.gitattributes'
       - 'scripts/ci_publish_smoke.py'
       - 'scripts/ci_deploy_local_smoke.py'
+      - 'scripts/test_rolling_publish.ps1'
       - '.github/workflows/package.yml'
   push:
     branches: [main]
@@ -41,14 +36,59 @@ permissions:
   actions: write
   contents: read
 
+concurrency:
+  group: package-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  # PR 仅运行与实际变更相关的打包平台和组合包检查。
+  changes:
+    name: Detect package-specific changes
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      linux: ${{ steps.filter.outputs.linux }}
+      windows: ${{ steps.filter.outputs.windows }}
+      combined: ${{ steps.filter.outputs.combined }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: filter
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          changed_file="$RUNNER_TEMP/changed-files.txt"
+          git diff --name-only "$BASE_SHA" "$HEAD_SHA" > "$changed_file"
+          has_path() { grep -Eq "$1" "$changed_file"; }
+
+          for output in linux windows combined; do
+            echo "$output=false" >> "$GITHUB_OUTPUT"
+          done
+
+          if has_path '^(publish/|ops/|run/nginx/|scripts/ci_publish_smoke\.py$|scripts/ci_deploy_local_smoke\.py$|scripts/test_rolling_publish\.ps1$|\.gitattributes$|\.github/workflows/package\.yml$)'; then
+            echo "linux=true" >> "$GITHUB_OUTPUT"
+          fi
+          if has_path '^(publish/(package\.ps1|package-archive\.go|package-archive_test\.go|publish\.ps1|publish-remote\.sh|rolling\.ps1|rolling\.config\.example\.json)|scripts/ci_publish_smoke\.py$|scripts/test_rolling_publish\.ps1$|\.gitattributes$|\.github/workflows/package\.yml$)'; then
+            echo "windows=true" >> "$GITHUB_OUTPUT"
+          fi
+          if has_path '^(admin/|publish/(package\.ps1|package-archive\.go|package-archive_test\.go)|\.gitattributes$|\.github/workflows/package\.yml$)'; then
+            echo "combined=true" >> "$GITHUB_OUTPUT"
+          fi
+
   # 本地和 CI 共用同一份 PowerShell 打包逻辑，避免产物结构不一致。
   package-linux-amd64:
+    needs: changes
+    if: ${{ always() && (github.event_name != 'pull_request' || needs.changes.outputs.linux == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version: "1.27.3"
           cache-dependency-path: '**/go.sum'
@@ -142,15 +182,17 @@ jobs:
 
   # 验证 Windows 本地执行同一脚本，也能生成带 Unix 755 权限的 tar.gz。
   package-windows-amd64:
+    needs: changes
+    if: ${{ always() && (github.event_name != 'pull_request' || needs.changes.outputs.windows == 'true') }}
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version: "1.27.3"
           cache-dependency-path: '**/go.sum'
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
       - name: Build from Windows PowerShell
@@ -216,15 +258,17 @@ jobs:
 
   # 验证可选的组合包：四个后端二进制 + Vue 管理端静态资源。
   package-with-admin-linux-amd64:
+    needs: changes
+    if: ${{ always() && (github.event_name != 'pull_request' || needs.changes.outputs.combined == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version: "1.27.3"
           cache-dependency-path: '**/go.sum'
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
       - name: Build four backend services with admin frontend

@@ -16,20 +16,28 @@ on:
       - '.github/workflows/sdk-admin.yml'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   verify:
     runs-on: ubuntu-24.04
+    timeout-minutes: 12
     env:
       GOWORK: off
       TEST_SDK_ADMIN_DB_DSN: root:sdk-admin-test@tcp(127.0.0.1:3306)/sdk_admin_test?parseTime=true&loc=UTC
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Initialize test MySQL
         run: |
           sudo systemctl start mysql.service
           mysql -uroot -proot -e "ALTER USER 'root'@'localhost' IDENTIFIED BY 'sdk-admin-test';"
           mysql -uroot -psdk-admin-test -e "CREATE DATABASE sdk_admin_test CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;"
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: sdk-admin/go.mod
           cache-dependency-path: |

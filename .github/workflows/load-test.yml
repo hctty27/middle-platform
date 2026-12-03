@@ -57,6 +57,8 @@ concurrency:
 
 jobs:
   load:
+    # 普通 PR 不执行耗时压测；保留显式 QPS 专项 PR 的原有测试矩阵。
+    if: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.title, 'QPS') }}
     runs-on: ubuntu-24.04
     name: Load (${{ matrix.label }})
     timeout-minutes: ${{ matrix.profile == 'soak2h' && 150 || ((matrix.profile == 'smoke' || matrix.profile == 'traffic-quick') && 15 || 55) }}
@@ -78,8 +80,8 @@ jobs:
     steps:
       - name: Initialize local workspace
         run: echo "LOAD_DIR=$RUNNER_TEMP/middle-platform-load" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version: '1.27.3'
           cache-dependency-path: '**/go.sum'
@@ -147,7 +149,7 @@ jobs:
           if [ -f "$LOAD_DIR/nginx.conf" ]; then
             nginx -p "$LOAD_DIR" -e "$LOAD_DIR/logs/nginx-error.log" -c "$LOAD_DIR/nginx.conf" -s quit || true
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         id: upload
         continue-on-error: true

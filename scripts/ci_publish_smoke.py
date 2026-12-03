@@ -88,7 +88,9 @@ class RemotePublishTests(unittest.TestCase):
         commands = """
 uname() { printf '%s\\n' "$TEST_MACHINE"; }
 flock() { return 0; }
-export -f uname flock
+# Retry and health-check branches remain exercised, but CI does not wait in real time.
+sleep() { :; }
+export -f uname flock sleep
 if [[ "$TEST_RESTART" == 1 ]]; then
     supervisorctl() {
         case "$1" in
