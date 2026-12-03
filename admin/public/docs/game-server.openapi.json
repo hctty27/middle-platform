@@ -153,7 +153,7 @@
         ],
         "operationId": "reportGameEvent",
         "summary": "上报渠道事件",
-        "description": "推荐标准事件：event、event_time_ms、ext 三个顶层字段。仅支持已定义的六类标准事件，不透传未知标准事件。旧 event/ext 协议暂时兼容（含旧自定义事件透传，但新事件名保留）。最大 64 KiB，签名覆盖原始 Body；同步上报、不持久化、不自动重试。",
+        "description": "推荐标准事件：event、event_time_ms、ext 三个顶层字段。仅支持已定义的四类标准事件，不透传未知标准事件。旧 event/ext 协议暂时兼容（含旧自定义事件透传，但新事件名保留）。最大 64 KiB，签名覆盖原始 Body；同步上报、不持久化、不自动重试。",
         "parameters": [
           {
             "$ref": "#/components/parameters/EnvPath"
