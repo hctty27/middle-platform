@@ -328,6 +328,9 @@ CREATE DATABASE manual_seconds_access CHARACTER SET utf8mb4 COLLATE utf8mb4_0900
       "2026-11-16 04:05:06.000000\t2026-11-16 04:05:10.000000")
     assert_sql("""SELECT COUNT(*) FROM information_schema.columns
       WHERE table_schema='manual_seconds_center' AND data_type='datetime'
+        AND table_name IN ('config_node','sdk_node_config','config_node_change_log',
+          'config_subscriber','config_subscriber_delivery_state','sdk_channel_app',
+          'game_order','sdk_service','sdk_service_channel')
         AND datetime_precision=0""", "22")
     assert_sql("""SELECT DATE_FORMAT(updated_at,'%Y-%m-%d %H:%i:%s.%f')
       FROM manual_seconds_access.config_sync_state WHERE id=1""", "2026-11-16 04:05:07.000000")
@@ -404,6 +407,62 @@ CREATE DATABASE manual_seconds_access CHARACTER SET utf8mb4 COLLATE utf8mb4_0900
     assert_sql("SELECT env_type FROM manual_review_access.config_node WHERE id=3", "test")
     assert_sql("SELECT epoch,revision FROM manual_review_access.config_sync_state WHERE id=1", "NULL\t0")
     mysql("UPDATE manual_review_access.config_node SET env_type='test_review' WHERE id=3", ok=False)
+
+    # V0028：独立旧库升级，验证新旧库的种子一致性、已有数据与约束。
+    event_migration = source("db/incremental/V0028__event_mapping_engine.sql")
+    mysql("CREATE DATABASE manual_event_upgrade CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;")
+    mysql(database="manual_event_upgrade", script=init)
+    # 还原 V0028 之前的业务库：按依赖顺序移除新增表，保留所有旧表。
+    mysql(database="manual_event_upgrade", script="""DROP TABLE sdk_platform_event_mapping;
+      DROP TABLE sdk_event_definition;
+      DROP TABLE sdk_event_platform;
+      INSERT INTO config_node(id,node_type,market_type,code,name,status,config,created_at,updated_at)
+      VALUES (601,'game','domestic','event-legacy','Legacy',1,'{}',UTC_TIMESTAMP(),UTC_TIMESTAMP());
+      INSERT INTO sdk_channel_app(id,game_id,code,name,status,config,created_at,updated_at)
+      VALUES (602,601,'event-app','Event app',1,JSON_OBJECT('eventReportChannel','fangzhou'),UTC_TIMESTAMP(),UTC_TIMESTAMP());
+      INSERT INTO sdk_service_channel(service_id,channel_app_id,env,enabled,config)
+      SELECT id,602,'test',1,JSON_OBJECT('keep',true) FROM sdk_service WHERE code='event_report';""")
+    mysql(database="manual_event_upgrade", script=event_migration)
+    for database in ("manual_fresh", "manual_event_upgrade"):
+        assert_sql(f"""SELECT COUNT(*) FROM information_schema.columns
+          WHERE table_schema='{database}' AND table_name IN
+          ('sdk_event_definition','sdk_event_platform','sdk_platform_event_mapping')
+          AND column_name IN ('created_at','updated_at') AND data_type='datetime'
+          AND datetime_precision=0""", "6")
+        assert_sql(f"SELECT COUNT(*) FROM {database}.sdk_event_definition WHERE enabled=1", "6")
+        assert_sql(f"SELECT COUNT(*) FROM {database}.sdk_event_platform WHERE enabled=1 AND protocol_code='legacy_openapi_v1'", "2")
+        assert_sql(f"SELECT COUNT(*) FROM {database}.sdk_platform_event_mapping WHERE enabled=1 AND version=1", "6")
+        assert_sql(f"""SELECT CONCAT(p.code,':',d.event_scope,':',d.event_code,':',m.platform_event)
+          FROM {database}.sdk_platform_event_mapping m
+          JOIN {database}.sdk_event_definition d ON d.id=m.definition_id
+          JOIN {database}.sdk_event_platform p ON p.id=m.platform_id
+          ORDER BY p.code,d.event_code""",
+          "fangzhou:game:role_active:role_login\nfangzhou:game:role_create:role_create\n"
+          "fangzhou:game:role_create_effective:role_create_effective\nfangzhou:game:role_login:login\n"
+          "fangzhou:game:role_offline:offline\nwanxin:server:server_open:open_server_notice")
+    # 比较全量和增量的实际映射数据，而非只验证表存在。
+    def catalog_rows(database):
+        return mysql(f"""SELECT p.code,d.event_scope,d.event_code,d.aliases,d.validation_mode,
+          d.ext_schema,m.platform_event,m.mapping_config
+          FROM {database}.sdk_platform_event_mapping m
+          JOIN {database}.sdk_event_definition d ON d.id=m.definition_id
+          JOIN {database}.sdk_event_platform p ON p.id=m.platform_id
+          ORDER BY p.code,d.event_code""")
+    if catalog_rows("manual_fresh") != catalog_rows("manual_event_upgrade"):
+        raise AssertionError("V0028 全量与增量事件配置不一致")
+    assert_sql("""SELECT JSON_UNQUOTE(JSON_EXTRACT(a.config,'$.eventReportChannel')),
+      ch.enabled,JSON_UNQUOTE(JSON_EXTRACT(ch.config,'$.keep'))
+      FROM manual_event_upgrade.sdk_channel_app a
+      JOIN manual_event_upgrade.sdk_service_channel ch ON ch.channel_app_id=a.id
+      WHERE a.id=602""", "fangzhou\t1\ttrue")
+    mysql(database="manual_event_upgrade", script="""INSERT INTO sdk_platform_event_mapping
+      (platform_id,definition_id,platform_event,mapping_config)
+      SELECT platform_id,definition_id,'duplicate',JSON_ARRAY() FROM sdk_platform_event_mapping LIMIT 1;""", ok=False)
+    mysql(database="manual_event_upgrade", script="""INSERT INTO sdk_platform_event_mapping
+      (platform_id,definition_id,platform_event,mapping_config)
+      VALUES(999999,999999,'invalid',JSON_ARRAY());""", ok=False)
+    mysql(database="manual_event_upgrade", script=event_migration, ok=False)
+    assert_sql("SELECT COUNT(*) FROM manual_event_upgrade.sdk_platform_event_mapping", "6")
 
     print("通过：手动 SQL 初始化、升级、现有事件绑定保留、GTID 与数据库约束", flush=True)
 
