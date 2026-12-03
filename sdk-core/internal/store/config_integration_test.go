@@ -223,11 +223,7 @@ func TestLookupMySQL(t *testing.T) {
 			)
 		)
 		WHERE id=10
-		  AND JSON_TYPE(JSON_EXTRACT(config, '$.features'))='OBJECT'
-		  AND NOT (
-			JSON_TYPE(JSON_EXTRACT(config, '$.features.test'))='OBJECT'
-			AND JSON_TYPE(JSON_EXTRACT(config, '$.features.prod'))='OBJECT'
-		  )`); err != nil {
+		  AND JSON_TYPE(JSON_EXTRACT(config, '$.features'))='OBJECT'`); err != nil {
 		t.Fatal(err)
 	}
 	for _, env := range []string{"test", "prod"} {
