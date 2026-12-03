@@ -1,6 +1,6 @@
 # SDK Client (x-game-java)
 
-Java 8 纯中台协议客户端，内置 Jackson 2.16.1 与 OkHttp 4.12.0，并通过 Shadow JAR 将运行时依赖重定位到 `com.hitalk.sdk.internal.*` 私有包名，避免与宿主游戏工程依赖冲突。本模块仅负责中台协议通信与签名验签；配置读取、业务参数组装与订单落库由游戏侧完成。
+Java 8 纯中台协议客户端，内置 Jackson 2.16.1 与 OkHttp 4.12.0，并通过 Shadow JAR 将运行时依赖重定位到 `com.hitalk.sdk.internal.*` 私有包名，避免与宿主游戏工程依赖冲突。本模块仅负责中台协议通信与签名验签；配置读取、业务参数组装与订单落库由游戏侧完成。公开配置接口及 `features` 的读取约定见 [渠道包动态功能配置](../game-config-features.md)。
 
 ## 构建与分发
 

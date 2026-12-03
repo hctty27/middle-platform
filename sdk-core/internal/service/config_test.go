@@ -29,6 +29,7 @@ func TestGetUsesFixedFieldsForEveryEnvironment(t *testing.T) {
 		key := "ts-123"
 		reader := &fakeReader{config: model.ConfigResponse{
 			SnKey: "app1001", ZoneKey: "group-" + env, TsKey: &key,
+			Features: json.RawMessage(`{"checkText":1,"nested":{"enabled":true}}`),
 		}}
 		got, err := NewConfigService(reader).Get(context.Background(), env, "app1001")
 		if err != nil {
@@ -75,7 +76,7 @@ func TestConfigResponseOptionalTSKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(encoded) != `{"snKey":"app1001","zoneKey":"group1001"}` {
+	if string(encoded) != `{"snKey":"app1001","zoneKey":"group1001","features":{}}` {
 		t.Fatalf("unexpected response without tsKey: %s", encoded)
 	}
 	empty := ""
@@ -84,7 +85,7 @@ func TestConfigResponseOptionalTSKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(encoded) != `{"snKey":"app1001","zoneKey":"group1001","tsKey":""}` {
+	if string(encoded) != `{"snKey":"app1001","zoneKey":"group1001","tsKey":"","features":{}}` {
 		t.Fatalf("empty tsKey must be retained: %s", encoded)
 	}
 }

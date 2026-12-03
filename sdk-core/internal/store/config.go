@@ -72,7 +72,8 @@ const publicConfigQuery = `
 SELECT
     a.code,
     sg.code,
-    JSON_EXTRACT(a.config, '$.tsKey')
+    JSON_EXTRACT(a.config, '$.tsKey'),
+    COALESCE(JSON_EXTRACT(a.config, '$.features'), JSON_OBJECT())
 FROM sdk_channel_app a
 JOIN config_node g
     ON g.id = a.game_id
@@ -97,18 +98,23 @@ WHERE a.code = ?
     AND a.status = 1
 LIMIT 1`
 
-// LookupPublicConfig 使用单条查询获取固定公开字段，完全不读取 SDK 专属密钥。
+// LookupPublicConfig 使用单条查询读取公开白名单字段和动态 features，不读取完整配置或 SDK 专属密钥。
 func (s *Store) LookupPublicConfig(ctx context.Context, appID, env string) (model.ConfigResponse, error) {
 	var result model.ConfigResponse
-	var rawTSKey []byte
+	var rawTSKey, rawFeatures []byte
 	err := s.db.QueryRowContext(ctx, publicConfigQuery, env, env, appID).
-		Scan(&result.SnKey, &result.ZoneKey, &rawTSKey)
+		Scan(&result.SnKey, &result.ZoneKey, &rawTSKey, &rawFeatures)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.ConfigResponse{}, model.ErrNotFound
 	}
 	if err != nil {
 		return model.ConfigResponse{}, fmt.Errorf("查询公开 SDK 配置失败: %w", err)
 	}
+	features, err := model.NormalizeFeatures(rawFeatures)
+	if err != nil {
+		return model.ConfigResponse{}, err
+	}
+	result.Features = features
 	// 未配置和 JSON null 均省略 tsKey，空字符串则保留，与原响应行为一致。
 	if len(rawTSKey) == 0 || string(rawTSKey) == "null" {
 		return result, nil

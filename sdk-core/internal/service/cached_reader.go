@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 
 	"hitall.com/middle-platform/sdk-core/internal/model"
 	"hitall.com/middle-platform/shared/cache"
@@ -37,6 +38,7 @@ func clonePublicConfig(v model.ConfigResponse) model.ConfigResponse {
 		key := *v.TsKey
 		v.TsKey = &key
 	}
+	v.Features = append(json.RawMessage(nil), v.Features...)
 	return v
 }
 
@@ -55,6 +57,10 @@ func (r *CachedReader) LookupPublicConfigJSON(ctx context.Context, appID, env st
 func (r *CachedReader) lookup(ctx context.Context, appID, env string) (publicConfigSnapshot, error) {
 	return r.cache.Get(ctx, publicConfigKey{appID, env}, func(ctx context.Context) (publicConfigSnapshot, error) {
 		value, err := r.reader.LookupPublicConfig(ctx, appID, env)
+		if err != nil {
+			return publicConfigSnapshot{}, err
+		}
+		value.Features, err = model.NormalizeFeatures(value.Features)
 		if err != nil {
 			return publicConfigSnapshot{}, err
 		}

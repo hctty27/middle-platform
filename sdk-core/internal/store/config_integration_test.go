@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 
 	_ "github.com/go-sql-driver/mysql"
@@ -174,6 +175,59 @@ func TestLookupMySQL(t *testing.T) {
 		if err != nil || !reflect.DeepEqual(got.TsKey, tc.expected) {
 			t.Fatalf("config=%s: tsKey=%v, want=%v, err=%v", tc.raw, got.TsKey, tc.expected, err)
 		}
+		if string(got.Features) != "{}" {
+			t.Fatalf("config=%s: absent features should default to {}, got %s", tc.raw, got.Features)
+		}
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE sdk_channel_app SET config='{"tsKey":"abc"}' WHERE id=10`); err != nil {
+		t.Fatal(err)
+	}
+
+	// features 支持任意 JSON 类型，且公开配置只返回该对象，不暴露渠道包完整配置。
+	complexConfig := `{"tsKey":"abc","features":{"checkText":1,"ratio":1.5,"mode":"strict","enabled":true,"nested":{"flag":false,"empty":null},"languages":["zh-CN",2,true]}}`
+	if _, err := db.ExecContext(ctx, "UPDATE sdk_channel_app SET config=? WHERE id=10", complexConfig); err != nil {
+		t.Fatal(err)
+	}
+	publicConfig, err := store.LookupPublicConfig(ctx, "app1001", "prod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var featureValues map[string]any
+	if err := json.Unmarshal(publicConfig.Features, &featureValues); err != nil {
+		t.Fatal(err)
+	}
+	if featureValues["checkText"] != float64(1) || featureValues["ratio"] != 1.5 ||
+		featureValues["mode"] != "strict" || featureValues["enabled"] != true {
+		t.Fatalf("features scalar values changed: %s", publicConfig.Features)
+	}
+	nested, ok := featureValues["nested"].(map[string]any)
+	if !ok || nested["flag"] != false || nested["empty"] != nil {
+		t.Fatalf("features nested object changed: %s", publicConfig.Features)
+	}
+	languages, ok := featureValues["languages"].([]any)
+	if !ok || len(languages) != 3 || languages[0] != "zh-CN" || languages[1] != float64(2) || languages[2] != true {
+		t.Fatalf("features array changed: %s", publicConfig.Features)
+	}
+
+	for _, invalid := range []string{
+		`{"tsKey":"abc","features":null}`,
+		`{"tsKey":"abc","features":[]}`,
+		`{"tsKey":"abc","features":"invalid"}`,
+		`{"tsKey":"abc","features":1}`,
+	} {
+		if _, err := db.ExecContext(ctx, "UPDATE sdk_channel_app SET config=? WHERE id=10", invalid); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.LookupPublicConfig(ctx, "app1001", "prod"); !errors.Is(err, model.ErrInvalidConfig) {
+			t.Fatalf("invalid features root %s: %v", invalid, err)
+		}
+	}
+	oversized := `{"features":{"payload":"` + strings.Repeat("x", model.MaxFeaturesBytes) + `"}}`
+	if _, err := db.ExecContext(ctx, "UPDATE sdk_channel_app SET config=? WHERE id=10", oversized); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.LookupPublicConfig(ctx, "app1001", "prod"); !errors.Is(err, model.ErrInvalidConfig) {
+		t.Fatalf("oversized features should be rejected, got %v", err)
 	}
 	if _, err := db.ExecContext(ctx, `UPDATE sdk_channel_app SET config='{"tsKey":"abc"}' WHERE id=10`); err != nil {
 		t.Fatal(err)

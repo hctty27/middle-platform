@@ -3,8 +3,9 @@ import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import JsonConfigEditor from './JsonConfigEditor.vue'
 import {
-  getConfigSchema, getConfigValue, parseConfigObject, redactConfig, setConfigValue,
-  validateConfigAgainstSchema, type FieldSchema, type SchemaResponse, type ConfigScope
+  getConfigSchema, getConfigValue, getConfigJsonValue, parseConfigObject, redactConfig,
+  setConfigJsonValue, setConfigValue, validateConfigAgainstSchema,
+  type FieldSchema, type SchemaResponse, type ConfigScope
 } from '../api/configSchemaApi'
 import { apiErrorMessage } from '../api/http'
 
@@ -14,12 +15,38 @@ const props = withDefaults(defineProps<{
   scope: ConfigScope
   readonly?: boolean
 }>(), { readonly: false })
-const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
+const emit = defineEmits<{
+  'update:modelValue': [value: string]
+  'validation-change': [message: string]
+}>()
 const schema = ref<SchemaResponse | null>(null)
 const fetchError = ref('')
 const loading = ref(false)
 const advanced = ref<string[]>([])
+const jsonDrafts = ref<Record<string, string>>({})
+let lastEmittedModelValue: string | null = null
 let sequence = 0
+
+function refreshJsonDrafts(raw: string) {
+  const next: Record<string, string> = {}
+  for (const [key, rule] of Object.entries(schema.value?.schema.properties ?? {})) {
+    if (rule['x-editor'] === 'json') {
+      try { next[key] = getConfigJsonValue(raw, key) }
+      catch { next[key] = '{}' }
+    }
+  }
+  jsonDrafts.value = next
+}
+
+watch(() => props.modelValue, value => {
+  if (lastEmittedModelValue === value) {
+    lastEmittedModelValue = null
+    return
+  }
+  refreshJsonDrafts(value)
+}, { immediate: true })
+
+watch(schema, () => refreshJsonDrafts(props.modelValue))
 
 watch(() => [props.scope, props.nodeType] as const, async ([scope, nodeType]) => {
   const request = ++sequence
@@ -69,13 +96,32 @@ const groups = computed(() => {
   }
   return [...result].map(([name, items]) => ({ name, items }))
 })
+const jsonDraftError = computed(() => {
+  for (const [key, rule] of Object.entries(schema.value?.schema.properties ?? {})) {
+    if (rule['x-editor'] !== 'json') continue
+    let value: unknown
+    try { value = JSON.parse(jsonDrafts.value[key] ?? getConfigJsonValue(props.modelValue, key)) }
+    catch { return key + ' JSON 格式错误' }
+    if (value === null || Array.isArray(value) || typeof value !== 'object') {
+      return key + ' 必须是 JSON 对象'
+    }
+    if (rule['x-maxBytes'] !== undefined &&
+      new TextEncoder().encode(JSON.stringify(value)).length > rule['x-maxBytes']) {
+      return key + ' 不能超过 ' + rule['x-maxBytes'] + ' 字节'
+    }
+  }
+  return ''
+})
 const validationError = computed(() => {
+  if (jsonDraftError.value) return jsonDraftError.value
   try {
     if (schema.value) validateConfigAgainstSchema(props.modelValue, schema.value.schema, props.scope === 'base')
     else parseConfigObject(props.modelValue)
     return ''
   } catch (error) { return error instanceof Error ? error.message : '配置格式错误' }
 })
+watch(validationError, value => emit('validation-change', value), { immediate: true })
+
 const displayedRaw = computed(() => {
   if (!props.readonly) return props.modelValue
   if (!schema.value) return '{}'
@@ -89,6 +135,19 @@ function valueOf(key: string): string {
 function changeField(key: string, value: string) {
   try { emit('update:modelValue', setConfigValue(props.modelValue, key, value)) }
   catch { ElMessage.warning('当前 JSON 无效，请先在高级配置中修正') }
+}
+function jsonValueOf(key: string): string {
+  return jsonDrafts.value[key] ?? getConfigJsonValue(props.modelValue, key)
+}
+function changeJsonField(key: string, value: string) {
+  jsonDrafts.value[key] = value
+  try {
+    const next = setConfigJsonValue(props.modelValue, key, value)
+    lastEmittedModelValue = next === props.modelValue ? null : next
+    emit('update:modelValue', next)
+  } catch {
+    // Keep an incomplete local draft while the JSON editor reports its syntax error.
+  }
 }
 function displayValue(field: FormField): string {
   const value = valueOf(field.key)
@@ -104,7 +163,10 @@ function displayValue(field: FormField): string {
       <section v-for="group in groups" :key="group.name" class="config-field-group">
         <div class="section-heading"><h3>{{ group.name }}</h3></div>
         <el-form-item v-for="field in group.items" :key="field.key" :label="field.title">
-          <el-select v-if="field.rule.enum?.length" :model-value="valueOf(field.key)"
+          <JsonConfigEditor v-if="field.rule['x-editor'] === 'json'"
+                            :model-value="jsonValueOf(field.key)" :rows="8"
+                            @update:model-value="(value: string) => changeJsonField(field.key, value)" />
+          <el-select v-else-if="field.rule.enum?.length" :model-value="valueOf(field.key)"
                      :placeholder="field.rule['x-placeholder'] || '请选择'"
                      clearable style="width:100%"
                      @update:model-value="(value: string) => changeField(field.key, value)">
@@ -125,7 +187,9 @@ function displayValue(field: FormField): string {
         <div class="section-heading"><h3>{{ group.name }}</h3></div>
         <el-descriptions :column="1" border>
           <el-descriptions-item v-for="field in group.items" :key="field.key" :label="field.title">
-            {{ displayValue(field) }}
+            <JsonConfigEditor v-if="field.rule['x-editor'] === 'json'"
+                              :model-value="jsonValueOf(field.key)" :rows="8" readonly />
+            <template v-else>{{ displayValue(field) }}</template>
           </el-descriptions-item>
         </el-descriptions>
       </section>

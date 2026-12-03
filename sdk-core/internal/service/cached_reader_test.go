@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -23,7 +24,10 @@ func (f *cachedPublicFake) LookupPublicConfig(_ context.Context, appID, env stri
 
 func TestCachedReaderPublicCloneAndKeys(t *testing.T) {
 	key := "original"
-	f := &cachedPublicFake{value: model.ConfigResponse{SnKey: "sn", ZoneKey: "zone", TsKey: &key}}
+	f := &cachedPublicFake{value: model.ConfigResponse{
+		SnKey: "sn", ZoneKey: "zone", TsKey: &key,
+		Features: json.RawMessage(`{"checkText":1,"options":{"enabled":true}}`),
+	}}
 	r, err := NewCachedReader(f, cache.Options{TTL: time.Hour})
 	if err != nil {
 		t.Fatal(err)
@@ -35,9 +39,11 @@ func TestCachedReaderPublicCloneAndKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	*a.TsKey = "caller change"
+	a.Features[0] = '['
 	key = "source change"
 	b, err := r.LookupPublicConfig(ctx, "a", "prod")
-	if err != nil || *b.TsKey != "original" || b.SnKey != "sn" || b.ZoneKey != "zone" || f.calls != 1 {
+	if err != nil || *b.TsKey != "original" || b.SnKey != "sn" || b.ZoneKey != "zone" ||
+		string(b.Features) != `{"checkText":1,"options":{"enabled":true}}` || f.calls != 1 {
 		t.Fatalf("%+v %v calls %d", b, err, f.calls)
 	}
 	_, _ = r.LookupPublicConfig(ctx, "a", "test")
@@ -110,7 +116,10 @@ func BenchmarkCachedReaderPublic(b *testing.B) {
 
 func TestCachedJSONSharesTTLAndValue(t *testing.T) {
 	key := "<>&\\"
-	f := &cachedPublicFake{value: model.ConfigResponse{SnKey: "sn", ZoneKey: "zone", TsKey: &key}}
+	f := &cachedPublicFake{value: model.ConfigResponse{
+		SnKey: "sn", ZoneKey: "zone", TsKey: &key,
+		Features: json.RawMessage(`{"checkText":1,"options":{"enabled":true}}`),
+	}}
 	r, err := NewCachedReader(f, cache.Options{TTL: time.Hour})
 	if err != nil {
 		t.Fatal(err)

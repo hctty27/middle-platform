@@ -1,6 +1,7 @@
 package configschema
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 )
+
+const MaxFeaturesBytes = 64 * 1024
 
 // Field 同时用于 SDK 配置的 Schema 输出与写入校验。
 type Field struct {
@@ -32,6 +35,7 @@ var fields = map[string][]Field{
 		{Key: "tsKey", Title: "TS Key", Description: "SDK Core 公开配置接口返回的可选字段", Group: "公开配置", Order: 1},
 		{Key: "appSecret", Title: "平台 App Secret", Description: "平台回调验签使用的服务端密钥", Group: "安全与签名", Secret: true, Order: 2},
 		{Key: "eventReportChannel", Title: "上报渠道", Description: "所有事件共用，适用于所有环境；选项来自事件平台目录，未配置时不转发", Group: "事件上报", Placeholder: "未配置（禁用）", Order: 3},
+		{Key: "features", Title: "功能配置", Description: "公开给游戏端的动态 JSON 配置；禁止存放密钥、Token 等敏感信息", Group: "功能配置", Order: 4},
 	},
 }
 
@@ -52,7 +56,7 @@ var adapterNames = map[string]string{
 	"server_query": "区服查询", "role_control": "封解禁",
 }
 
-// Schema 返回字段描述，适配器对象同时允许额外的字符串键。
+// Schema 返回字段描述；服务适配器和 features 分别支持其定义的开放字段。
 func Schema(nodeType string) (map[string]any, bool) {
 	definitions, ok := fields[nodeType]
 	if !ok {
@@ -63,6 +67,12 @@ func Schema(nodeType string) (map[string]any, bool) {
 		item := map[string]any{
 			"type": "string", "title": field.Title, "description": field.Description,
 			"x-group": field.Group, "x-order": field.Order, "x-placeholder": field.Placeholder,
+		}
+		if field.Key == "features" {
+			item["type"] = "object"
+			item["additionalProperties"] = true
+			item["x-editor"] = "json"
+			item["x-maxBytes"] = MaxFeaturesBytes
 		}
 		if field.Secret {
 			item["writeOnly"] = true
@@ -119,6 +129,20 @@ func Validate(nodeType, raw string) error {
 	for _, field := range definitions {
 		value, exists := object[field.Key]
 		if !exists {
+			continue
+		}
+		if field.Key == "features" {
+			var features map[string]json.RawMessage
+			if err := json.Unmarshal(value, &features); err != nil || features == nil {
+				return errors.New("features 必须是 JSON 对象")
+			}
+			var compact bytes.Buffer
+			if err := json.Compact(&compact, value); err != nil {
+				return fmt.Errorf("features JSON 不合法: %w", err)
+			}
+			if compact.Len() > MaxFeaturesBytes {
+				return fmt.Errorf("features 不能超过 %d 字节", MaxFeaturesBytes)
+			}
 			continue
 		}
 		if field.Key == "eventReportChannel" {
