@@ -227,7 +227,7 @@ onMounted(()=>void reload())
     </template>
     <template v-else-if="editKind==='platforms'">
      <el-form-item label="平台编码"><el-input v-model="platform.code" :disabled="!!originalKey"/></el-form-item><el-form-item label="平台名称"><el-input v-model="platform.name"/></el-form-item><el-form-item label="协议">{{platform.protocol}}</el-form-item><el-form-item label="启用"><el-switch v-model="platform.enabled"/></el-form-item>
-     <p class="muted">当前渠道应用仅支持方舟和玩心，其他平台配置需后续路由支持。</p>
+     <p class="muted">发布后渠道应用自动读取平台选项。所有平台仍共用现有上报地址及签名协议。</p>
     </template>
     <template v-else>
      <el-form-item label="游戏事件"><el-select v-model="definitionChoice" filterable :disabled="!!originalKey"><el-option v-for="d in draft?.definitions||[]" :key="defKey(d)" :label="d.name+' / '+defKey(d)" :value="defKey(d)"/></el-select></el-form-item>

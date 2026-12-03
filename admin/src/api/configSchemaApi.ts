@@ -8,6 +8,7 @@ export interface FieldSchema {
   format?: string
   default?: unknown
   enum?: string[]
+  'x-enum-labels'?: Record<string, string>
   writeOnly?: boolean
   properties?: Record<string, FieldSchema>
   additionalProperties?: boolean | FieldSchema
@@ -30,6 +31,10 @@ const cached = new Map<string, Promise<SchemaResponse>>()
 
 // 统一复用服务端定义，失败后清理缓存，允许重新请求。
 export function getConfigSchema(scope: ConfigScope, nodeType: string): Promise<SchemaResponse> {
+  // The platform catalog is dynamic; never cache the channel schema.
+  if (scope === 'sdk' && nodeType === 'channel_app') {
+    return sdkAdminApi.get<SchemaResponse>('/admin/config-schema/channel_app').then(response => response.data)
+  }
   const key = scope + ':' + nodeType
   const existing = cached.get(key)
   if (existing) return existing

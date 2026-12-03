@@ -34,6 +34,8 @@ func TestCreateChannelAppServiceDefaultsMySQL(t *testing.T) {
 			prod_server_group_id BIGINT, test_server_group_id BIGINT,
 			created_at DATETIME(3), updated_at DATETIME(3)
 		) ENGINE=InnoDB`,
+		`CREATE TEMPORARY TABLE sdk_event_platform (code VARCHAR(64) COLLATE utf8mb4_bin PRIMARY KEY,name VARCHAR(128),enabled TINYINT)`,
+		`INSERT INTO sdk_event_platform VALUES ('new_platform','新平台',1),('paused','暂停平台',0)`,
 		`CREATE TEMPORARY TABLE sdk_service (id BIGINT PRIMARY KEY, enabled TINYINT) ENGINE=InnoDB`,
 		`INSERT INTO sdk_service VALUES (1, 1), (2, 0)`,
 		`CREATE TEMPORARY TABLE sdk_service_channel (
@@ -62,6 +64,24 @@ func TestCreateChannelAppServiceDefaultsMySQL(t *testing.T) {
 	if err := json.Unmarshal(create("new", http.StatusCreated).Body.Bytes(), &app); err != nil || app.ID == 0 {
 		t.Fatalf("decode new channel: %+v, %v", app, err)
 	}
+	for _,tc:=range []struct{code,platform string;status int}{
+		{"dynamic","new_platform",201},{"paused-app","paused",201},{"unknown","unknown",400},
+	}{
+		config,_:=json.Marshal(map[string]string{"eventReportChannel":tc.platform})
+		body,_:=json.Marshal(map[string]any{"gameId":1,"code":tc.code,"name":"App","status":1,"config":string(config)})
+		rec:=httptest.NewRecorder()
+		mux.ServeHTTP(rec,httptest.NewRequest(http.MethodPost,"/api/sdk/admin/channel-apps",strings.NewReader(string(body))))
+		if rec.Code!=tc.status{t.Fatalf("dynamic %s: %d %s",tc.code,rec.Code,rec.Body)}
+		if rec.Code==201 {
+			var item channelApp
+			if err:=json.Unmarshal(rec.Body.Bytes(),&item);err!=nil{t.Fatal(err)}
+			if _,err:=db.Exec("DELETE FROM sdk_service_channel WHERE channel_app_id=?",item.ID);err!=nil{t.Fatal(err)}
+			if _,err:=db.Exec("DELETE FROM sdk_channel_app WHERE id=?",item.ID);err!=nil{t.Fatal(err)}
+		}
+	}
+	rec:=httptest.NewRecorder()
+	mux.ServeHTTP(rec,httptest.NewRequest(http.MethodGet,"/api/sdk/admin/config-schema/channel_app",nil))
+	if rec.Code!=200 || !strings.Contains(rec.Body.String(),"new_platform") || !strings.Contains(rec.Body.String(),"暂停平台（已停用）"){t.Fatalf("dynamic schema: %d %s",rec.Code,rec.Body)}
 	var total, defaults int
 	err = db.QueryRow(`SELECT COUNT(*), SUM(env IN ('test','prod') AND enabled=1 AND JSON_TYPE(config)='OBJECT' AND JSON_LENGTH(config)=0)
 		FROM sdk_service_channel WHERE channel_app_id=?`, app.ID).Scan(&total, &defaults)

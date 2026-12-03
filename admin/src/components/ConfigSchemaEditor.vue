@@ -93,7 +93,7 @@ function changeField(key: string, value: string) {
 function displayValue(field: FormField): string {
   const value = valueOf(field.key)
   if (!value) return typeof field.rule.default === 'string' ? '默认：' + field.rule.default : '未配置'
-  return field.rule.writeOnly ? '已配置（隐藏）' : value
+  return field.rule.writeOnly ? '已配置（隐藏）' : (field.rule['x-enum-labels']?.[value] || value)
 }
 </script>
 
@@ -108,7 +108,7 @@ function displayValue(field: FormField): string {
                      :placeholder="field.rule['x-placeholder'] || '请选择'"
                      clearable style="width:100%"
                      @update:model-value="(value: string) => changeField(field.key, value)">
-            <el-option v-for="choice in field.rule.enum.filter(item => item !== '')" :key="choice" :value="choice" :label="choice" />
+            <el-option v-for="choice in field.rule.enum.filter(item => item !== '')" :key="choice" :value="choice" :label="field.rule['x-enum-labels']?.[choice] || choice" />
           </el-select>
           <el-input v-else :model-value="valueOf(field.key)"
                     :placeholder="field.rule['x-placeholder'] || (typeof field.rule.default === 'string' ? '默认：' + field.rule.default : '')"

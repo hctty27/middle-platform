@@ -26,7 +26,7 @@ type EventCatalog struct {
  current *eventSnapshot
  expires time.Time
 }
-type eventSnapshot struct { definitions map[string]*eventDefinition }
+type eventSnapshot struct { definitions map[string]*eventDefinition; platforms map[string]bool }
 type eventDefinition struct {
  mode string
  enabled bool
@@ -130,7 +130,7 @@ func loadEventSnapshot(ctx context.Context,db EventQueryer)(*eventSnapshot,error
  rows,err:=db.QueryContext(ctx,query)
  if err!=nil{return nil,fmt.Errorf("read event catalog: %w",err)}
  defer rows.Close()
- s:=&eventSnapshot{definitions:map[string]*eventDefinition{}}
+ s:=&eventSnapshot{definitions:map[string]*eventDefinition{},platforms:map[string]bool{}}
  canonical:=map[string]*eventDefinition{}
  count:=0
  for rows.Next(){
@@ -161,6 +161,7 @@ func loadEventSnapshot(ctx context.Context,db EventQueryer)(*eventSnapshot,error
   }
   if !platform.Valid {continue}
   if !protocol.Valid || protocol.String!="legacy_openapi_v1" || !platformEnabled.Valid || !mappingEnabled.Valid || !platformEvent.Valid{return nil,model.ErrInvalidConfig}
+  s.platforms[platform.String]=platformEnabled.Bool
   m,err:=compileEventMapping(platformEvent.String,mappingRaw)
   if err!=nil{return nil,fmt.Errorf("%w: event %s mapping %s",model.ErrInvalidConfig,code,platform.String)}
   m.enabled=platformEnabled.Bool && mappingEnabled.Bool
@@ -364,7 +365,11 @@ func (s *eventSnapshot) game(raw []byte,channel string)([]byte,error){
  if d==nil{
   switch envelope.Event{
   case "chat","role_chat","login","offline","role_create","role_active","efficient_create_role","role_login","role_offline","role_create_effective":return nil,model.ErrInvalidConfig
-  default:return adaptReportedEvent(raw,channel)
+  default:
+   // Preserve legacy passthrough only for the original, enabled destinations.
+   // Newly configured platforms require explicit mappings; disabled platforms cannot bypass the catalog.
+   if (channel!="fangzhou" && channel!="wanxin") || !s.platforms[channel]{return nil,model.ErrInvalidConfig}
+   return adaptReportedEvent(raw,channel)
   }
  }
  data,err:=eventObject(raw);if err!=nil{return nil,err}

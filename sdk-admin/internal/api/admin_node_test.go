@@ -88,8 +88,8 @@ func TestSDKConfigSchemaRoute(t *testing.T) {
 	}
 	rec = httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/api/sdk/admin/config-schema/channel_app", nil))
-	if rec.Code != 200 {
-		t.Fatalf("channel app schema status %d", rec.Code)
+	if rec.Code != 503 {
+		t.Fatalf("channel app schema without database status %d", rec.Code)
 	}
 }
 
