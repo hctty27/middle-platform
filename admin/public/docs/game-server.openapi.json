@@ -782,7 +782,7 @@
             "type": "object",
             "additionalProperties": true,
             "x-maxBytes": 65536,
-            "description": "渠道包公开动态配置；未配置时返回 {}。根节点必须是对象，内部值支持任意 JSON 类型。禁止存放密钥、Token 等敏感信息。"
+            "description": "公开动态功能配置。接口根据路径中的 env 返回该环境的普通 JSON 对象；后台存储为 config.features.test / config.features.prod。review 使用 test。禁止放入密钥或 Token。"
           }
         }
       },
@@ -2274,4 +2274,4 @@
     "x-maxBytes 表示 UTF-8 字节上限；JSON Schema maxLength 按 Unicode 字符计数。",
     "订单登记可选 user_id、area_id 必须成对提供，均为 1–2147483647 的正整数；open_id 只能随二者一起提供，且必须为非空、最多 256 UTF-8 字节、无首尾空白及控制字符。缺失时省略，不能传 null；身份字段不进入发货通知。"
   ]
-}
+}\n
