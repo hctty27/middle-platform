@@ -7,7 +7,7 @@ export interface FieldSchema {
   description?: string
   format?: string
   default?: unknown
-  enum?: string[]
+  enum?: Array<string | number | boolean>
   'x-enum-labels'?: Record<string, string>
   writeOnly?: boolean
   properties?: Record<string, FieldSchema>
@@ -15,7 +15,7 @@ export interface FieldSchema {
   'x-group'?: string
   'x-order'?: number
   'x-placeholder'?: string
-  'x-editor'?: 'json'
+  'x-editor'?: 'json' | 'switch'
   'x-maxBytes'?: number
 }
 export interface ConfigSchema {
@@ -61,7 +61,7 @@ function validateField(value: unknown, field: FieldSchema, name: string, allowNu
     if (value === null || typeof value !== 'object' || Array.isArray(value)) {
       throw new Error(name + ' 必须是 JSON 对象')
     }
-    if (field['x-editor'] === 'json' && field['x-maxBytes'] !== undefined) {
+    if (field['x-maxBytes'] !== undefined) {
       const bytes = new TextEncoder().encode(JSON.stringify(value)).length
       if (bytes > field['x-maxBytes']) {
         throw new Error(name + ' 不能超过 ' + field['x-maxBytes'] + ' 字节')
@@ -78,7 +78,6 @@ function validateField(value: unknown, field: FieldSchema, name: string, allowNu
   if (field.type === 'string') {
     if (value === null && allowNull) return
     if (typeof value !== 'string') throw new Error(name + ' 必须是字符串')
-    if (field.enum && !field.enum.includes(value)) throw new Error(name + ' 不在可选范围内')
     if (field.format === 'uri' && value.trim()) {
       try {
         const url = new URL(value)
@@ -91,6 +90,9 @@ function validateField(value: unknown, field: FieldSchema, name: string, allowNu
     (typeof value !== 'number' || !Number.isFinite(value) ||
      (field.type === 'integer' && !Number.isInteger(value)))) {
     throw new Error(name + ' 必须是数字')
+  }
+  if (field.enum && !field.enum.some(option => Object.is(option, value))) {
+    throw new Error(name + ' 不在可选范围内')
   }
 }
 
@@ -110,8 +112,14 @@ function lookup(object: Record<string, unknown>, path: string): unknown {
     parent && typeof parent === 'object' && !Array.isArray(parent)
       ? (parent as Record<string, unknown>)[key] : undefined, object)
 }
-export function getConfigValue(raw: string, path: string): string {
+export function getConfigScalarValue(raw: string, path: string): string | number | boolean | undefined {
   const value = lookup(parseConfigObject(raw), path)
+  return typeof value === 'string' || typeof value === 'boolean' ||
+    (typeof value === 'number' && Number.isFinite(value)) ? value : undefined
+}
+
+export function getConfigValue(raw: string, path: string): string {
+  const value = getConfigScalarValue(raw, path)
   return typeof value === 'string' ? value : ''
 }
 
@@ -140,6 +148,24 @@ export function setConfigJsonValue(raw: string, path: string, json: string): str
   parent[parts[parts.length - 1]] = value
   return JSON.stringify(object, null, 2)
 }
+export function setConfigScalarValue(raw: string, path: string, value: string | number | boolean): string {
+  if (typeof value === 'number' && !Number.isFinite(value)) throw new Error('配置值必须是有限数字')
+  const object = parseConfigObject(raw)
+  const parts = path.split('.')
+  if (parts.some(part => !part)) throw new Error('配置路径不合法')
+  let parent = object
+  for (const key of parts.slice(0, -1)) {
+    if (!(key in parent)) parent[key] = {}
+    const nested = parent[key]
+    if (nested === null || Array.isArray(nested) || typeof nested !== 'object') {
+      throw new Error('配置节点必须是 JSON 对象')
+    }
+    parent = nested as Record<string, unknown>
+  }
+  parent[parts[parts.length - 1]] = value
+  return JSON.stringify(object, null, 2)
+}
+
 export function setConfigValue(raw: string, path: string, value: string): string {
   const object = parseConfigObject(raw)
   const parts = path.split('.')

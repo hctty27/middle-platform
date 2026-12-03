@@ -1,6 +1,7 @@
 package configschema
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,6 +31,25 @@ var fields = map[string][]Field{
 		{Key: "appSecret", Title: "平台 App Secret", Description: "平台回调验签使用的服务端密钥", Group: "安全与签名", Placeholder: "请输入平台 App Secret", Secret: true, Order: 2},
 		{Key: "eventReportChannel", Title: "上报渠道", Group: "事件上报", Order: 3},
 	},
+}
+
+func validateChannelFeatures(raw json.RawMessage) error {
+	var features map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &features); err != nil || features == nil {
+		return errors.New("features 必须是 JSON 对象")
+	}
+	for _, key := range []string{"checkText", "pay"} {
+		value, exists := features[key]
+		if !exists {
+			continue
+		}
+		switch string(bytes.TrimSpace(value)) {
+		case "0", "1":
+		default:
+			return fmt.Errorf("features.%s 必须是数字 0 或 1", key)
+		}
+	}
+	return nil
 }
 
 // SDK 专属配置不得被重新写入基础配置和同步快照。
@@ -75,6 +95,13 @@ func Validate(nodeType, raw string) error {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(raw), &object); err != nil || object == nil {
 		return errors.New("配置必须是 JSON 对象")
+	}
+	if nodeType == "channel_app" {
+		if features, exists := object["features"]; exists {
+			if err := validateChannelFeatures(features); err != nil {
+				return err
+			}
+		}
 	}
 	for key := range object {
 		if nodeType == "channel_app" && key == "chatAdapter" {

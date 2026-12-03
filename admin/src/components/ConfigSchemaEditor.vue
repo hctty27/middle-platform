@@ -3,8 +3,8 @@ import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import JsonConfigEditor from './JsonConfigEditor.vue'
 import {
-  getConfigSchema, getConfigValue, getConfigJsonValue, parseConfigObject, redactConfig,
-  setConfigJsonValue, setConfigValue, validateConfigAgainstSchema,
+  getConfigSchema, getConfigValue, getConfigScalarValue, getConfigJsonValue, parseConfigObject, redactConfig,
+  setConfigJsonValue, setConfigScalarValue, setConfigValue, validateConfigAgainstSchema,
   type FieldSchema, type SchemaResponse, type ConfigScope
 } from '../api/configSchemaApi'
 import { apiErrorMessage } from '../api/http'
@@ -132,6 +132,18 @@ function valueOf(key: string): string {
   try { return getConfigValue(props.modelValue, key) }
   catch { return '' }
 }
+function scalarValueOf(key: string): string | number | boolean | undefined {
+  try { return getConfigScalarValue(props.modelValue, key) }
+  catch { return undefined }
+}
+function switchValueOf(key: string): number {
+  return scalarValueOf(key) === 1 ? 1 : 0
+}
+function changeSwitchField(key: string, value: string | number | boolean) {
+  if (value !== 0 && value !== 1) return
+  try { emit('update:modelValue', setConfigScalarValue(props.modelValue, key, value)) }
+  catch { ElMessage.warning('当前 JSON 无效，请先在高级配置中修正') }
+}
 function changeField(key: string, value: string) {
   try { emit('update:modelValue', setConfigValue(props.modelValue, key, value)) }
   catch { ElMessage.warning('当前 JSON 无效，请先在高级配置中修正') }
@@ -150,6 +162,10 @@ function changeJsonField(key: string, value: string) {
   }
 }
 function displayValue(field: FormField): string {
+  const scalar = scalarValueOf(field.key)
+  if (field.rule['x-editor'] === 'switch') {
+    return scalar === 1 ? '开启' : scalar === 0 ? '关闭' : '未配置'
+  }
   const value = valueOf(field.key)
   if (!value) return typeof field.rule.default === 'string' ? '默认：' + field.rule.default : '未配置'
   return field.rule.writeOnly ? '已配置（隐藏）' : (field.rule['x-enum-labels']?.[value] || value)
@@ -163,14 +179,18 @@ function displayValue(field: FormField): string {
       <section v-for="group in groups" :key="group.name" class="config-field-group">
         <div class="section-heading"><h3>{{ group.name }}</h3></div>
         <el-form-item v-for="field in group.items" :key="field.key" :label="field.title">
-          <JsonConfigEditor v-if="field.rule['x-editor'] === 'json'"
+          <el-switch v-if="field.rule['x-editor'] === 'switch'"
+                     :model-value="switchValueOf(field.key)" :active-value="1" :inactive-value="0"
+                     active-text="开启" inactive-text="关闭"
+                     @change="(value: string | number | boolean) => changeSwitchField(field.key, value)" />
+          <JsonConfigEditor v-else-if="field.rule['x-editor'] === 'json'"
                             :model-value="jsonValueOf(field.key)" :rows="8"
                             @update:model-value="(value: string) => changeJsonField(field.key, value)" />
           <el-select v-else-if="field.rule.enum?.length" :model-value="valueOf(field.key)"
                      :placeholder="field.rule['x-placeholder'] || '请选择'"
                      clearable style="width:100%"
                      @update:model-value="(value: string) => changeField(field.key, value)">
-            <el-option v-for="choice in field.rule.enum.filter(item => item !== '')" :key="choice" :value="choice" :label="field.rule['x-enum-labels']?.[choice] || choice" />
+            <el-option v-for="choice in field.rule.enum.filter(item => item !== '')" :key="choice" :value="choice" :label="field.rule['x-enum-labels']?.[String(choice)] || choice" />
           </el-select>
           <el-input v-else :model-value="valueOf(field.key)"
                     :placeholder="field.rule['x-placeholder'] || (typeof field.rule.default === 'string' ? '默认：' + field.rule.default : '')"
