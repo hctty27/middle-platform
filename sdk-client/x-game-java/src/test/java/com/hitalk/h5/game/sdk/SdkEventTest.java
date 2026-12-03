@@ -33,7 +33,8 @@ public class SdkEventTest {
                 assertEquals("110006", appId);
                 assertEquals(SdkSigner.sign("secret", "POST", "/prefix/api/service/events/test", appId, timestamp, nonce, body), signature);
                 Map<?, ?> parsed = SdkJson.parseMap(new String(body, StandardCharsets.UTF_8));
-                assertTrue(java.util.Arrays.asList("role_create", "login", "offline").contains(parsed.get("event")));
+                assertTrue(java.util.Arrays.asList("role_create", "role_login", "role_offline").contains(parsed.get("event")));
+                assertEquals(1793700000123L, ((Number) parsed.get("event_time_ms")).longValue());
                 assertEquals("r1", ((Map<?, ?>) parsed.get("ext")).get("roleId"));
             } catch (Throwable error) {
                 failure.set(error);
@@ -46,8 +47,8 @@ public class SdkEventTest {
         server.start();
         try {
             SdkClient client = new SdkClient("http://127.0.0.1:" + server.getAddress().getPort() + "/prefix", "secret", "test");
-            for (String event : new String[]{"role_create", "login", "offline"}) {
-                client.reportEvent("110006", event, Collections.singletonMap("roleId", "r1"));
+            for (String event : new String[]{"role_create", "role_login", "role_offline"}) {
+                client.reportEvent("110006", event, 1793700000123L, Collections.singletonMap("roleId", "r1"));
                 if (failure.get() != null) throw new AssertionError(failure.get());
             }
         } finally {
@@ -58,14 +59,14 @@ public class SdkEventTest {
     @Test
     public void rejectsInvalidEventAndUnconfirmedResponse() throws Exception {
         SdkClient client = new SdkClient("http://127.0.0.1:1", "secret", "test");
-        for (String event : new String[]{"", " login", "login ", String.join("", Collections.nCopies(129, "a"))}) {
+        for (String event : new String[]{"", " role_login", "role_login ", String.join("", Collections.nCopies(129, "a"))}) {
             try {
-                client.reportEvent("110006", event, Collections.emptyMap());
+                client.reportEvent("110006", event, 1793700000123L, Collections.emptyMap());
                 fail("expected invalid event");
             } catch (IllegalArgumentException expected) { }
         }
         try {
-            client.reportEvent("110006", "login", Collections.singletonMap("value", String.join("", Collections.nCopies(65536, "x"))));
+            client.reportEvent("110006", "role_login", 1793700000123L, Collections.singletonMap("value", String.join("", Collections.nCopies(65536, "x"))));
             fail("expected oversized event");
         } catch (IllegalArgumentException expected) { }
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -78,7 +79,7 @@ public class SdkEventTest {
         server.start();
         try {
             new SdkClient("http://127.0.0.1:" + server.getAddress().getPort(), "secret", "test")
-                    .reportEvent("110006", "login", Collections.emptyMap());
+                    .reportEvent("110006", "role_login", 1793700000123L, Collections.emptyMap());
             fail("expected unconfirmed response");
         } catch (SdkException expected) {
             assertEquals(SdkException.Category.INVALID_RESPONSE, expected.getCategory());

@@ -16,8 +16,8 @@ import static org.junit.Assert.*;
 public class SdkServerEventTest {
     @Test
     public void signsGameLevelBodyWithoutAppId() {
-        String body = "{\"game_code\":\"game001\",\"region_code\":\"region001\",\"server_group_code\":\"group001\",\"event\":\"server_open\",\"ext\":{\"server_id\":\"1001\",\"server_name\":\"一区\",\"open_at_ms\":1793700000123}}";
-        assertEquals("907010ec15598324479ecc099a59dcd0428dc09a408057fe139e35575a21c6a8",
+        String body = "{\"game_code\":\"game001\",\"region_code\":\"region001\",\"server_group_code\":\"group001\",\"event\":\"server_open\",\"event_time_ms\":1793700000123,\"ext\":{\"server_id\":\"1001\",\"server_name\":\"一区\"}}";
+        assertEquals("76ad35357b4ff1465de0f639d0c54fa268b58f863ecb2c3dce00d4b6403dd05c",
                 SdkSigner.signGameBody("secret", "POST", "/api/service/events/server",
                         "1793700000", "0123456789abcdef", body.getBytes(StandardCharsets.UTF_8)));
     }
@@ -57,7 +57,8 @@ public class SdkServerEventTest {
                 assertEquals("1001", ext.get("server_id"));
                 assertEquals("一区", ext.get("server_name"));
                 assertFalse(ext.containsKey("server_open_type"));
-                assertEquals(1793700000123L, ((Number) ext.get("open_at_ms")).longValue());
+                assertFalse(ext.containsKey("open_at_ms"));
+                assertEquals(1793700000123L, ((Number) parsed.get("event_time_ms")).longValue());
             } catch (Throwable error) {
                 failure.set(error);
             }
@@ -76,10 +77,10 @@ public class SdkServerEventTest {
             Map<String, Object> ext = new LinkedHashMap<>();
             ext.put("server_id", "1001");
             ext.put("server_name", "一区");
-            ext.put("open_at_ms", 1793700000123L);
+            
 
             Map<String, Object> report = client.reportServerEvent(
-                    "game001", "region001", "group001", "server_open", ext);
+                    "game001", "region001", "group001", "server_open", 1793700000123L, ext);
             if (failure.get() != null) {
                 throw new AssertionError("invalid server event request", failure.get());
             }
@@ -99,14 +100,14 @@ public class SdkServerEventTest {
         ext.put("server_name", "一区");
         ext.put("open_at_ms", 1793700000123L);
 
-        assertInvalid(() -> client.reportServerEvent("", "region001", "group001", "server_open", ext));
-        assertInvalid(() -> client.reportServerEvent("game001", " region001", "group001", "server_open", ext));
-        assertInvalid(() -> client.reportServerEvent("game001", "region001", "group001", " ", ext));
-        assertInvalid(() -> client.reportServerEvent("game001", "region001", "group001", "server_open", null));
+        assertInvalid(() -> client.reportServerEvent("", "region001", "group001", "server_open", 1793700000123L, ext));
+        assertInvalid(() -> client.reportServerEvent("game001", " region001", "group001", "server_open", 1793700000123L, ext));
+        assertInvalid(() -> client.reportServerEvent("game001", "region001", "group001", " ", 1793700000123L, ext));
+        assertInvalid(() -> client.reportServerEvent("game001", "region001", "group001", "server_open", 1793700000123L, null));
 
         Map<String, Object> oversized = new LinkedHashMap<>();
         oversized.put("payload", new String(new char[65536]).replace('\0', 'x'));
-        assertInvalid(() -> client.reportServerEvent("game001", "region001", "group001", "server_open", oversized));
+        assertInvalid(() -> client.reportServerEvent("game001", "region001", "group001", "server_open", 1793700000123L, oversized));
     }
 
     private static void assertInvalid(ThrowingCall call) throws Exception {
