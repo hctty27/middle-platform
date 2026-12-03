@@ -6,9 +6,15 @@ import okhttp3.HttpUrl;
 import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 /** 中台 SDK 服务端客户端（线程安全，支持 Java 8）。 */
 public final class SdkClient {
+    private static final int MAX_CACHED_CLIENTS = 64;
+    private static final ConcurrentHashMap<SdkConfig, SdkClient> CLIENT_CACHE = new ConcurrentHashMap<>();
+
     private static final class PostResult {
         final JsonNode root;
         final String requestId;
@@ -39,6 +45,44 @@ public final class SdkClient {
      */
     public SdkClient(String baseUrl, String secret, String env) {
         this(SdkConfig.of(baseUrl, secret, env));
+    }
+
+    public static SdkClient getOrCreate(SdkConfig config) {
+        if (config == null) {
+            throw new IllegalArgumentException("SDK配置不合法");
+        }
+        SdkClient cached = CLIENT_CACHE.get(config);
+        if (cached != null) {
+            return cached;
+        }
+        if (CLIENT_CACHE.size() >= MAX_CACHED_CLIENTS) {
+            CLIENT_CACHE.clear();
+        }
+        return CLIENT_CACHE.computeIfAbsent(config, SdkClient::new);
+    }
+
+    public static SdkClient getOrCreate(String baseUrl, String secret, SdkEnv env) {
+        return getOrCreate(SdkConfig.of(baseUrl, secret, env));
+    }
+
+    public static SdkClient tryGetOrCreate(String baseUrl, String secret, SdkEnv env) {
+        try {
+            return getOrCreate(baseUrl, secret, env);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    public static boolean isValidAppId(String appId) {
+        return SdkValidation.isValidAppId(appId);
+    }
+
+    public static void configureLogging(Consumer<String> infoLogger, Consumer<String> warnLogger) {
+        SdkAsync.DEFAULT.configureLogging(infoLogger, warnLogger);
+    }
+
+    public static void shutdown() {
+        SdkAsync.DEFAULT.shutdown();
     }
 
     public SdkConfig getConfig() {
@@ -118,13 +162,38 @@ public final class SdkClient {
         }
     }
 
-    /** 标准事件上报；eventTimeMs 为事件实际发生的 Unix 毫秒。 */
+    /**
+     * 上报一个事件；仅在中台确认平台接收后正常返回。
+     *
+     * @param appId 渠道 AppID
+     * @param event 事件名称
+     * @param ext   事件数据
+     * @throws IOException 请求失败或上报结果未确认
+     */
     /** 标准事件上报；eventTimeMs 为事件实际发生的 Unix 毫秒。 */
     public void reportEvent(String appId, String event, long eventTimeMs, Map<String, ?> ext) throws IOException {
         if (eventTimeMs <= 0) {
             throw new IllegalArgumentException("事件时间必须为正整数毫秒");
         }
         reportEventInternal(appId, event, eventTimeMs, ext);
+    }
+
+    /** 同步上报强类型标准事件。 */
+    public void reportEvent(String appId, SdkEvent event) throws IOException {
+        if (event == null) {
+            throw new IllegalArgumentException("事件参数不合法");
+        }
+        reportEvent(appId, event.getName(), event.getEventTimeMs(), event.getExt());
+    }
+
+    /** 异步上报强类型标准事件（聊天流量与常规事件分池隔离，失败仅限流脱敏记录）。 */
+    public void reportEventAsync(String appId, SdkEvent event) {
+        SdkAsync.DEFAULT.submitEvent(this, appId, event);
+    }
+
+    /** 异步上报强类型标准事件；client 为 null 时记录未配置并跳过。 */
+    public static void reportEventAsync(SdkClient client, String appId, SdkEvent event) {
+        SdkAsync.DEFAULT.submitEvent(client, appId, event);
     }
 
     private void reportEventInternal(String appId, String event, long eventTimeMs, Map<String, ?> ext) throws IOException {
@@ -147,6 +216,16 @@ public final class SdkClient {
         requireBooleanTrueData(result);
     }
 
+    /**
+     * 上报区服组级事件。环境由中台根据大区节点确定，不需要 AppID。
+     *
+     * @param gameCode 游戏 code
+     * @param regionCode 大区 code
+     * @param serverGroupCode 区服组 code
+     * @param event 事件名称，例如 server_open
+     * @param ext 事件业务参数
+     * @return 中台逐渠道包分发结果
+     */
     /** 标准区服事件上报；环境仍由大区节点确定。 */
     public Map<String, Object> reportServerEvent(String gameCode, String regionCode,
                                                   String serverGroupCode, String event,
@@ -155,6 +234,28 @@ public final class SdkClient {
             throw new IllegalArgumentException("事件时间必须为正整数毫秒");
         }
         return reportServerEventInternal(gameCode, regionCode, serverGroupCode, event, eventTimeMs, ext);
+    }
+
+    /** 同步上报强类型区服事件。 */
+    public Map<String, Object> reportServerEvent(String gameCode, String regionCode,
+                                                  String serverGroupCode, SdkEvent event) throws IOException {
+        if (event == null) {
+            throw new IllegalArgumentException("区服事件参数不合法");
+        }
+        return reportServerEvent(gameCode, regionCode, serverGroupCode,
+                event.getName(), event.getEventTimeMs(), event.getExt());
+    }
+
+    /** 异步上报强类型区服事件。 */
+    public void reportServerEventAsync(String gameCode, String regionCode,
+                                       String serverGroupCode, SdkEvent event) {
+        SdkAsync.DEFAULT.submitServerEvent(this, gameCode, regionCode, serverGroupCode, event);
+    }
+
+    /** 异步上报强类型区服事件；client 为 null 时记录未配置并跳过。 */
+    public static void reportServerEventAsync(SdkClient client, String gameCode, String regionCode,
+                                              String serverGroupCode, SdkEvent event) {
+        SdkAsync.DEFAULT.submitServerEvent(client, gameCode, regionCode, serverGroupCode, event);
     }
 
     private Map<String, Object> reportServerEventInternal(String gameCode, String regionCode,
@@ -194,6 +295,21 @@ public final class SdkClient {
         String path = "/api/service/subscribe/" + config.getEnv().value();
         PostResult result = postInternal(path, appId, body, SdkHttp.Profile.SUBSCRIBE);
         requireBooleanTrueData(result);
+    }
+
+    /** 异步发送订阅消息到独立 IO 线程池；仅在中台确认平台接收后触发 onSuccess。 */
+    public void sendSubscribeAsync(String appId, Map<String, ?> body,
+                                   Runnable onSuccess, Consumer<Exception> onFailure) {
+        if (body == null) {
+            throw new IllegalArgumentException("请求体不合法");
+        }
+        sendSubscribeAsync(appId, () -> body, onSuccess, onFailure);
+    }
+
+    /** 异步发送订阅消息（延迟构造请求体以保证推送时间实时准确）；参数无效时同步抛出异常。 */
+    public void sendSubscribeAsync(String appId, Supplier<? extends Map<String, ?>> bodySupplier,
+                                   Runnable onSuccess, Consumer<Exception> onFailure) {
+        SdkAsync.DEFAULT.submitSubscribe(this, appId, bodySupplier, onSuccess, onFailure);
     }
 
     /**
