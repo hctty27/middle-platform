@@ -328,13 +328,19 @@ async function copyPreview(value: string) {
   }
 }
 let previewTimer: ReturnType<typeof setTimeout> | undefined
+let previewRevision = 0
 function schedulePreview() {
   if (previewTimer !== undefined) clearTimeout(previewTimer)
+  previewRevision++
   if (!selectedPreviewDefinition.value || !selectedPreviewPlatform.value) {
     clearPreviewResult()
     return
   }
-  previewTimer = setTimeout(() => { void preview() }, 350)
+  const revision = previewRevision
+  previewTimer = setTimeout(() => {
+    previewTimer = undefined
+    void preview(revision)
+  }, 350)
 }
 watch(previewBody, schedulePreview)
 watch(previewPlatformCode, schedulePreview)
@@ -358,10 +364,16 @@ watch(() => selectedPreviewDefinition.value?.schema, () => {
 }, { deep: true })
 watch(busy, value => { if (!value) schedulePreview() })
 
-async function preview() {
+async function preview(expectedRevision?: number) {
   const selected = selectedPreviewDefinition.value
   const platform = selectedPreviewPlatform.value
   if (!draft.value || !selected || !platform || busy.value || previewBusy.value) return
+  if (expectedRevision !== undefined && expectedRevision !== previewRevision) return
+  if (previewTimer !== undefined) {
+    clearTimeout(previewTimer)
+    previewTimer = undefined
+  }
+  const requestRevision = previewRevision
   clearPreviewResult()
 
   try {
@@ -387,13 +399,19 @@ async function preview() {
       transformResponse: [(data: unknown) => data]
     })
     const rawResponse = typeof response.data === 'string' ? response.data : pretty(response.data)
-    previewOutput.value = extractRawObjectField(rawResponse, 'body')
-    JSON.parse(previewOutput.value)
+    const output = extractRawObjectField(rawResponse, 'body')
+    JSON.parse(output)
+    if (requestRevision === previewRevision) previewOutput.value = output
   } catch (error) {
-    previewOutput.value = ''
-    previewError.value = previewFailureMessage(error)
+    if (requestRevision === previewRevision) {
+      previewOutput.value = ''
+      previewError.value = previewFailureMessage(error)
+    }
   } finally {
     previewBusy.value = false
+    if (requestRevision !== previewRevision && selectedPreviewDefinition.value && selectedPreviewPlatform.value) {
+      schedulePreview()
+    }
   }
 }
 onUnmounted(() => {
@@ -444,12 +462,18 @@ onMounted(()=>void reload())
     </el-table>
     <div v-if="tab==='preview'">
      <div class="event-tools">
-      <el-select v-model="previewEventKey" clearable filterable placeholder="选择事件类型" style="width:260px" @change="onPreviewEventChange">
-       <el-option v-for="item in previewDefinitions" :key="defKey(item)" :label="(item.scope==='game'?'游戏事件':'区服事件')+' / '+item.name+' / '+item.code" :value="defKey(item)"/>
-      </el-select>
-      <el-select v-model="previewPlatformCode" clearable filterable placeholder="选择平台类型" style="width:220px" :disabled="!selectedPreviewDefinition || !previewPlatforms.length">
-       <el-option v-for="item in previewPlatforms" :key="item.code" :label="item.name+' / '+item.code" :value="item.code"/>
-      </el-select>
+      <div class="preview-select">
+       <span>事件类型</span>
+       <el-select v-model="previewEventKey" clearable filterable placeholder="选择事件类型" style="width:260px" @change="onPreviewEventChange">
+        <el-option v-for="item in previewDefinitions" :key="defKey(item)" :label="(item.scope==='game'?'游戏事件':'区服事件')+' / '+item.name+' / '+item.code" :value="defKey(item)"/>
+       </el-select>
+      </div>
+      <div class="preview-select">
+       <span>平台类型</span>
+       <el-select v-model="previewPlatformCode" clearable filterable placeholder="选择平台类型" style="width:220px" :disabled="!selectedPreviewDefinition || !previewPlatforms.length">
+        <el-option v-for="item in previewPlatforms" :key="item.code" :label="item.name+' / '+item.code" :value="item.code"/>
+       </el-select>
+      </div>
       <el-checkbox v-model="previewDraft" @change="onPreviewSourceChange">使用当前草稿</el-checkbox>
       <el-button type="primary" plain :loading="previewBusy" :disabled="!selectedPreviewDefinition || !selectedPreviewPlatform" @click="preview">刷新预览</el-button>
       <el-text v-if="selectedPreviewDefinition && !previewPlatforms.length" type="warning" size="small">该事件暂无启用的平台映射</el-text>
@@ -512,7 +536,9 @@ onMounted(()=>void reload())
 </template>
 
 <style scoped>
-.event-tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0 18px}
+.event-tools{display:flex;align-items:flex-end;gap:14px;flex-wrap:wrap;margin:12px 0 18px}
+.preview-select{display:flex;flex-direction:column;gap:5px}
+.preview-select>span{font-size:12px;color:var(--el-text-color-secondary)}
 .event-preview{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin-bottom:16px}
 .event-preview-pane{min-width:0}
 .event-preview-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;min-height:34px}
