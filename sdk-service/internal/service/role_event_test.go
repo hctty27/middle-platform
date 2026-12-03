@@ -67,7 +67,7 @@ func TestRoleEventRejectsInvalidShapes(t *testing.T) {
 		roleEventBody("offline", roleIdentity, login+`,"offline_at_ms":1793700000000`),
 	} {
 		if _, _, _, err := validateRoleEvent(internalRoleEnvelope(body)); !errors.Is(err, model.ErrInvalidRoleEvent) {
-			t.Errorf("accepted %s: %s, %v", body, out, err)
+			t.Errorf("accepted invalid role body %s: %v", body, err)
 		}
 	}
 }

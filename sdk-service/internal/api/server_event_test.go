@@ -196,6 +196,7 @@ func TestServerEventRejectsUnsupportedAndInvalidPayloadBeforeFanout(t *testing.T
 		{strings.Replace(serverOpenBody, `"event_time_ms":1793700000123`, `"event_time_ms":1793700000123,"role_id":"forbidden"`, 1), "区服事件参数不合法"},
 		{strings.Replace(serverOpenBody, `"event_time_ms":1793700000123`, `"event_time_ms":1,"event_time_ms":2`, 1), "区服事件参数不合法"},
 		{strings.Replace(serverOpenBody, `,"event_time_ms":1793700000123`, "", 1), "区服事件参数不合法"},
+		{strings.Replace(serverOpenBody, `"server_name":"一区"`, `"server_name":"一区","open_at_ms":1793700000123`, 1), "区服事件参数不合法"},
 		{strings.Replace(serverOpenBody, `"server_name":"一区"`, `"server_name":null`, 1), "区服事件参数不合法"},
 	} {
 		rec := httptest.NewRecorder()

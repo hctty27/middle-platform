@@ -21,7 +21,7 @@ AppID 来自请求头 `x-app-id`。游戏节点的 `gameSecret`、`serviceAdapte
 
 事件上报仅同步转发：中台先校验渠道配置和游戏签名，再等待平台返回 HTTP 200 且业务 `code=0`、`data=true`，随后向游戏返回 `200`（`code: 0, message: "success", data: true`）。平台失败或超时按原有错误映射响应，不入库、不入队、不自动重试。`X-Report-Mode` 已不再提供异步模式；为兼容已有调用，仍接受 `X-Report-Mode: sync`，传 `async`、其他值或重复 Header 返回 `400`。订阅消息行为不变。
 
-方舟角色事件支持 `efficient_create_role`（有效创角，映射 `role_create_effective`，`effective_at_ms` 必填，非负整数 `effective_value` 可选，省略时默认向方舟发送数字 `1`，显式传值（含 `0`）原样保留，不接受 `null`，不传 `activeValue`）和 `role_active`（活跃，映射 `role_login`，`active_at_ms` 和游戏提供的非负 int64 `active_value` 必填，支持整数及十进制字符串，发送字符串 `activeValue`，可选 `family`）。复用现有 `role` 结构，毫秒时间转 Unix 秒；活跃值与累计充值无关。仅方舟支持这两个事件，其他渠道沿用角色事件的 422 响应。无需新增接口、SQL 或客户端方法。
+方舟角色事件仅接受标准游戏事件名：`role_create_effective`（有效创角，`event_time_ms` 为顶层时间，`effective_value` 可选非负整数，省略时默认向方舟发送数字 `1`，显式传值（含 `0`）原样保留，不接受 `null`，不传 `activeValue`）和 `role_active`（活跃，`event_time_ms` 为顶层时间，`active_value` 必须为非负整数，不接受字符串，发送字符串 `activeValue`，可选 `family`）。游戏请求使用标准 `role` 结构，平台事件名、字段及单位保持原样。仅方舟支持这两个事件，其他渠道沿用角色事件的 422 响应。
 
 其余协议参数、签名算法、请求示例及响应结构统一见 [游戏接口](../admin/public/docs/index.html#g-start)、[平台接口](../admin/public/docs/index.html#p-start)、[签名规范](../admin/public/docs/index.html#sig-overview)。
 
@@ -62,10 +62,10 @@ go build ./cmd/sdk-service
 
 外部 SDK Service 路径支持 `prod/test/review`，其中 review 是 test 的兼容别名。测试与提审请求共用测试区服组、SDK 服务开关及缓存，原始请求路径用于验签；正式环境独立。
 
-## 事件配置引擎（第一阶段）
+## 事件配置引擎
 
-部署新版前先手工执行 `db/incremental/V0028__event_mapping_engine.sql`，新库直接使用完整初始化脚本。事件配置与路由缓存共用 TTL 设置；每进程一次加载整份事件配置快照，默认 5 秒，读取失败不继续使用过期快照。已有方舟登录、创角、离线、有效创角、活跃和玩心开服迁移为数据库字段映射；现有协议校验与旧事件别名保留。聊天也使用数据库映射（旧协议归一化及游戏参数校验保留）；旧版未知事件透传暂保留，待存量调用核实后关闭。所有发送仍走原 Publisher（legacy_openapi_v1），不改变签名、地址或同步结果。
+部署新版前先按顺序执行 `db/incremental/V0028__event_mapping_engine.sql` 和 `db/incremental/V0029__remove_legacy_game_event_protocol.sql`；新库使用完整初始化脚本，V0028 已直接采用标准事件名。事件配置与路由缓存共用 TTL 设置；每进程一次加载整份事件配置快照，默认 5 秒，读取失败不继续使用过期快照。登录、创角、离线、有效创角、活跃、聊天及玩心开服均通过数据库事件映射。游戏接口只接受标准事件名和标准请求结构：顶层 `event_time_ms` 必填，`family` 仅接受 `family_id/family_name`，`active_value` 仅接受整数；旧事件名别名、旧时间字段、旧家族字段、字符串活跃值和未登记事件透传全部删除。V0029 会清理已部署数据库中的旧事件别名。内部 `legacy_role/legacy_chat/legacy_server` 仅代表内置业务校验器，不表示接受旧游戏协议。所有发送仍走原 Publisher（legacy_openapi_v1），不改变签名、地址或同步结果。
 
-新标准事件可通过 SQL 增加 definition（validation_mode=schema，event_time_ms 为正整数，ext_schema 为受限 JSON Schema）、平台和 mapping（数组，每项 from/to 为对象 JSON Pointer，transform 支持 unix_ms_to_sec / int64_to_string，default 仅缺失时应用，omitEmpty 仅省略空字符串）。当前 schema 子集支持 object（必须 additionalProperties:false）、integer、string、boolean、required、properties、minimum/maximum、minLength/maxLength、enum；不支持数组路径、任意脚本、远程引用或完整 JSON Schema 2020-12。现阶段配置平台仍须通过现有渠道管理支持的渠道编码；不承诺新增签名协议或地址无需代码。管理端编辑和草稿模拟已接入；不实现历史版本与一键回滚。
+新标准事件可通过管理后台配置 definition（validation_mode=schema，event_time_ms 为正整数，ext_schema 为受限 JSON Schema）、平台和 mapping（数组，每项 from/to 为对象 JSON Pointer，transform 支持 unix_ms_to_sec / int64_to_string，default 仅缺失时应用，omitEmpty 仅省略空字符串）。当前 schema 子集支持 object（必须 additionalProperties:false）、integer、string、boolean、required、properties、minimum/maximum、minLength/maxLength、enum；不支持数组路径、任意脚本、远程引用或完整 JSON Schema 2020-12。现阶段配置平台仍须通过现有渠道管理支持的渠道编码；不承诺新增签名协议或地址无需代码。管理端编辑和草稿模拟已接入；不实现历史版本与一键回滚。
 
 聊天映射支持 `enum_mapping`（values 为字符串键到 JSON 标量值）、`when`（path、equals 标量，条件不匹配时不输出）、`cents_to_yuan_string`（非负整数分精确转元字符串）。新事件 schema 支持自定义 `x-conditions`，在当前对象内根据单字段值执行 required/forbidden 校验；不是完整标准 JSON Schema if/then/else。方舟家族、私聊、本服、跨服及玩心私聊、本服、跨服沿用原平台契约；玩心家族聊天仍不支持。

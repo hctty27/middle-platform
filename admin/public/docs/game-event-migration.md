@@ -16,8 +16,8 @@
 |登录|role_login|顶层 event_time_ms|
 |创角|role_create|顶层 event_time_ms|
 |下线|role_offline|顶层 event_time_ms|
-|有效创角|efficient_create_role|role_create_effective|effective_at_ms|
-|活跃|role_active|role_active|active_at_ms|
+|有效创角|role_create_effective|顶层 event_time_ms|
+|活跃|role_active|顶层 event_time_ms|
 |聊天|role_chat|顶层 event_time_ms|
 |开服|server_open|顶层 event_time_ms|
 
