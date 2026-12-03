@@ -362,6 +362,9 @@ watch(() => selectedPreviewDefinition.value?.schema, () => {
   const selected = selectedPreviewDefinition.value
   if (selected && !previewBodyTouched.value) previewBody.value = pretty(createPreviewBody(selected))
 }, { deep: true })
+watch(() => previewDraft.value ? draft.value : null, () => {
+  if (selectedPreviewDefinition.value && selectedPreviewPlatform.value) schedulePreview()
+}, { deep: true })
 watch(busy, value => { if (!value) schedulePreview() })
 
 async function preview(expectedRevision?: number) {
