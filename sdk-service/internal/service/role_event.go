@@ -72,6 +72,7 @@ var reportedRoleFields = map[string]bool{
 }
 
 func validateRoleEvent(envelope gameEventEnvelope) (roleEvent, int64, int64, error) {
+	if !noDuplicateKeys(envelope.Ext) { return roleEvent{}, 0, 0, model.ErrInvalidRoleEvent }
 	allowed := map[string]bool{"role": true}
 	switch envelope.Event {
 	case "efficient_create_role":

@@ -160,7 +160,10 @@ func prepareServerEvent(input model.ServerEventRequest) ([]byte,error) {
 }
 
 func validateServerEvent(input model.ServerEventRequest) (model.ServerOpenEvent, error) {
-	if input.Event != "server_open" || input.EventTimeMS == nil || *input.EventTimeMS <= 0 || !noDuplicateKeys(input.Ext) {
+	if input.Event != "server_open" {
+		return model.ServerOpenEvent{}, model.ErrUnsupportedServerEvent
+	}
+	if input.EventTimeMS == nil || *input.EventTimeMS <= 0 || !noDuplicateKeys(input.Ext) {
 		return model.ServerOpenEvent{}, model.ErrInvalidServerEvent
 	}
 	fields, ok := exactObject(input.Ext, map[string]bool{"server_id": true, "server_name": true, "server_open_type": true})

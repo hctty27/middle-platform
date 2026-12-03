@@ -49,7 +49,7 @@ func TestOutboundServiceChecksSignatureAndSwitch(t *testing.T) {
 		code string
 		body string
 	}{
-		{"event_report", `{"event":"online","ext":{"onlineCount":1}}`},
+		{"event_report", `{"event":"online","event_time_ms":1,"ext":{"onlineCount":1}}`},
 		{"subscribe_message", ` {"templateId":"tpl","snOpenId":"u1","content":{"thing1":{"value":"礼包"}}} `},
 	} {
 		body := []byte(tc.body)
@@ -91,7 +91,7 @@ func TestOutboundServiceChecksSignatureAndSwitch(t *testing.T) {
 }
 
 func TestChatSignedOriginalBodyAndTrustedRoute(t *testing.T) {
-	body := chatBody("private", `"recipient":`+recipient)
+	body := standardizeLegacyTestBody(chatBody("private", `"recipient":`+recipient))
 	routes := &fakeOutboundRoutes{enabled: true, eventReportChannel: "fangzhou"}
 	sender := &fakePlatformSender{}
 	svc := &OutboundService{Routes: routes, Sender: sender}
