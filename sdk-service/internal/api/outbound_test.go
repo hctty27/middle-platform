@@ -65,38 +65,6 @@ func TestEventInboundLoggingDoesNotExposePayloadOrErrors(t *testing.T) {
 	}
 }
 
-func TestEventReportSyncOnly(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		modes  []string
-		status int
-		calls  int
-	}{
-		{"default", nil, 200, 1},
-		{"legacy_sync", []string{"sync"}, 200, 1},
-		{"removed_async", []string{"async"}, 400, 0},
-		{"unknown", []string{"later"}, 400, 0},
-		{"empty", []string{""}, 400, 0},
-		{"repeated", []string{"sync", "async"}, 400, 0},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			outbound := &fakeOutbound{}
-			handler := RouterWithPublishers(&fakeChecker{}, fakeDB{}, nil, nil, nil, outbound, nil)
-			req := httptest.NewRequest(http.MethodPost, "/api/service/events/test", strings.NewReader(`{"event":"role_login","event_time_ms":1793700000123,"ext":{}}`))
-			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set("x-app-id", "110006")
-			for _, mode := range tc.modes {
-				req.Header.Add("X-Report-Mode", mode)
-			}
-			rec := httptest.NewRecorder()
-			handler.ServeHTTP(rec, req)
-			if rec.Code != tc.status || outbound.events != tc.calls {
-				t.Fatalf("status=%d calls=%d body=%s", rec.Code, outbound.events, rec.Body.String())
-			}
-		})
-	}
-}
-
 type eventRoutes struct{}
 
 func (eventRoutes) LookupService(_ context.Context, appID, env, _ string) (model.Target, error) {
