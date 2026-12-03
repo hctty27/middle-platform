@@ -1523,40 +1523,6 @@
                 "$ref": "#/components/schemas/RoleOfflineEvent"
               }
             }
-          },
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "event",
-              "ext"
-            ],
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "efficient_create_role"
-              },
-              "ext": {
-                "$ref": "#/components/schemas/RoleEffectiveEvent"
-              }
-            }
-          },
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "event",
-              "ext"
-            ],
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "role_active"
-              },
-              "ext": {
-                "$ref": "#/components/schemas/RoleActiveEvent"
-              }
-            }
           }
         ]
       },
@@ -2308,69 +2274,6 @@
           }
         }
       },
-      "RoleEffectiveEvent": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "role",
-          "effective_at_ms"
-        ],
-        "properties": {
-          "role": {
-            "$ref": "#/components/schemas/RoleEventRole"
-          },
-          "effective_at_ms": {
-            "type": "integer",
-            "format": "int64",
-            "minimum": 1,
-            "description": "达到有效创角条件的时间，Unix 毫秒。"
-          },
-          "effective_value": {
-            "type": "integer",
-            "format": "int64",
-            "minimum": 0,
-            "description": "有效创角值，可选非负整数；省略时中台默认发送数字 1，显式传入 0 或其他非负整数时保留原值，不接受 null，不传 activeValue。",
-            "default": 1
-          }
-        }
-      },
-      "RoleActiveEvent": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "role",
-          "active_at_ms",
-          "active_value"
-        ],
-        "properties": {
-          "role": {
-            "$ref": "#/components/schemas/RoleEventRole"
-          },
-          "active_at_ms": {
-            "type": "integer",
-            "format": "int64",
-            "minimum": 1,
-            "description": "活跃事件发生时间，Unix 毫秒。"
-          },
-          "active_value": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "format": "int64",
-                "minimum": 0
-              },
-              {
-                "type": "string",
-                "pattern": "^(0|[1-9][0-9]*)$"
-              }
-            ],
-            "description": "游戏提供的非负 int64 活跃值；支持整数或其十进制字符串，不能超过 int64 上限，转为字符串发送 activeValue。与充值金额无关。"
-          },
-          "family": {
-            "$ref": "#/components/schemas/Family"
-          }
-        }
-      },
       "StandardRole": {
         "type": "object",
         "additionalProperties": false,
@@ -2642,89 +2545,6 @@
                     "type": "integer",
                     "format": "int64",
                     "minimum": 1
-                  },
-                  "family": {
-                    "$ref": "#/components/schemas/StandardFamily"
-                  }
-                }
-              }
-            }
-          },
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "event",
-              "event_time_ms",
-              "ext"
-            ],
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "role_create_effective"
-              },
-              "event_time_ms": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": 1,
-                "description": "事件实际发生时间，Unix 毫秒；不同于签名头的秒。"
-              },
-              "ext": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": [
-                  "role"
-                ],
-                "properties": {
-                  "role": {
-                    "$ref": "#/components/schemas/StandardRole"
-                  },
-                  "effective_value": {
-                    "type": "integer",
-                    "format": "int64",
-                    "minimum": 0,
-                    "description": "有效创角值，可选非负整数；省略时中台默认发送数字 1，显式传入 0 或其他非负整数时保留原值，不接受 null，不传 activeValue。",
-                    "default": 1
-                  }
-                }
-              }
-            }
-          },
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "event",
-              "event_time_ms",
-              "ext"
-            ],
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "role_active"
-              },
-              "event_time_ms": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": 1,
-                "description": "事件实际发生时间，Unix 毫秒；不同于签名头的秒。"
-              },
-              "ext": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": [
-                  "role",
-                  "active_value"
-                ],
-                "properties": {
-                  "role": {
-                    "$ref": "#/components/schemas/StandardRole"
-                  },
-                  "active_value": {
-                    "type": "integer",
-                    "format": "int64",
-                    "minimum": 0,
-                    "description": "非负整数活跃值；不接受字符串。"
                   },
                   "family": {
                     "$ref": "#/components/schemas/StandardFamily"
