@@ -43,7 +43,8 @@ const filteredApps = computed(() => apps.value.filter(item =>
   (item.name + item.code).toLowerCase().includes(appSearch.value.trim().toLowerCase())))
 
 function emptyForm(): AppForm {
-  return { code: '', name: '', status: 1, config: '{}', remark: '',
+  return { code: '', name: '', status: 1,
+    config: '{"features":{"checkText":1,"pay":1}}', remark: '',
     prodServerGroupId: null, testServerGroupId: null }
 }
 function pretty(value: string): string {
