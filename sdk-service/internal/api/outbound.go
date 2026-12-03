@@ -121,12 +121,6 @@ func readOutboundString(raw json.RawMessage, max int, required bool) (string, bo
 }
 
 func serveEventReport(w http.ResponseWriter, r *http.Request, events EventReporter) {
-	// Keep the former explicit "sync" header compatible, but no longer support async mode.
-	modes := r.Header.Values("X-Report-Mode")
-	if len(modes) > 1 || (len(modes) == 1 && modes[0] != "sync") {
-		writeJSON(w, http.StatusBadRequest, response{Code: 400, Message: "异步事件上报已移除，X-Report-Mode 仅兼容 sync"})
-		return
-	}
 	serveOutbound(w, r, "event_report", func(r *http.Request, env, appID string, body []byte) error {
 		return events.ReportEvent(r, env, appID, body)
 	})
