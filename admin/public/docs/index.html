@@ -692,7 +692,7 @@ Content-Type: application/json
 <tr><td>事件定义</td><td><code>scope</code> 只能为 <code>game</code> / <code>server</code>；<code>code</code> 必须匹配小写字母开头的字母、数字、下划线编码；名称必填且最多 128 字符；<code>aliases</code> 必须为空数组。新增自定义事件必须使用 <code>validationMode=schema</code>。</td></tr>
 <tr><td>标准事件</td><td><code>role_login</code>、<code>role_create</code>、<code>role_offline</code>、<code>role_create_effective</code>、<code>role_active</code>、<code>role_chat</code>、<code>server_open</code> 必须保留在目录中；不能物理删除，只能停用。标准事件可使用对应兼容模式或 <code>schema</code>。</td></tr>
 <tr><td>平台</td><td><code>protocol</code> 当前必须为 <code>legacy_openapi_v1</code>；内置 <code>fangzhou</code>、<code>wanxin</code> 必须保留，只能停用，不能删除。平台被渠道包 <code>eventReportChannel</code> 引用时不能删除。</td></tr>
-<tr><td>映射</td><td>事件与平台必须存在；同一事件和平台组合只能有一条映射；<code>platformEvent</code> 必填，<code>rules</code> 必须为合法 JSON 映射规则。</td></tr>
+<tr><td>映射</td><td>事件与平台必须存在；同一事件和平台组合只能有一条映射；<code>platformEvent</code> 必填，<code>rules</code> 必须为 JSON 数组，数组元素为字段映射规则。</td></tr>
 </tbody></table></div>
 <p>目录最多 512 条事件定义、64 个平台和 2048 条映射。发布时会执行运行时配置校验，并在事务中更新；稳定业务键用于保留已有记录 ID。</p>
 <h3>发布结果与冲突</h3>
@@ -720,7 +720,9 @@ Content-Type: application/json
       "role": {
         "open_id": "user123",
         "role_id": "1001",
-        "role_name": "角色甲"
+        "role_name": "角色甲",
+        "original_server_id": "1",
+        "original_server_name": "一区"
       }
     }
   }
@@ -730,7 +732,13 @@ Content-Type: application/json
   "body": {
     "event": "login",
     "ext": {
-      "role_id": "1001"
+      "openId": "user123",
+      "roleId": "1001",
+      "roleName": "角色甲",
+      "areaId": "1",
+      "areaName": "一区",
+      "timestamp": 1793700000,
+      "loginTime": 1793700000123
     }
   },
   "sent": false
