@@ -135,6 +135,17 @@ func serverEventPublishFailure(err error) string {
 func prepareServerEvent(input model.ServerEventRequest) ([]byte, error) {
 	switch input.Event {
 	case "server_open":
+		if input.EventTimeMS != nil {
+			if *input.EventTimeMS <= 0 || !noDuplicateKeys(input.Ext) {
+				return nil, model.ErrInvalidServerEvent
+			}
+			fields, ok := exactObject(input.Ext, map[string]bool{"server_id": true, "server_name": true, "server_open_type": true})
+			if !ok {
+				return nil, model.ErrInvalidServerEvent
+			}
+			fields["open_at_ms"], _ = json.Marshal(*input.EventTimeMS)
+			input.Ext, _ = json.Marshal(fields)
+		}
 		if !noDuplicateKeys(input.Ext) {
 			return nil, model.ErrInvalidServerEvent
 		}

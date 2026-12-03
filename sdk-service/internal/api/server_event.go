@@ -44,7 +44,7 @@ func parseServerEvent(w http.ResponseWriter, r *http.Request) (model.ServerEvent
 	if !utf8.Valid(raw) {
 		return input, nil, errInvalidServerEventBody
 	}
-	allowed := map[string]bool{"game_code":true, "region_code":true, "server_group_code":true, "event":true, "ext":true}
+	allowed := map[string]bool{"game_code":true, "region_code":true, "server_group_code":true, "event":true, "ext":true, "event_time_ms":true}
 	seen := make(map[string]bool, len(allowed))
 	d := json.NewDecoder(bytes.NewReader(raw))
 	start, err := d.Token()
@@ -64,7 +64,7 @@ func parseServerEvent(w http.ResponseWriter, r *http.Request) (model.ServerEvent
 		}
 	}
 	end, err := d.Token()
-	if err != nil || end != json.Delim('}') || len(seen) != len(allowed) {
+	if err != nil || end != json.Delim('}') || (!seen["game_code"] || !seen["region_code"] || !seen["server_group_code"] || !seen["event"] || !seen["ext"]) {
 		return input, nil, errInvalidServerEventBody
 	}
 	if _, err := d.Token(); !errors.Is(err, io.EOF) {
@@ -74,6 +74,9 @@ func parseServerEvent(w http.ResponseWriter, r *http.Request) (model.ServerEvent
 		!validServerEventString(input.GameCode, 128) || !validServerEventString(input.RegionCode, 128) ||
 		!validServerEventString(input.ServerGroupCode, 128) || !validServerEventString(input.Event, 128) ||
 		len(bytes.TrimSpace(input.Ext)) == 0 || bytes.TrimSpace(input.Ext)[0] != '{' {
+		return input, nil, errInvalidServerEventBody
+	}
+	if seen["event_time_ms"] && (input.EventTimeMS == nil || *input.EventTimeMS <= 0) {
 		return input, nil, errInvalidServerEventBody
 	}
 	return input, raw, nil

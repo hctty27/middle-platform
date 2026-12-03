@@ -195,6 +195,7 @@ type ServerEventRequest struct {
 	RegionCode      string          `json:"region_code"`
 	ServerGroupCode string          `json:"server_group_code"`
 	Event           string          `json:"event"`
+	EventTimeMS     *int64          `json:"event_time_ms,omitempty"`
 	Ext             json.RawMessage `json:"ext"`
 }
 

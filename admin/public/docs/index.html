@@ -288,7 +288,7 @@ Content-Type: text/plain
 
 0123456789abcdef</code></pre></div>
 <ul class="points"><li>先验签并检查请求时间戳、AppID、订单号、金额、支付状态以及本地订单环境，再在事务中完成幂等发货。</li><li>只有 HTTP 200 且响应体逐字节等于本次 <code>x-nonce</code> 才视为成功；不能添加 JSON、引号、空格或换行。</li><li>中台请求超时为 5 秒；HTTP 非 200、超时或 nonce 不匹配会触发持久化重试，通知可能重复到达。</li><li>签名绑定方法、编码路径和完整原始 Body，详见游戏签名规范。</li></ul>
-<div class="notice warn">发货必须幂等：建议基于 game_order_id 建唯一约束，订单状态与道具/货币发放在同一事务中完成。</div></section><section id="g-events" class="section"><div class="section-title"><h2>上报渠道事件</h2></div><div class="summary">游戏统一上报 Service，再转发至渠道平台</div><div class="route"><span class="verb post">POST</span><code>/api/service/events/{env}</code></div><p>仅支持已绑定环境的渠道包事件，AppID 放在 <code>x-app-id</code> Header，而不是 URL 中。游戏级开服通知使用独立的 /api/service/events/server 接口。</p><h3>请求 Header</h3><div class="table-wrap"><table><thead><tr><th>Header</th><th>格式/说明</th></tr></thead><tbody><tr><td><code>Content-Type</code></td><td><code>application/json</code>，仅 JSON POST 请求</td></tr><tr><td><code>x-app-id</code></td><td>渠道包 AppID（与 URL 中 AppID 必须匹配，若 URL 含 AppID）</td></tr><tr><td><code>x-timestamp</code></td><td>Unix 秒时间戳，允许前后 5 分钟</td></tr><tr><td><code>x-nonce</code></td><td>8 字节随机数的小写十六进制，恰好 16 位</td></tr><tr><td><code>x-signature</code></td><td>HMAC-SHA-256 小写十六进制，恰好 64 位</td></tr></tbody></table></div><h3>请求 Body</h3><div class="table-wrap"><table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody><tr><td><code>event</code></td><td>string</td><td>是</td><td>事件名；非空，最长 128 字节</td></tr><tr><td><code>ext</code></td><td>object</td><td>是</td><td>普通自定义事件允许空对象；chat/login/role_create/offline 按专用字段规范校验</td></tr></tbody></table></div><h3>请求示例</h3><div class="codebox"><div class="codehead"><span>HTTP</span><button class="copy" type="button" aria-label="复制示例">复制</button></div><pre><code>POST /api/service/events/test HTTP/1.1
+<div class="notice warn">发货必须幂等：建议基于 game_order_id 建唯一约束，订单状态与道具/货币发放在同一事务中完成。</div></section><section id="g-events" class="section"><div class="section-title"><h2>上报渠道事件</h2></div><div class="summary">游戏统一上报 Service，再转发至渠道平台</div><div class="route"><span class="verb post">POST</span><code>/api/service/events/{env}</code></div><p>仅支持已绑定环境的渠道包事件，AppID 放在 <code>x-app-id</code> Header，而不是 URL 中。游戏级开服通知使用独立的 /api/service/events/server 接口。</p><h3>请求 Header</h3><div class="table-wrap"><table><thead><tr><th>Header</th><th>格式/说明</th></tr></thead><tbody><tr><td><code>Content-Type</code></td><td><code>application/json</code>，仅 JSON POST 请求</td></tr><tr><td><code>x-app-id</code></td><td>渠道包 AppID（与 URL 中 AppID 必须匹配，若 URL 含 AppID）</td></tr><tr><td><code>x-timestamp</code></td><td>Unix 秒时间戳，允许前后 5 分钟</td></tr><tr><td><code>x-nonce</code></td><td>8 字节随机数的小写十六进制，恰好 16 位</td></tr><tr><td><code>x-signature</code></td><td>HMAC-SHA-256 小写十六进制，恰好 64 位</td></tr></tbody></table></div><h3>标准事件协议（新接入推荐）</h3><p>顶层使用 event、event_time_ms（Unix 毫秒整数）、ext。新事件名：role_login、role_create、role_offline、role_create_effective、role_active、role_chat。原事件主时间字段迁移至 event_time_ms，下线仍保留 ext.login_at_ms。family 使用 family_id、family_name；角色、发送者、接收者复用角色字段，active_value 使用非负整数。未知标准事件返回 400，不透传。旧协议暂时兼容。<a href="game-server.openapi.json">完整 OpenAPI</a>；<a href="game-event-migration.md">游戏迁移文档</a>。</p><pre><code>{"event":"role_login","event_time_ms":1793700000123,"ext":{"role":{"open_id":"user123","role_id":"100","role_name":"角色甲","original_server_id":"1","original_server_name":"一区"}}}</code></pre><h3>旧协议（迁移期兼容）请求 Body</h3><div class="table-wrap"><table><thead><tr><th>字段</th><th>类型</th><th>必填</th><th>说明</th></tr></thead><tbody><tr><td><code>event</code></td><td>string</td><td>是</td><td>事件名；非空，最长 128 字节</td></tr><tr><td><code>ext</code></td><td>object</td><td>是</td><td>普通自定义事件允许空对象；chat/login/role_create/offline 按专用字段规范校验</td></tr></tbody></table></div><h3>请求示例</h3><div class="codebox"><div class="codehead"><span>HTTP</span><button class="copy" type="button" aria-label="复制示例">复制</button></div><pre><code>POST /api/service/events/test HTTP/1.1
 Host: api.example.com
 Content-Type: application/json
 x-app-id: 110006
@@ -300,8 +300,8 @@ x-signature: &lt;使用 gameSecret 计算的 HMAC-SHA-256 小写签名&gt;
   &quot;code&quot;: 0,
   &quot;message&quot;: &quot;success&quot;,
   &quot;data&quot;: true
-}</code></pre></div><ul class="points"><li>请求体只允许 <code>event</code>、<code>ext</code> 两个顶层字段；最大 64 KiB，拒绝顶层重复键。识别的聊天和角色事件还会检查嵌套字段、类型及重复键；普通自定义事件的 ext 只要求为 JSON 对象。</li><li>签名包含完整原始 Body 字节，签名后不得改变 JSON 格式或字段顺序。</li><li>全局 <code>event_report</code> 和渠道环境开关必须均为启用；未绑定时默认关闭。</li><li>Service 同步转发平台，超时 5 秒；现阶段不持久化事件、不自动重试，失败可由游戏侧决定重试。</li></ul><div class="notice warn">事件上报请求失败并不一定代表平台未处理；重试可能导致重复事件，重要事件应建立业务幂等键。</div>
-<h3>统一聊天事件（游戏 → 中台）</h3>
+}</code></pre></div><ul class="points"><li>旧协议只允许 <code>event</code>、<code>ext</code> 两个顶层字段；标准协议额外必填 <code>event_time_ms</code>；最大 64 KiB，拒绝顶层重复键。识别的聊天和角色事件还会检查嵌套字段、类型及重复键；普通自定义事件的 ext 只要求为 JSON 对象。</li><li>签名包含完整原始 Body 字节，签名后不得改变 JSON 格式或字段顺序。</li><li>全局 <code>event_report</code> 和渠道环境开关必须均为启用；未绑定时默认关闭。</li><li>Service 同步转发平台，超时 5 秒；现阶段不持久化事件、不自动重试，失败可由游戏侧决定重试。</li></ul><div class="notice warn">事件上报请求失败并不一定代表平台未处理；重试可能导致重复事件，重要事件应建立业务幂等键。</div>
+<h3>旧协议聊天事件（迁移期兼容）</h3>
 <p>家族聊天、私聊、本服聊天和跨服聊天均使用顶层 <code>event: "chat"</code>，以下字段位于 <code>ext</code>。这是游戏到中台的统一格式，不是发行方原生格式；不兼容旧聊天格式，不能直接使用发行方字段名或数值类型的聊天类型。跨服私聊仍是 <code>private</code>，不是跨服广播。</p>
 <div class="table-wrap"><table><thead><tr><th>ext 字段</th><th>类型</th><th>要求</th><th>说明</th></tr></thead><tbody>
 <tr><td><code>chat_type</code></td><td>string</td><td>必填</td><td><code>family</code> 家族聊天，<code>private</code> 私聊，<code>local</code> 本服广播，<code>cross_server</code> 跨服广播</td></tr>
@@ -320,7 +320,7 @@ x-signature: &lt;使用 gameSecret 计算的 HMAC-SHA-256 小写签名&gt;
 <div class="codebox"><div class="codehead"><span>跨服广播请求 Body</span><button class="copy" type="button" aria-label="复制示例">复制</button></div><pre><code>{"event":"chat","ext":{"chat_type":"cross_server","content":"跨服战场集合","sent_at_ms":1793700000123,"sender":{"open_id":"user123","role_id":"100","role_name":"角色甲","role_level":80,"vip_level":5,"original_server_id":"1","original_server_name":"一区"}}}</code></pre></div>
 <p>广播仅由发言端在校验通过并接受广播后，使用发言者的 AppID 向对应环境上报一次；接收服不重复上报。若发送进程固定配置上报环境，部署时须确保它只接收该环境的玩家流量。正文使用实际发送的过滤后文本。上线时先部署支持新类型的中台，再启用发送端。</p>
 <div class="notice warn">聊天内容、账号标识和 IP 涉及隐私；仅在具有合法依据和必要用途时采集、传输，使用 HTTPS、最小权限和受控留存，避免在日志中记录正文或敏感字段。</div>
-<h3>统一角色事件（游戏 → 中台）</h3>
+<h3>旧协议角色事件（迁移期兼容）</h3>
 <p>游戏分别使用 <code>login</code>、<code>role_create</code>、<code>offline</code>、<code>efficient_create_role</code>（有效创角）、<code>role_active</code>（活跃）；字段放在 <code>ext</code>。不要提交方舟字段名、发行方封装或未知字段，也不要传 <code>null</code>。</p>
 <div class="table-wrap"><table><thead><tr><th>ext 字段</th><th>类型</th><th>要求与说明</th></tr></thead><tbody>
 <tr><td><code>role</code></td><td>object</td><td>五个角色事件必填，字段见下文</td></tr>
@@ -348,7 +348,7 @@ POST
 /api/service/events/server
 {x-timestamp}
 {x-nonce}
-{原始请求 Body}</code></pre><h3>请求 Body（外层字段必填）</h3><pre><code>{
+{原始请求 Body}</code></pre><h3>标准区服事件（新接入推荐）</h3><pre><code>{"game_code":"game001","region_code":"region001","server_group_code":"group001","event":"server_open","event_time_ms":1793700000123,"ext":{"server_id":"1001","server_name":"一区"}}</code></pre><p>event_time_ms 取代旧 ext.open_at_ms，不得同时传入。其他签名、路由、默认值、返回与平台出参均不变。</p><h3>旧协议请求 Body（迁移期兼容）</h3><pre><code>{
   "game_code": "game001",
   "region_code": "region001",
   "server_group_code": "group001",

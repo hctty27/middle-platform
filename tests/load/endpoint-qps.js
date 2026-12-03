@@ -139,10 +139,10 @@ function requestPlan(seq) {
   case 'service-user-check': return { ...base, mode:'game', path:'/api/service/user/check/test',
     body:{open_id:'load-user'} };
   case 'service-event': return { ...base, mode:'game', path:'/api/service/events/test',
-    body:{event:'login',ext:{role:{open_id:'load-user',role_id:'load-role',role_name:'Load role',original_server_id:'load-server',original_server_name:'Load server'},login_at_ms:Date.now()}} };
+    body:{event: 'role_login', event_time_ms: Date.now(), ext:{role:{open_id:'load-user',role_id:'load-role',role_name:'Load role',original_server_id:'load-server',original_server_name:'Load server'}}} };
   case 'service-server-open': return { ...base, mode:'game-open', path:'/api/service/events/server',
     body:{game_code:'load-open-game',region_code:'load-open-test',server_group_code:'load-open-group',
-      event:'server_open',ext:{server_id:'open-'+unique,server_name:'Open test server',open_at_ms:Date.now()}} };
+      event: 'server_open', event_time_ms: Date.now(), ext:{server_id:'open-'+unique,server_name:'Open test server'}} };
   case 'service-subscribe': return { ...base, mode:'game', path:'/api/service/subscribe/test',
     body:{open_id:'load-user',tpl_id:'runner-template'} };
   case 'service-role-query': return { ...base, mode:'platform', path:'/api/service/role/query/test',

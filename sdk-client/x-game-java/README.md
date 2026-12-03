@@ -44,13 +44,14 @@ String notifyUrl = sdk.paymentNotifyUrl(appId);
 ### 2. 普通事件上报、区服事件上报与订阅消息
 
 ```java
-sdk.reportEvent(appId, "login", extMap);
+sdk.reportEvent(appId, "role_login", System.currentTimeMillis(), extMap);
 sdk.sendSubscribe(appId, subscribeBody);
 Map<String, Object> raw = sdk.post("/api/service/custom/test", appId, payload);
 ```
 
+- 新版重载 `reportEvent(appId, event, eventTimeMs, ext)` 和 `reportServerEvent(gameCode, regionCode, serverGroupCode, event, eventTimeMs, ext)` 使用顶层 Unix 毫秒；旧重载仅供迁移期兼容。完整字段及事件名参见 [游戏事件迁移文档](../../admin/public/docs/game-event-migration.md)。
 - `reportEvent` 调用 `POST /api/service/events/{env}`，要求序列化后的请求体不超过 **64 KiB**；仅 HTTP 200 且 `{code: 0, data: true}` 时正常返回。
-- `reportServerEvent` 调用固定路径 `POST /api/service/events/server`，传入 `gameCode`、`regionCode`、`serverGroupCode`、`event` 和 `ext`；环境由中台从大区节点确定，不在 URL 或请求体中传环境。返回值为 `data` 中的逐渠道包分发结果（`total`、`success`、`failed`、`skipped`、`results`）。请求体上限同为 **64 KiB**；当前中台仅实现 `server_open`，其 `ext` 必须包含 `server_id`、`server_name`、`open_at_ms`（Unix 毫秒）；`server_open_type` 可选，整数 `1` 表示自动开服，`2` 表示手动开服；不传时中台默认补 `2` 并发送给玩心。SDK 将 `ext` 原样序列化并参与游戏级签名，不需要为该字段修改 SDK 方法签名。
+- `reportServerEvent` 调用固定路径 `POST /api/service/events/server`，传入 `gameCode`、`regionCode`、`serverGroupCode`、`event` 和 `ext`；环境由中台从大区节点确定，不在 URL 或请求体中传环境。返回值为 `data` 中的逐渠道包分发结果（`total`、`success`、`failed`、`skipped`、`results`）。请求体上限同为 **64 KiB**；当前中台仅实现 `server_open`，标准协议 `ext` 必须包含 `server_id`、`server_name`，顶层 `event_time_ms` 为 Unix 毫秒；旧重载仍使用 `ext.open_at_ms`；`server_open_type` 可选，整数 `1` 表示自动开服，`2` 表示手动开服；不传时中台默认补 `2` 并发送给玩心。SDK 将 `ext` 原样序列化并参与游戏级签名，不需要为该字段修改 SDK 方法签名。
 - `sendSubscribe` 调用 `POST /api/service/subscribe/{env}`（使用更长的读取超时 Profile），同样要求 HTTP 200 且 `{code: 0, data: true}`。
 - 所有请求均禁止重定向与自动重试，同步执行；超时或网络异常不代表中台未收到，是否重试由调用方根据业务幂等规则决定。
 
@@ -63,10 +64,8 @@ import java.util.Map;
 Map<String, Object> ext = new LinkedHashMap<>();
 ext.put("server_id", "1001");
 ext.put("server_name", "一区");
-ext.put("open_at_ms", System.currentTimeMillis());
-
 Map<String, Object> report = sdk.reportServerEvent(
-        "game001", "region001", "group001", "server_open", ext);
+        "game001", "region001", "group001", "server_open", System.currentTimeMillis(), ext);
 ```
 
 区服事件上报使用游戏级签名，不发送 `x-app-id` 或 `x-game-code`，也不在路径中包含环境；游戏身份由签名覆盖的请求体携带。签名原文为：
