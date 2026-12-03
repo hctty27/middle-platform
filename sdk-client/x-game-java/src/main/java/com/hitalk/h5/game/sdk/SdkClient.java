@@ -148,7 +148,6 @@ public final class SdkClient {
     }
 
     /** 标准区服事件上报；环境仍由大区节点确定。 */
-    /** 标准区服事件上报；环境仍由大区节点确定。 */
     public Map<String, Object> reportServerEvent(String gameCode, String regionCode,
                                                   String serverGroupCode, String event,
                                                   long eventTimeMs, Map<String, ?> ext) throws IOException {

@@ -7,9 +7,9 @@ import (
 )
 
 // normalizeGameEvent runs after the original game bytes have been authenticated.
-// The new game contract is normalized to the existing adapter input, keeping all
-// platform event names, field types, units, defaults and omission rules unchanged.
-// Legacy requests remain supported during migration; new requests never pass through.
+// It accepts only the canonical game wire contract and projects it into the
+// internal event shape used by the existing platform mapping definitions.
+// This internal projection does not accept legacy request formats.
 func normalizeGameEvent(body []byte) ([]byte, error) {
 	var envelope map[string]json.RawMessage
 	if json.Unmarshal(body, &envelope) != nil || envelope == nil {
@@ -33,26 +33,26 @@ func normalizeGameEvent(body []byte) ([]byte, error) {
 	if json.Unmarshal(rawTime, &at) != nil || at <= 0 {
 		return nil, model.ErrInvalidRoleEvent
 	}
-	var legacy, timeKey string
+	var internalName, timeKey string
 	allowed := map[string]bool{"role": true}
 	switch name {
 	case "role_login":
-		legacy, timeKey = "login", "login_at_ms"
+		internalName, timeKey = "login", "login_at_ms"
 		allowed["family"] = true
 	case "role_create":
-		legacy, timeKey = "role_create", "created_at_ms"
+		internalName, timeKey = "role_create", "created_at_ms"
 		allowed["os"], allowed["device_brand"] = true, true
 	case "role_offline":
-		legacy, timeKey = "offline", "offline_at_ms"
+		internalName, timeKey = "offline", "offline_at_ms"
 		allowed["login_at_ms"], allowed["family"] = true, true
 	case "role_create_effective":
-		legacy, timeKey = "efficient_create_role", "effective_at_ms"
+		internalName, timeKey = "efficient_create_role", "effective_at_ms"
 		allowed["effective_value"] = true
 	case "role_active":
-		legacy, timeKey = "role_active", "active_at_ms"
+		internalName, timeKey = "role_active", "active_at_ms"
 		allowed["active_value"], allowed["family"] = true, true
 	case "role_chat":
-		legacy, timeKey = "chat", "sent_at_ms"
+		internalName, timeKey = "chat", "sent_at_ms"
 		allowed = map[string]bool{"chat_type": true, "content": true, "sender": true, "recipient": true, "family": true, "message_id": true}
 	default:
 		return nil, model.ErrInvalidRoleEvent
@@ -90,7 +90,7 @@ func normalizeGameEvent(body []byte) ([]byte, error) {
 	if err != nil {
 		return nil, model.ErrInvalidRoleEvent
 	}
-	return json.Marshal(gameEventEnvelope{Event: legacy, Ext: ext})
+	return json.Marshal(gameEventEnvelope{Event: internalName, Ext: ext})
 }
 
 // Validate the shared role contract before projecting it to the existing
