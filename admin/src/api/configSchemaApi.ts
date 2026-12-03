@@ -15,6 +15,8 @@ export interface FieldSchema {
   'x-group'?: string
   'x-order'?: number
   'x-placeholder'?: string
+  'x-editor'?: 'json'
+  'x-maxBytes'?: number
 }
 export interface ConfigSchema {
   type: 'object'
@@ -58,6 +60,12 @@ function validateField(value: unknown, field: FieldSchema, name: string, allowNu
   if (field.type === 'object') {
     if (value === null || typeof value !== 'object' || Array.isArray(value)) {
       throw new Error(name + ' 必须是 JSON 对象')
+    }
+    if (field['x-editor'] === 'json' && field['x-maxBytes'] !== undefined) {
+      const bytes = new TextEncoder().encode(JSON.stringify(value)).length
+      if (bytes > field['x-maxBytes']) {
+        throw new Error(name + ' 不能超过 ' + field['x-maxBytes'] + ' 字节')
+      }
     }
     for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
       const rule = field.properties?.[key] ??
@@ -105,6 +113,32 @@ function lookup(object: Record<string, unknown>, path: string): unknown {
 export function getConfigValue(raw: string, path: string): string {
   const value = lookup(parseConfigObject(raw), path)
   return typeof value === 'string' ? value : ''
+}
+
+export function getConfigJsonValue(raw: string, path: string): string {
+  const value = lookup(parseConfigObject(raw), path)
+  return value === undefined ? '{}' : JSON.stringify(value, null, 2)
+}
+
+export function setConfigJsonValue(raw: string, path: string, json: string): string {
+  const value: unknown = JSON.parse(json)
+  if (value === null || Array.isArray(value) || typeof value !== 'object') {
+    throw new Error(path + ' 必须是 JSON 对象')
+  }
+  const object = parseConfigObject(raw)
+  const parts = path.split('.')
+  if (parts.some(part => !part)) throw new Error('配置路径不合法')
+  let parent = object
+  for (const key of parts.slice(0, -1)) {
+    if (!(key in parent)) parent[key] = {}
+    const nested = parent[key]
+    if (nested === null || Array.isArray(nested) || typeof nested !== 'object') {
+      throw new Error('配置节点必须是 JSON 对象')
+    }
+    parent = nested as Record<string, unknown>
+  }
+  parent[parts[parts.length - 1]] = value
+  return JSON.stringify(object, null, 2)
 }
 export function setConfigValue(raw: string, path: string, value: string): string {
   const object = parseConfigObject(raw)

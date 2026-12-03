@@ -31,7 +31,10 @@ func (p fakePinger) PingContext(context.Context) error { return p.err }
 
 func TestCoreRouteUsesFixedResponseData(t *testing.T) {
 	key := "secretless"
-	data := model.ConfigResponse{SnKey: "a1", ZoneKey: "s1", TsKey: &key}
+	data := model.ConfigResponse{
+		SnKey: "a1", ZoneKey: "s1", TsKey: &key,
+		Features: json.RawMessage(`{"checkText":1,"nested":{"enabled":true}}`),
+	}
 	f := &fakeFetcher{result: data}
 	rec := httptest.NewRecorder()
 	Router(f, fakePinger{}).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/core/config/prod/app", nil))
@@ -58,6 +61,9 @@ func TestCoreRouteUsesFixedResponseData(t *testing.T) {
 	if bytes.Contains(rec.Body.Bytes(), []byte(`"config"`)) {
 		t.Fatal("raw config leaked")
 	}
+	if bytes.Contains(rec.Body.Bytes(), []byte(`"appSecret"`)) {
+		t.Fatal("appSecret leaked")
+	}
 }
 
 func TestCoreRouteReturnsSuccessWithOmittedFields(t *testing.T) {
@@ -81,6 +87,9 @@ func TestCoreRouteReturnsSuccessWithOmittedFields(t *testing.T) {
 	}
 	if bytes.Contains(rec.Body.Bytes(), []byte(`"tsKey"`)) {
 		t.Fatalf("unconfigured tsKey must be omitted: %s", rec.Body.String())
+	}
+	if string(result.Data.Features) != "{}" {
+		t.Fatalf("unconfigured features must be an empty object: %s", rec.Body.String())
 	}
 }
 

@@ -4,7 +4,25 @@ package model
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 )
+
+const MaxFeaturesBytes = 64 * 1024
+
+// NormalizeFeatures returns a copied JSON object, defaulting an absent value to {}.
+func NormalizeFeatures(raw json.RawMessage) (json.RawMessage, error) {
+	if len(raw) == 0 {
+		return json.RawMessage("{}"), nil
+	}
+	if len(raw) > MaxFeaturesBytes {
+		return nil, fmt.Errorf("%w: features 不能超过 %d 字节", ErrInvalidConfig, MaxFeaturesBytes)
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &object); err != nil || object == nil {
+		return nil, fmt.Errorf("%w: features 必须是 JSON 对象", ErrInvalidConfig)
+	}
+	return append(json.RawMessage(nil), raw...), nil
+}
 
 var (
 	ErrInvalidRequest = errors.New("配置查询请求不合法")
@@ -39,5 +57,6 @@ type BoundGroup struct {
 type ConfigResponse struct {
 	SnKey   string  `json:"snKey"`
 	ZoneKey string  `json:"zoneKey"`
-	TsKey   *string `json:"tsKey,omitempty"`
+	TsKey    *string         `json:"tsKey,omitempty"`
+	Features json.RawMessage `json:"features"`
 }

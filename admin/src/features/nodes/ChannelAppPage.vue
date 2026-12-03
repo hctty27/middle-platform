@@ -24,6 +24,7 @@ const active = ref<ChannelApp | null>(null)
 const appSearch = ref('')
 const loading = ref(false)
 const saving = ref(false)
+const configEditorError = ref('')
 const visible = ref(false)
 const editing = ref<number | null>(null)
 const groupOptions = reactive<Record<SdkEnvType, GroupOption[]>>({ prod: [], test: [] })
@@ -81,6 +82,7 @@ async function loadOptions(env: SdkEnvType, keyword = '') {
   finally { if (request === groupSequences[env]) groupLoading[env] = false }
 }
 function openEditor(app?: ChannelApp) {
+  configEditorError.value = ''
   editing.value = app?.id ?? null
   form.value = app ? {
     code: app.code, name: app.name, status: app.status, config: pretty(app.config),
@@ -92,6 +94,10 @@ function openEditor(app?: ChannelApp) {
   visible.value = true
 }
 async function saveApp() {
+  if (configEditorError.value) {
+    ElMessage.warning(configEditorError.value)
+    return
+  }
   if (!props.gameId || !form.value.code.trim() || !form.value.name.trim() || !validJSON(form.value.config)) {
     ElMessage.warning('请填写名称、编码和合法的 JSON 对象'); return
   }
@@ -238,7 +244,9 @@ watch(() => props.gameId, () => { active.value = null; appSearch.value = ''; voi
       <!-- 区服组选择和业务密钥不共用表单，避免密码管理器干扰搜索。 -->
       <el-form label-position="top" class="admin-config-form" autocomplete="off">
         <div class="section-heading"><h3>共享业务配置</h3></div>
-        <ConfigSchemaEditor v-model="form.config" node-type="channel_app" scope="sdk" />
+        <ConfigSchemaEditor :key="String(editing ?? 'new') + ':' + String(visible)"
+                            v-model="form.config" node-type="channel_app" scope="sdk"
+                            @validation-change="configEditorError = $event" />
         <el-form-item label="备注"><el-input v-model="form.remark" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" resize="none" autocomplete="off" /></el-form-item>
       </el-form>
       <template #footer><el-button @click="closeEditor">取消</el-button>

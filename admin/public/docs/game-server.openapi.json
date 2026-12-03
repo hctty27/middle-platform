@@ -27,7 +27,7 @@
         ],
         "operationId": "getSdkPublicConfig",
         "summary": "查询 SDK 配置",
-        "description": "只读接口，无需签名；不返回密钥或完整配置 JSON。",
+        "description": "只读接口，无需签名；只返回公开白名单字段，不返回密钥或完整配置 JSON。features 为公开动态 JSON 对象，最大 64 KiB，禁止存放敏感信息。",
         "parameters": [
           {
             "$ref": "#/components/parameters/EnvPath"
@@ -762,7 +762,8 @@
         "additionalProperties": false,
         "required": [
           "snKey",
-          "zoneKey"
+          "zoneKey",
+          "features"
         ],
         "properties": {
           "snKey": {
@@ -776,6 +777,12 @@
           "tsKey": {
             "type": "string",
             "description": "未配置或为 null 时省略；空字符串仍返回。"
+          },
+          "features": {
+            "type": "object",
+            "additionalProperties": true,
+            "x-maxBytes": 65536,
+            "description": "渠道包公开动态配置；未配置时返回 {}。根节点必须是对象，内部值支持任意 JSON 类型。禁止存放密钥、Token 等敏感信息。"
           }
         }
       },
