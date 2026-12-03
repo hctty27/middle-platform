@@ -50,10 +50,13 @@ func TestSeedMappingsParity(t *testing.T){
  for _,tc:=range fixtures{
   m,err:=compileEventMapping(tc.Name,tc.Fields);if err!=nil{t.Fatal(tc.Event,err)}
   d:=&eventDefinition{mode:"legacy_role",enabled:true,mappings:map[string]*eventMapping{tc.Channel:m}}
-  s:=&eventSnapshot{definitions:map[string]*eventDefinition{"game/"+tc.Event:d}}
+  canonical:=map[string]string{"login":"role_login","offline":"role_offline","efficient_create_role":"role_create_effective"}[tc.Event]
+  if canonical==""{canonical=tc.Event}
+  s:=&eventSnapshot{definitions:map[string]*eventDefinition{"game/"+canonical:d}}
   for _,raw:=range tc.Inputs{
-   want,err:=adaptReportedEvent([]byte(raw),tc.Channel);if err!=nil{t.Fatal(tc.Event,err)}
-   got,err:=s.game([]byte(raw),tc.Channel)
+   standard:=standardizeLegacyTestBody([]byte(raw))
+   want,err:=adaptReportedEvent(standard,tc.Channel);if err!=nil{t.Fatal(tc.Event,err)}
+   got,err:=s.game(standard,tc.Channel)
    var a,b any
    if err!=nil || json.Unmarshal(got,&a)!=nil||json.Unmarshal(want,&b)!=nil{t.Fatalf("%s got %s err %v",tc.Event,got,err)}
    aa,_:=json.Marshal(a);bb,_:=json.Marshal(b)

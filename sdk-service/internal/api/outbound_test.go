@@ -82,7 +82,7 @@ func TestEventReportSyncOnly(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			outbound := &fakeOutbound{}
 			handler := RouterWithPublishers(&fakeChecker{}, fakeDB{}, nil, nil, nil, outbound, nil)
-			req := httptest.NewRequest(http.MethodPost, "/api/service/events/test", strings.NewReader(`{"event":"login","ext":{}}`))
+			req := httptest.NewRequest(http.MethodPost, "/api/service/events/test", strings.NewReader(`{"event":"role_login","event_time_ms":1793700000123,"ext":{}}`))
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("x-app-id", "110006")
 			for _, mode := range tc.modes {
@@ -104,7 +104,7 @@ func (eventRoutes) LookupService(_ context.Context, appID, env, _ string) (model
 }
 
 func TestEventWaitsForPlatformResponse(t *testing.T) {
-	const payload = `{"event":"login","ext":{"role":{"open_id":"u1","role_id":"r1","role_name":"role","original_server_id":"s1","original_server_name":"server"},"login_at_ms":1793700000123}}`
+	const payload = `{"event":"role_login","event_time_ms":1793700000123,"ext":{"role":{"open_id":"u1","role_id":"r1","role_name":"role","original_server_id":"s1","original_server_name":"server"}}}`
 	const want = `{"event":"login","ext":{"areaId":"s1","areaName":"server","loginTime":1793700000123,"offlineTime":0,"openId":"u1","roleId":"r1","roleName":"role","timestamp":1793700000}}`
 	received := make(chan string, 1)
 	release := make(chan struct{})
@@ -168,11 +168,11 @@ func TestEventAndSubscribeRoutes(t *testing.T) {
 		name, path, body             string
 		status, eventCalls, subCalls int
 	}{
-		{"事件正常", "/api/service/events/test", `{"event":"login","ext":{"roleId":"r1"}}`, 200, 1, 0},
-		{"事件空对象", "/api/service/events/test", `{"event":"login","ext":{}}`, 200, 1, 0},
-		{"事件缺失 ext", "/api/service/events/test", `{"event":"login"}`, 400, 0, 0},
-		{"事件重复字段", "/api/service/events/test", `{"event":"a","event":"b","ext":{}}`, 400, 0, 0},
-		{"事件非法字段", "/api/service/events/test", `{"event":"a","ext":{},"unexpected":1}`, 400, 0, 0},
+		{"事件正常", "/api/service/events/test", `{"event":"role_login","event_time_ms":1,"ext":{"roleId":"r1"}}`, 200, 1, 0},
+		{"事件空对象", "/api/service/events/test", `{"event":"role_login","event_time_ms":1793700000123,"ext":{}}`, 200, 1, 0},
+		{"事件缺失 ext", "/api/service/events/test", `{"event":"role_login","event_time_ms":1}`, 400, 0, 0},
+		{"事件重复字段", "/api/service/events/test", `{"event":"a","event":"b","event_time_ms":1,"ext":{}}`, 400, 0, 0},
+		{"事件非法字段", "/api/service/events/test", `{"event":"a","event_time_ms":1,"ext":{},"unexpected":1}`, 400, 0, 0},
 		{"事件 ext 字符串", "/api/service/events/test", `{"event":"a","ext":"x"}`, 400, 0, 0},
 		{"订阅只填必填", "/api/service/subscribe/test", `{"open_id":"u1","tpl_id":"tpl"}`, 200, 0, 1},
 		{"订阅带微信模板", "/api/service/subscribe/test", `{"open_id":"u1","tpl_id":"tpl","data":"{\"thing1\":{\"value\":\"礼包\"}}"}`, 200, 0, 1},
@@ -206,7 +206,7 @@ func TestEventAndSubscribeRoutes(t *testing.T) {
 	}
 	oversized := &fakeOutbound{}
 	oversizedHandler := RouterWithPublishers(&fakeChecker{}, fakeDB{}, nil, nil, nil, oversized, oversized)
-	huge := `{"event":"login","ext":{"value":"` + strings.Repeat("x", 65536) + `"}}`
+	huge := `{"event":"role_login","event_time_ms":1,"ext":{"value":"` + strings.Repeat("x", 65536) + `"}}`
 	request := httptest.NewRequest(http.MethodPost, "/api/service/events/test", strings.NewReader(huge))
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("x-app-id", "110006")
@@ -241,7 +241,7 @@ func TestOutboundAuthFailureLogsSafeReasonAndRefinesMessage(t *testing.T) {
 
 	outbound := &service.OutboundService{Routes: eventRoutes{}}
 	handler := logging.HTTP(logging.Default(), RouterWithPublishers(&fakeChecker{}, fakeDB{}, nil, nil, nil, outbound, outbound))
-	payload := `{"event":"login","ext":{"content":"sensitive-chat-do-not-log"}}`
+	payload := `{"event":"role_login","event_time_ms":1,"ext":{"content":"sensitive-chat-do-not-log"}}`
 
 	send := func(ts, signSecret string) (int, map[string]any) {
 		logs.Reset()

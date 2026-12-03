@@ -85,32 +85,18 @@ func TestCatalogServerOpenParity(t *testing.T) {
 	m := seededServerOpenMapping(t)
 	d := &eventDefinition{mode: "legacy_server", enabled: true, mappings: map[string]*eventMapping{"wanxin": m}}
 	s := &eventSnapshot{definitions: map[string]*eventDefinition{"server/server_open": d}}
-	for _, at := range []string{`"event_time_ms":1793700000123,`, ""} {
-		for _, kind := range []string{"", `,"server_open_type":1`, `,"server_open_type":2`} {
-			legacyTime := ""
-			if at == "" {
-				legacyTime = `,"open_at_ms":1793700000123`
-			}
-			raw := []byte(`{"game_code":"g","region_code":"r","server_group_code":"sg","event":"server_open",` + at +
-				`"ext":{"server_id":"s1","server_name":"一区"` + kind + legacyTime + "}}")
-			var input model.ServerEventRequest
-			if err := json.Unmarshal(raw, &input); err != nil {
-				t.Fatal(err)
-			}
-			want, err := prepareServerEvent(input)
-			if err != nil {
-				t.Fatal(err)
-			}
-			def, data, err := s.server(input, raw)
-			if err != nil {
-				t.Fatal(err)
-			}
-			got, err := def.mappings["wanxin"].apply(data)
-			if err != nil || !bytes.Equal(want, got) {
-				t.Fatalf("raw=%s got=%s want=%s err=%v", raw, got, want, err)
-			}
-		}
+	for _, kind := range []string{"", `,"server_open_type":1`, `,"server_open_type":2`} {
+		raw := []byte(`{"game_code":"g","region_code":"r","server_group_code":"sg","event":"server_open","event_time_ms":1793700000123,"ext":{"server_id":"s1","server_name":"一区"` + kind + "}}")
+		var input model.ServerEventRequest
+		if err := json.Unmarshal(raw, &input); err != nil { t.Fatal(err) }
+		want, err := prepareServerEvent(input)
+		if err != nil { t.Fatal(err) }
+		def, data, err := s.server(input, raw)
+		if err != nil { t.Fatal(err) }
+		got, err := def.mappings["wanxin"].apply(data)
+		if err != nil || !bytes.Equal(want, got) { t.Fatalf("raw=%s got=%s want=%s err=%v", raw, got, want, err) }
 	}
+
 }
 
 func TestCatalogServerFanoutUsesEachMappingAndWaitsForAll(t *testing.T) {

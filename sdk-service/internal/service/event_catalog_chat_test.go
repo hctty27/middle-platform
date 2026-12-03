@@ -22,7 +22,7 @@ func TestCatalogChatSeedParity(t *testing.T){
   m,err:=compileEventMapping("chat",match[1]);if err!=nil{t.Fatal(err)}
   def.mappings[string(match[2])]=m
  }
- s:=&eventSnapshot{definitions:map[string]*eventDefinition{"game/chat":def,"game/role_chat":def}}
+ s:=&eventSnapshot{definitions:map[string]*eventDefinition{"game/role_chat":def}}
  for _,tc:=range []struct{kind,extra string}{
   {"local",""},{"cross_server",""},{"private",`"recipient":`+recipient},{"family",`"family":{"id":"f","name":"family"}`},
  }{
@@ -31,25 +31,20 @@ func TestCatalogChatSeedParity(t *testing.T){
    if money!=""{body=[]byte(strings.Replace(string(body),`"role_level":10`,`"role_level":10,"recharge_total_cent":`+money,1))}
    for _,channel:=range []string{"fangzhou","wanxin"}{
     want,werr:=adaptChatEvent(body,channel)
-    got,err:=s.game(body,channel)
+    standard:=standardizeLegacyTestBody(body)
+    got,err:=s.game(standard,channel)
     if werr!=nil{if !errors.Is(err,werr){t.Fatalf("%s: %v want %v",channel,err,werr)};continue}
     if err!=nil || !bytes.Equal(got,want){t.Fatalf("%s/%s got %s want %s err %v",channel,tc.kind,got,want,err)}
-    var e map[string]any
-    dec:=json.NewDecoder(bytes.NewReader(body));dec.UseNumber();if err:=dec.Decode(&e);err!=nil{t.Fatal(err)}
-    ext:=e["ext"].(map[string]any);e["event"]="role_chat";e["event_time_ms"]=ext["sent_at_ms"];delete(ext,"sent_at_ms")
-    if tc.kind=="family"{ext["family"]=map[string]any{"family_id":"f","family_name":"family"}}
-    standard,_:=json.Marshal(e);got,err=s.game(standard,channel)
-    if err!=nil||!bytes.Equal(got,want){t.Fatalf("standard %s/%s got %s want %s err %v",channel,tc.kind,got,want,err)}
    }
   }
  }
  for _,body:=range [][]byte{chatBody("private",""),chatBody("local",`"recipient":`+recipient),chatBody("family",""),chatBody("unknown","")}{
-  if _,err:=s.game(body,"fangzhou");!errors.Is(err,model.ErrInvalidChat){t.Fatalf("accepted invalid %s: %v",body,err)}
+  if _,err:=s.game(standardizeLegacyTestBody(body),"fangzhou");!errors.Is(err,model.ErrInvalidChat){t.Fatalf("accepted invalid %s: %v",body,err)}
  }
  def.mappings["fangzhou"].enabled=false
- if _,err:=s.game(chatBody("local",""),"fangzhou");!errors.Is(err,model.ErrInvalidConfig){t.Fatal("disabled chat mapping accepted")}
- delete(s.definitions,"game/chat")
- if _,err:=s.game(chatBody("local",""),"fangzhou");!errors.Is(err,model.ErrInvalidConfig){t.Fatal("deleted chat mapping fell back")}
+ if _,err:=s.game(standardizeLegacyTestBody(chatBody("local","")),"fangzhou");!errors.Is(err,model.ErrInvalidConfig){t.Fatal("disabled chat mapping accepted")}
+ delete(s.definitions,"game/role_chat")
+ if _,err:=s.game(standardizeLegacyTestBody(chatBody("local","")),"fangzhou");!errors.Is(err,model.ErrUnsupportedGameEvent){t.Fatal("deleted chat mapping fell back")}
 }
 
 func TestEventConditionalSchema(t *testing.T){
