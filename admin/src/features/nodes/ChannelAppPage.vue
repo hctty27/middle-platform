@@ -46,9 +46,6 @@ function emptyForm(): AppForm {
   return { code: '', name: '', status: 1, config: '{\n  "features": {\n    "test": {},\n    "prod": {}\n  }\n}', remark: '',
     prodServerGroupId: null, testServerGroupId: null }
 }
-function pretty(value: string): string {
-  try { return JSON.stringify(JSON.parse(value), null, 2) } catch { return value }
-}
 function validJSON(value: string): boolean {
   try { parseConfigObject(value); return true }
   catch { return false }
