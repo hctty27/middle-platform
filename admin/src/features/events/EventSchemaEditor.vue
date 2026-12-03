@@ -27,15 +27,39 @@ function pretty(value: unknown) {
 function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
+function validNode(value: unknown, depth = 0): value is SchemaNode {
+  if (!isObject(value) || depth > 8 || !['object', 'string', 'integer', 'boolean'].includes(String(value.type))) return false
+  if (value.title !== undefined && typeof value.title !== 'string') return false
+  if (value.description !== undefined && typeof value.description !== 'string') return false
+  if (value.examples !== undefined && !Array.isArray(value.examples)) return false
+  if (value.enum !== undefined && !Array.isArray(value.enum)) return false
+  if (value.type === 'object') {
+    if (!isObject(value.properties) || value.additionalProperties !== false) return false
+    if (value.required !== undefined && (!Array.isArray(value.required) || value.required.some(item => typeof item !== 'string'))) return false
+    if (value['x-conditions'] !== undefined) {
+      if (!Array.isArray(value['x-conditions'])) return false
+      for (const condition of value['x-conditions']) {
+        if (!isObject(condition) || !isObject(condition.when) || typeof condition.when.path !== 'string') return false
+        const equals = condition.when.equals
+        if (typeof equals !== 'string' && typeof equals !== 'number' && typeof equals !== 'boolean') return false
+        for (const key of ['required', 'forbidden']) {
+          const list = condition[key]
+          if (list !== undefined && (!Array.isArray(list) || list.some(item => typeof item !== 'string'))) return false
+        }
+      }
+    }
+    return Object.values(value.properties).every(child => validNode(child, depth + 1))
+  }
+  return true
+}
 function load(text: string) {
   try {
     const value: unknown = JSON.parse(text)
-    if (!isObject(value) || value.type !== 'object' || !isObject(value.properties)) {
-      throw new Error('根节点必须是 object，且必须包含 properties 对象')
+    if (!validNode(value) || value.type !== 'object' || !isObject(value.properties)) {
+      throw new Error('Schema 必须使用 object、string、integer、boolean 类型，并为每个 object 明确设置 properties 和 additionalProperties=false')
     }
     schema.value = value as SchemaDocument
     schema.value.required ??= []
-    schema.value.additionalProperties = false
     examplesText.value = schema.value.examples === undefined ? '' : pretty(schema.value.examples)
     invalidPaths.value = new Set()
     conditionDrafts.value = {}
@@ -99,6 +123,7 @@ function removeProperty(key: string) {
     const path = condition.when.path.slice(1).replace(/~1/g, '/').replace(/~0/g, '~')
     return path !== key
   })
+  conditionDrafts.value = {}
   sync()
 }
 function setRootRequired(key: string, required: boolean) {
@@ -132,7 +157,8 @@ function conditions(): SchemaCondition[] {
 }
 function addCondition() {
   const first = conditionKeys.value.find(key => schema.value.properties[key]?.type !== 'object') ?? ''
-  const value = first ? schema.value.properties[first].enum?.[0] ?? '' : ''
+  const candidate = first ? schema.value.properties[first].enum?.[0] : undefined
+  const value = typeof candidate === 'string' || typeof candidate === 'number' || typeof candidate === 'boolean' ? candidate : ''
   schema.value['x-conditions'] ??= []
   schema.value['x-conditions'].push({ when: { path: first ? '/' + first.replace(/~/g, '~0').replace(/\//g, '~1') : '', equals: value }, required: [], forbidden: [] })
   sync()
