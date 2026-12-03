@@ -11,11 +11,12 @@ export interface FieldSchema {
   'x-enum-labels'?: Record<string, string>
   writeOnly?: boolean
   properties?: Record<string, FieldSchema>
+  required?: string[]
   additionalProperties?: boolean | FieldSchema
   'x-group'?: string
   'x-order'?: number
   'x-placeholder'?: string
-  'x-editor'?: 'json'
+  'x-editor'?: 'json' | 'env-json'
   'x-maxBytes'?: number
 }
 export interface ConfigSchema {
@@ -56,10 +57,44 @@ export function parseConfigObject(raw: string): Record<string, unknown> {
   return value as Record<string, unknown>
 }
 
+function isConfigObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+// Upgrade the former shared features object to independent environment objects.
+// Copying the same object into both environments preserves the previous behavior.
+export function normalizeChannelAppFeaturesConfig(raw: string): string {
+  const config = parseConfigObject(raw)
+  const features = config.features
+  if (features === undefined) {
+    config.features = { test: {}, prod: {} }
+  } else if (isConfigObject(features)) {
+    if (!(isConfigObject(features.test) && isConfigObject(features.prod))) {
+      config.features = { test: features, prod: features }
+    }
+  }
+  return JSON.stringify(config, null, 2)
+}
+
+// Read old shared features as the same initial value in both environment tabs.
+export function getChannelAppFeatureEnvJson(raw: string, env: 'test' | 'prod'): string {
+  const config = parseConfigObject(raw)
+  const features = config.features
+  if (features === undefined) return '{}'
+  if (!isConfigObject(features)) return JSON.stringify(features, null, 2)
+  const environmentSpecific = isConfigObject(features.test) && isConfigObject(features.prod)
+  const value = environmentSpecific ? features[env] : features
+  return JSON.stringify(value ?? {}, null, 2)
+}
+
 function validateField(value: unknown, field: FieldSchema, name: string, allowNull: boolean): void {
   if (field.type === 'object') {
     if (value === null || typeof value !== 'object' || Array.isArray(value)) {
       throw new Error(name + ' 必须是 JSON 对象')
+    }
+    const object = value as Record<string, unknown>
+    for (const required of field.required ?? []) {
+      if (!(required in object)) throw new Error(name + '.' + required + ' 为必填字段')
     }
     if (field['x-editor'] === 'json' && field['x-maxBytes'] !== undefined) {
       const bytes = new TextEncoder().encode(JSON.stringify(value)).length
@@ -67,7 +102,7 @@ function validateField(value: unknown, field: FieldSchema, name: string, allowNu
         throw new Error(name + ' 不能超过 ' + field['x-maxBytes'] + ' 字节')
       }
     }
-    for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
+    for (const [key, nested] of Object.entries(object)) {
       const rule = field.properties?.[key] ??
         (typeof field.additionalProperties === 'object' ? field.additionalProperties : undefined)
       if (rule) validateField(nested, rule, name + '.' + key, allowNull)
