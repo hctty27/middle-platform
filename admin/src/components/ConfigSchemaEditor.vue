@@ -164,7 +164,7 @@ function changeJsonField(key: string, value: string) {
 function inputName(field: FormField): string {
   // Use a stable, non-login field name so browser password managers do not
   // mistake API keys for a username/password pair.
-  return 'sdk-config-field-' + field.key.replace(/\\./g, '-')
+  return 'sdk-config-field-' + field.key.split('.').join('-')
 }
 function displayValue(field: FormField): string {
   const scalar = scalarValueOf(field.key)
