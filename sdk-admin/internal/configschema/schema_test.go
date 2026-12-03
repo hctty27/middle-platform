@@ -45,6 +45,15 @@ func TestValidateFeaturesRequiresObjectAndEnforcesSize(t *testing.T) {
 	if err := Validate("channel_app", `{"features":{}}`); err != nil {
 		t.Fatalf("empty features object rejected: %v", err)
 	}
+	// Whitespace in the editor's pretty-printed JSON does not count toward the payload limit.
+	pretty := "{\n  \"features\": {\n    \"value\": \"" +
+		strings.Repeat("x", MaxFeaturesBytes-32) + "\"\n  }\n}\n"
+	if len(pretty) <= MaxFeaturesBytes {
+		t.Fatal("test fixture should exceed the raw-size limit")
+	}
+	if err := Validate("channel_app", pretty); err != nil {
+		t.Fatalf("compact features payload within limit rejected: %v", err)
+	}
 }
 
 func TestFeaturesSchemaIsJSONSerializable(t *testing.T) {
