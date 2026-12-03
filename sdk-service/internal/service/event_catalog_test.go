@@ -6,6 +6,35 @@ import (
  "testing"
 )
 
+func TestEventSchemaAnnotations(t *testing.T) {
+ valid := `{"type":"object","title":"在线人数参数","description":"上报当前区服在线人数","examples":[{"count":12}],"additionalProperties":false,"properties":{"count":{"type":"integer","title":"在线人数","description":"当前在线角色数量","examples":[0,12],"minimum":0}},"required":["count"]}`
+ var schema eventSchema
+ if err:=strictEventJSON([]byte(valid),&schema);err!=nil{t.Fatal(err)}
+ if err:=schema.compile(0);err!=nil{t.Fatalf("valid annotations rejected: %v",err)}
+ if schema.Title!="在线人数参数" || schema.Description!="上报当前区服在线人数" || len(schema.Examples)==0 || schema.Properties["count"].Title!="在线人数" || len(schema.Properties["count"].Examples)==0 {
+  t.Fatalf("annotations not decoded: %+v",schema)
+ }
+ for _,raw:=range []string{
+  `{"type":"object","title":1,"additionalProperties":false,"properties":{}}`,
+  `{"type":"object","description":false,"additionalProperties":false,"properties":{}}`,
+  `{"type":"object","examples":null,"additionalProperties":false,"properties":{}}`,
+  `{"type":"object","examples":{"count":1},"additionalProperties":false,"properties":{}}`,
+  `{"type":"object","examples":[{"x":1,"x":2}],"additionalProperties":false,"properties":{}}`,
+ }{
+  var invalid eventSchema
+  if err:=strictEventJSON([]byte(raw),&invalid);err==nil && invalid.compile(0)==nil{t.Fatalf("accepted invalid annotation: %s",raw)}
+ }
+}
+func TestEventSchemaConditionsRequireScalarDiscriminator(t *testing.T) {
+ for _,raw:=range []string{
+  `{"type":"object","additionalProperties":false,"properties":{"nested":{"type":"object","additionalProperties":false,"properties":{}}},"x-conditions":[{"when":{"path":"/nested","equals":"x"}}]}`,
+  `{"type":"object","additionalProperties":false,"properties":{"kind":{"type":"string"}},"x-conditions":[{"when":{"path":"/missing","equals":"x"}}]}`,
+ }{
+  var schema eventSchema
+  if err:=strictEventJSON([]byte(raw),&schema);err!=nil{t.Fatal(err)}
+  if err:=schema.compile(0);err==nil{t.Fatalf("accepted invalid condition schema: %s",raw)}
+ }
+}
 func TestConfiguredFieldMapping(t *testing.T) {
  m,err:=compileEventMapping("role_login",[]byte(`[{"from":"/ext/value","to":"/ext/activeValue","transform":"int64_to_string","required":true},{"from":"/ext/time","to":"/ext/timestamp","transform":"unix_ms_to_sec"},{"from":"/ext/default","to":"/ext/effectiveValue","default":1}]`))
  if err!=nil{t.Fatal(err)}

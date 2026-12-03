@@ -80,6 +80,9 @@ func (c *eventCondition) matches(data map[string]any) bool {
 // are rejected at configuration load, rather than silently ignored.
 type eventSchema struct {
  Type string `json:"type"`
+ Title string `json:"title,omitempty"`
+ Description string `json:"description,omitempty"`
+ Examples json.RawMessage `json:"examples,omitempty"`
  NonBlank bool `json:"x-non-blank,omitempty"`
  Trimmed bool `json:"x-trimmed,omitempty"`
  MaxEventTime bool `json:"x-max-event-time,omitempty"`
@@ -316,6 +319,15 @@ func (m *eventMapping) apply(data map[string]any)([]byte,error){
 }
 func (s *eventSchema) compile(depth int)error{
  if s==nil || depth>16{return model.ErrInvalidConfig}
+ if utf8.RuneCountInString(s.Title)>128 || utf8.RuneCountInString(s.Description)>2048{return model.ErrInvalidConfig}
+ if len(s.Examples)>0{
+  var examples []json.RawMessage
+  if bytes.Equal(bytes.TrimSpace(s.Examples),[]byte("null")) || strictEventJSON(s.Examples,&examples)!=nil || examples==nil || len(examples)>16{return model.ErrInvalidConfig}
+  for _,example:=range examples{
+   var value any
+   if strictEventJSON(example,&value)!=nil{return model.ErrInvalidConfig}
+  }
+ }
  switch s.Type{
  case "object":
   if s.AdditionalProperties==nil || *s.AdditionalProperties || len(s.Properties)>128{return model.ErrInvalidConfig}
@@ -324,7 +336,9 @@ func (s *eventSchema) compile(depth int)error{
   if len(s.Conditions)>32{return model.ErrInvalidConfig}
   for i:=range s.Conditions{
    rule:=&s.Conditions[i]
-   if rule.When.compile()!=nil || len(rule.When.path)!=1 || s.Properties[rule.When.path[0]]==nil{return model.ErrInvalidConfig}
+   if rule.When.compile()!=nil || len(rule.When.path)!=1{return model.ErrInvalidConfig}
+   conditionProperty:=s.Properties[rule.When.path[0]]
+   if conditionProperty==nil || (conditionProperty.Type!="string" && conditionProperty.Type!="integer" && conditionProperty.Type!="boolean"){return model.ErrInvalidConfig}
    seen:=map[string]bool{}
    for _,key:=range append(append([]string{},rule.Required...),rule.Forbidden...){
     if s.Properties[key]==nil || seen[key]{return model.ErrInvalidConfig};seen[key]=true
