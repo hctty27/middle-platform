@@ -56,7 +56,7 @@ var adapterNames = map[string]string{
 	"server_query": "区服查询", "role_control": "封解禁",
 }
 
-// Schema 返回字段描述，适配器对象同时允许额外的字符串键。
+// Schema 返回字段描述；服务适配器和 features 分别支持其定义的开放字段。
 func Schema(nodeType string) (map[string]any, bool) {
 	definitions, ok := fields[nodeType]
 	if !ok {
