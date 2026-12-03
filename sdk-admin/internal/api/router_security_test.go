@@ -14,6 +14,7 @@ func TestAdminRoutesRejectUnsignedRequests(t *testing.T) {
  for _, path := range []string{
   "/api/sdk/admin/services", "/api/sdk/admin/orders?gameId=1",
   "/api/sdk/admin/node-configs/1", "/api/sdk/admin/config-schema/game",
+  "/api/sdk/admin/event-catalog", "/api/sdk/admin/event-catalog/preview",
  } {
   rec := httptest.NewRecorder()
   router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet,path,nil))

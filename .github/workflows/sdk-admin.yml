@@ -5,11 +5,13 @@ on:
     branches: [main]
     paths:
       - 'sdk-admin/**'
+      - 'sdk-service/**'
       - 'shared/**'
       - '.github/workflows/sdk-admin.yml'
   pull_request:
     paths:
       - 'sdk-admin/**'
+      - 'sdk-service/**'
       - 'shared/**'
       - '.github/workflows/sdk-admin.yml'
   workflow_dispatch:

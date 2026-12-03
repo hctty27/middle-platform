@@ -119,7 +119,8 @@ func strictEventJSON(raw []byte, dst any) error {
  if err:=d.Decode(new(any));err!=io.EOF{return errors.New("trailing JSON")}
  return nil
 }
-func loadEventSnapshot(ctx context.Context,db *sql.DB)(*eventSnapshot,error){
+type EventQueryer interface { QueryContext(context.Context,string,...any)(*sql.Rows,error) }
+func loadEventSnapshot(ctx context.Context,db EventQueryer)(*eventSnapshot,error){
  const query=`SELECT d.event_scope,d.event_code,d.aliases,d.validation_mode,d.ext_schema,d.enabled,
  p.code,p.protocol_code,p.enabled,m.platform_event,m.mapping_config,m.enabled
  FROM sdk_event_definition d
@@ -385,4 +386,41 @@ func (s *eventSnapshot) server(input model.ServerEventRequest,raw []byte)(*event
   if !ok||at<=0||!d.schema.valid(data["ext"]){return nil,nil,model.ErrInvalidServerEvent}
  }
  return d,data,nil
+}
+
+// ValidateEventCatalog uses exactly the runtime compiler, including aliases,
+// schema and mapping checks, on a database or an uncommitted transaction.
+func ValidateEventCatalog(ctx context.Context,q EventQueryer) error {
+ _,err:=loadEventSnapshot(ctx,q)
+ return err
+}
+
+// ValidateEventRule validates raw config before MySQL JSON normalization.
+func ValidateEventRule(mode string,schema []byte,event string,mapping []byte) error {
+ if mode=="schema"{
+  var s *eventSchema
+  if strictEventJSON(schema,&s)!=nil || s==nil || s.Type!="object" || s.compile(0)!=nil{return model.ErrInvalidConfig}
+ }else if mode!=""{
+  var s map[string]any
+  if strictEventJSON(schema,&s)!=nil || s==nil || len(s)!=0{return model.ErrInvalidConfig}
+ }
+ if event!=""{_,err:=compileEventMapping(event,mapping);return err}
+ return nil
+}
+
+// PreviewEvent never performs routing, signing, HTTP or persistent writes.
+// Unknown legacy passthrough is deliberately excluded from config previews.
+func PreviewEvent(ctx context.Context,q EventQueryer,scope,channel string,raw []byte)([]byte,error){
+ s,err:=loadEventSnapshot(ctx,q);if err!=nil{return nil,err}
+ if scope=="game"{
+  var e gameEventEnvelope
+  if json.Unmarshal(raw,&e)!=nil || s.definitions["game/"+e.Event]==nil{return nil,model.ErrInvalidRoleEvent}
+  return s.game(raw,channel)
+ }
+ if scope!="server"{return nil,model.ErrInvalidConfig}
+ var input model.ServerEventRequest
+ if strictEventJSON(raw,&input)!=nil{return nil,model.ErrInvalidServerEvent}
+ d,data,err:=s.server(input,raw);if err!=nil{return nil,err}
+ m:=d.mappings[channel];if m==nil||!m.enabled{return nil,model.ErrInvalidConfig}
+ return m.apply(data)
 }

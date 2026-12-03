@@ -22,3 +22,11 @@
 `eventReportChannel` 仅支持 `fangzhou`、`wanxin` 或空字符串；缺失字段也表示禁用。管理接口的 config 为完整对象，调用方更新时应保留其他字段。
 
 已有 `chatAdapter` 配置的库，先备份，在暂停旧版渠道配置写入的协调切换窗口执行 [V0024](../db/incremental/V0024__rename_event_report_channel.sql) 并切换新版服务。脚本迁移旧键的合法值，不覆盖已存在的新键，并删除旧键；迁移后应用只读写新键。没有旧配置的新库不需要迁移数据。
+
+## 事件配置管理（V0028）
+
+- GET `/api/sdk/admin/event-catalog`：读取完整事件目录，返回 revision、definitions、platforms、mappings。
+- PUT 同路径：提交完整目录及 GET 的 revision，在事务中校验并发布；并发修改返回 409。通过 natural key 保持已有记录 ID，存量事件和平台只允许禁用，不允许删除；普通新增事件可删除。单条映射修改时 version 递增。
+- POST `/api/sdk/admin/event-catalog/preview`：输入 {scope,platformCode,body}，使用已发布配置和实际 SDK Service 事件引擎生成 JSON；不发送 HTTP、不保存游戏事件。
+
+当前 PUT 即发布，未实现独立草稿、历史版本回滚及未发布配置预览。新增平台仅可使用现有协议；渠道应用目前仍只支持方舟和玩心的选择。管理页面及后续协议扩展另行接入。部署前执行 V0028。
