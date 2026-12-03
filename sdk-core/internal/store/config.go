@@ -67,13 +67,18 @@ WHERE a.code = ?
 LIMIT 1`
 
 // publicConfigQuery 只读取 SDK 公开配置接口需要的字段，不加载服务端密钥或整段配置 JSON。
-// 仍验证游戏、大区、区服组和渠道包的状态、归属关系以及环境绑定。
+// 新格式按请求环境读取 features.test / features.prod；双读兼容迁移前的旧版平铺对象。
 const publicConfigQuery = `
 SELECT
     a.code,
     sg.code,
     JSON_EXTRACT(a.config, '$.tsKey'),
-    COALESCE(JSON_EXTRACT(a.config, '$.features'), JSON_OBJECT())
+    CASE
+        WHEN JSON_TYPE(JSON_EXTRACT(a.config, '$.features.test')) = 'OBJECT'
+         AND JSON_TYPE(JSON_EXTRACT(a.config, '$.features.prod')) = 'OBJECT'
+        THEN COALESCE(JSON_EXTRACT(a.config, CONCAT('$.features.', ?)), JSON_OBJECT())
+        ELSE COALESCE(JSON_EXTRACT(a.config, '$.features'), JSON_OBJECT())
+    END
 FROM sdk_channel_app a
 JOIN config_node g
     ON g.id = a.game_id
@@ -102,7 +107,7 @@ LIMIT 1`
 func (s *Store) LookupPublicConfig(ctx context.Context, appID, env string) (model.ConfigResponse, error) {
 	var result model.ConfigResponse
 	var rawTSKey, rawFeatures []byte
-	err := s.db.QueryRowContext(ctx, publicConfigQuery, env, env, appID).
+	err := s.db.QueryRowContext(ctx, publicConfigQuery, env, env, env, appID).
 		Scan(&result.SnKey, &result.ZoneKey, &rawTSKey, &rawFeatures)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.ConfigResponse{}, model.ErrNotFound
@@ -170,7 +175,13 @@ func (s *Store) Lookup(ctx context.Context, appID, env string) (model.ChannelApp
 func (s *Store) VerifySchema(ctx context.Context) error {
 	// 两条查询分别服务于公开配置和订单登记，启动时都必须验证表结构。
 	for _, query := range []string{publicConfigQuery, configQuery} {
-		rows, err := s.db.QueryContext(ctx, query, "prod", "prod", "__sdk_core_schema_probe__")
+		var rows *sql.Rows
+		var err error
+		if query == publicConfigQuery {
+			rows, err = s.db.QueryContext(ctx, query, "prod", "prod", "prod", "__sdk_core_schema_probe__")
+		} else {
+			rows, err = s.db.QueryContext(ctx, query, "prod", "prod", "__sdk_core_schema_probe__")
+		}
 		if err != nil {
 			return fmt.Errorf("检查 SDK Core 数据库表结构失败: %w", err)
 		}
