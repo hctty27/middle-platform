@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { sdkAdminApi, apiErrorMessage } from '../../api/http'
 import { registerUnsavedChecker } from '../../app/unsavedChanges'
@@ -145,26 +145,281 @@ function removeMapping(m: Mapping) {
   if(draft.value)draft.value.mappings=draft.value.mappings.filter(x=>mapKey(x)!==mapKey(m))
 }
 
-const previewScope=ref<Scope>('game')
-const previewPlatform=ref('fangzhou')
+const previewEventKey=ref('')
+const previewPlatformCode=ref('')
 const previewDraft=ref(true)
-const previewBody=ref(pretty({event:'role_login',event_time_ms:1793700000123,ext:{role:{open_id:'u1',role_id:'r1',role_name:'角色',original_server_id:'s1',original_server_name:'一区'}}}))
+const previewBody=ref('')
+const previewBodyTouched=ref(false)
 const previewOutput=ref('')
 const previewError=ref('')
-async function preview() {
-  if(!draft.value || busy.value)return
-  previewOutput.value='';previewError.value=''
-  try {
-    // Validate syntax locally, but transmit the original JSON to preserve int64.
-    JSON.parse(previewBody.value)
-    const header=JSON.stringify({scope:previewScope.value,platformCode:previewPlatform.value,...(previewDraft.value?{catalog:draft.value}:{})})
-    const body=header.slice(0,-1)+',"body":'+previewBody.value+'}'
-    busy.value=true
-    const res=await sdkAdminApi.post(path+'/preview',body,{responseType:'text',transformResponse:[(data:unknown)=>data]})
-    previewOutput.value=typeof res.data==='string'?res.data:pretty(res.data)
-  }catch(e){previewError.value=e instanceof SyntaxError?'游戏请求不是合法 JSON':apiErrorMessage(e,'模拟失败')}
-  finally{busy.value=false}
+const previewBusy=ref(false)
+
+const publishedCatalog = computed<Catalog | null>(() => {
+  if (!baseline.value) return null
+  try { return JSON.parse(baseline.value) as Catalog } catch { return null }
+})
+const previewCatalog = computed(() => previewDraft.value ? draft.value : publishedCatalog.value)
+const previewDefinitions = computed(() => (previewCatalog.value?.definitions ?? []).filter(item => item.enabled))
+const selectedPreviewDefinition = computed(() =>
+  previewDefinitions.value.find(item => defKey(item) === previewEventKey.value) ?? null
+)
+const previewPlatforms = computed(() => {
+  const catalog = previewCatalog.value
+  const selected = selectedPreviewDefinition.value
+  if (!catalog || !selected) return []
+  return catalog.mappings
+    .filter(item => item.scope === selected.scope && item.eventCode === selected.code && item.enabled)
+    .map(item => {
+      const platform = catalog.platforms.find(candidate => candidate.code === item.platformCode && candidate.enabled)
+      return platform ? { ...platform, platformEvent: item.platformEvent } : null
+    })
+    .filter((item): item is Platform & { platformEvent: string } => item !== null)
+})
+const selectedPreviewPlatform = computed(() =>
+  previewPlatforms.value.find(item => item.code === previewPlatformCode.value) ?? null
+)
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
+function sampleSchemaValue(node: unknown, key = ''): unknown {
+  if (!isRecord(node)) return {}
+  if (Array.isArray(node.examples) && node.examples.length) return clone(node.examples[0])
+  if (Array.isArray(node.enum) && node.enum.length) return clone(node.enum[0])
+
+  if (node.type === 'object') {
+    const properties = isRecord(node.properties) ? node.properties : {}
+    const required = new Set(Array.isArray(node.required)
+      ? node.required.filter((item): item is string => typeof item === 'string') : [])
+    const result: Record<string, unknown> = {}
+    for (const [childKey, childNode] of Object.entries(properties)) {
+      const hasExamples = isRecord(childNode) && Array.isArray(childNode.examples) && childNode.examples.length > 0
+      if (required.has(childKey) || hasExamples) result[childKey] = sampleSchemaValue(childNode, childKey)
+    }
+
+    const conditions = Array.isArray(node['x-conditions']) ? node['x-conditions'] : []
+    for (const condition of conditions) {
+      if (!isRecord(condition) || !isRecord(condition.when) || typeof condition.when.path !== 'string') continue
+      const path = condition.when.path
+      const conditionKey = path.startsWith('/')
+        ? path.slice(1).replace(/~1/g, '/').replace(/~0/g, '~') : ''
+      if (!conditionKey || result[conditionKey] !== condition.when.equals) continue
+      const conditionalRequired = Array.isArray(condition.required) ? condition.required : []
+      for (const childKey of conditionalRequired) {
+        if (typeof childKey === 'string' && !(childKey in result) && childKey in properties) {
+          result[childKey] = sampleSchemaValue(properties[childKey], childKey)
+        }
+      }
+      const forbidden = Array.isArray(condition.forbidden) ? condition.forbidden : []
+      for (const childKey of forbidden) if (typeof childKey === 'string') delete result[childKey]
+    }
+    return result
+  }
+
+  if (node.type === 'string') {
+    const examples: Record<string, string> = {
+      open_id: 'u1', role_id: 'r1', role_name: '测试角色',
+      original_server_id: 's1', original_server_name: '一区',
+      current_server_id: 'cs1', current_server_name: '当前一区',
+      profession_id: 'p1', profession_name: '战士',
+      family_id: 'f1', family_name: '测试帮派',
+      content: '这是一条测试消息', message_id: 'msg-001',
+      ip: '127.0.0.1', server_id: 's1', server_name: '一区'
+    }
+    return examples[key] ?? 'example'
+  }
+  if (node.type === 'integer') {
+    const minimum = typeof node.minimum === 'number' ? node.minimum : 1
+    const value = Math.max(1, minimum)
+    return typeof node.maximum === 'number' ? Math.min(value, node.maximum) : value
+  }
+  if (node.type === 'boolean') return true
+  return null
+}
+function createPreviewBody(item: Definition): Record<string, unknown> {
+  const generated = sampleSchemaValue(item.schema)
+  const ext = isRecord(generated) ? generated : {}
+  const eventTime = Date.now()
+  if (item.scope === 'server') {
+    return {
+      game_code: 'game_demo',
+      region_code: 'region_demo',
+      server_group_code: 'group_demo',
+      event: item.code,
+      event_time_ms: eventTime,
+      ext
+    }
+  }
+  return { event: item.code, event_time_ms: eventTime, ext }
+}
+function clearPreviewResult() {
+  previewOutput.value = ''
+  previewError.value = ''
+}
+function onPreviewEventChange() {
+  const selected = selectedPreviewDefinition.value
+  previewPlatformCode.value = ''
+  previewBodyTouched.value = false
+  previewBody.value = selected ? pretty(createPreviewBody(selected)) : ''
+  clearPreviewResult()
+}
+function onPreviewSourceChange() {
+  const selected = selectedPreviewDefinition.value
+  if (!selected) {
+    previewEventKey.value = ''
+    previewPlatformCode.value = ''
+    previewBody.value = ''
+  } else {
+    previewBodyTouched.value = false
+    previewBody.value = pretty(createPreviewBody(selected))
+    if (!previewPlatforms.value.some(item => item.code === previewPlatformCode.value)) {
+      previewPlatformCode.value = ''
+    }
+  }
+  clearPreviewResult()
+}
+function extractRawObjectField(source: string, field: string): string {
+  const token = '"' + field + '"'
+  const keyIndex = source.indexOf(token)
+  if (keyIndex < 0) throw new Error('预览响应缺少 ' + field + ' 字段')
+  const colonIndex = source.indexOf(':', keyIndex + token.length)
+  if (colonIndex < 0) throw new Error('预览响应格式不正确')
+  let start = colonIndex + 1
+  while (start < source.length && /\s/.test(source[start])) start++
+  if (source[start] !== '{') throw new Error('平台请求结果不是 JSON 对象')
+
+  let depth = 0
+  let inString = false
+  let escaped = false
+  for (let index = start; index < source.length; index++) {
+    const char = source[index]
+    if (inString) {
+      if (escaped) escaped = false
+      else if (char === '\\') escaped = true
+      else if (char === '"') inString = false
+      continue
+    }
+    if (char === '"') inString = true
+    else if (char === '{') depth++
+    else if (char === '}') {
+      depth--
+      if (depth === 0) return source.slice(start, index + 1)
+    }
+  }
+  throw new Error('平台请求 JSON 不完整')
+}
+function previewFailureMessage(error: unknown): string {
+  const responseData = (error as { response?: { data?: unknown } } | null)?.response?.data
+  if (typeof responseData === 'string') {
+    try {
+      const payload: unknown = JSON.parse(responseData)
+      if (isRecord(payload) && typeof payload.message === 'string') return payload.message
+    } catch { /* Keep the standard HTTP error message. */ }
+  }
+  return apiErrorMessage(error, '事件预览失败')
+}
+async function copyPreview(value: string) {
+  if (!value) return
+  try {
+    await navigator.clipboard.writeText(value)
+    ElMessage.success('JSON 已复制')
+  } catch {
+    ElMessage.warning('复制失败，请手动选择文本复制')
+  }
+}
+let previewTimer: ReturnType<typeof setTimeout> | undefined
+let previewRevision = 0
+function schedulePreview() {
+  if (previewTimer !== undefined) clearTimeout(previewTimer)
+  previewRevision++
+  if (!selectedPreviewDefinition.value || !selectedPreviewPlatform.value) {
+    clearPreviewResult()
+    return
+  }
+  const revision = previewRevision
+  previewTimer = setTimeout(() => {
+    previewTimer = undefined
+    void preview(revision)
+  }, 350)
+}
+watch(previewBody, schedulePreview)
+watch(previewPlatformCode, schedulePreview)
+watch(previewDefinitions, items => {
+  if (previewEventKey.value && !items.some(item => defKey(item) === previewEventKey.value)) {
+    previewEventKey.value = ''
+    previewPlatformCode.value = ''
+    previewBody.value = ''
+    clearPreviewResult()
+  }
+})
+watch(previewPlatforms, items => {
+  if (previewPlatformCode.value && !items.some(item => item.code === previewPlatformCode.value)) {
+    previewPlatformCode.value = ''
+    clearPreviewResult()
+  }
+})
+watch(() => selectedPreviewDefinition.value?.schema, () => {
+  const selected = selectedPreviewDefinition.value
+  if (selected && !previewBodyTouched.value) previewBody.value = pretty(createPreviewBody(selected))
+}, { deep: true })
+watch(() => previewDraft.value ? draft.value : null, () => {
+  if (selectedPreviewDefinition.value && selectedPreviewPlatform.value) schedulePreview()
+}, { deep: true })
+watch(busy, value => { if (!value) schedulePreview() })
+
+async function preview(expectedRevision?: number) {
+  const selected = selectedPreviewDefinition.value
+  const platform = selectedPreviewPlatform.value
+  if (!draft.value || !selected || !platform || busy.value || previewBusy.value) return
+  if (expectedRevision !== undefined && expectedRevision !== previewRevision) return
+  if (previewTimer !== undefined) {
+    clearTimeout(previewTimer)
+    previewTimer = undefined
+  }
+  const requestRevision = previewRevision
+  clearPreviewResult()
+
+  try {
+    const parsed: unknown = JSON.parse(previewBody.value)
+    if (!isRecord(parsed)) throw new Error('游戏请求必须是 JSON 对象')
+    if (parsed.event !== selected.code) throw new Error('JSON 中 event 必须与所选事件一致')
+  } catch (error) {
+    previewError.value = error instanceof Error ? error.message : '游戏请求 JSON 格式不正确'
+    return
+  }
+
+  // Keep the original body bytes so large int64 values are not rounded by JavaScript.
+  const header = JSON.stringify({
+    scope: selected.scope,
+    platformCode: platform.code,
+    ...(previewDraft.value ? { catalog: draft.value } : {})
+  })
+  const body = header.slice(0, -1) + ',"body":' + previewBody.value.trim() + '}'
+  previewBusy.value = true
+  try {
+    const response = await sdkAdminApi.post(path + '/preview', body, {
+      responseType: 'text',
+      transformResponse: [(data: unknown) => data]
+    })
+    const rawResponse = typeof response.data === 'string' ? response.data : pretty(response.data)
+    const output = extractRawObjectField(rawResponse, 'body')
+    JSON.parse(output)
+    if (requestRevision === previewRevision) previewOutput.value = output
+  } catch (error) {
+    if (requestRevision === previewRevision) {
+      previewOutput.value = ''
+      previewError.value = previewFailureMessage(error)
+    }
+  } finally {
+    previewBusy.value = false
+    if (requestRevision !== previewRevision && selectedPreviewDefinition.value && selectedPreviewPlatform.value) {
+      schedulePreview()
+    }
+  }
+}
+onUnmounted(() => {
+  if (previewTimer !== undefined) clearTimeout(previewTimer)
+})
 onMounted(()=>void reload())
 </script>
 
@@ -174,7 +429,7 @@ onMounted(()=>void reload())
    <div><div class="eyebrow">EVENT CATALOG</div><h1>事件管理</h1><p class="muted">全局事件定义、上报平台与字段映射。不受顶部当前游戏选择影响。</p></div>
    <div class="panel-actions"><el-tag v-if="dirty" type="warning">未发布</el-tag><el-button :disabled="busy" @click="reload">重新加载</el-button><el-button type="primary" :loading="busy" :disabled="!dirty" @click="publish">发布配置</el-button></div>
   </div>
-  <el-alert title="修改先保存在页面草稿中。建议先模拟，再发布；不会真实发送平台请求。" type="info" :closable="false" show-icon />
+  <el-alert title="修改先保存在页面草稿中。可在事件预览中查看游戏请求和平台转换结果；不会真实发送平台请求。" type="info" :closable="false" show-icon />
   <section class="channel-detail-panel" v-loading="busy">
    <el-empty v-if="!draft" description="未加载事件目录，请重新加载" />
    <template v-else>
@@ -182,7 +437,7 @@ onMounted(()=>void reload())
      <el-tab-pane :label="'事件定义（'+draft.definitions.length+'）'" name="definitions"/>
      <el-tab-pane :label="'平台配置（'+draft.platforms.length+'）'" name="platforms"/>
      <el-tab-pane :label="'事件映射（'+draft.mappings.length+'）'" name="mappings"/>
-     <el-tab-pane label="模拟测试" name="preview"/>
+     <el-tab-pane label="事件预览" name="preview"/>
     </el-tabs>
     <div v-if="tab!=='preview'" class="event-tools">
      <el-input v-model="search" clearable placeholder="搜索编码或名称" style="max-width:280px"/>
@@ -209,9 +464,49 @@ onMounted(()=>void reload())
      <el-table-column label="操作" width="130"><template #default="{row}"><el-button link type="primary" @click="openMapping(row)">编辑</el-button><el-button link type="danger" @click="removeMapping(row)">删除</el-button></template></el-table-column>
     </el-table>
     <div v-if="tab==='preview'">
-     <div class="event-tools"><el-select v-model="previewScope" style="width:140px"><el-option label="游戏事件" value="game"/><el-option label="区服事件" value="server"/></el-select><el-select v-model="previewPlatform" style="width:180px" placeholder="上报平台"><el-option v-for="p in draft.platforms" :key="p.code" :label="p.name+' / '+p.code" :value="p.code"/></el-select><el-checkbox v-model="previewDraft">使用当前草稿</el-checkbox><el-button type="primary" :loading="busy" @click="preview">模拟转换</el-button></div>
-     <div class="event-preview"><div><h3>游戏请求 JSON</h3><el-input v-model="previewBody" type="textarea" :rows="16" spellcheck="false"/></div><div><h3>平台请求预览</h3><pre>{{previewOutput||'暂无结果'}}</pre></div></div>
+     <div class="event-tools">
+      <div class="preview-select">
+       <span>事件类型</span>
+       <el-select v-model="previewEventKey" clearable filterable placeholder="选择事件类型" style="width:260px" @change="onPreviewEventChange">
+        <el-option v-for="item in previewDefinitions" :key="defKey(item)" :label="(item.scope==='game'?'游戏事件':'区服事件')+' / '+item.name+' / '+item.code" :value="defKey(item)"/>
+       </el-select>
+      </div>
+      <div class="preview-select">
+       <span>平台类型</span>
+       <el-select v-model="previewPlatformCode" clearable filterable placeholder="选择平台类型" style="width:220px" :disabled="!selectedPreviewDefinition || !previewPlatforms.length">
+        <el-option v-for="item in previewPlatforms" :key="item.code" :label="item.name+' / '+item.code" :value="item.code"/>
+       </el-select>
+      </div>
+      <el-checkbox v-model="previewDraft" @change="onPreviewSourceChange">使用当前草稿</el-checkbox>
+      <el-button type="primary" plain :loading="previewBusy" :disabled="!selectedPreviewDefinition || !selectedPreviewPlatform" @click="preview()">刷新预览</el-button>
+      <el-text v-if="selectedPreviewDefinition && !previewPlatforms.length" type="warning" size="small">该事件暂无启用的平台映射</el-text>
+     </div>
+     <div class="event-preview">
+      <div class="event-preview-pane">
+       <div class="event-preview-heading">
+        <div><h3>游戏请求 JSON</h3><span v-if="selectedPreviewDefinition" class="preview-subtitle">{{selectedPreviewDefinition.name}} / {{selectedPreviewDefinition.code}}</span></div>
+        <div class="panel-actions"><el-tag size="small">可编辑</el-tag><el-button link :disabled="!previewBody" @click="copyPreview(previewBody)">复制</el-button></div>
+       </div>
+       <el-input v-model="previewBody" type="textarea" :rows="22" resize="none" spellcheck="false" autocomplete="off"
+                 :readonly="!selectedPreviewDefinition" :placeholder="selectedPreviewDefinition?'可直接编辑游戏请求 JSON，修改后自动更新右侧预览':'请选择事件类型，自动生成游戏请求 JSON'"
+                 @input="previewBodyTouched=true"/>
+      </div>
+      <div class="event-preview-pane">
+       <div class="event-preview-heading">
+        <div><h3>平台请求 JSON</h3><span v-if="selectedPreviewPlatform" class="preview-subtitle">{{selectedPreviewPlatform.name}} / {{selectedPreviewPlatform.platformEvent}}</span></div>
+        <div class="panel-actions">
+         <el-tag v-if="previewBusy" size="small" type="info">转换中</el-tag>
+         <el-tag v-else-if="previewOutput" size="small" type="success">转换成功</el-tag>
+         <el-tag v-else-if="previewError" size="small" type="danger">转换失败</el-tag>
+         <el-button link :disabled="!previewOutput" @click="copyPreview(previewOutput)">复制</el-button>
+        </div>
+       </div>
+       <el-input :model-value="previewOutput" type="textarea" :rows="22" resize="none" spellcheck="false" readonly
+                 :placeholder="!selectedPreviewDefinition?'请选择事件类型':!selectedPreviewPlatform?'请选择平台类型，查看该事件的平台请求 JSON':'等待转换结果...'"/>
+      </div>
+     </div>
      <el-alert v-if="previewError" :title="previewError" type="error" :closable="false"/>
+     <el-alert v-else-if="selectedPreviewDefinition" title="事件预览只执行参数校验和字段映射，不会真实发送平台请求。" type="info" :closable="false" show-icon/>
     </div>
    </template>
   </section>
@@ -244,9 +539,15 @@ onMounted(()=>void reload())
 </template>
 
 <style scoped>
-.event-tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0 18px}
+.event-tools{display:flex;align-items:flex-end;gap:14px;flex-wrap:wrap;margin:12px 0 18px}
+.preview-select{display:flex;flex-direction:column;gap:5px}
+.preview-select>span{font-size:12px;color:var(--el-text-color-secondary)}
 .event-preview{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin-bottom:16px}
-.event-preview pre{white-space:pre-wrap;overflow-wrap:anywhere;min-height:300px;max-height:520px;overflow:auto;padding:12px;border:1px solid var(--el-border-color);border-radius:6px;background:var(--el-fill-color-light)}
-:deep(textarea){font-family:ui-monospace,Consolas,monospace}
-@media(max-width:900px){.event-preview{grid-template-columns:1fr}}
+.event-preview-pane{min-width:0}
+.event-preview-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;min-height:34px}
+.event-preview-heading h3{margin:0;font-size:16px}
+.preview-subtitle{display:block;margin-top:4px;color:var(--el-text-color-secondary);font-size:12px}
+.event-preview-pane :deep(.el-textarea__inner){min-height:420px!important;height:420px;resize:none;padding:14px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:13px;line-height:1.65}
+:deep(textarea){font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+@media(max-width:900px){.event-preview{grid-template-columns:1fr}.event-preview-pane :deep(.el-textarea__inner){height:340px;min-height:340px!important}}
 </style>
