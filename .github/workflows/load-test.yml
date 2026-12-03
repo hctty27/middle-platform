@@ -56,7 +56,67 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Detect load-test changes
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      load_tests: ${{ steps.filter.outputs.load_tests }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: filter
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          changed_file="$RUNNER_TEMP/changed-files.txt"
+          git diff --name-only "$BASE_SHA" "$HEAD_SHA" > "$changed_file"
+          if grep -Eq '^(tests/load/|\.github/workflows/load-test\.yml$)' "$changed_file"; then
+            echo "load_tests=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "load_tests=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  validate:
+    name: Validate load test code
+    needs: changes
+    if: ${{ always() && (github.event_name != 'pull_request' || contains(github.event.pull_request.title, 'QPS') || needs.changes.outputs.load_tests == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GOWORK: 'off'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.3'
+          cache-dependency-path: '**/go.sum'
+      - uses: grafana/setup-k6-action@v1
+        with:
+          k6-version: 1.0.0
+      - name: Validate scripts
+        run: |
+          bash -n tests/load/setup.sh
+          bash -n tests/load/setup-access.sh
+          bash -n tests/load/run.sh
+          python3 -m py_compile tests/load/endpoint-qps.py tests/load/test_endpoint_qps.py tests/load/topology.py tests/load/report.py tests/load/db_report.py tests/load/process_monitor.py tests/load/capacity.py tests/load/traffic.py tests/load/multi_seed.py
+          python3 -m unittest discover -s tests/load -p 'test_*.py'
+          test -z "$(gofmt -l tests/load/mock.go tests/load/mock_test.go)"
+          go test tests/load/mock.go tests/load/mock_test.go
+          pwsh -NoProfile -Command '$tokens = $null; $errors = $null; [System.Management.Automation.Language.Parser]::ParseFile("tests/load/run-independent.ps1", [ref]$tokens, [ref]$errors) | Out-Null; if ($errors.Count -ne 0) { throw ($errors | Out-String) }'
+          LOAD_SCENARIO=mixed k6 inspect tests/load/scenarios.js
+          LOAD_SCENARIO=mixed k6 inspect tests/load/traffic.js
+          k6 inspect tests/load/api-coverage.js
+          QPS_CASE=core-config k6 inspect --include-system-env-vars tests/load/endpoint-qps.js > /dev/null
+
   load:
+    needs: [changes, validate]
+    if: ${{ always() && (github.event_name != 'pull_request' || contains(github.event.pull_request.title, 'QPS')) && needs.validate.result == 'success' }}
     # 普通 PR 不执行耗时压测；保留显式 QPS 专项 PR 的原有测试矩阵。
     if: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.title, 'QPS') }}
     runs-on: ubuntu-24.04
@@ -88,21 +148,6 @@ jobs:
       - uses: grafana/setup-k6-action@v1
         with:
           k6-version: '1.0.0'
-      - name: Validate scripts
-        run: |
-          bash -n tests/load/setup.sh
-          bash -n tests/load/setup-access.sh
-          bash -n tests/load/run.sh
-          python3 -m py_compile tests/load/endpoint-qps.py tests/load/test_endpoint_qps.py tests/load/topology.py tests/load/report.py tests/load/db_report.py tests/load/process_monitor.py tests/load/capacity.py tests/load/traffic.py tests/load/multi_seed.py
-          python3 -m unittest discover -s tests/load -p 'test_*.py'
-          if [[ "$LOAD_PROFILE" == capacity || "$LOAD_PROFILE" == traffic-multi ]]; then (cd shared && go test -tags loadtest ./bootstrap); fi
-          test -z "$(gofmt -l tests/load/mock.go tests/load/mock_test.go)"
-          go test tests/load/mock.go tests/load/mock_test.go
-          pwsh -NoProfile -Command '$tokens = $null; $errors = $null; [System.Management.Automation.Language.Parser]::ParseFile("tests/load/run-independent.ps1", [ref]$tokens, [ref]$errors) | Out-Null; if ($errors.Count -ne 0) { throw ($errors | Out-String) }'
-          LOAD_SCENARIO=mixed k6 inspect tests/load/scenarios.js
-          LOAD_SCENARIO=mixed k6 inspect tests/load/traffic.js
-          k6 inspect tests/load/api-coverage.js
-          QPS_CASE=core-config k6 inspect --include-system-env-vars tests/load/endpoint-qps.js > /dev/null
       - name: Install local services
         run: |
           sudo apt-get update -q

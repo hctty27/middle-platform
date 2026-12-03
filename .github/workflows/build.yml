@@ -11,22 +11,22 @@ permissions:
   contents: read
 
 concurrency:
-  group: \${{ github.workflow }}-\${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: \${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # 先识别变更模块，避免无关模块占用 Runner。
   changes:
     name: Detect changed paths
-    if: \${{ github.event_name != 'workflow_dispatch' }}
+    if: ${{ github.event_name != 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     outputs:
-      go: \${{ steps.filter.outputs.go }}
-      access: \${{ steps.filter.outputs.access }}
-      admin: \${{ steps.filter.outputs.admin }}
-      sdk_client_java: \${{ steps.filter.outputs.sdk_client_java }}
-      integration: \${{ steps.filter.outputs.integration }}
+      go: ${{ steps.filter.outputs.go }}
+      access: ${{ steps.filter.outputs.access }}
+      admin: ${{ steps.filter.outputs.admin }}
+      sdk_client_java: ${{ steps.filter.outputs.sdk_client_java }}
+      integration: ${{ steps.filter.outputs.integration }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -35,10 +35,10 @@ jobs:
         id: filter
         shell: bash
         env:
-          EVENT_NAME: \${{ github.event_name }}
-          BASE_SHA: \${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: \${{ github.event.pull_request.head.sha || github.sha }}
-          BEFORE_SHA: \${{ github.event.before }}
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
         run: |
           set -euo pipefail
           if [[ "$EVENT_NAME" == "pull_request" ]]; then
@@ -82,7 +82,7 @@ jobs:
   go:
     name: Go config center
     needs: changes
-    if: \${{ always() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.go == 'true') }}
+    if: ${{ always() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.go == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
@@ -122,7 +122,7 @@ jobs:
   access:
     name: Go access
     needs: changes
-    if: \${{ always() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.access == 'true') }}
+    if: ${{ always() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.access == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -149,7 +149,7 @@ jobs:
   admin:
     name: Vue admin
     needs: changes
-    if: \${{ always() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.admin == 'true') }}
+    if: ${{ always() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.admin == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
@@ -172,7 +172,7 @@ jobs:
   sdk-client-java:
     name: Java game SDK client
     needs: changes
-    if: \${{ always() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.sdk_client_java == 'true') }}
+    if: ${{ always() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.sdk_client_java == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     defaults:
@@ -194,7 +194,7 @@ jobs:
   integration:
     name: Go MySQL manual SQL + two instances + Webhook E2E
     needs: changes
-    if: \${{ always() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.integration == 'true') }}
+    if: ${{ always() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.integration == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     env:
@@ -239,26 +239,26 @@ jobs:
   ci-gate:
     name: CI Gate
     needs: [changes, go, access, admin, integration, sdk-client-java]
-    if: \${{ always() }}
+    if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Require only affected checks to pass
         shell: bash
         env:
-          EVENT_NAME: \${{ github.event_name }}
-          CHANGES_RESULT: \${{ needs.changes.result }}
-          CHANGES_REQUIRED: \${{ github.event_name != 'workflow_dispatch' }}
-          GO_REQUIRED: \${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.go == 'true' }}
-          GO_RESULT: \${{ needs.go.result }}
-          ACCESS_REQUIRED: \${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.access == 'true' }}
-          ACCESS_RESULT: \${{ needs.access.result }}
-          ADMIN_REQUIRED: \${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.admin == 'true' }}
-          ADMIN_RESULT: \${{ needs.admin.result }}
-          JAVA_REQUIRED: \${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.sdk_client_java == 'true' }}
-          JAVA_RESULT: \${{ needs.sdk-client-java.result }}
-          INTEGRATION_REQUIRED: \${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.integration == 'true' }}
-          INTEGRATION_RESULT: \${{ needs.integration.result }}
+          EVENT_NAME: ${{ github.event_name }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          CHANGES_REQUIRED: ${{ github.event_name != 'workflow_dispatch' }}
+          GO_REQUIRED: ${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.go == 'true' }}
+          GO_RESULT: ${{ needs.go.result }}
+          ACCESS_REQUIRED: ${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.access == 'true' }}
+          ACCESS_RESULT: ${{ needs.access.result }}
+          ADMIN_REQUIRED: ${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.admin == 'true' }}
+          ADMIN_RESULT: ${{ needs.admin.result }}
+          JAVA_REQUIRED: ${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.sdk_client_java == 'true' }}
+          JAVA_RESULT: ${{ needs.sdk-client-java.result }}
+          INTEGRATION_REQUIRED: ${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.integration == 'true' }}
+          INTEGRATION_RESULT: ${{ needs.integration.result }}
         run: |
           set -euo pipefail
           check_job() {
