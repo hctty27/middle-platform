@@ -211,6 +211,37 @@ func TestLookupMySQL(t *testing.T) {
 		}
 	}
 
+	// 执行 V0031 的数据转换后，旧配置会分别复制到两个环境。
+	if _, err := db.ExecContext(ctx, `
+		UPDATE sdk_channel_app
+		SET config=JSON_SET(
+			config,
+			'$.features',
+			JSON_OBJECT(
+				'test', JSON_EXTRACT(config, '$.features'),
+				'prod', JSON_EXTRACT(config, '$.features')
+			)
+		)
+		WHERE id=10
+		  AND JSON_TYPE(JSON_EXTRACT(config, '$.features'))='OBJECT'
+		  AND NOT (
+			JSON_TYPE(JSON_EXTRACT(config, '$.features.test'))='OBJECT'
+			AND JSON_TYPE(JSON_EXTRACT(config, '$.features.prod'))='OBJECT'
+		  )`); err != nil {
+		t.Fatal(err)
+	}
+	for _, env := range []string{"test", "prod"} {
+		publicConfig, err := store.LookupPublicConfig(ctx, "app1001", env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var featureValues map[string]any
+		if err := json.Unmarshal(publicConfig.Features, &featureValues); err != nil ||
+			featureValues["checkText"] != float64(1) {
+			t.Fatalf("%s migrated features were not copied: %s err=%v", env, publicConfig.Features, err)
+		}
+	}
+
 	// 新格式按请求环境返回独立对象，不泄漏另一环境的配置。
 	environmentConfig := `{"tsKey":"abc","features":{"test":{"checkText":1,"ratio":1.5,"mode":"test","enabled":true,"nested":{"flag":false,"empty":null},"languages":["zh-CN",2,true]},"prod":{"checkText":0,"ratio":2.5,"mode":"prod","enabled":false,"nested":{"flag":true},"languages":["en-US"]}}}`
 	if _, err := db.ExecContext(ctx, "UPDATE sdk_channel_app SET config=? WHERE id=10", environmentConfig); err != nil {
