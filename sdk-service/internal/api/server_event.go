@@ -83,11 +83,6 @@ func parseServerEvent(w http.ResponseWriter, r *http.Request) (model.ServerEvent
 }
 
 func serveServerEvent(w http.ResponseWriter, r *http.Request, notifier ServerEventNotifier) {
-	modes := r.Header.Values("X-Report-Mode")
-	if len(modes) > 1 || (len(modes) == 1 && modes[0] != "sync") {
-		writeJSON(w, 400, response{Code:400, Message:"仅支持同步上报"})
-		return
-	}
 	input, raw, err := parseServerEvent(w, r)
 	if err != nil {
 		if errors.Is(err, errOutboundTooLarge) {
