@@ -27,6 +27,6 @@
 
 - GET `/api/sdk/admin/event-catalog`：读取完整事件目录，返回 revision、definitions、platforms、mappings。
 - PUT 同路径：提交完整目录及 GET 的 revision，在事务中校验并发布；并发修改返回 409。通过 natural key 保持已有记录 ID，存量事件和平台只允许禁用，不允许删除；普通新增事件可删除。单条映射修改时 version 递增。
-- POST `/api/sdk/admin/event-catalog/preview`：输入 {scope,platformCode,body}，使用已发布配置和实际 SDK Service 事件引擎生成 JSON；不发送 HTTP、不保存游戏事件。
+- POST `/api/sdk/admin/event-catalog/preview`：输入 {scope,platformCode,body}，使用已发布配置或可选 catalog 草稿和实际 SDK Service 事件引擎生成 JSON；不发送 HTTP、不保存游戏事件。
 
-当前 PUT 即发布，未实现独立草稿、历史版本回滚及未发布配置预览。新增平台仅可使用现有协议；渠道应用目前仍只支持方舟和玩心的选择。管理页面及后续协议扩展另行接入。部署前执行 V0028。
+当前 PUT 即发布；管理页面保留本地草稿，预览可传入完整 catalog（含 revision），在回滚事务中校验及转换，不提交配置。尚无持久化草稿与历史版本回滚。新增平台仅可使用现有协议；渠道应用目前仍只支持方舟和玩心的选择。管理页面及后续协议扩展另行接入。部署前执行 V0028。

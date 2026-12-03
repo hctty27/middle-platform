@@ -48,7 +48,10 @@ func TestEventCatalogAdminMySQL(t *testing.T){
  candidate:=get()
  candidate.Definitions=append(candidate.Definitions,eventAdminDefinition{Scope:"server",Code:"server_online",Name:"在线人数",Aliases:[]string{},ValidationMode:"schema",Schema:json.RawMessage(`{"type":"object","additionalProperties":false,"required":["count"],"properties":{"count":{"type":"integer","minimum":0}}}`),Enabled:&enabled})
  candidate.Mappings=append(candidate.Mappings,eventAdminMapping{Scope:"server",EventCode:"server_online",PlatformCode:"wanxin",PlatformEvent:"online_notice",Rules:json.RawMessage(`[{"from":"/ext/count","to":"/ext/count","required":true},{"from":"/event_time_ms","to":"/ext/timestamp","transform":"unix_ms_to_sec"}]`),Enabled:&enabled})
- rec:=request("PUT",path,candidate);if rec.Code!=200{t.Fatalf("publish %d: %s",rec.Code,rec.Body)}
+ draftPreview:=map[string]any{"scope":"server","platformCode":"wanxin","body":json.RawMessage(`{"game_code":"g","region_code":"r","server_group_code":"sg","event":"server_online","event_time_ms":1000,"ext":{"count":0}}`),"catalog":candidate}
+ rec:=request("POST",path+"/preview",draftPreview);if rec.Code!=200||!strings.Contains(rec.Body.String(),`"body":{"event":"online_notice","ext":{"count":0,"timestamp":1}}`){t.Fatalf("draft preview %d %s",rec.Code,rec.Body)}
+ if get().Revision!=original.Revision{t.Fatal("draft preview published configuration")}
+ rec=request("PUT",path,candidate);if rec.Code!=200{t.Fatalf("publish %d: %s",rec.Code,rec.Body)}
  current:=get();if current.Revision==original.Revision||len(current.Definitions)!=8||len(current.Mappings)!=9{t.Fatal("publish not visible")}
  rec=request("PUT",path,candidate);if rec.Code!=409{t.Fatalf("stale update %d %s",rec.Code,rec.Body)}
  preview:=map[string]any{"scope":"server","platformCode":"wanxin","body":json.RawMessage(`{"game_code":"g","region_code":"r","server_group_code":"sg","event":"server_online","event_time_ms":1793700000123,"ext":{"count":0}}`)}

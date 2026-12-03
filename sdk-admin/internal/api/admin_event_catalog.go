@@ -8,6 +8,7 @@ import (
  "encoding/json"
  "errors"
  "fmt"
+ "log/slog"
  "net/http"
  "regexp"
  "strings"
@@ -157,10 +158,13 @@ func stageEventCatalog(ctx context.Context,tx *sql.Tx,old,c eventAdminCatalog)er
   if err!=nil{return err};platforms[p.Code]=true
  }
  for _,m:=range c.Mappings{
+  var platformID,definitionID int64
+  if err:=tx.QueryRowContext(ctx,"SELECT id FROM sdk_event_platform WHERE code=?",m.PlatformCode).Scan(&platformID);err!=nil{return err}
+  if err:=tx.QueryRowContext(ctx,"SELECT id FROM sdk_event_definition WHERE event_scope=? AND event_code=?",m.Scope,m.EventCode).Scan(&definitionID);err!=nil{return err}
   _,err:=tx.ExecContext(ctx,`INSERT INTO sdk_platform_event_mapping(platform_id,definition_id,platform_event,mapping_config,enabled)
- SELECT p.id,d.id,?,?,? FROM sdk_event_platform p JOIN sdk_event_definition d ON d.event_scope=? AND d.event_code=? WHERE p.code=?
- ON DUPLICATE KEY UPDATE version=version+IF(platform_event<>VALUES(platform_event) OR mapping_config<>VALUES(mapping_config) OR enabled<>VALUES(enabled),1,0),
- platform_event=VALUES(platform_event),mapping_config=VALUES(mapping_config),enabled=VALUES(enabled)`,m.PlatformEvent,[]byte(m.Rules),*m.Enabled,m.Scope,m.EventCode,m.PlatformCode)
+ VALUES(?,?,?,?,?)
+ ON DUPLICATE KEY UPDATE version=version+IF(platform_event<>VALUES(platform_event) OR mapping_config<>CAST(VALUES(mapping_config) AS JSON) OR enabled<>VALUES(enabled),1,0),
+ platform_event=VALUES(platform_event),mapping_config=VALUES(mapping_config),enabled=VALUES(enabled)`,platformID,definitionID,m.PlatformEvent,[]byte(m.Rules),*m.Enabled)
   if err!=nil{return err};mappings[mappingKey(m)]=true
  }
  for _,m:=range old.Mappings{if !mappings[mappingKey(m)]{
@@ -197,7 +201,7 @@ func (h *adminStore) publishEventCatalog(w http.ResponseWriter,r *http.Request){
  old,err:=readEventCatalog(ctx,tx);if err!=nil{adminError(w,500,"读取事件配置失败");return}
  if old.Revision!=input.Revision{adminError(w,409,"事件配置已变化，请重新加载");return}
  if err:=stageEventCatalog(ctx,tx,old,input);err!=nil{
-  if eventconfig.IsConfigError(err){adminError(w,400,"事件配置未通过运行时校验")}else{adminError(w,409,"无法保存事件配置，请检查引用和约束")}
+  if eventconfig.IsConfigError(err){adminError(w,400,"事件配置未通过运行时校验")}else{slog.Error("事件配置保存失败","error",err);adminError(w,409,"无法保存事件配置，请检查引用和约束")}
   return
  }
  out,err:=readEventCatalog(ctx,tx);if err!=nil||tx.Commit()!=nil{adminError(w,500,"提交事件配置失败");return}
@@ -209,11 +213,25 @@ func (h *adminStore) previewEventCatalog(w http.ResponseWriter,r *http.Request){
   Scope string `json:"scope"`
   PlatformCode string `json:"platformCode"`
   Body json.RawMessage `json:"body"`
+  Catalog *eventAdminCatalog `json:"catalog,omitempty"`
  }
  if !adminDecode(w,r,&input){return}
  if (input.Scope!="game"&&input.Scope!="server")||!eventCodePattern.MatchString(input.PlatformCode)||len(input.Body)==0{adminError(w,400,"预览参数不合法");return}
  if h.db==nil{adminError(w,503,"数据库不可用");return}
- out,err:=eventconfig.Preview(r.Context(),h.db,input.Scope,input.PlatformCode,input.Body)
+ ctx:=r.Context()
+ var q eventconfig.Queryer=h.db
+ if input.Catalog!=nil{
+  if err:=validateAdminCatalog(*input.Catalog);err!=nil{adminError(w,400,err.Error());return}
+  tx,err:=h.db.BeginTx(ctx,nil);if err!=nil{adminError(w,500,"开启预览事务失败");return};defer tx.Rollback()
+  if txLockRevision(ctx,tx)!=nil{adminError(w,500,"锁定配置失败");return}
+  old,err:=readEventCatalog(ctx,tx);if err!=nil{adminError(w,500,"读取事件配置失败");return}
+  if old.Revision!=input.Catalog.Revision{adminError(w,409,"事件配置已变化，请重新加载");return}
+  if err:=stageEventCatalog(ctx,tx,old,*input.Catalog);err!=nil{
+   if eventconfig.IsConfigError(err){adminError(w,400,"草稿配置未通过校验")}else{slog.Error("事件配置预览失败","error",err);adminError(w,409,"草稿配置无法应用，请检查引用和约束")};return
+  }
+  q=tx // Never commit this transaction; preview must not publish the draft.
+ }
+ out,err:=eventconfig.Preview(ctx,q,input.Scope,input.PlatformCode,input.Body)
  if err!=nil{
   if eventconfig.IsConfigError(err){adminError(w,400,"事件参数、平台支持范围或映射配置不合法")}else{adminError(w,500,"事件预览失败")}
   return
