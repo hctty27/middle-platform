@@ -5,11 +5,19 @@ on:
   pull_request:
     branches: [main]
     paths:
+      # Keep the workflow/check visible for application PRs; the changes job below
+      # skips packaging jobs unless packaging-related files actually changed.
+      - 'config-center/**'
+      - 'config-center-access/**'
+      - 'sdk-core/**'
+      - 'sdk-service/**'
+      - 'sdk-admin/**'
+      - 'shared/**'
+      - 'admin/**'
       - 'publish/**'
+      - '.gitattributes'
       - 'ops/**'
       - 'run/nginx/**'
-      - 'admin/**'
-      - '.gitattributes'
       - 'scripts/ci_publish_smoke.py'
       - 'scripts/ci_deploy_local_smoke.py'
       - 'scripts/test_rolling_publish.ps1'
