@@ -69,3 +69,7 @@ go build ./cmd/sdk-service
 新标准事件可通过管理后台配置 definition（validation_mode=schema，event_time_ms 为正整数，ext_schema 为受限 JSON Schema）、平台和 mapping（数组，每项 from/to 为对象 JSON Pointer，transform 支持 unix_ms_to_sec / int64_to_string，default 仅缺失时应用，omitEmpty 仅省略空字符串）。当前 schema 子集支持 object（必须 additionalProperties:false）、integer、string、boolean、required、properties、minimum/maximum、minLength/maxLength、enum；不支持数组路径、任意脚本、远程引用或完整 JSON Schema 2020-12。现阶段配置平台仍须通过现有渠道管理支持的渠道编码；不承诺新增签名协议或地址无需代码。管理端编辑和草稿模拟已接入；不实现历史版本与一键回滚。
 
 聊天映射支持 `enum_mapping`（values 为字符串键到 JSON 标量值）、`when`（path、equals 标量，条件不匹配时不输出）、`cents_to_yuan_string`（非负整数分精确转元字符串）。新事件 schema 支持自定义 `x-conditions`，在当前对象内根据单字段值执行 required/forbidden 校验；不是完整标准 JSON Schema if/then/else。方舟家族、私聊、本服、跨服及玩心私聊、本服、跨服沿用原平台契约；玩心家族聊天仍不支持。
+
+### V0030 标准事件 Schema
+
+七类标准事件与自定义事件共享 ext_schema，后台事件定义可编辑字段。标准事件编码不可删除。通用扩展 x-non-blank（Unicode 非空白）、x-trimmed（首尾无空白）、x-max-event-time（整数不晚于顶层事件时间）保留原约束。平台映射直接读取标准请求，默认值仍在映射规则中。新服务暂保留旧目录模式以支持升级：先滚动更新全部 sdk-service 和 sdk-admin 实例，再停止事件配置写入、备份数据库并执行 V0030；不要在旧实例仍运行时应用迁移。V0030 对已有自定义标准事件映射中止并要求人工复核，不覆盖它们；不新增持久表。新库完整初始化已包含 V0030，不重复执行 V0028。静态接口文档仅代表默认 Schema。

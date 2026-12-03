@@ -423,15 +423,18 @@ CREATE DATABASE manual_seconds_access CHARACTER SET utf8mb4 COLLATE utf8mb4_0900
       INSERT INTO sdk_service_channel(service_id,channel_app_id,env,enabled,config)
       SELECT id,602,'test',1,JSON_OBJECT('keep',true) FROM sdk_service WHERE code='event_report';""")
     mysql(database="manual_event_upgrade", script=event_migration)
+    standard_migration = source("db/incremental/V0030__standard_event_schema.sql")
+    mysql(database="manual_event_upgrade", script=standard_migration)
+    mysql(database="manual_event_upgrade", script=standard_migration)
     for database in ("manual_fresh", "manual_event_upgrade"):
         assert_sql(f"""SELECT COUNT(*) FROM information_schema.columns
           WHERE table_schema='{database}' AND table_name IN
           ('sdk_event_definition','sdk_event_platform','sdk_platform_event_mapping')
           AND column_name IN ('created_at','updated_at') AND data_type='datetime'
           AND datetime_precision=0""", "6")
-        assert_sql(f"SELECT COUNT(*) FROM {database}.sdk_event_definition WHERE enabled=1", "7")
+        assert_sql(f"SELECT COUNT(*) FROM {database}.sdk_event_definition WHERE enabled=1 AND validation_mode='schema'", "7")
         assert_sql(f"SELECT COUNT(*) FROM {database}.sdk_event_platform WHERE enabled=1 AND protocol_code='legacy_openapi_v1'", "2")
-        assert_sql(f"SELECT COUNT(*) FROM {database}.sdk_platform_event_mapping WHERE enabled=1 AND version=1", "8")
+        assert_sql(f"SELECT COUNT(*) FROM {database}.sdk_platform_event_mapping WHERE enabled=1 AND version=2", "8")
         assert_sql(f"""SELECT CONCAT(p.code,':',d.event_scope,':',d.event_code,':',m.platform_event)
           FROM {database}.sdk_platform_event_mapping m
           JOIN {database}.sdk_event_definition d ON d.id=m.definition_id

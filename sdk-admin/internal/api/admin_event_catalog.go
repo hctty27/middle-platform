@@ -96,7 +96,7 @@ var eventCodePattern=regexp.MustCompile("^[a-z][a-z0-9_]{0,127}$")
 func catalogName(s string,n int)bool{return strings.TrimSpace(s)==s && s!="" && utf8.RuneCountInString(s)<=n}
 func definitionKey(scope,code string)string{return scope+"/"+code}
 func mappingKey(m eventAdminMapping)string{return definitionKey(m.Scope,m.EventCode)+"/"+m.PlatformCode}
-var legacyEventModes=map[string]string{
+var standardEventModes=map[string]string{
  "game/role_login":"legacy_role","game/role_create":"legacy_role","game/role_offline":"legacy_role",
  "game/role_create_effective":"legacy_role","game/role_active":"legacy_role","game/role_chat":"legacy_chat",
  "server/server_open":"legacy_server",
@@ -105,24 +105,24 @@ func validateAdminCatalog(c eventAdminCatalog)error{
  if c.Definitions==nil||c.Platforms==nil||c.Mappings==nil||len(c.Definitions)>512||len(c.Platforms)>64||len(c.Mappings)>2048{return errors.New("配置列表缺失或超过上限")}
  defs:=map[string]bool{};names:=map[string]bool{};platforms:=map[string]bool{};mappings:=map[string]bool{}
  reserved:=map[string]bool{}
- for key:=range legacyEventModes{reserved[key]=true}
+ for key:=range standardEventModes{reserved[key]=true}
  for _,d:=range c.Definitions{
   key:=definitionKey(d.Scope,d.Code)
   if (d.Scope!="game"&&d.Scope!="server")||!eventCodePattern.MatchString(d.Code)||!catalogName(d.Name,128)||d.Enabled==nil||d.Aliases==nil||len(d.Aliases)>32||defs[key]{return fmt.Errorf("事件定义不合法：%s",key)}
-  if mode,ok:=legacyEventModes[key];ok{
-   if d.ValidationMode!=mode || len(d.Aliases)!=0{return fmt.Errorf("存量事件只允许标准事件名：%s",key)}
+  if mode,ok:=standardEventModes[key];ok{
+   if (d.ValidationMode!="schema" && d.ValidationMode!=mode) || len(d.Aliases)!=0{return fmt.Errorf("存量事件只允许标准事件名：%s",key)}
   }else if d.ValidationMode!="schema"||reserved[key]{return fmt.Errorf("新增事件必须使用 schema 且不能占用标准事件：%s",key)}
   if len(d.Aliases)!=0{return fmt.Errorf("事件别名已停用，请使用唯一标准事件名：%s",key)}
   for _,name:=range []string{d.Code}{
    k:=definitionKey(d.Scope,name)
-   if !eventCodePattern.MatchString(name)||names[k]||reserved[k]&&legacyEventModes[key]==""{return fmt.Errorf("事件编码或别名冲突：%s",k)}
+   if !eventCodePattern.MatchString(name)||names[k]||reserved[k]&&standardEventModes[key]==""{return fmt.Errorf("事件编码或别名冲突：%s",k)}
    names[k]=true
   }
   if err:=eventconfig.ValidateRule(d.ValidationMode,d.Schema,"",nil);err!=nil{return fmt.Errorf("事件 Schema 不合法：%s",key)}
   defs[key]=true
  }
  // Built-in identities cannot be physically removed; disable them explicitly.
- for key:=range legacyEventModes{if !defs[key]{return fmt.Errorf("存量事件不可删除，请禁用：%s",key)}}
+ for key:=range standardEventModes{if !defs[key]{return fmt.Errorf("存量事件不可删除，请禁用：%s",key)}}
  for _,p:=range c.Platforms{
   if !eventCodePattern.MatchString(p.Code)||len(p.Code)>64||!catalogName(p.Name,128)||p.Protocol!="legacy_openapi_v1"||p.Enabled==nil||platforms[p.Code]{return fmt.Errorf("平台配置不合法：%s",p.Code)}
   platforms[p.Code]=true

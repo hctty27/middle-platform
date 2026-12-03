@@ -31,7 +31,7 @@ const platforms = computed(() => (draft.value?.platforms ?? []).filter(p =>
   (p.code + ' ' + p.name).toLowerCase().includes(search.value.toLowerCase())))
 const mappings = computed(() => (draft.value?.mappings ?? []).filter(m =>
   [m.eventCode, m.platformCode, m.platformEvent].join(' ').toLowerCase().includes(search.value.toLowerCase())))
-const builtIn = (d: Definition) => d.validationMode !== 'schema'
+const builtIn = (d: Definition) => ['game/role_login','game/role_create','game/role_offline','game/role_create_effective','game/role_active','game/role_chat','server/server_open'].includes(d.scope+'/'+d.code)
 const builtInPlatform = (p: Platform) => ['fangzhou','wanxin'].includes(p.code)
 const defKey = (d: Definition) => d.scope + '/' + d.code
 const mapKey = (m: Mapping) => m.scope + '/' + m.eventCode + '/' + m.platformCode
@@ -220,7 +220,8 @@ onMounted(()=>void reload())
      <el-form-item label="事件类型"><el-select v-model="definition.scope" :disabled="!!originalKey"><el-option label="游戏事件" value="game"/><el-option label="区服事件" value="server"/></el-select></el-form-item>
      <el-form-item label="事件编码"><el-input v-model="definition.code" :disabled="!!originalKey"/></el-form-item><el-form-item label="事件名称"><el-input v-model="definition.name"/></el-form-item>
      <el-form-item label="校验模式">{{definition.validationMode}}</el-form-item>
-     <el-form-item label="参数 Schema"><el-input v-model="jsonText" type="textarea" :rows="12" :disabled="builtIn(definition)" spellcheck="false"/></el-form-item>
+     <p class="muted">执行 V0030 后标准事件可编辑字段 Schema。支持 object、string、integer、boolean、required、enum、范围、x-conditions、x-non-blank、x-trimmed、x-max-event-time。发布后所有游戏和环境共用。</p>
+     <el-form-item label="参数 Schema"><el-input v-model="jsonText" type="textarea" :rows="12" :disabled="definition.validationMode !== 'schema'" spellcheck="false"/></el-form-item>
      <el-form-item label="启用"><el-switch v-model="definition.enabled"/></el-form-item>
     </template>
     <template v-else-if="editKind==='platforms'">
