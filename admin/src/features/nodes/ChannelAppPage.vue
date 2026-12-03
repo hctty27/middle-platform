@@ -190,7 +190,7 @@ watch(() => props.gameId, () => { active.value = null; appSearch.value = ''; voi
           </div>
           <el-tabs class="channel-tabs">
             <el-tab-pane label="环境绑定">
-              <div class="section-heading"><div><h3>三个环境的区服组</h3>
+              <div class="section-heading"><div><h3>两个环境的区服组</h3>
                 <p class="muted">每个环境只能绑定一个区服组，未使用的环境可以留空。</p></div>
                 <el-button @click="openEditor(active)">调整绑定</el-button></div>
               <el-descriptions :column="1" border>
@@ -200,7 +200,7 @@ watch(() => props.gameId, () => { active.value = null; appSearch.value = ''; voi
               </el-descriptions>
             </el-tab-pane>
             <el-tab-pane label="业务配置">
-              <div class="section-heading"><div><h3>共享业务配置</h3>
+              <div class="section-heading"><div><h3>通用渠道配置</h3>
                 <p class="muted">通用渠道配置在环境间共享；features 分别维护测试环境和正式环境。</p></div>
                 <el-button @click="openEditor(active)">修改配置</el-button></div>
               <ConfigSchemaEditor :model-value="active.config" node-type="channel_app" scope="sdk" readonly />
