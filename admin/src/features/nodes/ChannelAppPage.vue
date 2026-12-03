@@ -5,7 +5,7 @@ import { confirmDiscardChanges, registerUnsavedChecker } from '../../app/unsaved
 import { sdkAdminApi, apiErrorMessage } from '../../api/http'
 import ConfigSchemaEditor from '../../components/ConfigSchemaEditor.vue'
 import ServiceBindingPanel from '../services/ServiceBindingPanel.vue'
-import { getConfigSchema, parseConfigObject, validateConfigAgainstSchema } from '../../api/configSchemaApi'
+import { getConfigSchema, normalizeChannelAppFeaturesConfig, parseConfigObject, validateConfigAgainstSchema } from '../../api/configSchemaApi'
 import type { SdkEnvType } from './types'
 
 type GroupField = 'prodServerGroupId' | 'testServerGroupId'
@@ -43,7 +43,7 @@ const filteredApps = computed(() => apps.value.filter(item =>
   (item.name + item.code).toLowerCase().includes(appSearch.value.trim().toLowerCase())))
 
 function emptyForm(): AppForm {
-  return { code: '', name: '', status: 1, config: '{}', remark: '',
+  return { code: '', name: '', status: 1, config: '{\n  "features": {\n    "test": {},\n    "prod": {}\n  }\n}', remark: '',
     prodServerGroupId: null, testServerGroupId: null }
 }
 function pretty(value: string): string {
@@ -85,7 +85,7 @@ function openEditor(app?: ChannelApp) {
   configEditorError.value = ''
   editing.value = app?.id ?? null
   form.value = app ? {
-    code: app.code, name: app.name, status: app.status, config: pretty(app.config),
+    code: app.code, name: app.name, status: app.status, config: normalizeChannelAppFeaturesConfig(app.config),
     remark: app.remark ?? '',
     prodServerGroupId: app.prodServerGroupId, testServerGroupId: app.testServerGroupId
   } : emptyForm()
@@ -123,7 +123,7 @@ async function saveApp() {
 }
 async function deleteApp(app: ChannelApp) {
   if (!(await confirmDiscardChanges())) return
-  try { await ElMessageBox.confirm(`删除「${app.name}」？请先清空三个环境的区服组绑定。`,
+  try { await ElMessageBox.confirm(`删除「${app.name}」？请先清空测试和正式环境的区服组绑定。`,
     '删除渠道应用', { type: 'warning' }) } catch { return }
   try {
     await sdkAdminApi.delete(`/admin/channel-apps/${app.id}`)
@@ -160,7 +160,7 @@ watch(() => props.gameId, () => { active.value = null; appSearch.value = ''; voi
   <main class="channel-page">
     <div class="page-heading">
       <div><div class="eyebrow">CHANNEL APPLICATIONS</div><h1>渠道应用</h1>
-        <p class="muted">一个 AppID 统一管理正式服、测试服；外部 review 请求共用测试服绑定，两个环境共用一份 JSON 配置。</p></div>
+        <p class="muted">一个 AppID 统一管理正式服、测试服；外部 review 请求共用测试服绑定。通用渠道配置共享，features 按环境独立。</p></div>
       <el-button type="primary" :disabled="!gameId" @click="openEditor()">+ 新增渠道应用</el-button>
     </div>
     <div class="channel-layout">
@@ -204,7 +204,7 @@ watch(() => props.gameId, () => { active.value = null; appSearch.value = ''; voi
             </el-tab-pane>
             <el-tab-pane label="业务配置">
               <div class="section-heading"><div><h3>共享业务配置</h3>
-                <p class="muted">三个环境使用同一份 JSON 配置，独立字段直接展示在下方。</p></div>
+                <p class="muted">通用渠道配置在环境间共享；features 分别维护测试环境和正式环境。</p></div>
                 <el-button @click="openEditor(active)">修改配置</el-button></div>
               <ConfigSchemaEditor :model-value="active.config" node-type="channel_app" scope="sdk" readonly />
             </el-tab-pane>
@@ -243,7 +243,7 @@ watch(() => props.gameId, () => { active.value = null; appSearch.value = ''; voi
       </el-form>
       <!-- 区服组选择和业务密钥不共用表单，避免密码管理器干扰搜索。 -->
       <el-form label-position="top" class="admin-config-form" autocomplete="off">
-        <div class="section-heading"><h3>共享业务配置</h3></div>
+        <div class="section-heading"><h3>渠道包配置</h3></div>
         <ConfigSchemaEditor :key="String(editing ?? 'new') + ':' + String(visible)"
                             v-model="form.config" node-type="channel_app" scope="sdk"
                             @validation-change="configEditorError = $event" />
