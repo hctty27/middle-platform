@@ -39,6 +39,15 @@ var fields = map[string][]Field{
 	},
 }
 
+func mergeSchemaTitle(source map[string]any, title string) map[string]any {
+	result := make(map[string]any, len(source)+1)
+	for key, value := range source {
+		result[key] = value
+	}
+	result["title"] = title
+	return result
+}
+
 var reportCode = regexp.MustCompile("^[a-z][a-z0-9_]{0,63}$")
 
 var owners = func() map[string]string {
@@ -69,10 +78,18 @@ func Schema(nodeType string) (map[string]any, bool) {
 			"x-group": field.Group, "x-order": field.Order, "x-placeholder": field.Placeholder,
 		}
 		if field.Key == "features" {
+			environmentConfig := map[string]any{
+				"type": "object", "additionalProperties": true,
+				"x-editor": "json", "x-maxBytes": MaxFeaturesBytes,
+			}
 			item["type"] = "object"
-			item["additionalProperties"] = true
-			item["x-editor"] = "json"
-			item["x-maxBytes"] = MaxFeaturesBytes
+			item["properties"] = map[string]any{
+				"test": mergeSchemaTitle(environmentConfig, "测试环境"),
+				"prod": mergeSchemaTitle(environmentConfig, "正式环境"),
+			}
+			item["required"] = []string{"test", "prod"}
+			item["additionalProperties"] = environmentConfig
+			item["x-editor"] = "env-json"
 		}
 		if field.Secret {
 			item["writeOnly"] = true
@@ -136,12 +153,23 @@ func Validate(nodeType, raw string) error {
 			if err := json.Unmarshal(value, &features); err != nil || features == nil {
 				return errors.New("features 必须是 JSON 对象")
 			}
-			var compact bytes.Buffer
-			if err := json.Compact(&compact, value); err != nil {
-				return fmt.Errorf("features JSON 不合法: %w", err)
+			for _, env := range []string{"test", "prod"} {
+				if _, exists := features[env]; !exists {
+					return fmt.Errorf("features.%s 必须配置为 JSON 对象", env)
+				}
 			}
-			if compact.Len() > MaxFeaturesBytes {
-				return fmt.Errorf("features 不能超过 %d 字节", MaxFeaturesBytes)
+			for env, rawEnvFeatures := range features {
+				var envFeatures map[string]json.RawMessage
+				if err := json.Unmarshal(rawEnvFeatures, &envFeatures); err != nil || envFeatures == nil {
+					return fmt.Errorf("features.%s 必须是 JSON 对象", env)
+				}
+				var compact bytes.Buffer
+				if err := json.Compact(&compact, rawEnvFeatures); err != nil {
+					return fmt.Errorf("features.%s JSON 不合法: %w", env, err)
+				}
+				if compact.Len() > MaxFeaturesBytes {
+					return fmt.Errorf("features.%s 不能超过 %d 字节", env, MaxFeaturesBytes)
+				}
 			}
 			continue
 		}
