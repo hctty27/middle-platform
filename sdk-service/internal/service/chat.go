@@ -153,17 +153,10 @@ func formatYuanFromCents(cents int64) string {
 	}
 	return fmt.Sprintf("%d.%02d", yuan, rem)
 }
-func adaptChatEvent(body []byte, channel string) ([]byte, error) {
-	var envelope struct {
-		Event string          `json:"event"`
-		Ext   json.RawMessage `json:"ext"`
-	}
-	if json.Unmarshal(body, &envelope) != nil {
-		return nil, model.ErrInvalidChat
-	}
-	if envelope.Event != "chat" {
-		return body, nil
-	}
+// validateChatEvent preserves the existing game contract independently of platform mapping.
+func validateChatEvent(body []byte) (*unifiedChat,error) {
+ var envelope gameEventEnvelope
+ if json.Unmarshal(body,&envelope)!=nil || envelope.Event!="chat"{return nil,model.ErrInvalidChat}
 	if !noDuplicateKeys(body) || !validChatShape(envelope.Ext) {
 		return nil, model.ErrInvalidChat
 	}
@@ -189,6 +182,22 @@ func adaptChatEvent(body []byte, channel string) ([]byte, error) {
 	default:
 		return nil, model.ErrInvalidChat
 	}
+ return &chat,nil
+}
+
+func adaptChatEvent(body []byte, channel string) ([]byte, error) {
+	var envelope struct {
+		Event string          `json:"event"`
+		Ext   json.RawMessage `json:"ext"`
+	}
+	if json.Unmarshal(body, &envelope) != nil {
+		return nil, model.ErrInvalidChat
+	}
+	if envelope.Event != "chat" {
+		return body, nil
+	}
+ chat,err:=validateChatEvent(body)
+ if err!=nil{return nil,err}
 	s := chat.Sender
 	var ext map[string]any
 	switch channel {

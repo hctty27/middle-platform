@@ -45,10 +45,33 @@ type eventField struct {
  Default json.RawMessage `json:"default,omitempty"`
  Required bool `json:"required,omitempty"`
  OmitEmpty bool `json:"omitEmpty,omitempty"`
+ Values map[string]json.RawMessage `json:"values,omitempty"`
+ When *eventCondition `json:"when,omitempty"`
+ enumValues map[string]any
  src, dst []string
  fallback any
 }
 
+// eventCondition is a scalar equality predicate, not executable code.
+type eventCondition struct {
+ Path string `json:"path"`
+ Equals json.RawMessage `json:"equals"`
+ path []string
+ value any
+}
+func (c *eventCondition) compile() error {
+ var err error
+ c.path,err=pointerParts(c.Path)
+ if err!=nil || strictEventJSON(c.Equals,&c.value)!=nil {return model.ErrInvalidConfig}
+ switch c.value.(type){case string,bool,json.Number:return nil}
+ return model.ErrInvalidConfig
+}
+func (c *eventCondition) matches(data map[string]any) bool {
+ v,ok:=getEventValue(data,c.path)
+ if !ok{return false}
+ switch v.(type){case string,bool,json.Number:return v==c.value}
+ return false
+}
 // Supported, deliberately bounded JSON Schema subset. Unsupported keywords
 // are rejected at configuration load, rather than silently ignored.
 type eventSchema struct {
@@ -61,8 +84,14 @@ type eventSchema struct {
  MinLength *int `json:"minLength,omitempty"`
  MaxLength *int `json:"maxLength,omitempty"`
  Enum []json.RawMessage `json:"enum,omitempty"`
+ Conditions []eventSchemaCondition `json:"x-conditions,omitempty"`
 }
 
+type eventSchemaCondition struct {
+ When eventCondition `json:"when"`
+ Required []string `json:"required,omitempty"`
+ Forbidden []string `json:"forbidden,omitempty"`
+}
 func NewEventCatalog(ctx context.Context, db *sql.DB, ttl time.Duration) (*EventCatalog, error) {
  c := &EventCatalog{db:db, ttl:ttl}
  if _, err := c.snapshot(ctx); err != nil { return nil, err }
@@ -119,7 +148,7 @@ func loadEventSnapshot(ctx context.Context,db *sql.DB)(*eventSnapshot,error){
    if scope!="game" && scope!="server" {return nil,model.ErrInvalidConfig}
    if mode=="schema"{
     if err:=strictEventJSON(schemaRaw,&def.schema);err!=nil || def.schema==nil || def.schema.Type!="object" || def.schema.compile(0)!=nil{return nil,model.ErrInvalidConfig}
-   }else if !(mode=="legacy_role" && scope=="game") && !(mode=="legacy_server" && scope=="server" && code=="server_open"){return nil,model.ErrInvalidConfig}
+   }else if !(mode=="legacy_role" && scope=="game") && !(mode=="legacy_chat" && scope=="game" && code=="role_chat") && !(mode=="legacy_server" && scope=="server" && code=="server_open"){return nil,model.ErrInvalidConfig}
    var aliases []string
    if strictEventJSON(aliasesRaw,&aliases)!=nil || len(aliases)>32{return nil,model.ErrInvalidConfig}
    for _,name:=range append([]string{code},aliases...){
@@ -167,10 +196,26 @@ func compileEventMapping(name string, raw []byte)(*eventMapping,error){
   if err!=nil || (f.src[0]!="ext" && f.From!="/event_time_ms"){return nil,model.ErrInvalidConfig}
   f.dst,err=pointerParts(f.To)
   if err!=nil || len(f.dst)<2 || f.dst[0]!="ext"{return nil,model.ErrInvalidConfig}
-  switch f.Transform{case "","unix_ms_to_sec","int64_to_string":default:return nil,model.ErrInvalidConfig}
+  if f.When!=nil{
+   if f.When.compile()!=nil || len(f.When.path)<2 || f.When.path[0]!="ext"{return nil,model.ErrInvalidConfig}
+  }
+  switch f.Transform{
+  case "","unix_ms_to_sec","int64_to_string","cents_to_yuan_string":
+   if len(f.Values)!=0{return nil,model.ErrInvalidConfig}
+  case "enum_mapping":
+   if len(f.Values)==0 || len(f.Values)>128{return nil,model.ErrInvalidConfig}
+   f.enumValues=map[string]any{}
+   for key,raw:=range f.Values{
+    var value any
+    if key=="" || strictEventJSON(raw,&value)!=nil{return nil,model.ErrInvalidConfig}
+    switch value.(type){case string,bool,json.Number:default:return nil,model.ErrInvalidConfig}
+    f.enumValues[key]=value
+   }
+  default:return nil,model.ErrInvalidConfig
+  }
   if len(f.Default)>0{
    if strictEventJSON(f.Default,&f.fallback)!=nil || f.fallback==nil{return nil,model.ErrInvalidConfig}
-   if _,err:=convertEventValue(f.fallback,f.Transform);err!=nil{return nil,model.ErrInvalidConfig}
+   if _,err:=f.convert(f.fallback);err!=nil{return nil,model.ErrInvalidConfig}
   }
   for j:=0;j<i;j++{
    a,b:=f.dst,m.fields[j].dst
@@ -213,17 +258,28 @@ func convertEventValue(v any,transform string)(any,error){
  case "int64_to_string":
   if s,ok:=v.(string);ok{v=json.Number(s)}
   i,ok:=eventInt(v);if !ok{return nil,model.ErrInvalidRoleEvent};return strconv.FormatInt(i,10),nil
+ case "cents_to_yuan_string":
+  i,ok:=eventInt(v);if !ok || i<0{return nil,model.ErrInvalidRoleEvent};return formatYuanFromCents(i),nil
  default:return nil,model.ErrInvalidConfig
  }
+}
+func (f eventField) convert(v any)(any,error){
+ if f.Transform!="enum_mapping"{return convertEventValue(v,f.Transform)}
+ key,ok:=v.(string)
+ if !ok{return nil,model.ErrInvalidRoleEvent}
+ mapped,ok:=f.enumValues[key]
+ if !ok{return nil,model.ErrInvalidConfig}
+ return mapped,nil
 }
 func (m *eventMapping) apply(data map[string]any)([]byte,error){
  out:=map[string]any{"event":m.event,"ext":map[string]any{}}
  for _,f:=range m.fields{
+  if f.When!=nil && !f.When.matches(data){continue}
   v,ok:=getEventValue(data,f.src)
   if !ok && len(f.Default)>0{v,ok=f.fallback,true}
   if !ok{if f.Required{return nil,model.ErrInvalidRoleEvent};continue}
   if str,ok:=v.(string);f.OmitEmpty && ok && str==""{continue}
-  v,err:=convertEventValue(v,f.Transform);if err!=nil{return nil,err}
+  v,err:=f.convert(v);if err!=nil{return nil,err}
   setEventValue(out,f.dst,v)
  }
  return json.Marshal(out)
@@ -235,8 +291,17 @@ func (s *eventSchema) compile(depth int)error{
   if s.AdditionalProperties==nil || *s.AdditionalProperties || len(s.Properties)>128{return model.ErrInvalidConfig}
   for _,key:=range s.Required{if s.Properties[key]==nil{return model.ErrInvalidConfig}}
   for _,p:=range s.Properties{if p.compile(depth+1)!=nil{return model.ErrInvalidConfig}}
+  if len(s.Conditions)>32{return model.ErrInvalidConfig}
+  for i:=range s.Conditions{
+   rule:=&s.Conditions[i]
+   if rule.When.compile()!=nil || len(rule.When.path)!=1 || s.Properties[rule.When.path[0]]==nil{return model.ErrInvalidConfig}
+   seen:=map[string]bool{}
+   for _,key:=range append(append([]string{},rule.Required...),rule.Forbidden...){
+    if s.Properties[key]==nil || seen[key]{return model.ErrInvalidConfig};seen[key]=true
+   }
+  }
  case "integer","string","boolean":
-  if len(s.Properties)>0 || len(s.Required)>0 || s.AdditionalProperties!=nil{return model.ErrInvalidConfig}
+  if len(s.Properties)>0 || len(s.Required)>0 || len(s.Conditions)>0 || s.AdditionalProperties!=nil{return model.ErrInvalidConfig}
  default:return model.ErrInvalidConfig
  }
  if (s.Minimum!=nil||s.Maximum!=nil)&&s.Type!="integer"{return model.ErrInvalidConfig}
@@ -251,6 +316,11 @@ func (s *eventSchema) valid(v any)bool{
   obj,ok:=v.(map[string]any);if !ok{return false}
   for _,k:=range s.Required{if _,ok:=obj[k];!ok{return false}}
   for k,value:=range obj{p:=s.Properties[k];if p==nil || !p.valid(value){return false}}
+  for _,rule:=range s.Conditions{
+   if !rule.When.matches(obj){continue}
+   for _,key:=range rule.Required{if _,ok:=obj[key];!ok{return false}}
+   for _,key:=range rule.Forbidden{if _,ok:=obj[key];ok{return false}}
+  }
  case "integer":
   i,ok:=eventInt(v);if !ok || s.Minimum!=nil && i<*s.Minimum || s.Maximum!=nil && i>*s.Maximum{return false}
  case "string":
@@ -269,6 +339,11 @@ func (s *eventSchema) valid(v any)bool{
  return true
 }
 func (d *eventDefinition) prepareGame(raw []byte,data map[string]any)(map[string]any,error){
+ if d.mode=="legacy_chat"{
+  normalized,err:=normalizeGameEvent(raw);if err!=nil{return nil,err}
+  if _,err:=validateChatEvent(normalized);err!=nil{return nil,err}
+  return eventObject(normalized)
+ }
  if d.mode=="legacy_role"{
   // Preserve existing shape checks, time aliases and field omission semantics.
   if _,err:=adaptReportedEvent(raw,"fangzhou");err!=nil{return nil,err}
@@ -280,14 +355,14 @@ func (d *eventDefinition) prepareGame(raw []byte,data map[string]any)(map[string
  return data,nil
 }
 func (s *eventSnapshot) game(raw []byte,channel string)([]byte,error){
- // The old, unregistered legacy passthrough and chat adapters remain
+ // The old, unregistered legacy passthrough remains
  // compatible in this migration. Standard events must be registered.
  var envelope gameEventEnvelope
  if json.Unmarshal(raw,&envelope)!=nil{return nil,model.ErrInvalidRoleEvent}
  d:=s.definitions["game/"+envelope.Event]
  if d==nil{
   switch envelope.Event{
-  case "login","offline","role_create","role_active","efficient_create_role","role_login","role_offline","role_create_effective":return nil,model.ErrInvalidConfig
+  case "chat","role_chat","login","offline","role_create","role_active","efficient_create_role","role_login","role_offline","role_create_effective":return nil,model.ErrInvalidConfig
   default:return adaptReportedEvent(raw,channel)
   }
  }
