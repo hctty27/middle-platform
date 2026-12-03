@@ -5,6 +5,7 @@ import JsonConfigEditor from './JsonConfigEditor.vue'
 import {
   getConfigSchema, getConfigValue, getConfigJsonValue, parseConfigObject, redactConfig,
   setConfigJsonValue, setConfigValue, validateConfigAgainstSchema,
+  getChannelAppFeatureEnvJson, normalizeChannelAppFeaturesConfig,
   type FieldSchema, type SchemaResponse, type ConfigScope
 } from '../api/configSchemaApi'
 import { apiErrorMessage } from '../api/http'
@@ -23,6 +24,7 @@ const schema = ref<SchemaResponse | null>(null)
 const fetchError = ref('')
 const loading = ref(false)
 const advanced = ref<string[]>([])
+const activeFeaturesEnv = ref<'test' | 'prod'>('test')
 const jsonDrafts = ref<Record<string, string>>({})
 let lastEmittedModelValue: string | null = null
 let sequence = 0
@@ -30,7 +32,13 @@ let sequence = 0
 function refreshJsonDrafts(raw: string) {
   const next: Record<string, string> = {}
   for (const [key, rule] of Object.entries(schema.value?.schema.properties ?? {})) {
-    if (rule['x-editor'] === 'json') {
+    if (rule['x-editor'] === 'env-json' && props.nodeType === 'channel_app') {
+      for (const env of ['test', 'prod'] as const) {
+        const path = 'features.' + env
+        try { next[path] = getChannelAppFeatureEnvJson(raw, env) }
+        catch { next[path] = '{}' }
+      }
+    } else if (rule['x-editor'] === 'json') {
       try { next[key] = getConfigJsonValue(raw, key) }
       catch { next[key] = '{}' }
     }
@@ -74,7 +82,7 @@ const fields = computed<FormField[]>(() => {
   const result: FormField[] = []
   for (const [key, rule] of Object.entries(schema.value?.schema.properties ?? {})) {
     const group = rule['x-group'] || '其他配置'
-    if (rule.type === 'object' && rule.properties) {
+    if (rule.type === 'object' && rule.properties && rule['x-editor'] !== 'env-json') {
       for (const [nestedKey, nestedRule] of Object.entries(rule.properties)) {
         result.push({
           key: key + '.' + nestedKey, title: nestedRule.title || nestedKey,
@@ -98,16 +106,28 @@ const groups = computed(() => {
 })
 const jsonDraftError = computed(() => {
   for (const [key, rule] of Object.entries(schema.value?.schema.properties ?? {})) {
-    if (rule['x-editor'] !== 'json') continue
-    let value: unknown
-    try { value = JSON.parse(jsonDrafts.value[key] ?? getConfigJsonValue(props.modelValue, key)) }
-    catch { return key + ' JSON 格式错误' }
-    if (value === null || Array.isArray(value) || typeof value !== 'object') {
-      return key + ' 必须是 JSON 对象'
-    }
-    if (rule['x-maxBytes'] !== undefined &&
-      new TextEncoder().encode(JSON.stringify(value)).length > rule['x-maxBytes']) {
-      return key + ' 不能超过 ' + rule['x-maxBytes'] + ' 字节'
+    const paths = rule['x-editor'] === 'env-json' && props.nodeType === 'channel_app'
+      ? (['test', 'prod'] as const).map(env => 'features.' + env)
+      : rule['x-editor'] === 'json' ? [key] : []
+    for (const path of paths) {
+      const env = path.startsWith('features.') ? path.slice('features.'.length) : ''
+      const valueRule = env
+        ? rule.properties?.[env]
+        : rule
+      let value: unknown
+      try {
+        const fallback = env
+          ? getChannelAppFeatureEnvJson(props.modelValue, env as 'test' | 'prod')
+          : getConfigJsonValue(props.modelValue, path)
+        value = JSON.parse(jsonDrafts.value[path] ?? fallback)
+      } catch { return path + ' JSON 格式错误' }
+      if (value === null || Array.isArray(value) || typeof value !== 'object') {
+        return path + ' 必须是 JSON 对象'
+      }
+      if (valueRule?.['x-maxBytes'] !== undefined &&
+        new TextEncoder().encode(JSON.stringify(value)).length > valueRule['x-maxBytes']) {
+        return path + ' 不能超过 ' + valueRule['x-maxBytes'] + ' 字节'
+      }
     }
   }
   return ''
@@ -115,7 +135,10 @@ const jsonDraftError = computed(() => {
 const validationError = computed(() => {
   if (jsonDraftError.value) return jsonDraftError.value
   try {
-    if (schema.value) validateConfigAgainstSchema(props.modelValue, schema.value.schema, props.scope === 'base')
+    const validationRaw = schema.value && props.nodeType === 'channel_app'
+      ? normalizeChannelAppFeaturesConfig(props.modelValue)
+      : props.modelValue
+    if (schema.value) validateConfigAgainstSchema(validationRaw, schema.value.schema, props.scope === 'base')
     else parseConfigObject(props.modelValue)
     return ''
   } catch (error) { return error instanceof Error ? error.message : '配置格式错误' }
@@ -137,6 +160,12 @@ function changeField(key: string, value: string) {
   catch { ElMessage.warning('当前 JSON 无效，请先在高级配置中修正') }
 }
 function jsonValueOf(key: string): string {
+  if (key.startsWith('features.') && props.nodeType === 'channel_app') {
+    const env = key.slice('features.'.length)
+    if (env === 'test' || env === 'prod') {
+      return jsonDrafts.value[key] ?? getChannelAppFeatureEnvJson(props.modelValue, env)
+    }
+  }
   return jsonDrafts.value[key] ?? getConfigJsonValue(props.modelValue, key)
 }
 function changeJsonField(key: string, value: string) {
@@ -163,7 +192,18 @@ function displayValue(field: FormField): string {
       <section v-for="group in groups" :key="group.name" class="config-field-group">
         <div class="section-heading"><h3>{{ group.name }}</h3></div>
         <el-form-item v-for="field in group.items" :key="field.key" :label="field.title">
-          <JsonConfigEditor v-if="field.rule['x-editor'] === 'json'"
+          <el-tabs v-if="field.key === 'features' && field.rule['x-editor'] === 'env-json'"
+                   v-model="activeFeaturesEnv" class="features-env-tabs">
+            <el-tab-pane label="测试环境" name="test">
+              <JsonConfigEditor :model-value="jsonValueOf('features.test')" :rows="8"
+                                @update:model-value="(value: string) => changeJsonField('features.test', value)" />
+            </el-tab-pane>
+            <el-tab-pane label="正式环境" name="prod">
+              <JsonConfigEditor :model-value="jsonValueOf('features.prod')" :rows="8"
+                                @update:model-value="(value: string) => changeJsonField('features.prod', value)" />
+            </el-tab-pane>
+          </el-tabs>
+          <JsonConfigEditor v-else-if="field.rule['x-editor'] === 'json'"
                             :model-value="jsonValueOf(field.key)" :rows="8"
                             @update:model-value="(value: string) => changeJsonField(field.key, value)" />
           <el-select v-else-if="field.rule.enum?.length" :model-value="valueOf(field.key)"
@@ -187,7 +227,16 @@ function displayValue(field: FormField): string {
         <div class="section-heading"><h3>{{ group.name }}</h3></div>
         <el-descriptions :column="1" border>
           <el-descriptions-item v-for="field in group.items" :key="field.key" :label="field.title">
-            <JsonConfigEditor v-if="field.rule['x-editor'] === 'json'"
+            <el-tabs v-if="field.key === 'features' && field.rule['x-editor'] === 'env-json'"
+                     v-model="activeFeaturesEnv" class="features-env-tabs">
+              <el-tab-pane label="测试环境" name="test">
+                <JsonConfigEditor :model-value="jsonValueOf('features.test')" :rows="8" readonly />
+              </el-tab-pane>
+              <el-tab-pane label="正式环境" name="prod">
+                <JsonConfigEditor :model-value="jsonValueOf('features.prod')" :rows="8" readonly />
+              </el-tab-pane>
+            </el-tabs>
+            <JsonConfigEditor v-else-if="field.rule['x-editor'] === 'json'"
                               :model-value="jsonValueOf(field.key)" :rows="8" readonly />
             <template v-else>{{ displayValue(field) }}</template>
           </el-descriptions-item>
