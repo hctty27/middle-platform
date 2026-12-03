@@ -4,6 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { sdkAdminApi, apiErrorMessage } from '../../api/http'
 import { registerUnsavedChecker } from '../../app/unsavedChanges'
 import EventMappingEditor from './EventMappingEditor.vue'
+import EventSchemaEditor from './EventSchemaEditor.vue'
 
 type Scope = 'game' | 'server'
 interface Definition { scope: Scope; code: string; name: string; aliases: string[]; validationMode: string; schema: unknown; enabled: boolean }
@@ -214,14 +215,14 @@ onMounted(()=>void reload())
     </div>
    </template>
   </section>
-  <el-dialog v-model="editing" title="编辑事件配置" :width="editKind==='mappings' ? 'min(1100px, 96vw)' : 'min(780px, 95vw)'" :close-on-click-modal="false">
+  <el-dialog v-model="editing" title="编辑事件配置" :width="editKind==='platforms' ? 'min(780px, 95vw)' : 'min(1100px, 96vw)'" :close-on-click-modal="false">
    <el-form label-width="105px">
     <template v-if="editKind==='definitions'">
      <el-form-item label="事件类型"><el-select v-model="definition.scope" :disabled="!!originalKey"><el-option label="游戏事件" value="game"/><el-option label="区服事件" value="server"/></el-select></el-form-item>
      <el-form-item label="事件编码"><el-input v-model="definition.code" :disabled="!!originalKey"/></el-form-item><el-form-item label="事件名称"><el-input v-model="definition.name"/></el-form-item>
      <el-form-item label="校验模式">{{definition.validationMode}}</el-form-item>
-     <p class="muted">执行 V0030 后标准事件可编辑字段 Schema。支持 object、string、integer、boolean、required、enum、范围、x-conditions、x-non-blank、x-trimmed、x-max-event-time。发布后所有游戏和环境共用。</p>
-     <el-form-item label="参数 Schema"><el-input v-model="jsonText" type="textarea" :rows="12" :disabled="definition.validationMode !== 'schema'" spellcheck="false"/></el-form-item>
+     <p class="muted">使用字段编辑维护嵌套参数、类型、必填、枚举、范围和条件校验；复杂规则可切换高级 JSON。title、description、examples 仅用于说明，不参与参数校验。</p>
+     <el-form-item label="参数 Schema" label-width="105px"><EventSchemaEditor v-if="editing && definition.validationMode === 'schema'" v-model="jsonText" /><el-input v-else v-model="jsonText" type="textarea" :rows="8" disabled spellcheck="false"/></el-form-item>
      <el-form-item label="启用"><el-switch v-model="definition.enabled"/></el-form-item>
     </template>
     <template v-else-if="editKind==='platforms'">
