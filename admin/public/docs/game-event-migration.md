@@ -103,4 +103,4 @@ Java SDK 只保留带 long eventTimeMs 的新方法；不再提供旧重载。ex
 
 角色/聊天成功 HTTP 200、{"code":0,"message":"success","data":true}。参数错误 400、验签失败 401、渠道关闭 403、未找到 404、配置不支持 422、平台失败 502、超时 504。区服成功 HTTP 200，data 为 env、total、success、failed、skipped、results；存在失败时 HTTP 502 并保留逐包结果。重复上报可能重复投递；超时不代表未送达。
 
-上线顺序：中台测试环境部署 → 游戏升级 SDK/请求结构 → 七类事件联调 → 核对平台实际接收 → 游戏正式切换 → 确认无旧流量后另行移除兼容逻辑。平台 event/ext、字段类型、单位、默认值和签名不变。完整机器可读定义见 game-server.openapi.json。
+游戏已切换新协议。部署中台前先执行 V0028、V0029 数据库脚本，再部署服务端；先在测试环境验证七类事件及平台实际接收，再发布生产。平台 event/ext、字段类型、单位、业务默认值和签名不变。完整机器可读定义见 game-server.openapi.json。
