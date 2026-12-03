@@ -71,7 +71,13 @@ var reportedRoleFields = map[string]bool{
 	"reincarnation_level": true, "recharge_total_cent": true, "ip": true,
 }
 
-func adaptRoleEvent(envelope gameEventEnvelope, channel string) ([]byte, error) {
+func isLegacyRoleEvent(name string) bool {
+ switch name {case "login","role_create","offline","efficient_create_role","role_active":return true}
+ return false
+}
+
+func validateRoleEvent(envelope gameEventEnvelope) (roleEvent, int64, int64, error) {
+	if !isLegacyRoleEvent(envelope.Event) { return roleEvent{}, 0, 0, model.ErrInvalidRoleEvent }
 	allowed := map[string]bool{"role": true}
 	switch envelope.Event {
 	case "efficient_create_role":
@@ -88,28 +94,28 @@ func adaptRoleEvent(envelope gameEventEnvelope, channel string) ([]byte, error) 
 	}
 	fields, ok := exactObject(envelope.Ext, allowed)
 	if !ok {
-		return nil, model.ErrInvalidRoleEvent
+		return roleEvent{}, 0, 0, model.ErrInvalidRoleEvent
 	}
 	if _, ok := exactObject(fields["role"], reportedRoleFields); !ok {
-		return nil, model.ErrInvalidRoleEvent
+		return roleEvent{}, 0, 0, model.ErrInvalidRoleEvent
 	}
 	if family, present := fields["family"]; present {
 		if _, ok := exactObject(family, map[string]bool{"id": true, "name": true}); !ok {
-			return nil, model.ErrInvalidRoleEvent
+			return roleEvent{}, 0, 0, model.ErrInvalidRoleEvent
 		}
 	}
 	var event roleEvent
 	if json.Unmarshal(envelope.Ext, &event) != nil || event.Role == nil || !validParty(&event.Role.chatParty) {
-		return nil, model.ErrInvalidRoleEvent
+		return roleEvent{}, 0, 0, model.ErrInvalidRoleEvent
 	}
 	role := event.Role
 	for _, value := range []*int64{role.RoleLevel, role.VIPLevel, role.RechargeTotalCent, role.ReincarnationLevel} {
 		if value != nil && *value < 0 {
-			return nil, model.ErrInvalidRoleEvent
+			return roleEvent{}, 0, 0, model.ErrInvalidRoleEvent
 		}
 	}
 	if event.Family != nil && (strings.TrimSpace(event.Family.ID) == "" || strings.TrimSpace(event.Family.Name) == "") {
-		return nil, model.ErrInvalidRoleEvent
+		return roleEvent{}, 0, 0, model.ErrInvalidRoleEvent
 	}
 	var at int64
 	var activeValue int64
@@ -121,14 +127,14 @@ func adaptRoleEvent(envelope gameEventEnvelope, channel string) ([]byte, error) 
 			event.EffectiveValue = &defaultValue
 		}
 		if *event.EffectiveValue < 0 {
-			return nil, model.ErrInvalidRoleEvent
+			return roleEvent{}, 0, 0, model.ErrInvalidRoleEvent
 		}
 	case "role_active":
 		at = event.ActiveAtMS
 		var err error
 		activeValue, err = event.ActiveValue.Int64()
 		if err != nil || activeValue < 0 {
-			return nil, model.ErrInvalidRoleEvent
+			return roleEvent{}, 0, 0, model.ErrInvalidRoleEvent
 		}
 	case "role_create":
 		at = event.CreatedAtMS
@@ -137,12 +143,21 @@ func adaptRoleEvent(envelope gameEventEnvelope, channel string) ([]byte, error) 
 	case "offline":
 		at = event.OfflineAtMS
 		if event.LoginAtMS <= 0 || event.LoginAtMS > at {
-			return nil, model.ErrInvalidRoleEvent
+			return roleEvent{}, 0, 0, model.ErrInvalidRoleEvent
 		}
 	}
 	if at <= 0 {
-		return nil, model.ErrInvalidRoleEvent
+		return roleEvent{}, 0, 0, model.ErrInvalidRoleEvent
 	}
+	return event, at, activeValue, nil
+}
+
+// adaptRoleEvent remains a compatibility oracle for the original adapter.
+// The configured runtime calls validateRoleEvent, then applies the DB mapping.
+func adaptRoleEvent(envelope gameEventEnvelope, channel string) ([]byte,error) {
+ event, at, activeValue, err := validateRoleEvent(envelope)
+ if err != nil {return nil,err}
+ role:=event.Role
 	if channel != "fangzhou" {
 		return nil, model.ErrInvalidConfig
 	}

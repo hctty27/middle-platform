@@ -153,27 +153,33 @@ func serverEventPublishFailure(err error) string {
 }
 
 // prepareServerEvent validates a supported event once, independently of its targets.
-func prepareServerEvent(input model.ServerEventRequest) ([]byte, error) {
+func prepareServerEvent(input model.ServerEventRequest) ([]byte,error) {
+ event,err:=validateServerEvent(input)
+ if err!=nil{return nil,err}
+ return buildWanxinServerOpenNotice(event)
+}
+
+func validateServerEvent(input model.ServerEventRequest) (model.ServerOpenEvent, error) {
 	switch input.Event {
 	case "server_open":
 		if input.EventTimeMS != nil {
 			if *input.EventTimeMS <= 0 || !noDuplicateKeys(input.Ext) {
-				return nil, model.ErrInvalidServerEvent
+				return model.ServerOpenEvent{}, model.ErrInvalidServerEvent
 			}
 			fields, ok := exactObject(input.Ext, map[string]bool{"server_id": true, "server_name": true, "server_open_type": true})
 			if !ok {
-				return nil, model.ErrInvalidServerEvent
+				return model.ServerOpenEvent{}, model.ErrInvalidServerEvent
 			}
 			fields["open_at_ms"], _ = json.Marshal(*input.EventTimeMS)
 			input.Ext, _ = json.Marshal(fields)
 		}
 		if !noDuplicateKeys(input.Ext) {
-			return nil, model.ErrInvalidServerEvent
+			return model.ServerOpenEvent{}, model.ErrInvalidServerEvent
 		}
 		fields, ok := exactObject(input.Ext, map[string]bool{"server_id": true, "server_name": true, "server_open_type": true, "open_at_ms": true})
 		var event model.ServerOpenEvent
 		if !ok || (len(fields) != 3 && len(fields) != 4) || json.Unmarshal(input.Ext, &event) != nil {
-			return nil, model.ErrInvalidServerEvent
+			return model.ServerOpenEvent{}, model.ErrInvalidServerEvent
 		}
 		if _, provided := fields["server_open_type"]; !provided {
 			// Game callers may omit the type; default to manual open for Wanxin.
@@ -182,11 +188,11 @@ func prepareServerEvent(input model.ServerEventRequest) ([]byte, error) {
 		if !validServerEventString(event.ServerID, 128) ||
 			!validServerEventString(event.ServerName, 256) ||
 			(event.ServerOpenType != 1 && event.ServerOpenType != 2) || event.OpenAtMS <= 0 {
-			return nil, model.ErrInvalidServerEvent
+			return model.ServerOpenEvent{}, model.ErrInvalidServerEvent
 		}
-		return buildWanxinServerOpenNotice(event)
+		return event,nil
 	default:
-		return nil, model.ErrUnsupportedServerEvent
+		return model.ServerOpenEvent{}, model.ErrUnsupportedServerEvent
 	}
 }
 

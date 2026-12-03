@@ -22,10 +22,14 @@ import (
 type EventCatalog struct {
  db *sql.DB
  ttl time.Duration
- mu sync.Mutex
+ mu sync.RWMutex
  current *eventSnapshot
  expires time.Time
+ flight *eventCatalogFlight
+ // Optional loader for deterministic concurrency tests; production uses SQL.
+ load func(context.Context)(*eventSnapshot,error)
 }
+type eventCatalogFlight struct { done chan struct{}; result *eventSnapshot; err error }
 type eventSnapshot struct { definitions map[string]*eventDefinition; platforms map[string]bool }
 type eventDefinition struct {
  mode string
@@ -98,17 +102,38 @@ func NewEventCatalog(ctx context.Context, db *sql.DB, ttl time.Duration) (*Event
  return c,nil
 }
 func (c *EventCatalog) snapshot(ctx context.Context) (*eventSnapshot,error) {
- c.mu.Lock()
- defer c.mu.Unlock()
  if err:=ctx.Err();err!=nil{return nil,err}
- if c.current!=nil && time.Now().Before(c.expires) { return c.current,nil }
+ c.mu.RLock()
+ if c.current!=nil && time.Now().Before(c.expires){s:=c.current;c.mu.RUnlock();return s,nil}
+ c.mu.RUnlock()
+ c.mu.Lock()
+ if c.current!=nil && time.Now().Before(c.expires){s:=c.current;c.mu.Unlock();return s,nil}
+ if f:=c.flight;f!=nil{
+  c.mu.Unlock()
+  select{
+  case <-ctx.Done():return nil,ctx.Err()
+  case <-f.done:
+   if err:=ctx.Err();err!=nil{return nil,err}
+   return f.result,f.err
+  }
+ }
+ f:=&eventCatalogFlight{done:make(chan struct{})}
+ c.flight=f
+ c.mu.Unlock()
+ // Only the owner loads SQL; waiters can independently cancel. No stale
+ // configuration is returned after an expiry, even on refresh failure.
  loadCtx,cancel:=context.WithTimeout(ctx,5*time.Second)
- defer cancel()
- s,err:=loadEventSnapshot(loadCtx,c.db)
- if err!=nil{return nil,err}
- c.current=s
- c.expires=time.Now().Add(c.ttl)
- return s,nil
+ var s *eventSnapshot
+ var err error
+ if c.load!=nil{s,err=c.load(loadCtx)}else{s,err=loadEventSnapshot(loadCtx,c.db)}
+ cancel()
+ c.mu.Lock()
+ if err==nil{c.current=s;c.expires=time.Now().Add(c.ttl)}
+ f.result,f.err=s,err
+ c.flight=nil
+ close(f.done)
+ c.mu.Unlock()
+ return s,err
 }
 func strictEventJSON(raw []byte, dst any) error {
  if len(raw)>65536 || !utf8.Valid(raw) || !noDuplicateKeys(raw) { return errors.New("invalid JSON") }
@@ -149,9 +174,13 @@ func loadEventSnapshot(ctx context.Context,db EventQueryer)(*eventSnapshot,error
    if scope!="game" && scope!="server" {return nil,model.ErrInvalidConfig}
    if mode=="schema"{
     if err:=strictEventJSON(schemaRaw,&def.schema);err!=nil || def.schema==nil || def.schema.Type!="object" || def.schema.compile(0)!=nil{return nil,model.ErrInvalidConfig}
-   }else if !(mode=="legacy_role" && scope=="game") && !(mode=="legacy_chat" && scope=="game" && code=="role_chat") && !(mode=="legacy_server" && scope=="server" && code=="server_open"){return nil,model.ErrInvalidConfig}
+   }else if !(mode=="legacy_role" && scope=="game" && (code=="role_login"||code=="role_create"||code=="role_offline"||code=="role_create_effective"||code=="role_active")) && !(mode=="legacy_chat" && scope=="game" && code=="role_chat") && !(mode=="legacy_server" && scope=="server" && code=="server_open"){return nil,model.ErrInvalidConfig}
    var aliases []string
    if strictEventJSON(aliasesRaw,&aliases)!=nil || len(aliases)>32{return nil,model.ErrInvalidConfig}
+   if mode!="schema"{
+    expected:=map[string]string{"role_login":"login","role_offline":"offline","role_create_effective":"efficient_create_role","role_chat":"chat"}[code]
+    if expected==""&&len(aliases)!=0 || expected!=""&&(len(aliases)!=1||aliases[0]!=expected){return nil,model.ErrInvalidConfig}
+   }
    for _,name:=range append([]string{code},aliases...){
     k:=scope+"/"+name
     if name=="" || len(name)>128 || strings.TrimSpace(name)!=name || strings.Contains(name,"/") || s.definitions[k]!=nil{return nil,model.ErrInvalidConfig}
@@ -347,9 +376,11 @@ func (d *eventDefinition) prepareGame(raw []byte,data map[string]any)(map[string
   return eventObject(normalized)
  }
  if d.mode=="legacy_role"{
-  // Preserve existing shape checks, time aliases and field omission semantics.
-  if _,err:=adaptReportedEvent(raw,"fangzhou");err!=nil{return nil,err}
+  // Preserve game protocol validation without building an unused platform body.
   normalized,err:=normalizeGameEvent(raw);if err!=nil{return nil,err}
+  var e gameEventEnvelope
+  if !noDuplicateKeys(normalized)||json.Unmarshal(normalized,&e)!=nil{return nil,model.ErrInvalidRoleEvent}
+  if _,_,_,err:=validateRoleEvent(e);err!=nil{return nil,err}
   return eventObject(normalized)
  }
  at,ok:=eventInt(data["event_time_ms"])
@@ -384,7 +415,7 @@ func (s *eventSnapshot) server(input model.ServerEventRequest,raw []byte)(*event
  if !d.enabled{return nil,nil,model.ErrDisabled}
  data,err:=eventObject(raw);if err!=nil{return nil,nil,model.ErrInvalidServerEvent}
  if d.mode=="legacy_server"{
-  if _,err:=prepareServerEvent(input);err!=nil{return nil,nil,err}
+  if _,err:=validateServerEvent(input);err!=nil{return nil,nil,err}
   if input.EventTimeMS!=nil{data["ext"].(map[string]any)["open_at_ms"]=json.Number(strconv.FormatInt(*input.EventTimeMS,10))}
  }else{
   at,ok:=eventInt(data["event_time_ms"])
