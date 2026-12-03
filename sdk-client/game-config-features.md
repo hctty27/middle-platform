@@ -63,7 +63,7 @@ GET /api/core/config/{env}/{appid}
 
 ## 存量数据迁移
 
-已有版本的 `features` 是平铺对象。执行 [V0031](../db/incremental/V0031__channel_app_features_env.sql) 后，迁移脚本会把原对象完整复制到 `test` 和 `prod` 两份，确保升级前两个环境的行为一致；不会丢弃原有键值，也不新增表或列。执行前备份 `config_center.sdk_channel_app`，迁移后确认脚本末尾的 `legacy_shared_features` 查询结果为 0。
+已有版本的 `features` 是平铺对象。执行 [V0031](../db/incremental/V0031__channel_app_features_env.sql) 后，迁移脚本会把原对象完整复制到 `test` 和 `prod` 两份，确保升级前两个环境的行为一致；不会丢弃原有键值，也不新增表或列。执行前备份 `config_center.sdk_channel_app`，迁移后确认脚本末尾的 `features_missing_environment` 查询结果为 0。
 
 ## 安全边界
 
