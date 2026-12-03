@@ -161,6 +161,11 @@ function changeJsonField(key: string, value: string) {
     // Keep an incomplete local draft while the JSON editor reports its syntax error.
   }
 }
+function inputName(field: FormField): string {
+  // Use a stable, non-login field name so browser password managers do not
+  // mistake API keys for a username/password pair.
+  return 'sdk-config-field-' + field.key.split('.').join('-')
+}
 function displayValue(field: FormField): string {
   const scalar = scalarValueOf(field.key)
   if (field.rule['x-editor'] === 'switch') {
@@ -193,6 +198,7 @@ function displayValue(field: FormField): string {
             <el-option v-for="choice in field.rule.enum.filter(item => item !== '')" :key="choice" :value="choice" :label="field.rule['x-enum-labels']?.[String(choice)] || choice" />
           </el-select>
           <el-input v-else :model-value="valueOf(field.key)"
+                    :id="inputName(field)" :name="inputName(field)"
                     :placeholder="field.rule['x-placeholder'] || (typeof field.rule.default === 'string' ? '默认：' + field.rule.default : '')"
                     :type="field.rule.writeOnly ? 'password' : 'text'"
                     :show-password="!!field.rule.writeOnly"
