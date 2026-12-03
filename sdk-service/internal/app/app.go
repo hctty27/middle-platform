@@ -114,7 +114,10 @@ func Run(configPath string) error {
 	}
 	defer publisher.CloseIdleConnections()
 	checker := &service.UserCheckService{Routes: routes, Sender: publisher}
-	outbound := &service.OutboundService{Routes: routes, ServerEventRoutes: repository, Sender: publisher}
+	eventTTL, _ := time.ParseDuration(cfg.ConfigCache.TTL)
+	eventCatalog, err := service.NewEventCatalog(initCtx, db, eventTTL)
+	if err != nil { return fmt.Errorf("初始化事件配置失败（请先执行 V0028）: %w", err) }
+	outbound := &service.OutboundService{Routes: routes, ServerEventRoutes: repository, Sender: publisher, EventCatalog: eventCatalog}
 
 	requestTimeout, _ := time.ParseDuration(cfg.Server.RequestTimeout)
 	routerOptions := api.RouterOptions{RequestTimeout: requestTimeout}

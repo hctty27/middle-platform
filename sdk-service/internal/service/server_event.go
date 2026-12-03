@@ -38,9 +38,21 @@ func (s *OutboundService) ReportServerEvent(r *http.Request, input model.ServerE
 
 	// Decode the event-specific payload only after authenticating the original body.
 	// Unsupported events must fail before any platform call, even when no targets exist.
-	body, err := prepareServerEvent(input)
-	if err != nil {
-		return model.ServerEventReport{}, err
+	var body []byte
+	var definition *eventDefinition
+	var data map[string]any
+	if s.EventCatalog == nil {
+		body, err = prepareServerEvent(input)
+	} else {
+		var snapshot *eventSnapshot
+		snapshot, err = s.EventCatalog.snapshot(r.Context())
+		if err == nil { definition, data, err = snapshot.server(input, rawBody) }
+	}
+	if err != nil { return model.ServerEventReport{}, err }
+	supports := func(channel string) bool {
+		if definition == nil { return supportsServerEvent(input.Event, channel) }
+		mapping := definition.mappings[channel]
+		return mapping != nil && mapping.enabled
 	}
 
 	report := model.ServerEventReport{
@@ -65,12 +77,21 @@ func (s *OutboundService) ReportServerEvent(r *http.Request, input model.ServerE
 			result.Status, result.Reason = "failed", "invalid_config"
 		case target.EventReportChannel == "":
 			result.Status, result.Reason = "skipped", "channel_not_configured"
-		case !supportsServerEvent(input.Event, target.EventReportChannel):
+		case !supports(target.EventReportChannel):
 			result.Status, result.Reason = "skipped", "event_not_supported"
 		case strings.TrimSpace(target.AppSecret) == "":
 			result.Status, result.Reason = "failed", "app_secret_missing"
 		default:
-			pending = append(pending, serverEventDelivery{index: i, target: target, body: body})
+			payload := body
+			if definition != nil {
+				payload, err = definition.mappings[target.EventReportChannel].apply(data)
+			}
+			if err != nil {
+				result.Status, result.Reason = "failed", "invalid_config"
+				err = nil
+			} else {
+				pending = append(pending, serverEventDelivery{index: i, target: target, body: payload})
+			}
 		}
 		report.Results[i] = result
 	}

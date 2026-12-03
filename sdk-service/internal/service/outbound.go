@@ -23,6 +23,7 @@ type OutboundService struct {
 	Routes           ServiceRouteReader
 	ServerEventRoutes ServerEventRouteReader
 	Sender            PlatformSender
+	EventCatalog      *EventCatalog
 }
 
 // forward 先检查渠道服务开关和环境绑定，再校验游戏签名。
@@ -39,7 +40,13 @@ func (s *OutboundService) forward(r *http.Request, env, appID, code string, body
 		return err
 	}
 	if code == "event_report" {
-		body, err = adaptReportedEvent(body, target.EventReportChannel)
+		if s.EventCatalog == nil {
+			body, err = adaptReportedEvent(body, target.EventReportChannel)
+		} else {
+			snapshot, loadErr := s.EventCatalog.snapshot(r.Context())
+			if loadErr != nil { return loadErr }
+			body, err = snapshot.game(body, target.EventReportChannel)
+		}
 		if err != nil {
 			return err
 		}
