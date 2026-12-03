@@ -178,8 +178,8 @@ func loadEventSnapshot(ctx context.Context,db EventQueryer)(*eventSnapshot,error
    var aliases []string
    if strictEventJSON(aliasesRaw,&aliases)!=nil || len(aliases)>32{return nil,model.ErrInvalidConfig}
    if mode!="schema"{
-    expected:=map[string]string{"role_login":"login","role_offline":"offline","role_create_effective":"efficient_create_role","role_chat":"chat"}[code]
-    if expected==""&&len(aliases)!=0 || expected!=""&&(len(aliases)!=1||aliases[0]!=expected){return nil,model.ErrInvalidConfig}
+    // Built-in events accept only their canonical, current game event name.
+    if len(aliases)!=0{return nil,model.ErrInvalidConfig}
    }
    for _,name:=range append([]string{code},aliases...){
     k:=scope+"/"+name

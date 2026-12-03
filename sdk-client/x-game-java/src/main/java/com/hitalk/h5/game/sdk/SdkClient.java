@@ -118,18 +118,7 @@ public final class SdkClient {
         }
     }
 
-    /**
-     * 上报一个事件；仅在中台确认平台接收后正常返回。
-     *
-     * @param appId 渠道 AppID
-     * @param event 事件名称
-     * @param ext   事件数据
-     * @throws IOException 请求失败或上报结果未确认
-     */
-    public void reportEvent(String appId, String event, Map<String, ?> ext) throws IOException {
-        reportEventInternal(appId, event, null, ext);
-    }
-
+    /** 标准事件上报；eventTimeMs 为事件实际发生的 Unix 毫秒。 */
     /** 标准事件上报；eventTimeMs 为事件实际发生的 Unix 毫秒。 */
     public void reportEvent(String appId, String event, long eventTimeMs, Map<String, ?> ext) throws IOException {
         if (eventTimeMs <= 0) {
@@ -138,7 +127,7 @@ public final class SdkClient {
         reportEventInternal(appId, event, eventTimeMs, ext);
     }
 
-    private void reportEventInternal(String appId, String event, Long eventTimeMs, Map<String, ?> ext) throws IOException {
+    private void reportEventInternal(String appId, String event, long eventTimeMs, Map<String, ?> ext) throws IOException {
         SdkValidation.requireEventName(event);
         if (ext == null) {
             throw new IllegalArgumentException("事件参数不合法");
@@ -146,9 +135,7 @@ public final class SdkClient {
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("event", event);
-        if (eventTimeMs != null) {
-            body.put("event_time_ms", eventTimeMs);
-        }
+        body.put("event_time_ms", eventTimeMs);
         body.put("ext", ext);
         byte[] encoded = SdkJson.encodeBytes(body);
         if (encoded.length > SdkValidation.MAX_EVENT_BODY_BYTES) {
@@ -160,22 +147,7 @@ public final class SdkClient {
         requireBooleanTrueData(result);
     }
 
-    /**
-     * 上报区服组级事件。环境由中台根据大区节点确定，不需要 AppID。
-     *
-     * @param gameCode 游戏 code
-     * @param regionCode 大区 code
-     * @param serverGroupCode 区服组 code
-     * @param event 事件名称，例如 server_open
-     * @param ext 事件业务参数
-     * @return 中台逐渠道包分发结果
-     */
-    public Map<String, Object> reportServerEvent(String gameCode, String regionCode,
-                                                  String serverGroupCode, String event,
-                                                  Map<String, ?> ext) throws IOException {
-        return reportServerEventInternal(gameCode, regionCode, serverGroupCode, event, null, ext);
-    }
-
+    /** 标准区服事件上报；环境仍由大区节点确定。 */
     /** 标准区服事件上报；环境仍由大区节点确定。 */
     public Map<String, Object> reportServerEvent(String gameCode, String regionCode,
                                                   String serverGroupCode, String event,
@@ -188,7 +160,7 @@ public final class SdkClient {
 
     private Map<String, Object> reportServerEventInternal(String gameCode, String regionCode,
                                                   String serverGroupCode, String event,
-                                                  Long eventTimeMs, Map<String, ?> ext) throws IOException {
+                                                  long eventTimeMs, Map<String, ?> ext) throws IOException {
         String validGameCode = SdkValidation.requireServerEventCode(gameCode);
         String validRegionCode = SdkValidation.requireServerEventCode(regionCode);
         String validServerGroupCode = SdkValidation.requireServerEventCode(serverGroupCode);
@@ -202,9 +174,7 @@ public final class SdkClient {
         body.put("region_code", validRegionCode);
         body.put("server_group_code", validServerGroupCode);
         body.put("event", event);
-        if (eventTimeMs != null) {
-            body.put("event_time_ms", eventTimeMs);
-        }
+        body.put("event_time_ms", eventTimeMs);
         body.put("ext", ext);
         byte[] encoded = SdkJson.encodeBytes(body);
         if (encoded.length > SdkValidation.MAX_EVENT_BODY_BYTES) {

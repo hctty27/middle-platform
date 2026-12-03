@@ -64,7 +64,7 @@ func parseServerEvent(w http.ResponseWriter, r *http.Request) (model.ServerEvent
 		}
 	}
 	end, err := d.Token()
-	if err != nil || end != json.Delim('}') || (!seen["game_code"] || !seen["region_code"] || !seen["server_group_code"] || !seen["event"] || !seen["ext"]) {
+	if err != nil || end != json.Delim('}') || (!seen["game_code"] || !seen["region_code"] || !seen["server_group_code"] || !seen["event"] || !seen["ext"] || !seen["event_time_ms"]) {
 		return input, nil, errInvalidServerEventBody
 	}
 	if _, err := d.Token(); !errors.Is(err, io.EOF) {
@@ -76,7 +76,7 @@ func parseServerEvent(w http.ResponseWriter, r *http.Request) (model.ServerEvent
 		len(bytes.TrimSpace(input.Ext)) == 0 || bytes.TrimSpace(input.Ext)[0] != '{' {
 		return input, nil, errInvalidServerEventBody
 	}
-	if seen["event_time_ms"] && (input.EventTimeMS == nil || *input.EventTimeMS <= 0) {
+	if input.EventTimeMS == nil || *input.EventTimeMS <= 0 {
 		return input, nil, errInvalidServerEventBody
 	}
 	return input, raw, nil

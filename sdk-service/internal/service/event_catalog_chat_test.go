@@ -49,7 +49,7 @@ func TestCatalogChatSeedParity(t *testing.T){
  def.mappings["fangzhou"].enabled=false
  if _,err:=s.game(chatBody("local",""),"fangzhou");!errors.Is(err,model.ErrInvalidConfig){t.Fatal("disabled chat mapping accepted")}
  delete(s.definitions,"game/chat")
- if _,err:=s.game(chatBody("local",""),"fangzhou");!errors.Is(err,model.ErrUnsupportedGameEvent){t.Fatal("deleted chat mapping fell back")}
+ if _,err:=s.game(chatBody("local",""),"fangzhou");!errors.Is(err,model.ErrInvalidConfig){t.Fatal("deleted chat mapping fell back")}
 }
 
 func TestEventConditionalSchema(t *testing.T){

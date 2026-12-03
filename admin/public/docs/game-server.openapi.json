@@ -153,7 +153,7 @@
         ],
         "operationId": "reportGameEvent",
         "summary": "上报渠道事件",
-        "description": "推荐标准事件：event、event_time_ms、ext 三个顶层字段。初始支持六类游戏事件，新增事件须登记并配置映射。所有未登记事件返回 400，不透传。已登记的旧 event/ext 协议继续兼容。最大 64 KiB，签名覆盖原始 Body；同步上报、不持久化、不自动重试。",
+        "description": "仅接受标准游戏事件协议：event、event_time_ms、ext。event_time_ms 必填，为正 int64 Unix 毫秒。旧事件别名、旧 event/ext 格式、旧时间字段、旧 family 字段及字符串 active_value 均不再兼容。所有事件须登记并启用，且配置目标平台映射。最大 64 KiB，签名覆盖原始 Body；同步上报、不持久化、不自动重试。",
         "parameters": [
           {
             "$ref": "#/components/parameters/EnvPath"
@@ -363,7 +363,7 @@
       "post": {
         "operationId": "reportServerGroupEvent",
         "summary": "区服组事件上报",
-        "description": "游戏级区服事件，三个 code 精确定位；环境从大区读取。无需 x-app-id、x-game-code 或 env。使用 gameSecret 计算 HMAC-SHA256，原文为 HITALK-HMAC-SHA256、POST、编码路径、x-timestamp、x-nonce，分别以 LF 换行，最后接原始 Body。当前仅支持 server_open，ext 按事件类型定义，事件时间为 Unix 毫秒。未知或未实现的事件返回 HTTP 400，不透传。同步分发至支持该事件的启用渠道包，使用各包 appSecret；平台报文不附加 ext_info 或 app_key。无投递表、无自动重试；进程内 nonce 防重放不等于跨实例业务幂等。 推荐顶层 event_time_ms；旧 ext.open_at_ms 暂时兼容，不得同时传入。",
+        "description": "游戏级区服事件，三个 code 精确定位；环境从大区读取。无需 x-app-id、x-game-code 或 env。使用 gameSecret 计算 HMAC-SHA256，原文为 HITALK-HMAC-SHA256、POST、编码路径、x-timestamp、x-nonce，分别以 LF 换行，最后接原始 Body。当前仅支持 server_open，ext 按事件类型定义，事件时间为 Unix 毫秒。未知或未实现的事件返回 HTTP 400，不透传。同步分发至支持该事件的启用渠道包，使用各包 appSecret；平台报文不附加 ext_info 或 app_key。无投递表、无自动重试；进程内 nonce 防重放不等于跨实例业务幂等。 必须提供顶层 event_time_ms；不再接受 ext.open_at_ms。",
         "parameters": [
           {
             "$ref": "#/components/parameters/XTimestamp"
@@ -1045,6 +1045,7 @@
         "additionalProperties": false,
         "required": [
           "event",
+          "event_time_ms",
           "ext"
         ],
         "properties": {
@@ -1053,13 +1054,19 @@
             "minLength": 1,
             "maxLength": 128,
             "x-maxBytes": 128,
-            "pattern": "^(?!(chat|login|role_create|offline|efficient_create_role|role_active|role_login|role_offline|role_create_effective|role_chat)$).+",
-            "description": "普通自定义事件名，非空，最多 128 UTF-8 字节，首尾不能有空白。"
+            "pattern": "^(?!(chat|login|offline|efficient_create_role|role_create|role_active|role_login|role_offline|role_create_effective|role_chat)$).+",
+            "description": "普通自定义事件名，非空，最多 128 UTF-8 字节，首尾不能有空白；已登记标准事件名不可重复定义。"
           },
           "ext": {
             "type": "object",
             "description": "普通自定义事件扩展对象，允许空对象。",
             "additionalProperties": true
+          },
+          "event_time_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "description": "事件实际发生时间，Unix 毫秒。"
           }
         }
       },
@@ -1463,100 +1470,12 @@
         }
       },
       "GameEventReport": {
-        "anyOf": [
+        "oneOf": [
           {
             "$ref": "#/components/schemas/StandardGameEventReport"
           },
           {
             "$ref": "#/components/schemas/GenericGameEvent"
-          },
-          {
-            "$ref": "#/components/schemas/ChatEvent"
-          },
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "event",
-              "ext"
-            ],
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "login"
-              },
-              "ext": {
-                "$ref": "#/components/schemas/RoleLoginEvent"
-              }
-            }
-          },
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "event",
-              "ext"
-            ],
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "role_create"
-              },
-              "ext": {
-                "$ref": "#/components/schemas/RoleCreateEvent"
-              }
-            }
-          },
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "event",
-              "ext"
-            ],
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "offline"
-              },
-              "ext": {
-                "$ref": "#/components/schemas/RoleOfflineEvent"
-              }
-            }
-          },
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "event",
-              "ext"
-            ],
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "efficient_create_role"
-              },
-              "ext": {
-                "$ref": "#/components/schemas/RoleEffectiveEvent"
-              }
-            }
-          },
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "event",
-              "ext"
-            ],
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "role_active"
-              },
-              "ext": {
-                "$ref": "#/components/schemas/RoleActiveEvent"
-              }
-            }
           }
         ]
       },
@@ -2074,8 +1993,7 @@
         "additionalProperties": false,
         "required": [
           "server_id",
-          "server_name",
-          "open_at_ms"
+          "server_name"
         ],
         "properties": {
           "server_id": {
@@ -2094,13 +2012,7 @@
               1,
               2
             ],
-            "description": "开服类型：1 自动开服，2 手动开服；可省略，省略时中台默认 2（手动开服），并以整数上报给玩心"
-          },
-          "open_at_ms": {
-            "type": "integer",
-            "format": "int64",
-            "minimum": 1,
-            "description": "开服时间，Unix 毫秒"
+            "description": "开服类型：1 自动开服，2 手动开服；可省略，省略时中台默认 2（手动开服），并以整数上报给玩心。"
           }
         }
       },
@@ -2164,7 +2076,7 @@
                       1,
                       2
                     ],
-                    "description": "开服类型：1 自动开服，2 手动开服；可省略，省略时中台默认 2（手动开服），并以整数上报给玩心"
+                    "description": "开服类型：1 自动开服，2 手动开服；可省略，省略时中台默认 2（手动开服），并以整数上报给玩心。"
                   }
                 }
               },
@@ -2180,59 +2092,10 @@
               "region_code": "region001",
               "server_group_code": "group001",
               "event": "server_open",
+              "event_time_ms": 1793700000123,
               "ext": {
                 "server_id": "1001",
                 "server_name": "一区"
-              },
-              "event_time_ms": 1793700000123
-            }
-          },
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "game_code",
-              "region_code",
-              "server_group_code",
-              "event",
-              "ext"
-            ],
-            "properties": {
-              "game_code": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 128
-              },
-              "region_code": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 128
-              },
-              "server_group_code": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 128
-              },
-              "event": {
-                "type": "string",
-                "enum": [
-                  "server_open"
-                ],
-                "description": "区服事件类型，本期仅支持 server_open"
-              },
-              "ext": {
-                "$ref": "#/components/schemas/ServerOpenEvent"
-              }
-            },
-            "example": {
-              "game_code": "game001",
-              "region_code": "region001",
-              "server_group_code": "group001",
-              "event": "server_open",
-              "ext": {
-                "server_id": "1001",
-                "server_name": "一区",
-                "open_at_ms": 1793700000123
               }
             }
           }

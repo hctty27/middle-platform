@@ -15,7 +15,6 @@ var (
 	ErrInvalidRoleEvent = errors.New("角色事件参数不合法")
 	ErrInvalidServerEvent = errors.New("区服事件参数不合法")
 	ErrUnsupportedServerEvent = errors.New("不支持的区服事件")
-	ErrUnsupportedGameEvent = errors.New("未登记的游戏事件")
 	ErrAdapterMissing   = errors.New("SDK 服务适配器未注册")
 	ErrUpstream         = errors.New("游戏服务请求失败")
 )

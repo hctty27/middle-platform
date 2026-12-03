@@ -47,10 +47,10 @@ START TRANSACTION;
 INSERT INTO sdk_event_platform (code,name,protocol_code) VALUES
 ('fangzhou','方舟','legacy_openapi_v1'),('wanxin','玩心','legacy_openapi_v1');
 INSERT INTO sdk_event_definition (event_scope,event_code,event_name,aliases,validation_mode,ext_schema) VALUES
-('game','role_login','登录','["login"]','legacy_role','{}'),
+('game','role_login','登录','[]','legacy_role','{}'),
 ('game','role_create','创角','[]','legacy_role','{}'),
-('game','role_offline','离线','["offline"]','legacy_role','{}'),
-('game','role_create_effective','有效创角','["efficient_create_role"]','legacy_role','{}'),
+('game','role_offline','离线','[]','legacy_role','{}'),
+('game','role_create_effective','有效创角','[]','legacy_role','{}'),
 ('game','role_active','活跃','[]','legacy_role','{}'),
 ('server','server_open','开服','[]','legacy_server','{}');
 INSERT INTO sdk_platform_event_mapping (platform_id,definition_id,platform_event,mapping_config)
@@ -78,7 +78,7 @@ SELECT p.id,d.id,'open_server_notice','[{"from":"/ext/server_id","to":"/ext/serv
 FROM sdk_event_platform p JOIN sdk_event_definition d ON d.event_scope='server' AND d.event_code='server_open'
 WHERE p.code='wanxin';
 INSERT INTO sdk_event_definition (event_scope,event_code,event_name,aliases,validation_mode,ext_schema)
-VALUES ('game','role_chat','聊天','["chat"]','legacy_chat','{}');
+VALUES ('game','role_chat','聊天','[]','legacy_chat','{}');
 INSERT INTO sdk_platform_event_mapping (platform_id,definition_id,platform_event,mapping_config)
 SELECT p.id,d.id,'chat','[{"from":"/ext/sender/original_server_id","to":"/ext/areaId","required":true},{"from":"/ext/sender/original_server_name","to":"/ext/areaName","required":true},{"from":"/ext/sender/open_id","to":"/ext/openId","required":true},{"from":"/ext/sender/role_id","to":"/ext/roleId","required":true},{"from":"/ext/sender/role_name","to":"/ext/roleName","required":true},{"from":"/ext/sender/role_level","to":"/ext/roleLevel","required":true},{"from":"/ext/sender/vip_level","to":"/ext/vipGrade","required":true},{"from":"/ext/content","to":"/ext/chatContent","required":true},{"from":"/ext/sent_at_ms","to":"/ext/chatTime","required":true},{"from":"/ext/sent_at_ms","to":"/ext/timestamp","transform":"unix_ms_to_sec","required":true},{"from":"/ext/sender/profession_id","to":"/ext/professionId","omitEmpty":true},{"from":"/ext/sender/profession_name","to":"/ext/professionName","omitEmpty":true},{"from":"/ext/sender/ip","to":"/ext/sendIp","omitEmpty":true},{"from":"/ext/sender/recharge_total_cent","to":"/ext/totalAmount"},{"from":"/ext/chat_type","to":"/ext/chatType","required":true,"transform":"enum_mapping","values":{"cross_server":"1","local":"2","family":"3","private":"4"}},{"from":"/ext/family/id","to":"/ext/familyID","required":true,"when":{"path":"/ext/chat_type","equals":"family"}},{"from":"/ext/family/name","to":"/ext/familyName","required":true,"when":{"path":"/ext/chat_type","equals":"family"}},{"from":"/ext/recipient/open_id","to":"/ext/recOpenId","required":true,"when":{"path":"/ext/chat_type","equals":"private"}},{"from":"/ext/recipient/original_server_id","to":"/ext/recAreaId","required":true,"when":{"path":"/ext/chat_type","equals":"private"}},{"from":"/ext/recipient/original_server_name","to":"/ext/recAreaName","required":true,"when":{"path":"/ext/chat_type","equals":"private"}},{"from":"/ext/recipient/role_id","to":"/ext/recRoleId","required":true,"when":{"path":"/ext/chat_type","equals":"private"}},{"from":"/ext/recipient/role_name","to":"/ext/recRoleName","required":true,"when":{"path":"/ext/chat_type","equals":"private"}}]'
 FROM sdk_event_platform p JOIN sdk_event_definition d ON d.event_scope='game' AND d.event_code='role_chat'

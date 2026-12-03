@@ -1,6 +1,6 @@
 # 游戏服务端事件上报协议迁移说明
 
-适用：游戏服务端开发、联调及测试。新协议为推荐接入方式，旧协议迁移期兼容；请在中台新版本部署到测试环境并完成验证后再切换游戏，不要双报。
+适用：已完成新协议切换的游戏服务端。中台只接受本文件定义的新协议；旧版 event/ext 格式及旧 SDK 重载已移除。
 
 ## 1. 接口与签名不变
 
@@ -11,15 +11,15 @@
 
 ## 2. 游戏事件名与时间字段迁移
 
-|业务|旧 event|新 event|旧 ext 主时间字段|
+|业务|唯一 event|事件时间字段|
 |---|---|---|---|
-|登录|login|role_login|login_at_ms|
-|创角|role_create|role_create|created_at_ms|
-|下线|offline|role_offline|offline_at_ms|
-|聊天|chat|role_chat|sent_at_ms|
-|开服|server_open|server_open|open_at_ms|
+|登录|role_login|顶层 event_time_ms|
+|创角|role_create|顶层 event_time_ms|
+|下线|role_offline|顶层 event_time_ms|
+|聊天|role_chat|顶层 event_time_ms|
+|开服|server_open|顶层 event_time_ms|
 
-以上主时间全部迁移为顶层 event_time_ms（正 int64，Unix 毫秒）；下线必须保留 ext.login_at_ms（不得晚于 event_time_ms）。不允许新旧字段混用；所有未登记游戏事件返回 400，不再透传。已登记事件的旧版 event/ext 格式继续兼容；新增自定义事件须在中台登记并使用标准协议。
+所有事件必须提供顶层 event_time_ms（正 int64，Unix 毫秒）。下线还必须提供 ext.login_at_ms（不得晚于 event_time_ms），它表示本次登录时间，并非旧协议兼容字段。只允许表中唯一事件名；旧事件名、旧时间字段、旧家族字段及字符串 active_value 均拒绝。所有事件必须在中台登记并启用，新事件还须配置对应平台映射。
 
 ## 3. 公共字段
 
@@ -39,7 +39,7 @@ role、sender、recipient 共用下列字段：
 |recharge_total_cent|非负 int64|可选，累计充值金额（分）|
 |ip|string|可选|
 
-family 改为 {"family_id":"f1","family_name":"家族"}，两个字段均须为非空字符串。可选字段没有真实值时省略，不传 null；字段名严格区分大小写，不传未知或重复字段。游戏可以复用完整角色对象，中台按渠道需要提取。
+family 使用 {"family_id":"f1","family_name":"家族"}，两个字段均须为非空字符串。可选字段没有真实值时省略，不传 null；字段名严格区分大小写，不传未知或重复字段。游戏可以复用完整角色对象，中台按渠道需要提取。
 
 ## 4. 新协议请求示例
 
@@ -83,10 +83,10 @@ Map<String, Object> result = sdk.reportServerEvent(
     gameCode, regionCode, serverGroupCode, "server_open", openAtMs, ext);
 ```
 
-新版 SDK 增加带 long eventTimeMs 的重载；旧重载暂时保留。ext 不再放事件主时间字段。使用实际发生时间，不要在重试时替换为当前时间。
+Java SDK 只保留带 long eventTimeMs 的新方法；不再提供旧重载。ext 不放事件主时间字段。使用实际发生时间，不要在重试时替换为当前时间。
 
 ## 6. 返回与联调
 
 角色/聊天成功 HTTP 200、{"code":0,"message":"success","data":true}。参数错误 400、验签失败 401、渠道关闭 403、未找到 404、配置不支持 422、平台失败 502、超时 504。区服成功 HTTP 200，data 为 env、total、success、failed、skipped、results；存在失败时 HTTP 502 并保留逐包结果。重复上报可能重复投递；超时不代表未送达。
 
-上线顺序：中台测试环境部署 → 游戏升级 SDK/请求结构 → 五类事件联调 → 核对平台实际接收 → 游戏正式切换 → 确认无旧流量后另行移除兼容逻辑。平台 event/ext、字段类型、单位、默认值和签名不变。完整机器可读定义见 game-server.openapi.json。
+游戏已切换新协议。中台升级后只接受新协议；上线前在测试环境验证七类事件及平台实际接收。平台 event/ext、字段类型、单位、默认值和签名不变。完整机器可读定义见 game-server.openapi.json。

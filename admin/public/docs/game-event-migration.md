@@ -1,6 +1,6 @@
 # 游戏服务端事件上报协议迁移说明
 
-适用：游戏服务端开发、联调及测试。新协议为推荐接入方式，旧协议迁移期兼容；请在中台新版本部署到测试环境并完成验证后再切换游戏，不要双报。
+适用：已完成新协议切换的游戏服务端。中台只接受本文件定义的新协议；旧版 event/ext 格式及旧 SDK 重载已移除。
 
 ## 1. 接口与签名不变
 
@@ -11,17 +11,17 @@
 
 ## 2. 游戏事件名与时间字段迁移
 
-|业务|旧 event|新 event|旧 ext 主时间字段|
+|业务|唯一 event|事件时间字段|
 |---|---|---|---|
-|登录|login|role_login|login_at_ms|
-|创角|role_create|role_create|created_at_ms|
-|下线|offline|role_offline|offline_at_ms|
+|登录|role_login|顶层 event_time_ms|
+|创角|role_create|顶层 event_time_ms|
+|下线|role_offline|顶层 event_time_ms|
 |有效创角|efficient_create_role|role_create_effective|effective_at_ms|
 |活跃|role_active|role_active|active_at_ms|
-|聊天|chat|role_chat|sent_at_ms|
-|开服|server_open|server_open|open_at_ms|
+|聊天|role_chat|顶层 event_time_ms|
+|开服|server_open|顶层 event_time_ms|
 
-以上主时间全部迁移为顶层 event_time_ms（正 int64，Unix 毫秒）；下线必须保留 ext.login_at_ms（不得晚于 event_time_ms）。不允许新旧字段混用；所有未登记游戏事件返回 400，不再透传。已登记事件的旧版 event/ext 格式继续兼容；新增自定义事件须在中台登记并使用标准协议。
+所有事件必须提供顶层 event_time_ms（正 int64，Unix 毫秒）。下线还必须提供 ext.login_at_ms（不得晚于 event_time_ms），它表示本次登录时间，并非旧协议兼容字段。只允许表中唯一事件名；旧事件名、旧时间字段、旧家族字段及字符串 active_value 均拒绝。所有事件必须在中台登记并启用，新事件还须配置对应平台映射。
 
 ## 3. 公共字段
 
@@ -41,7 +41,7 @@ role、sender、recipient 共用下列字段：
 |recharge_total_cent|非负 int64|可选，累计充值金额（分）|
 |ip|string|可选|
 
-family 改为 {"family_id":"f1","family_name":"家族"}，两个字段均须为非空字符串。可选字段没有真实值时省略，不传 null；字段名严格区分大小写，不传未知或重复字段。游戏可以复用完整角色对象，中台按渠道需要提取。
+family 使用 {"family_id":"f1","family_name":"家族"}，两个字段均须为非空字符串。可选字段没有真实值时省略，不传 null；字段名严格区分大小写，不传未知或重复字段。游戏可以复用完整角色对象，中台按渠道需要提取。
 
 ## 4. 新协议请求示例
 
@@ -97,7 +97,7 @@ Map<String, Object> result = sdk.reportServerEvent(
     gameCode, regionCode, serverGroupCode, "server_open", openAtMs, ext);
 ```
 
-新版 SDK 增加带 long eventTimeMs 的重载；旧重载暂时保留。ext 不再放事件主时间字段。使用实际发生时间，不要在重试时替换为当前时间。
+Java SDK 只保留带 long eventTimeMs 的新方法；不再提供旧重载。ext 不放事件主时间字段。使用实际发生时间，不要在重试时替换为当前时间。
 
 ## 6. 返回与联调
 

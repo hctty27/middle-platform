@@ -21,11 +21,7 @@ func normalizeGameEvent(body []byte) ([]byte, error) {
 	}
 	rawTime, standard := envelope["event_time_ms"]
 	if !standard {
-		switch name {
-		case "role_login", "role_offline", "role_create_effective", "role_chat":
-			return nil, model.ErrInvalidRoleEvent
-		}
-		return body, nil
+		return nil, model.ErrInvalidRoleEvent
 	}
 	if !noDuplicateKeys(body) {
 		return nil, model.ErrInvalidRoleEvent

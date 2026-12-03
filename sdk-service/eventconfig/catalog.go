@@ -16,5 +16,5 @@ func Validate(ctx context.Context,q Queryer) error {return service.ValidateEvent
 func ValidateRule(mode string,schema []byte,event string,mapping []byte)error{return service.ValidateEventRule(mode,schema,event,mapping)}
 func Preview(ctx context.Context,q Queryer,scope,channel string,body []byte)([]byte,error){return service.PreviewEvent(ctx,q,scope,channel,body)}
 func IsConfigError(err error)bool{
- return errors.Is(err,model.ErrInvalidConfig)||errors.Is(err,model.ErrInvalidRoleEvent)||errors.Is(err,model.ErrUnsupportedGameEvent)||errors.Is(err,model.ErrInvalidServerEvent)||errors.Is(err,model.ErrUnsupportedServerEvent)||errors.Is(err,model.ErrInvalidChat)||errors.Is(err,model.ErrDisabled)
+ return errors.Is(err,model.ErrInvalidConfig)||errors.Is(err,model.ErrInvalidRoleEvent)||errors.Is(err,model.ErrInvalidServerEvent)||errors.Is(err,model.ErrUnsupportedServerEvent)||errors.Is(err,model.ErrInvalidChat)||errors.Is(err,model.ErrDisabled)
 }

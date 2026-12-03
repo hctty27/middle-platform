@@ -87,11 +87,13 @@ func parseOutbound(w http.ResponseWriter, r *http.Request, code string) ([]byte,
 	if !ok || strings.TrimSpace(event) != event {
 		return nil, errInvalidOutbound
 	}
-	if rawTime, present := fields["event_time_ms"]; present {
-		var at int64
-		if json.Unmarshal(rawTime, &at) != nil || at <= 0 {
-			return nil, errInvalidOutbound
-		}
+	rawTime, present := fields["event_time_ms"]
+	if !present {
+		return nil, errInvalidOutbound
+	}
+	var at int64
+	if json.Unmarshal(rawTime, &at) != nil || at <= 0 {
+		return nil, errInvalidOutbound
 	}
 	ext := bytes.TrimSpace(fields["ext"])
 	if len(ext) == 0 || ext[0] != '{' {
