@@ -13,6 +13,7 @@ var (
 	ErrInvalidConfig    = errors.New("SDK 服务配置不合法")
 	ErrInvalidChat      = errors.New("聊天事件参数不合法或不支持")
 	ErrInvalidRoleEvent = errors.New("角色事件参数不合法")
+	ErrUnsupportedGameEvent = errors.New("未登记的游戏事件")
 	ErrInvalidServerEvent = errors.New("区服事件参数不合法")
 	ErrUnsupportedServerEvent = errors.New("不支持的区服事件")
 	ErrAdapterMissing   = errors.New("SDK 服务适配器未注册")
