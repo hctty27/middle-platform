@@ -66,6 +66,6 @@ go build ./cmd/sdk-service
 
 部署新版前先手工执行 `db/incremental/V0028__event_mapping_engine.sql`，新库直接使用完整初始化脚本。事件配置与路由缓存共用 TTL 设置；每进程一次加载整份事件配置快照，默认 5 秒，读取失败不继续使用过期快照。已有方舟登录、创角、离线、有效创角、活跃和玩心开服迁移为数据库字段映射；现有协议校验与旧事件别名保留。聊天也使用数据库映射（旧协议归一化及游戏参数校验保留）；旧版未知事件透传暂保留，待存量调用核实后关闭。所有发送仍走原 Publisher（legacy_openapi_v1），不改变签名、地址或同步结果。
 
-新标准事件可通过 SQL 增加 definition（validation_mode=schema，event_time_ms 为正整数，ext_schema 为受限 JSON Schema）、平台和 mapping（数组，每项 from/to 为对象 JSON Pointer，transform 支持 unix_ms_to_sec / int64_to_string，default 仅缺失时应用，omitEmpty 仅省略空字符串）。当前 schema 子集支持 object（必须 additionalProperties:false）、integer、string、boolean、required、properties、minimum/maximum、minLength/maxLength、enum；不支持数组路径、任意脚本、远程引用或完整 JSON Schema 2020-12。现阶段配置平台仍须通过现有渠道管理支持的渠道编码；不承诺新增签名协议或地址无需代码。管理端编辑、独立发布版本为后续阶段。
+新标准事件可通过 SQL 增加 definition（validation_mode=schema，event_time_ms 为正整数，ext_schema 为受限 JSON Schema）、平台和 mapping（数组，每项 from/to 为对象 JSON Pointer，transform 支持 unix_ms_to_sec / int64_to_string，default 仅缺失时应用，omitEmpty 仅省略空字符串）。当前 schema 子集支持 object（必须 additionalProperties:false）、integer、string、boolean、required、properties、minimum/maximum、minLength/maxLength、enum；不支持数组路径、任意脚本、远程引用或完整 JSON Schema 2020-12。现阶段配置平台仍须通过现有渠道管理支持的渠道编码；不承诺新增签名协议或地址无需代码。管理端编辑和草稿模拟已接入；不实现历史版本与一键回滚。
 
 聊天映射支持 `enum_mapping`（values 为字符串键到 JSON 标量值）、`when`（path、equals 标量，条件不匹配时不输出）、`cents_to_yuan_string`（非负整数分精确转元字符串）。新事件 schema 支持自定义 `x-conditions`，在当前对象内根据单字段值执行 required/forbidden 校验；不是完整标准 JSON Schema if/then/else。方舟家族、私聊、本服、跨服及玩心私聊、本服、跨服沿用原平台契约；玩心家族聊天仍不支持。

@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { sdkAdminApi, apiErrorMessage } from '../../api/http'
 import { registerUnsavedChecker } from '../../app/unsavedChanges'
+import EventMappingEditor from './EventMappingEditor.vue'
 
 type Scope = 'game' | 'server'
 interface Definition { scope: Scope; code: string; name: string; aliases: string[]; validationMode: string; schema: unknown; enabled: boolean }
@@ -78,6 +79,7 @@ const aliasText = ref('')
 const jsonText = ref('')
 const definitionChoice = ref('')
 const editorError = ref('')
+const reusableMappings = computed(() => (draft.value?.mappings ?? []).filter(m => mapKey(m) !== originalKey.value).map(m => ({key:mapKey(m),label:m.platformCode+' / '+m.eventCode+' → '+m.platformEvent,rules:m.rules})))
 function openDefinition(row?: Definition) {
   editKind.value = 'definitions'; originalKey.value = row ? defKey(row) : ''
   definition.value = row ? clone(row) : {scope:'game',code:'',name:'',aliases:[],validationMode:'schema',schema:{type:'object',additionalProperties:false,properties:{},required:[]},enabled:true}
@@ -215,7 +217,7 @@ onMounted(()=>void reload())
     </div>
    </template>
   </section>
-  <el-dialog v-model="editing" title="编辑事件配置" width="min(780px, 95vw)" :close-on-click-modal="false">
+  <el-dialog v-model="editing" title="编辑事件配置" :width="editKind==='mappings' ? 'min(1100px, 96vw)' : 'min(780px, 95vw)'" :close-on-click-modal="false">
    <el-form label-width="105px">
     <template v-if="editKind==='definitions'">
      <el-form-item label="事件类型"><el-select v-model="definition.scope" :disabled="!!originalKey"><el-option label="游戏事件" value="game"/><el-option label="区服事件" value="server"/></el-select></el-form-item>
@@ -233,8 +235,7 @@ onMounted(()=>void reload())
      <el-form-item label="游戏事件"><el-select v-model="definitionChoice" filterable :disabled="!!originalKey"><el-option v-for="d in draft?.definitions||[]" :key="defKey(d)" :label="d.name+' / '+defKey(d)" :value="defKey(d)"/></el-select></el-form-item>
      <el-form-item label="上报平台"><el-select v-model="mapping.platformCode" :disabled="!!originalKey"><el-option v-for="p in draft?.platforms||[]" :key="p.code" :label="p.name" :value="p.code"/></el-select></el-form-item>
      <el-form-item label="平台事件"><el-input v-model="mapping.platformEvent"/></el-form-item>
-     <el-form-item label="映射规则"><el-input v-model="jsonText" type="textarea" :rows="14" spellcheck="false"/></el-form-item>
-     <p class="muted">支持 from / to、required、default、omitEmpty、when、values，以及 unix_ms_to_sec、int64_to_string、enum_mapping、cents_to_yuan_string。</p>
+     <el-form-item label="映射规则"><EventMappingEditor v-if="editing" v-model="jsonText" :sources="reusableMappings"/></el-form-item>
      <el-form-item label="启用"><el-switch v-model="mapping.enabled"/></el-form-item>
     </template>
    </el-form>
