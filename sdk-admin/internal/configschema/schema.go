@@ -1,6 +1,7 @@
 package configschema
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -131,12 +132,16 @@ func Validate(nodeType, raw string) error {
 			continue
 		}
 		if field.Key == "features" {
-			if len(value) > MaxFeaturesBytes {
-				return fmt.Errorf("features 不能超过 %d 字节", MaxFeaturesBytes)
-			}
 			var features map[string]json.RawMessage
 			if err := json.Unmarshal(value, &features); err != nil || features == nil {
 				return errors.New("features 必须是 JSON 对象")
+			}
+			var compact bytes.Buffer
+			if err := json.Compact(&compact, value); err != nil {
+				return fmt.Errorf("features JSON 不合法: %w", err)
+			}
+			if compact.Len() > MaxFeaturesBytes {
+				return fmt.Errorf("features 不能超过 %d 字节", MaxFeaturesBytes)
 			}
 			continue
 		}
