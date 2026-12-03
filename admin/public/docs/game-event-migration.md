@@ -16,8 +16,6 @@
 |登录|login|role_login|login_at_ms|
 |创角|role_create|role_create|created_at_ms|
 |下线|offline|role_offline|offline_at_ms|
-|有效创角|efficient_create_role|role_create_effective|effective_at_ms|
-|活跃|role_active|role_active|active_at_ms|
 |聊天|chat|role_chat|sent_at_ms|
 |开服|server_open|server_open|open_at_ms|
 
@@ -65,18 +63,6 @@ role 必填；os、device_brand 可选。
 ```
 role、login_at_ms 必填；family 可选。
 
-### 有效创角
-```json
-{"event":"role_create_effective","event_time_ms":1793700000123,"ext":{"role":{"open_id":"u1","role_id":"r1","role_name":"角色甲","original_server_id":"s1","original_server_name":"一区"},"effective_value":1}}
-```
-role 必填；effective_value 为非负 int64，可省略（默认 1，显式 0 保留）。不要传 active_value。
-
-### 活跃
-```json
-{"event":"role_active","event_time_ms":1793700000123,"ext":{"role":{"open_id":"u1","role_id":"r1","role_name":"角色甲","original_server_id":"s1","original_server_name":"一区"},"active_value":42}}
-```
-role、active_value 必填；active_value 为非负 int64，不接受字符串；family 可选。不要传 effective_value。
-
 ### 聊天
 ```json
 {"event":"role_chat","event_time_ms":1793700000123,"ext":{"chat_type":"private","content":"你好","sender":{"open_id":"u1","role_id":"r1","role_name":"角色甲","original_server_id":"s1","original_server_name":"一区","role_level":80,"vip_level":5},"recipient":{"open_id":"u2","role_id":"r2","role_name":"角色乙","original_server_id":"s1","original_server_name":"一区"}}}
@@ -103,4 +89,4 @@ Map<String, Object> result = sdk.reportServerEvent(
 
 角色/聊天成功 HTTP 200、{"code":0,"message":"success","data":true}。参数错误 400、验签失败 401、渠道关闭 403、未找到 404、配置不支持 422、平台失败 502、超时 504。区服成功 HTTP 200，data 为 env、total、success、failed、skipped、results；存在失败时 HTTP 502 并保留逐包结果。重复上报可能重复投递；超时不代表未送达。
 
-上线顺序：中台测试环境部署 → 游戏升级 SDK/请求结构 → 七类事件联调 → 核对平台实际接收 → 游戏正式切换 → 确认无旧流量后另行移除兼容逻辑。平台 event/ext、字段类型、单位、默认值和签名不变。完整机器可读定义见 game-server.openapi.json。
+上线顺序：中台测试环境部署 → 游戏升级 SDK/请求结构 → 五类事件联调 → 核对平台实际接收 → 游戏正式切换 → 确认无旧流量后另行移除兼容逻辑。平台 event/ext、字段类型、单位、默认值和签名不变。完整机器可读定义见 game-server.openapi.json。
