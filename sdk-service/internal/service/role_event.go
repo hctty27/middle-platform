@@ -41,7 +41,7 @@ func adaptReportedEvent(body []byte, channel string) ([]byte, error) {
 		}
 		return adaptRoleEvent(envelope, channel)
 	default:
-		return body, nil
+		return nil, model.ErrUnsupportedGameEvent
 	}
 }
 

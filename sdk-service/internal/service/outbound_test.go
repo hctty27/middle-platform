@@ -42,14 +42,19 @@ func (s *fakePlatformSender) Send(_ context.Context, code, appID, secret string,
 }
 
 func TestOutboundServiceChecksSignatureAndSwitch(t *testing.T) {
-	routes := &fakeOutboundRoutes{enabled: true}
+	routes := &fakeOutboundRoutes{enabled: true,eventReportChannel:"fangzhou"}
 	sender := &fakePlatformSender{}
-	svc := &OutboundService{Routes: routes, Sender: sender}
+	var schema eventSchema
+	if err:=strictEventJSON([]byte(`{"type":"object","additionalProperties":false,"required":["onlineCount"],"properties":{"onlineCount":{"type":"integer"}}}`),&schema);err!=nil{t.Fatal(err)}
+	if err:=schema.compile(0);err!=nil{t.Fatal(err)}
+	m,err:=compileEventMapping("online",[]byte(`[{"from":"/ext/onlineCount","to":"/ext/onlineCount","required":true}]`));if err!=nil{t.Fatal(err)}
+	snapshot:=&eventSnapshot{definitions:map[string]*eventDefinition{"game/online":{mode:"schema",enabled:true,schema:&schema,mappings:map[string]*eventMapping{"fangzhou":m}}}}
+	svc := &OutboundService{Routes: routes, Sender: sender,EventCatalog:&EventCatalog{current:snapshot,expires:time.Now().Add(time.Hour)}}
 	for _, tc := range []struct {
 		code string
 		body string
 	}{
-		{"event_report", `{"event":"online","ext":{"onlineCount":1}}`},
+		{"event_report", `{"event":"online","event_time_ms":1000,"ext":{"onlineCount":1}}`},
 		{"subscribe_message", ` {"templateId":"tpl","snOpenId":"u1","content":{"thing1":{"value":"礼包"}}} `},
 	} {
 		body := []byte(tc.body)
@@ -70,8 +75,10 @@ func TestOutboundServiceChecksSignatureAndSwitch(t *testing.T) {
 		if err := invoke(req, "test", "110006", body); err != nil {
 			t.Fatalf("%s 签名合法但调用失败: %v", tc.code, err)
 		}
+		want:=tc.body
+		if tc.code=="event_report"{want=`{"event":"online","ext":{"onlineCount":1}}`}
 		if routes.code != tc.code || sender.code != tc.code || sender.secret != "platform-secret" ||
-			sender.body != tc.body {
+			sender.body != want {
 			t.Fatalf("路由或密钥错误: %+v %+v", routes, sender)
 		}
 		routes.enabled = false
@@ -125,4 +132,24 @@ func TestOutboundPayloadTypeContract(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"open_id":"u1","tpl_id":"tpl","data":"{}"}`), &out); err != nil || out.Data != "{}" {
 		t.Fatalf("订阅消息 data 应保持字符串: %+v %v", out, err)
 	}
+}
+
+func TestUnknownEventNeverCallsPublisher(t *testing.T){
+ routes:=&fakeOutboundRoutes{enabled:true,eventReportChannel:"fangzhou"}
+ sender:=&fakePlatformSender{}
+ catalog:=&EventCatalog{current:&eventSnapshot{definitions:map[string]*eventDefinition{}},expires:time.Now().Add(time.Hour)}
+ for _,c:=range []*EventCatalog{catalog,nil}{
+  svc:=&OutboundService{Routes:routes,Sender:sender,EventCatalog:c}
+  for _,channel:=range []string{"fangzhou","wanxin","new_platform",""}{
+   routes.eventReportChannel=channel
+   body:=[]byte(`{"event":"old_custom","ext":{"x":1}}`)
+   req:=httptest.NewRequest(http.MethodPost,"/api/service/events/test",nil)
+   ts,nonce:=strconv.FormatInt(time.Now().Unix(),10),"0011223344556677"
+   req.Header.Set("x-app-id","110006")
+   req.Header.Set("x-timestamp",ts)
+   req.Header.Set("x-nonce",nonce)
+   req.Header.Set("x-signature",signature.SignGameRequest([]byte("game-secret"),req.Method,req.URL.EscapedPath(),"110006",ts,nonce,body))
+   if err:=svc.ReportEvent(req,"test","110006",body);!errors.Is(err,model.ErrUnsupportedGameEvent)||sender.calls!=0{t.Fatalf("unknown event forwarded: %s %v calls=%d",channel,err,sender.calls)}
+  }
+ }
 }

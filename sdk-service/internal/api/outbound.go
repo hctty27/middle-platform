@@ -143,6 +143,8 @@ func classifyOutboundFailure(err error) (failure string, reason string, skew int
 		return "signature_invalid", "", 0, false
 	case errors.Is(err, model.ErrInvalidChat):
 		return "invalid_chat", "", 0, false
+	case errors.Is(err, model.ErrUnsupportedGameEvent):
+		return "unsupported_game_event", "", 0, false
 	case errors.Is(err, model.ErrInvalidRoleEvent):
 		return "invalid_role_event", "", 0, false
 	case errors.Is(err, model.ErrInvalidConfig):
@@ -192,6 +194,8 @@ func serveOutbound(w http.ResponseWriter, r *http.Request, code string,
 			status, message = 401, auth.ClientMessage(err)
 		case errors.Is(err, model.ErrInvalidChat):
 			status, message = 400, "聊天事件参数不合法或不支持"
+		case errors.Is(err, model.ErrUnsupportedGameEvent):
+			status, message = 400, "未登记的游戏事件"
 		case errors.Is(err, model.ErrInvalidRoleEvent):
 			status, message = 400, "角色事件参数不合法"
 		case errors.Is(err, model.ErrInvalidConfig):

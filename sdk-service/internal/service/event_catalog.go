@@ -30,7 +30,7 @@ type EventCatalog struct {
  load func(context.Context)(*eventSnapshot,error)
 }
 type eventCatalogFlight struct { done chan struct{}; result *eventSnapshot; err error }
-type eventSnapshot struct { definitions map[string]*eventDefinition; platforms map[string]bool }
+type eventSnapshot struct { definitions map[string]*eventDefinition }
 type eventDefinition struct {
  mode string
  enabled bool
@@ -155,7 +155,7 @@ func loadEventSnapshot(ctx context.Context,db EventQueryer)(*eventSnapshot,error
  rows,err:=db.QueryContext(ctx,query)
  if err!=nil{return nil,fmt.Errorf("read event catalog: %w",err)}
  defer rows.Close()
- s:=&eventSnapshot{definitions:map[string]*eventDefinition{},platforms:map[string]bool{}}
+ s:=&eventSnapshot{definitions:map[string]*eventDefinition{}}
  canonical:=map[string]*eventDefinition{}
  count:=0
  for rows.Next(){
@@ -190,7 +190,6 @@ func loadEventSnapshot(ctx context.Context,db EventQueryer)(*eventSnapshot,error
   }
   if !platform.Valid {continue}
   if !protocol.Valid || protocol.String!="legacy_openapi_v1" || !platformEnabled.Valid || !mappingEnabled.Valid || !platformEvent.Valid{return nil,model.ErrInvalidConfig}
-  s.platforms[platform.String]=platformEnabled.Bool
   m,err:=compileEventMapping(platformEvent.String,mappingRaw)
   if err!=nil{return nil,fmt.Errorf("%w: event %s mapping %s",model.ErrInvalidConfig,code,platform.String)}
   m.enabled=platformEnabled.Bool && mappingEnabled.Bool
@@ -388,21 +387,11 @@ func (d *eventDefinition) prepareGame(raw []byte,data map[string]any)(map[string
  return data,nil
 }
 func (s *eventSnapshot) game(raw []byte,channel string)([]byte,error){
- // The old, unregistered legacy passthrough remains
- // compatible in this migration. Standard events must be registered.
+ // Every event must be registered; old aliases are resolved by the same catalog.
  var envelope gameEventEnvelope
  if json.Unmarshal(raw,&envelope)!=nil{return nil,model.ErrInvalidRoleEvent}
  d:=s.definitions["game/"+envelope.Event]
- if d==nil{
-  switch envelope.Event{
-  case "chat","role_chat","login","offline","role_create","role_active","efficient_create_role","role_login","role_offline","role_create_effective":return nil,model.ErrInvalidConfig
-  default:
-   // Preserve legacy passthrough only for the original, enabled destinations.
-   // Newly configured platforms require explicit mappings; disabled platforms cannot bypass the catalog.
-   if (channel!="fangzhou" && channel!="wanxin") || !s.platforms[channel]{return nil,model.ErrInvalidConfig}
-   return adaptReportedEvent(raw,channel)
-  }
- }
+ if d==nil{return nil,model.ErrUnsupportedGameEvent}
  data,err:=eventObject(raw);if err!=nil{return nil,err}
  if !d.enabled{return nil,model.ErrDisabled}
  data,err=d.prepareGame(raw,data);if err!=nil{return nil,err}
@@ -445,12 +434,9 @@ func ValidateEventRule(mode string,schema []byte,event string,mapping []byte) er
 }
 
 // PreviewEvent never performs routing, signing, HTTP or persistent writes.
-// Unknown legacy passthrough is deliberately excluded from config previews.
 func PreviewEvent(ctx context.Context,q EventQueryer,scope,channel string,raw []byte)([]byte,error){
  s,err:=loadEventSnapshot(ctx,q);if err!=nil{return nil,err}
  if scope=="game"{
-  var e gameEventEnvelope
-  if json.Unmarshal(raw,&e)!=nil || s.definitions["game/"+e.Event]==nil{return nil,model.ErrInvalidRoleEvent}
   return s.game(raw,channel)
  }
  if scope!="server"{return nil,model.ErrInvalidConfig}

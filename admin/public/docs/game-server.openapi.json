@@ -153,7 +153,7 @@
         ],
         "operationId": "reportGameEvent",
         "summary": "上报渠道事件",
-        "description": "推荐标准事件：event、event_time_ms、ext 三个顶层字段。仅支持已定义的六类标准事件，不透传未知标准事件。旧 event/ext 协议暂时兼容（含旧自定义事件透传，但新事件名保留）。最大 64 KiB，签名覆盖原始 Body；同步上报、不持久化、不自动重试。",
+        "description": "推荐标准事件：event、event_time_ms、ext 三个顶层字段。初始支持六类游戏事件，新增事件须登记并配置映射。所有未登记事件返回 400，不透传。已登记的旧 event/ext 协议继续兼容。最大 64 KiB，签名覆盖原始 Body；同步上报、不持久化、不自动重试。",
         "parameters": [
           {
             "$ref": "#/components/parameters/EnvPath"
@@ -2890,7 +2890,7 @@
   },
   "x-implementation-notes": [
     "订单、用户核验、角色查询、区服查询和封解禁拒绝未知字段及重复字段。",
-    "普通事件 ext 和订阅消息 Body 不由中台逐项校验平台字段。",
+    "事件 ext 按事件配置或内置旧协议校验；订阅消息 Body 不由中台逐项校验平台字段。",
     "x-maxBytes 表示 UTF-8 字节上限；JSON Schema maxLength 按 Unicode 字符计数。",
     "订单登记可选 user_id、area_id 必须成对提供，均为 1–2147483647 的正整数；open_id 只能随二者一起提供，且必须为非空、最多 256 UTF-8 字节、无首尾空白及控制字符。缺失时省略，不能传 null；身份字段不进入发货通知。"
   ]

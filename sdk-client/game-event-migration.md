@@ -19,7 +19,7 @@
 |聊天|chat|role_chat|sent_at_ms|
 |开服|server_open|server_open|open_at_ms|
 
-以上主时间全部迁移为顶层 event_time_ms（正 int64，Unix 毫秒）；下线必须保留 ext.login_at_ms（不得晚于 event_time_ms）。不允许新旧字段混用；未知标准事件返回 400。旧 event/ext 自定义透传暂时保留，但新事件名保留给标准协议。
+以上主时间全部迁移为顶层 event_time_ms（正 int64，Unix 毫秒）；下线必须保留 ext.login_at_ms（不得晚于 event_time_ms）。不允许新旧字段混用；所有未登记游戏事件返回 400，不再透传。已登记事件的旧版 event/ext 格式继续兼容；新增自定义事件须在中台登记并使用标准协议。
 
 ## 3. 公共字段
 

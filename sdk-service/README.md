@@ -64,7 +64,7 @@ go build ./cmd/sdk-service
 
 ## 事件配置引擎
 
-部署新版前先手工执行 `db/incremental/V0028__event_mapping_engine.sql`，新库直接使用完整初始化脚本。事件配置与路由缓存共用 TTL 设置；每进程一次加载整份事件配置快照，默认 5 秒，读取失败不继续使用过期快照。已有方舟登录、创角、离线、有效创角、活跃和玩心开服迁移为数据库字段映射；现有协议校验与旧事件别名保留。聊天也使用数据库映射（旧协议归一化及游戏参数校验保留）；旧版未知事件透传暂保留，待存量调用核实后关闭。所有发送仍走原 Publisher（legacy_openapi_v1），不改变签名、地址或同步结果。
+部署新版前先手工执行 `db/incremental/V0028__event_mapping_engine.sql`，新库直接使用完整初始化脚本。事件配置与路由缓存共用 TTL 设置；每进程一次加载整份事件配置快照，默认 5 秒，读取失败不继续使用过期快照。已有方舟登录、创角、离线、有效创角、活跃和玩心开服迁移为数据库字段映射；现有协议校验与旧事件别名保留。聊天也使用数据库映射（旧协议归一化及游戏参数校验保留）；未登记事件统一拒绝，不再透传。所有发送仍走原 Publisher（legacy_openapi_v1），不改变签名、地址或同步结果。
 
 新标准事件可通过管理后台新增 definition（validation_mode=schema，event_time_ms 为正整数，ext_schema 为受限 JSON Schema）、平台和 mapping（数组，每项 from/to 为对象 JSON Pointer，transform 支持 unix_ms_to_sec / int64_to_string，default 仅缺失时应用，omitEmpty 仅省略空字符串）。当前 schema 子集支持 object（必须 additionalProperties:false）、integer、string、boolean、required、properties、minimum/maximum、minLength/maxLength、enum；不支持数组路径、任意脚本、远程引用或完整 JSON Schema 2020-12。渠道应用动态加载已登记的平台编码；所有平台共用现有 Publisher 地址和签名协议，不承诺不同协议或地址的零代码接入。管理端编辑和草稿模拟已接入；不实现历史版本与一键回滚。
 
@@ -74,5 +74,5 @@ go build ./cmd/sdk-service
 
 - 命中有效事件快照时仅持短读锁；过期请求合并同一轮 SQL 加载，等待者可按请求 context 退出。回源预算 5 秒，不使用过期配置兜底。每进程独立缓存，TTL 沿用 configCache.ttl（默认 5s，0s 不保留命中缓存）。配置发布不保证跨进程瞬时生效。
 - 已登记角色、聊天、区服事件使用数据库映射；旧协议参数校验仍保留，角色和开服校验不再额外构造废弃平台请求体。旧转换函数保留为回归对照及未注入 catalog 的兼容路径，正常应用启动必须加载 catalog。
-- 未登记标准事件拒绝；未登记旧协议事件仅对已启用的原方舟/玩心渠道保留透传（仍受现有签名和服务开关控制）。新平台必须配置映射。关闭旧透传前须核对生产调用，不能仅依赖源码推断。
+- 所有游戏及区服事件必须登记并启用，且具备目标平台映射。未登记游戏事件返回 HTTP 400、业务码 400、message 为「未登记的游戏事件」；不请求平台。已登记事件的旧协议别名继续兼容。升级前请检查游戏是否使用未登记的旧自定义事件，先补齐配置及标准请求。
 - 先备份 config_center 并执行 V0028，再滚动升级 sdk-service、sdk-admin 和 admin。升级后检查 /health/ready、事件目录、草稿模拟和实际测试服上报。无需修改游戏 SDK；无历史版本表、投递表、自动重试或队列。
