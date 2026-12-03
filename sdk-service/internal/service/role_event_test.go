@@ -23,6 +23,12 @@ func roleEventBody(name, role, fields string) []byte {
 	return []byte(`{"event":"` + name + `","ext":{"role":` + role + `,` + fields + `}}`)
 }
 
+func internalRoleEnvelope(raw []byte) gameEventEnvelope {
+	var envelope gameEventEnvelope
+	_ = json.Unmarshal(raw, &envelope)
+	return envelope
+}
+
 func TestFangzhouRoleEvents(t *testing.T) {
 	const common = `"openId":"u1","roleId":"r1","roleName":"角色甲","areaId":"s1","areaName":"一区","roleLevel":1,"professionId":"p1","professionName":"战士",`
 	for _, tc := range []struct{ event, fields, want string }{
@@ -31,7 +37,7 @@ func TestFangzhouRoleEvents(t *testing.T) {
 		{"offline", `"login_at_ms":1793700000123,"offline_at_ms":1793700003456`, `"timestamp":1793700003,"loginTime":1793700000123,"offlineTime":1793700003456,"vipGrade":0,"roleTurnup":0,"money":123400,"loginIp":"192.0.2.1"`},
 	} {
 		t.Run(tc.event, func(t *testing.T) {
-			out, err := adaptReportedEvent(roleEventBody(tc.event, roleDetails, tc.fields), "fangzhou")
+			out, err := adaptRoleEvent(internalRoleEnvelope(roleEventBody(tc.event, roleDetails, tc.fields)), "fangzhou")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -60,8 +66,8 @@ func TestRoleEventRejectsInvalidShapes(t *testing.T) {
 		roleEventBody("offline", roleIdentity, `"offline_at_ms":1793700000123`),
 		roleEventBody("offline", roleIdentity, login+`,"offline_at_ms":1793700000000`),
 	} {
-		if out, err := adaptReportedEvent(body, "fangzhou"); out != nil || !errors.Is(err, model.ErrInvalidRoleEvent) {
-			t.Errorf("accepted %s: %s, %v", body, out, err)
+		if _, _, _, err := validateRoleEvent(internalRoleEnvelope(body)); !errors.Is(err, model.ErrInvalidRoleEvent) {
+			t.Errorf("accepted invalid role body %s: %v", body, err)
 		}
 	}
 }
@@ -90,7 +96,9 @@ func TestSharedReportChannelRoutesSignedChatAndRoleEvents(t *testing.T) {
 		for channel, want := range map[string]string{"fangzhou": tc.fangzhou, "wanxin": tc.wanxin, "": "", "ark": ""} {
 			routes.eventReportChannel = channel
 			before := sender.calls
-			err := svc.ReportEvent(req, "test", "110006", tc.body)
+			wireBody := standardizeLegacyTestBody(tc.body)
+			req.Header.Set("x-signature", signature.SignGameRequest([]byte("game-secret"), req.Method, req.URL.EscapedPath(), "110006", ts, nonce, wireBody))
+			err := svc.ReportEvent(req, "test", "110006", wireBody)
 			if want == "" {
 				if !errors.Is(err, model.ErrInvalidConfig) || sender.calls != before {
 					t.Fatalf("channel %q forwarded unsupported event %s: %v", channel, tc.body, err)
@@ -99,7 +107,7 @@ func TestSharedReportChannelRoutesSignedChatAndRoleEvents(t *testing.T) {
 				t.Fatalf("channel %q did not adapt %s: %s, %v", channel, tc.body, sender.body, err)
 			}
 			before = sender.calls
-			if err := svc.ReportEvent(req, "test", "110006", append(append([]byte(nil), tc.body...), ' ')); !errors.Is(err, auth.ErrUnauthorized) || sender.calls != before {
+			if err := svc.ReportEvent(req, "test", "110006", append(append([]byte(nil), wireBody...), ' ')); !errors.Is(err, auth.ErrUnauthorized) || sender.calls != before {
 				t.Fatal("did not verify the original game body before adapting")
 			}
 		}
@@ -116,7 +124,7 @@ func TestFangzhouEffectiveAndActiveEvents(t *testing.T) {
 		{"role_active", `"active_at_ms":1793700000123,"active_value":42,"family":{"id":"f1","name":"家族"}`, "role_login", `"roleLevel":"1","vipGrade":"0","activeValue":"42","familyId":"f1","familyName":"家族"`},
 		{"role_active", `"active_at_ms":1793700000123,"active_value":"0"`, "role_login", `"roleLevel":"1","vipGrade":"0","activeValue":"0"`},
 	} {
-		out, err := adaptReportedEvent(roleEventBody(tc.event, roleDetails, tc.fields), "fangzhou")
+		out, err := adaptRoleEvent(internalRoleEnvelope(roleEventBody(tc.event, roleDetails, tc.fields)), "fangzhou")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -146,8 +154,8 @@ func TestEffectiveAndActiveEventRejectInvalidShapes(t *testing.T) {
 		{"role_active", `"active_at_ms":1793700000123,"active_value":0,"active_value":1`},
 		{"role_active", `"active_at_ms":0,"active_value":1`},
 	} {
-		if out, err := adaptReportedEvent(roleEventBody(tc.event, roleIdentity, tc.fields), "fangzhou"); out != nil || !errors.Is(err, model.ErrInvalidRoleEvent) {
-			t.Errorf("accepted %s: %s, %v", tc.fields, out, err)
+		if _, _, _, err := validateRoleEvent(internalRoleEnvelope(roleEventBody(tc.event, roleIdentity, tc.fields))); !errors.Is(err, model.ErrInvalidRoleEvent) {
+			t.Errorf("accepted invalid role fields %s: %v", tc.fields, err)
 		}
 	}
 }

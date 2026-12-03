@@ -42,15 +42,16 @@ func (s *fakePlatformSender) Send(_ context.Context, code, appID, secret string,
 }
 
 func TestOutboundServiceChecksSignatureAndSwitch(t *testing.T) {
-	routes := &fakeOutboundRoutes{enabled: true}
+	routes := &fakeOutboundRoutes{enabled: true, eventReportChannel: "fangzhou"}
 	sender := &fakePlatformSender{}
 	svc := &OutboundService{Routes: routes, Sender: sender}
 	for _, tc := range []struct {
 		code string
 		body string
+		want string
 	}{
-		{"event_report", `{"event":"online","ext":{"onlineCount":1}}`},
-		{"subscribe_message", ` {"templateId":"tpl","snOpenId":"u1","content":{"thing1":{"value":"礼包"}}} `},
+		{"event_report", `{"event":"role_login","event_time_ms":1793700000123,"ext":{"role":{"open_id":"u1","role_id":"r1","role_name":"role","original_server_id":"s1","original_server_name":"server"}}}`, `{"event":"login","ext":{"areaId":"s1","areaName":"server","loginTime":1793700000123,"offlineTime":0,"openId":"u1","roleId":"r1","roleName":"role","timestamp":1793700000}}`},
+		{"subscribe_message", ` {"templateId":"tpl","snOpenId":"u1","content":{"thing1":{"value":"礼包"}}} `, ` {"templateId":"tpl","snOpenId":"u1","content":{"thing1":{"value":"礼包"}}} `},
 	} {
 		body := []byte(tc.body)
 		req := httptest.NewRequest(http.MethodPost, "/api/service/events/test", nil)
@@ -71,7 +72,7 @@ func TestOutboundServiceChecksSignatureAndSwitch(t *testing.T) {
 			t.Fatalf("%s 签名合法但调用失败: %v", tc.code, err)
 		}
 		if routes.code != tc.code || sender.code != tc.code || sender.secret != "platform-secret" ||
-			sender.body != tc.body {
+			sender.body != tc.want {
 			t.Fatalf("路由或密钥错误: %+v %+v", routes, sender)
 		}
 		routes.enabled = false
@@ -91,7 +92,7 @@ func TestOutboundServiceChecksSignatureAndSwitch(t *testing.T) {
 }
 
 func TestChatSignedOriginalBodyAndTrustedRoute(t *testing.T) {
-	body := chatBody("private", `"recipient":`+recipient)
+	body := standardizeLegacyTestBody(chatBody("private", `"recipient":`+recipient))
 	routes := &fakeOutboundRoutes{enabled: true, eventReportChannel: "fangzhou"}
 	sender := &fakePlatformSender{}
 	svc := &OutboundService{Routes: routes, Sender: sender}

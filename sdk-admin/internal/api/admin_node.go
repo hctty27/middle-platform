@@ -17,7 +17,7 @@ type adminStore struct{ db *sql.DB }
 
 func registerAdminRoutes(mux *http.ServeMux, db *sql.DB) {
 	h := &adminStore{db: db}
-	mux.HandleFunc("GET /api/sdk/admin/config-schema/{nodeType}", getConfigSchema)
+	mux.HandleFunc("GET /api/sdk/admin/config-schema/{nodeType}", h.getConfigSchema)
 	mux.HandleFunc("GET /api/sdk/admin/node-configs/{id}", h.getNodeConfig)
 	mux.HandleFunc("PUT /api/sdk/admin/node-configs/{id}", h.putNodeConfig)
 	registerChannelAdminRoutes(mux, h)

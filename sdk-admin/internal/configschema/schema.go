@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"strings"
 )
 
@@ -30,9 +31,11 @@ var fields = map[string][]Field{
 	"channel_app": {
 		{Key: "tsKey", Title: "TS Key", Description: "SDK Core 公开配置接口返回的可选字段", Group: "公开配置", Order: 1},
 		{Key: "appSecret", Title: "平台 App Secret", Description: "平台回调验签使用的服务端密钥", Group: "安全与签名", Secret: true, Order: 2},
-		{Key: "eventReportChannel", Title: "上报渠道", Description: "聊天、登录、创角、离线共用，适用于所有环境；方舟支持这四类事件，玩心支持私聊、本服、跨服及开服通知；未配置时不转发", Group: "事件上报", Placeholder: "未配置（禁用）", Order: 3},
+		{Key: "eventReportChannel", Title: "上报渠道", Description: "所有事件共用，适用于所有环境；选项来自事件平台目录，未配置时不转发", Group: "事件上报", Placeholder: "未配置（禁用）", Order: 3},
 	},
 }
+
+var reportCode = regexp.MustCompile("^[a-z][a-z0-9_]{0,63}$")
 
 var owners = func() map[string]string {
 	out := make(map[string]string)
@@ -69,7 +72,7 @@ func Schema(nodeType string) (map[string]any, bool) {
 			item["pattern"] = "^https?://"
 		}
 		if field.Key == "eventReportChannel" {
-			item["enum"] = []string{"", "fangzhou", "wanxin"}
+			item["enum"] = []string{""} // populated by SDK Admin from the event platform catalog
 		}
 		if field.Key == "serviceAdapters" {
 			nested := make(map[string]any, len(adapterNames))
@@ -120,8 +123,8 @@ func Validate(nodeType, raw string) error {
 		}
 		if field.Key == "eventReportChannel" {
 			var adapter string
-			if string(value) == "null" || json.Unmarshal(value, &adapter) != nil || (adapter != "" && adapter != "fangzhou" && adapter != "wanxin") {
-				return errors.New("eventReportChannel 必须为空、fangzhou 或 wanxin")
+			if string(value) == "null" || json.Unmarshal(value, &adapter) != nil || (adapter != "" && !reportCode.MatchString(adapter)) {
+				return errors.New("eventReportChannel 必须为空或合法平台编码")
 			}
 			continue
 		}

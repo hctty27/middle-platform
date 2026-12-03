@@ -20,8 +20,8 @@ func TestChannelEventReportChannel(t *testing.T) {
 		{`{"eventReportChannel":[]}`, false},
 		{`{"eventReportChannel":{}}`, false},
 		{`{"eventReportChannel":1}`, false},
-		{`{"eventReportChannel":"other"}`, false},
-		{`{"eventReportChannel":"ark"}`, false},
+		{`{"eventReportChannel":"other"}`, true},
+		{`{"eventReportChannel":"ark"}`, true},
 		{`{"chatAdapter":"fangzhou"}`, false},
 		{`{"chatAdapter":"fangzhou","eventReportChannel":""}`, false},
 	} {
@@ -37,7 +37,7 @@ func TestChannelEventReportChannel(t *testing.T) {
 	properties := result["schema"].(map[string]any)["properties"].(map[string]any)
 	chat := properties["eventReportChannel"].(map[string]any)
 	choices, ok := chat["enum"].([]string)
-	if chat["title"] != "上报渠道" || chat["type"] != "string" || !ok || len(choices) != 3 || choices[0] != "" || choices[1] != "fangzhou" || choices[2] != "wanxin" {
+	if chat["title"] != "上报渠道" || chat["type"] != "string" || !ok || len(choices) != 1 || choices[0] != "" {
 		t.Fatalf("invalid report channel schema: %v", chat)
 	}
 }

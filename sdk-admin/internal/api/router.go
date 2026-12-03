@@ -28,6 +28,7 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 func Router(db *sql.DB, secret string) http.Handler {
  mux := http.NewServeMux()
  registerAdminRoutes(mux, db)
+ registerEventAdminRoutes(mux, db)
  registerAdminOrderRoutes(mux, db)
  mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, _ *http.Request) {
   writeJSON(w, 200, map[string]string{"status":"UP"})

@@ -4,6 +4,7 @@ go 1.27.3
 
 require (
 	github.com/go-sql-driver/mysql v1.10.1
+	hitall.com/middle-platform/sdk-service v0.0.0
 	hitall.com/middle-platform/shared v0.0.0
 )
 
@@ -13,3 +14,5 @@ require (
 )
 
 replace hitall.com/middle-platform/shared => ../shared
+
+replace hitall.com/middle-platform/sdk-service => ../sdk-service

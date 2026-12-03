@@ -62,7 +62,7 @@ func signedOpen(t *testing.T, body string) *http.Request {
 	return req
 }
 
-const serverOpenBody = `{"game_code":"game1","region_code":"region1","server_group_code":"group1","event":"server_open","ext":{"server_id":"1001","server_name":"一区","server_open_type":1,"open_at_ms":1793700000123}}`
+const serverOpenBody = `{"game_code":"game1","region_code":"region1","server_group_code":"group1","event":"server_open","event_time_ms":1793700000123,"ext":{"server_id":"1001","server_name":"一区","server_open_type":1}}`
 
 func TestServerOpenSignedFanout(t *testing.T) {
 	target := func(code, channel string) model.ServerEventTarget {
@@ -169,7 +169,7 @@ func TestServerEventRejectsInvalidEnvelope(t *testing.T) {
 		strings.Replace(serverOpenBody, `"event":"server_open"`, `"event":"server_open","event":"server_online"`, 1),
 		strings.Replace(serverOpenBody, `"game_code":"game1",`, "", 1),
 		strings.Replace(serverOpenBody, `"event":"server_open",`, `"env":"prod","event":"server_open",`, 1),
-		strings.Replace(serverOpenBody, `"ext":{"server_id":"1001","server_name":"一区","server_open_type":1,"open_at_ms":1793700000123}`, `"ext":null`, 1),
+		strings.Replace(serverOpenBody, `"ext":{"server_id":"1001","server_name":"一区","server_open_type":1}`, `"ext":null`, 1),
 		`{"game_code":"game1","region_code":"region1","server_group_code":"group1","server_id":"1001","server_name":"一区","open_time":1793700000}`,
 		serverOpenBody+"{}",
 	} {
@@ -188,14 +188,15 @@ func TestServerEventRejectsUnsupportedAndInvalidPayloadBeforeFanout(t *testing.T
 	for _, tc := range []struct{ body, message string }{
 		{strings.Replace(serverOpenBody, `"server_open"`, `"server_online"`, 1), "不支持的区服事件"},
 		{strings.Replace(serverOpenBody, `"server_open"`, `"server_close"`, 1), "不支持的区服事件"},
-		{strings.Replace(serverOpenBody, `"open_at_ms":1793700000123`, `"open_at_ms":0`, 1), "区服事件参数不合法"},
+		{strings.Replace(serverOpenBody, `"event_time_ms":1793700000123`, `"event_time_ms":0`, 1), "区服事件参数不合法"},
 		{strings.Replace(serverOpenBody, `"server_open_type":1`, `"server_open_type":null`, 1), "区服事件参数不合法"},
 		{strings.Replace(serverOpenBody, `"server_open_type":1`, `"server_open_type":0`, 1), "区服事件参数不合法"},
 		{strings.Replace(serverOpenBody, `"server_open_type":1`, `"server_open_type":3`, 1), "区服事件参数不合法"},
 		{strings.Replace(serverOpenBody, `"server_open_type":1`, `"server_open_type":"1"`, 1), "区服事件参数不合法"},
-		{strings.Replace(serverOpenBody, `"open_at_ms":1793700000123`, `"open_at_ms":1793700000123,"role_id":"forbidden"`, 1), "区服事件参数不合法"},
-		{strings.Replace(serverOpenBody, `"open_at_ms":1793700000123`, `"open_at_ms":1,"open_at_ms":2`, 1), "区服事件参数不合法"},
-		{strings.Replace(serverOpenBody, `,"open_at_ms":1793700000123`, "", 1), "区服事件参数不合法"},
+		{strings.Replace(serverOpenBody, `"event_time_ms":1793700000123`, `"event_time_ms":1793700000123,"role_id":"forbidden"`, 1), "区服事件参数不合法"},
+		{strings.Replace(serverOpenBody, `"event_time_ms":1793700000123`, `"event_time_ms":1,"event_time_ms":2`, 1), "区服事件参数不合法"},
+		{strings.Replace(serverOpenBody, `,"event_time_ms":1793700000123`, "", 1), "区服事件参数不合法"},
+		{strings.Replace(serverOpenBody, `"server_name":"一区"`, `"server_name":"一区","open_at_ms":1793700000123`, 1), "区服事件参数不合法"},
 		{strings.Replace(serverOpenBody, `"server_name":"一区"`, `"server_name":null`, 1), "区服事件参数不合法"},
 	} {
 		rec := httptest.NewRecorder()

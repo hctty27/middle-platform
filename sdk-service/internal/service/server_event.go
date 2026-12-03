@@ -38,9 +38,21 @@ func (s *OutboundService) ReportServerEvent(r *http.Request, input model.ServerE
 
 	// Decode the event-specific payload only after authenticating the original body.
 	// Unsupported events must fail before any platform call, even when no targets exist.
-	body, err := prepareServerEvent(input)
-	if err != nil {
-		return model.ServerEventReport{}, err
+	var body []byte
+	var definition *eventDefinition
+	var data map[string]any
+	if s.EventCatalog == nil {
+		body, err = prepareServerEvent(input)
+	} else {
+		var snapshot *eventSnapshot
+		snapshot, err = s.EventCatalog.snapshot(r.Context())
+		if err == nil { definition, data, err = snapshot.server(input, rawBody) }
+	}
+	if err != nil { return model.ServerEventReport{}, err }
+	supports := func(channel string) bool {
+		if definition == nil { return supportsServerEvent(input.Event, channel) }
+		mapping := definition.mappings[channel]
+		return mapping != nil && mapping.enabled
 	}
 
 	report := model.ServerEventReport{
@@ -65,12 +77,21 @@ func (s *OutboundService) ReportServerEvent(r *http.Request, input model.ServerE
 			result.Status, result.Reason = "failed", "invalid_config"
 		case target.EventReportChannel == "":
 			result.Status, result.Reason = "skipped", "channel_not_configured"
-		case !supportsServerEvent(input.Event, target.EventReportChannel):
+		case !supports(target.EventReportChannel):
 			result.Status, result.Reason = "skipped", "event_not_supported"
 		case strings.TrimSpace(target.AppSecret) == "":
 			result.Status, result.Reason = "failed", "app_secret_missing"
 		default:
-			pending = append(pending, serverEventDelivery{index: i, target: target, body: body})
+			payload := body
+			if definition != nil {
+				payload, err = definition.mappings[target.EventReportChannel].apply(data)
+			}
+			if err != nil {
+				result.Status, result.Reason = "failed", "invalid_config"
+				err = nil
+			} else {
+				pending = append(pending, serverEventDelivery{index: i, target: target, body: payload})
+			}
 		}
 		report.Results[i] = result
 	}
@@ -132,41 +153,38 @@ func serverEventPublishFailure(err error) string {
 }
 
 // prepareServerEvent validates a supported event once, independently of its targets.
-func prepareServerEvent(input model.ServerEventRequest) ([]byte, error) {
-	switch input.Event {
-	case "server_open":
-		if input.EventTimeMS != nil {
-			if *input.EventTimeMS <= 0 || !noDuplicateKeys(input.Ext) {
-				return nil, model.ErrInvalidServerEvent
-			}
-			fields, ok := exactObject(input.Ext, map[string]bool{"server_id": true, "server_name": true, "server_open_type": true})
-			if !ok {
-				return nil, model.ErrInvalidServerEvent
-			}
-			fields["open_at_ms"], _ = json.Marshal(*input.EventTimeMS)
-			input.Ext, _ = json.Marshal(fields)
-		}
-		if !noDuplicateKeys(input.Ext) {
-			return nil, model.ErrInvalidServerEvent
-		}
-		fields, ok := exactObject(input.Ext, map[string]bool{"server_id": true, "server_name": true, "server_open_type": true, "open_at_ms": true})
-		var event model.ServerOpenEvent
-		if !ok || (len(fields) != 3 && len(fields) != 4) || json.Unmarshal(input.Ext, &event) != nil {
-			return nil, model.ErrInvalidServerEvent
-		}
-		if _, provided := fields["server_open_type"]; !provided {
-			// Game callers may omit the type; default to manual open for Wanxin.
-			event.ServerOpenType = 2
-		}
-		if !validServerEventString(event.ServerID, 128) ||
-			!validServerEventString(event.ServerName, 256) ||
-			(event.ServerOpenType != 1 && event.ServerOpenType != 2) || event.OpenAtMS <= 0 {
-			return nil, model.ErrInvalidServerEvent
-		}
-		return buildWanxinServerOpenNotice(event)
-	default:
-		return nil, model.ErrUnsupportedServerEvent
+func prepareServerEvent(input model.ServerEventRequest) ([]byte,error) {
+ event,err:=validateServerEvent(input)
+ if err!=nil{return nil,err}
+ return buildWanxinServerOpenNotice(event)
+}
+
+func validateServerEvent(input model.ServerEventRequest) (model.ServerOpenEvent, error) {
+	if input.Event != "server_open" {
+		return model.ServerOpenEvent{}, model.ErrUnsupportedServerEvent
 	}
+	if input.EventTimeMS == nil || *input.EventTimeMS <= 0 || !noDuplicateKeys(input.Ext) {
+		return model.ServerOpenEvent{}, model.ErrInvalidServerEvent
+	}
+	fields, ok := exactObject(input.Ext, map[string]bool{"server_id": true, "server_name": true, "server_open_type": true})
+	if !ok || (len(fields) != 2 && len(fields) != 3) {
+		return model.ServerOpenEvent{}, model.ErrInvalidServerEvent
+	}
+	var event model.ServerOpenEvent
+	if json.Unmarshal(input.Ext, &event) != nil {
+		return model.ServerOpenEvent{}, model.ErrInvalidServerEvent
+	}
+	event.OpenAtMS = *input.EventTimeMS
+	if _, provided := fields["server_open_type"]; !provided {
+		// Game callers may omit the type; default to manual open for Wanxin.
+		event.ServerOpenType = 2
+	}
+	if !validServerEventString(event.ServerID, 128) ||
+		!validServerEventString(event.ServerName, 256) ||
+		(event.ServerOpenType != 1 && event.ServerOpenType != 2) {
+		return model.ServerOpenEvent{}, model.ErrInvalidServerEvent
+	}
+	return event, nil
 }
 
 func validServerEventString(value string, limit int) bool {

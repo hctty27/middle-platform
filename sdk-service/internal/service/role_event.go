@@ -71,7 +71,8 @@ var reportedRoleFields = map[string]bool{
 	"reincarnation_level": true, "recharge_total_cent": true, "ip": true,
 }
 
-func adaptRoleEvent(envelope gameEventEnvelope, channel string) ([]byte, error) {
+func validateRoleEvent(envelope gameEventEnvelope) (roleEvent, int64, int64, error) {
+	if !noDuplicateKeys(envelope.Ext) { return roleEvent{}, 0, 0, model.ErrInvalidRoleEvent }
 	allowed := map[string]bool{"role": true}
 	switch envelope.Event {
 	case "efficient_create_role":
@@ -82,34 +83,30 @@ func adaptRoleEvent(envelope gameEventEnvelope, channel string) ([]byte, error) 
 		allowed["created_at_ms"], allowed["os"], allowed["device_brand"] = true, true, true
 	case "login", "offline":
 		allowed["login_at_ms"], allowed["family"] = true, true
-		if envelope.Event == "offline" {
-			allowed["offline_at_ms"] = true
-		}
+		if envelope.Event == "offline" { allowed["offline_at_ms"] = true }
+	default:
+		return roleEvent{}, 0, 0, model.ErrInvalidRoleEvent
 	}
 	fields, ok := exactObject(envelope.Ext, allowed)
-	if !ok {
-		return nil, model.ErrInvalidRoleEvent
-	}
+	if !ok { return roleEvent{}, 0, 0, model.ErrInvalidRoleEvent }
 	if _, ok := exactObject(fields["role"], reportedRoleFields); !ok {
-		return nil, model.ErrInvalidRoleEvent
+		return roleEvent{}, 0, 0, model.ErrInvalidRoleEvent
 	}
 	if family, present := fields["family"]; present {
 		if _, ok := exactObject(family, map[string]bool{"id": true, "name": true}); !ok {
-			return nil, model.ErrInvalidRoleEvent
+			return roleEvent{}, 0, 0, model.ErrInvalidRoleEvent
 		}
 	}
 	var event roleEvent
 	if json.Unmarshal(envelope.Ext, &event) != nil || event.Role == nil || !validParty(&event.Role.chatParty) {
-		return nil, model.ErrInvalidRoleEvent
+		return roleEvent{}, 0, 0, model.ErrInvalidRoleEvent
 	}
 	role := event.Role
 	for _, value := range []*int64{role.RoleLevel, role.VIPLevel, role.RechargeTotalCent, role.ReincarnationLevel} {
-		if value != nil && *value < 0 {
-			return nil, model.ErrInvalidRoleEvent
-		}
+		if value != nil && *value < 0 { return roleEvent{}, 0, 0, model.ErrInvalidRoleEvent }
 	}
 	if event.Family != nil && (strings.TrimSpace(event.Family.ID) == "" || strings.TrimSpace(event.Family.Name) == "") {
-		return nil, model.ErrInvalidRoleEvent
+		return roleEvent{}, 0, 0, model.ErrInvalidRoleEvent
 	}
 	var at int64
 	var activeValue int64
@@ -120,84 +117,61 @@ func adaptRoleEvent(envelope gameEventEnvelope, channel string) ([]byte, error) 
 			defaultValue := int64(1)
 			event.EffectiveValue = &defaultValue
 		}
-		if *event.EffectiveValue < 0 {
-			return nil, model.ErrInvalidRoleEvent
-		}
+		if *event.EffectiveValue < 0 { return roleEvent{}, 0, 0, model.ErrInvalidRoleEvent }
 	case "role_active":
 		at = event.ActiveAtMS
 		var err error
 		activeValue, err = event.ActiveValue.Int64()
-		if err != nil || activeValue < 0 {
-			return nil, model.ErrInvalidRoleEvent
-		}
+		if err != nil || activeValue < 0 { return roleEvent{}, 0, 0, model.ErrInvalidRoleEvent }
 	case "role_create":
 		at = event.CreatedAtMS
 	case "login":
 		at = event.LoginAtMS
 	case "offline":
 		at = event.OfflineAtMS
-		if event.LoginAtMS <= 0 || event.LoginAtMS > at {
-			return nil, model.ErrInvalidRoleEvent
-		}
+		if event.LoginAtMS <= 0 || event.LoginAtMS > at { return roleEvent{}, 0, 0, model.ErrInvalidRoleEvent }
 	}
-	if at <= 0 {
-		return nil, model.ErrInvalidRoleEvent
-	}
-	if channel != "fangzhou" {
-		return nil, model.ErrInvalidConfig
-	}
+	if at <= 0 { return roleEvent{}, 0, 0, model.ErrInvalidRoleEvent }
+	return event, at, activeValue, nil
+}
+
+func adaptRoleEvent(envelope gameEventEnvelope, channel string) ([]byte, error) {
+	event, at, activeValue, err := validateRoleEvent(envelope)
+	if err != nil { return nil, err }
+	if channel != "fangzhou" { return nil, model.ErrInvalidConfig }
+	role := event.Role
 	ext := map[string]any{
 		"areaId": role.OriginalServerID, "areaName": role.OriginalServerName,
 		"openId": role.OpenID, "roleId": role.RoleID, "roleName": role.RoleName,
 		"timestamp": at / 1000,
 	}
 	for key, value := range map[string]string{"professionId": role.ProfessionID, "professionName": role.ProfessionName} {
-		if value != "" {
-			ext[key] = value
-		}
+		if value != "" { ext[key] = value }
 	}
-	if role.RoleLevel != nil {
-		ext["roleLevel"] = *role.RoleLevel
-	}
+	if role.RoleLevel != nil { ext["roleLevel"] = *role.RoleLevel }
 	switch envelope.Event {
 	case "efficient_create_role":
-		if role.VIPLevel != nil {
-			ext["vipGrade"] = *role.VIPLevel
-		}
+		if role.VIPLevel != nil { ext["vipGrade"] = *role.VIPLevel }
 		ext["effectiveValue"] = *event.EffectiveValue
 		return marshalPublisherEvent("role_create_effective", ext)
 	case "role_active":
-		if role.RoleLevel != nil {
-			ext["roleLevel"] = strconv.FormatInt(*role.RoleLevel, 10)
-		}
-		if role.VIPLevel != nil {
-			ext["vipGrade"] = strconv.FormatInt(*role.VIPLevel, 10)
-		}
+		if role.RoleLevel != nil { ext["roleLevel"] = strconv.FormatInt(*role.RoleLevel, 10) }
+		if role.VIPLevel != nil { ext["vipGrade"] = strconv.FormatInt(*role.VIPLevel, 10) }
 		ext["activeValue"] = strconv.FormatInt(activeValue, 10)
-		if event.Family != nil {
-			ext["familyId"], ext["familyName"] = event.Family.ID, event.Family.Name
-		}
+		if event.Family != nil { ext["familyId"], ext["familyName"] = event.Family.ID, event.Family.Name }
 		return marshalPublisherEvent("role_login", ext)
 	case "role_create":
 		ext["createTime"] = at
 		for key, value := range map[string]string{"os": event.OS, "brand": event.DeviceBrand, "ip": role.IP} {
-			if value != "" {
-				ext[key] = value
-			}
+			if value != "" { ext[key] = value }
 		}
 	default:
 		ext["loginTime"], ext["offlineTime"] = event.LoginAtMS, event.OfflineAtMS
 		for key, value := range map[string]*int64{"vipGrade": role.VIPLevel, "roleTurnup": role.ReincarnationLevel, "money": role.RechargeTotalCent} {
-			if value != nil {
-				ext[key] = *value
-			}
+			if value != nil { ext[key] = *value }
 		}
-		if role.IP != "" {
-			ext["loginIp"] = role.IP
-		}
-		if event.Family != nil {
-			ext["familyId"], ext["familyName"] = event.Family.ID, event.Family.Name
-		}
+		if role.IP != "" { ext["loginIp"] = role.IP }
+		if event.Family != nil { ext["familyId"], ext["familyName"] = event.Family.ID, event.Family.Name }
 	}
 	return marshalPublisherEvent(envelope.Event, ext)
 }

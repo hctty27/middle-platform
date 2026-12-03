@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -81,6 +82,16 @@ func validChannelWrite(req channelWrite) bool {
 	}
 	_, valid := jsonObject(req.Config)
 	return valid && configschema.Validate("channel_app", req.Config) == nil
+}
+
+// Validate references while holding the same config revision lock as catalog publish.
+// Disabled platforms remain selectable for staging, but runtime never sends to them.
+func validateReportPlatform(ctx context.Context,tx *sql.Tx,raw string) error {
+ var config struct { EventReportChannel string `json:"eventReportChannel"` }
+ if err:=json.Unmarshal([]byte(raw),&config);err!=nil{return err}
+ if config.EventReportChannel==""{return nil}
+ var exists int
+ return tx.QueryRowContext(ctx,"SELECT 1 FROM sdk_event_platform WHERE code=?",config.EventReportChannel).Scan(&exists)
 }
 
 // RemarkValue 返回可选备注的实际值，用于统一校验长度。
@@ -180,6 +191,10 @@ func (h *adminStore) createChannelApp(w http.ResponseWriter, r *http.Request) {
 		adminError(w, 500, "锁定配置版本失败")
 		return
 	}
+	if err := validateReportPlatform(ctx,tx,req.Config); err != nil {
+		if errors.Is(err,sql.ErrNoRows) { adminError(w,400,"上报平台不存在") } else { adminError(w,500,"校验上报平台失败") }
+		return
+	}
 	var kind string
 	if err = tx.QueryRowContext(ctx, "SELECT node_type FROM config_node WHERE id=?", req.GameID).Scan(&kind); err != nil || kind != "game" {
 		adminError(w, 400, "游戏节点不存在")
@@ -253,6 +268,10 @@ func (h *adminStore) updateChannelApp(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		adminError(w, 500, "查询渠道包失败")
+		return
+	}
+	if err := validateReportPlatform(ctx,tx,req.Config); err != nil {
+		if errors.Is(err,sql.ErrNoRows) { adminError(w,400,"上报平台不存在") } else { adminError(w,500,"校验上报平台失败") }
 		return
 	}
 	if validateChannelGroups(ctx, tx, gameID, req) != nil {
