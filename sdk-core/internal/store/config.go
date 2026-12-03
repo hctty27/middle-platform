@@ -98,7 +98,7 @@ WHERE a.code = ?
     AND a.status = 1
 LIMIT 1`
 
-// LookupPublicConfig 使用单条查询获取固定公开字段，完全不读取 SDK 专属密钥。
+// LookupPublicConfig 使用单条查询读取公开白名单字段和动态 features，不读取完整配置或 SDK 专属密钥。
 func (s *Store) LookupPublicConfig(ctx context.Context, appID, env string) (model.ConfigResponse, error) {
 	var result model.ConfigResponse
 	var rawTSKey, rawFeatures []byte
