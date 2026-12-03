@@ -53,10 +53,15 @@ func TestSeedMappingsParity(t *testing.T){
   canonical:=map[string]string{"login":"role_login","offline":"role_offline","efficient_create_role":"role_create_effective"}[tc.Event]
   if canonical==""{canonical=tc.Event}
   s:=&eventSnapshot{definitions:map[string]*eventDefinition{"game/"+canonical:d}}
+  migrated:=standardMigrationDefinition(t,"game",canonical)
+  migrated.mappings[tc.Channel]=standardMigrationMapping(t,"game",canonical,tc.Channel,tc.Name)
+  current:=&eventSnapshot{definitions:map[string]*eventDefinition{"game/"+canonical:migrated}}
   for _,raw:=range tc.Inputs{
    standard:=standardizeLegacyTestBody([]byte(raw))
    want,err:=adaptReportedEvent(standard,tc.Channel);if err!=nil{t.Fatal(tc.Event,err)}
    got,err:=s.game(standard,tc.Channel)
+   next,nextErr:=current.game(standard,tc.Channel)
+   if nextErr!=nil||!bytes.Equal(next,got){t.Fatalf("V0030 %s: got %s want %s err %v",tc.Event,next,got,nextErr)}
    var a,b any
    if err!=nil || json.Unmarshal(got,&a)!=nil||json.Unmarshal(want,&b)!=nil{t.Fatalf("%s got %s err %v",tc.Event,got,err)}
    aa,_:=json.Marshal(a);bb,_:=json.Marshal(b)

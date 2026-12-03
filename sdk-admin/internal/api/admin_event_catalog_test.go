@@ -30,6 +30,8 @@ func TestEventCatalogAdminMySQL(t *testing.T){
    if strings.Contains(part,"CREATE TABLE "+table+" ("){defer db.Exec("DROP TABLE "+table)}
   }
  }
+ raw,err=os.ReadFile("../../../db/incremental/V0030__standard_event_schema.sql");if err!=nil{t.Fatal(err)}
+ for _,part:=range strings.Split(string(raw),";"){part=strings.TrimSpace(part);if part==""{continue};if _,err:=db.Exec(part);err!=nil{t.Fatal(err)}}
  mux:=http.NewServeMux();registerEventAdminRoutes(mux,db)
  const path="/api/sdk/admin/event-catalog"
  request:=func(method,url string,input any)*httptest.ResponseRecorder{
@@ -46,6 +48,7 @@ func TestEventCatalogAdminMySQL(t *testing.T){
  if len(original.Definitions)!=7||len(original.Platforms)!=2||len(original.Mappings)!=8||len(original.Revision)!=64{t.Fatalf("invalid seeded catalog %+v",original)}
  enabled:=true
  candidate:=get()
+ for i:=range candidate.Definitions{d:=&candidate.Definitions[i];if d.ValidationMode!="schema"{t.Fatalf("not migrated: %s",d.Code)};if d.Code=="role_login"{var schema map[string]any;if err:=json.Unmarshal(d.Schema,&schema);err!=nil{t.Fatal(err)};schema["properties"].(map[string]any)["source"]=map[string]any{"type":"string"};d.Schema,_=json.Marshal(schema)}}
  candidate.Definitions=append(candidate.Definitions,eventAdminDefinition{Scope:"server",Code:"server_online",Name:"在线人数",Aliases:[]string{},ValidationMode:"schema",Schema:json.RawMessage(`{"type":"object","additionalProperties":false,"required":["count"],"properties":{"count":{"type":"integer","minimum":0}}}`),Enabled:&enabled})
  candidate.Mappings=append(candidate.Mappings,eventAdminMapping{Scope:"server",EventCode:"server_online",PlatformCode:"wanxin",PlatformEvent:"online_notice",Rules:json.RawMessage(`[{"from":"/ext/count","to":"/ext/count","required":true},{"from":"/event_time_ms","to":"/ext/timestamp","transform":"unix_ms_to_sec"}]`),Enabled:&enabled})
  draftPreview:=map[string]any{"scope":"server","platformCode":"wanxin","body":json.RawMessage(`{"game_code":"g","region_code":"r","server_group_code":"sg","event":"server_online","event_time_ms":1000,"ext":{"count":0}}`),"catalog":candidate}
@@ -53,6 +56,7 @@ func TestEventCatalogAdminMySQL(t *testing.T){
  if get().Revision!=original.Revision{t.Fatal("draft preview published configuration")}
  rec=request("PUT",path,candidate);if rec.Code!=200{t.Fatalf("publish %d: %s",rec.Code,rec.Body)}
  current:=get();if current.Revision==original.Revision||len(current.Definitions)!=8||len(current.Mappings)!=9{t.Fatal("publish not visible")}
+ for _,d:=range current.Definitions{if d.Code=="role_login"&&!strings.Contains(string(d.Schema),`"source"`){t.Fatal("standard schema edit missing")}}
  rec=request("PUT",path,candidate);if rec.Code!=409{t.Fatalf("stale update %d %s",rec.Code,rec.Body)}
  preview:=map[string]any{"scope":"server","platformCode":"wanxin","body":json.RawMessage(`{"game_code":"g","region_code":"r","server_group_code":"sg","event":"server_online","event_time_ms":1793700000123,"ext":{"count":0}}`)}
  rec=request("POST",path+"/preview",preview)

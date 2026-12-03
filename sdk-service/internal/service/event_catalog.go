@@ -80,6 +80,9 @@ func (c *eventCondition) matches(data map[string]any) bool {
 // are rejected at configuration load, rather than silently ignored.
 type eventSchema struct {
  Type string `json:"type"`
+ NonBlank bool `json:"x-non-blank,omitempty"`
+ Trimmed bool `json:"x-trimmed,omitempty"`
+ MaxEventTime bool `json:"x-max-event-time,omitempty"`
  Properties map[string]*eventSchema `json:"properties,omitempty"`
  Required []string `json:"required,omitempty"`
  AdditionalProperties *bool `json:"additionalProperties,omitempty"`
@@ -332,26 +335,29 @@ func (s *eventSchema) compile(depth int)error{
  default:return model.ErrInvalidConfig
  }
  if (s.Minimum!=nil||s.Maximum!=nil)&&s.Type!="integer"{return model.ErrInvalidConfig}
- if (s.MinLength!=nil||s.MaxLength!=nil)&&s.Type!="string"{return model.ErrInvalidConfig}
+ if (s.MinLength!=nil||s.MaxLength!=nil||s.NonBlank||s.Trimmed)&&s.Type!="string"{return model.ErrInvalidConfig}
+ if s.MaxEventTime&&s.Type!="integer"{return model.ErrInvalidConfig}
  if s.Minimum!=nil && s.Maximum!=nil && *s.Minimum>*s.Maximum{return model.ErrInvalidConfig}
  if s.MinLength!=nil && *s.MinLength<0 || s.MaxLength!=nil && *s.MaxLength<0 || s.MinLength!=nil && s.MaxLength!=nil && *s.MinLength>*s.MaxLength{return model.ErrInvalidConfig}
  return nil
 }
-func (s *eventSchema) valid(v any)bool{
+func (s *eventSchema) valid(v any)bool{return s.validAt(v,0)}
+func (s *eventSchema) validAt(v any,at int64)bool{
  switch s.Type{
  case "object":
   obj,ok:=v.(map[string]any);if !ok{return false}
   for _,k:=range s.Required{if _,ok:=obj[k];!ok{return false}}
-  for k,value:=range obj{p:=s.Properties[k];if p==nil || !p.valid(value){return false}}
+  for k,value:=range obj{p:=s.Properties[k];if p==nil || !p.validAt(value,at){return false}}
   for _,rule:=range s.Conditions{
    if !rule.When.matches(obj){continue}
    for _,key:=range rule.Required{if _,ok:=obj[key];!ok{return false}}
    for _,key:=range rule.Forbidden{if _,ok:=obj[key];ok{return false}}
   }
  case "integer":
-  i,ok:=eventInt(v);if !ok || s.Minimum!=nil && i<*s.Minimum || s.Maximum!=nil && i>*s.Maximum{return false}
+  i,ok:=eventInt(v);if !ok || s.Minimum!=nil && i<*s.Minimum || s.Maximum!=nil && i>*s.Maximum || s.MaxEventTime && (at<=0||i>at){return false}
  case "string":
   str,ok:=v.(string);if !ok{return false}
+  if s.NonBlank&&strings.TrimSpace(str)=="" || s.Trimmed&&strings.TrimSpace(str)!=str{return false}
   n:=utf8.RuneCountInString(str)
   if s.MinLength!=nil && n<*s.MinLength || s.MaxLength!=nil && n>*s.MaxLength{return false}
  case "boolean":
@@ -380,7 +386,8 @@ func (d *eventDefinition) prepareGame(raw []byte,data map[string]any)(map[string
   return eventObject(normalized)
  }
  at,ok:=eventInt(data["event_time_ms"])
- if !ok||at<=0||!d.schema.valid(data["ext"]){return nil,model.ErrInvalidRoleEvent}
+ if len(data)!=3||!ok||at<=0||d.schema==nil{return nil,model.ErrInvalidRoleEvent}
+ if !d.schema.validAt(data["ext"],at){if data["event"]=="role_chat"{return nil,model.ErrInvalidChat};return nil,model.ErrInvalidRoleEvent}
  return data,nil
 }
 func (s *eventSnapshot) game(raw []byte,channel string)([]byte,error){
@@ -405,7 +412,8 @@ func (s *eventSnapshot) server(input model.ServerEventRequest,raw []byte)(*event
   if input.EventTimeMS!=nil{data["ext"].(map[string]any)["open_at_ms"]=json.Number(strconv.FormatInt(*input.EventTimeMS,10))}
  }else{
   at,ok:=eventInt(data["event_time_ms"])
-  if !ok||at<=0||!d.schema.valid(data["ext"]){return nil,nil,model.ErrInvalidServerEvent}
+  if len(data)!=6||!ok||at<=0||d.schema==nil||!d.schema.validAt(data["ext"],at){return nil,nil,model.ErrInvalidServerEvent}
+  for _,key:=range []string{"game_code","region_code","server_group_code","event"}{v,ok:=data[key].(string);if !ok||!validServerEventString(v,128){return nil,nil,model.ErrInvalidServerEvent}}
  }
  return d,data,nil
 }

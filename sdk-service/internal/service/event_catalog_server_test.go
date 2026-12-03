@@ -85,6 +85,9 @@ func TestCatalogServerOpenParity(t *testing.T) {
 	m := seededServerOpenMapping(t)
 	d := &eventDefinition{mode: "legacy_server", enabled: true, mappings: map[string]*eventMapping{"wanxin": m}}
 	s := &eventSnapshot{definitions: map[string]*eventDefinition{"server/server_open": d}}
+ migrated:=standardMigrationDefinition(t,"server","server_open")
+ migrated.mappings["wanxin"]=standardMigrationMapping(t,"server","server_open","wanxin","open_server_notice")
+ current:=&eventSnapshot{definitions:map[string]*eventDefinition{"server/server_open":migrated}}
 	for _, kind := range []string{"", `,"server_open_type":1`, `,"server_open_type":2`} {
 		raw := []byte(`{"game_code":"g","region_code":"r","server_group_code":"sg","event":"server_open","event_time_ms":1793700000123,"ext":{"server_id":"s1","server_name":"一区"` + kind + "}}")
 		var input model.ServerEventRequest
@@ -94,6 +97,8 @@ func TestCatalogServerOpenParity(t *testing.T) {
 		def, data, err := s.server(input, raw)
 		if err != nil { t.Fatal(err) }
 		got, err := def.mappings["wanxin"].apply(data)
+  nd,ndata,nerr:=current.server(input,raw);if nerr!=nil{t.Fatal(nerr)}
+  next,nerr:=nd.mappings["wanxin"].apply(ndata);if nerr!=nil||!bytes.Equal(next,got){t.Fatalf("V0030 got %s want %s err %v",next,got,nerr)}
 		if err != nil || !bytes.Equal(want, got) { t.Fatalf("raw=%s got=%s want=%s err=%v", raw, got, want, err) }
 	}
 

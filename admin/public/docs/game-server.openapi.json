@@ -3,7 +3,7 @@
   "info": {
     "title": "研发中台 · 游戏服务端 API",
     "version": "1.0.0",
-    "description": "按 middle-platform main 分支当前实现整理。游戏侧签名使用 gameSecret；appSecret 仅用于中台与平台通信。"
+    "description": "按 middle-platform main 分支当前实现整理。游戏侧签名使用 gameSecret；appSecret 仅用于中台与平台通信。 V0030 后标准事件 ext 字段为初始默认 Schema，运行时以中台已发布事件定义为准。"
   },
   "servers": [
     {
