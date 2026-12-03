@@ -183,30 +183,64 @@ func TestLookupMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// features 支持任意 JSON 类型，且公开配置只返回该对象，不暴露渠道包完整配置。
-	complexConfig := `{"tsKey":"abc","features":{"checkText":1,"ratio":1.5,"mode":"strict","enabled":true,"nested":{"flag":false,"empty":null},"languages":["zh-CN",2,true]}}`
-	if _, err := db.ExecContext(ctx, "UPDATE sdk_channel_app SET config=? WHERE id=10", complexConfig); err != nil {
+	// 迁移前的旧版平铺 features 在过渡期对两个环境保持相同结果。
+	legacyConfig := `{"tsKey":"abc","features":{"checkText":1,"ratio":1.5,"mode":"strict","enabled":true,"nested":{"flag":false,"empty":null},"languages":["zh-CN",2,true]}}`
+	if _, err := db.ExecContext(ctx, "UPDATE sdk_channel_app SET config=? WHERE id=10", legacyConfig); err != nil {
 		t.Fatal(err)
 	}
-	publicConfig, err := store.LookupPublicConfig(ctx, "app1001", "prod")
-	if err != nil {
+	for _, env := range []string{"test", "prod"} {
+		publicConfig, err := store.LookupPublicConfig(ctx, "app1001", env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var featureValues map[string]any
+		if err := json.Unmarshal(publicConfig.Features, &featureValues); err != nil {
+			t.Fatal(err)
+		}
+		if featureValues["checkText"] != float64(1) || featureValues["ratio"] != 1.5 ||
+			featureValues["mode"] != "strict" || featureValues["enabled"] != true {
+			t.Fatalf("%s legacy features scalar values changed: %s", env, publicConfig.Features)
+		}
+		nested, ok := featureValues["nested"].(map[string]any)
+		if !ok || nested["flag"] != false || nested["empty"] != nil {
+			t.Fatalf("%s legacy features nested object changed: %s", env, publicConfig.Features)
+		}
+		languages, ok := featureValues["languages"].([]any)
+		if !ok || len(languages) != 3 || languages[0] != "zh-CN" || languages[1] != float64(2) || languages[2] != true {
+			t.Fatalf("%s legacy features array changed: %s", env, publicConfig.Features)
+		}
+	}
+
+	// 新格式按请求环境返回独立对象，不泄漏另一环境的配置。
+	environmentConfig := `{"tsKey":"abc","features":{"test":{"checkText":1,"ratio":1.5,"mode":"test","enabled":true,"nested":{"flag":false,"empty":null},"languages":["zh-CN",2,true]},"prod":{"checkText":0,"ratio":2.5,"mode":"prod","enabled":false,"nested":{"flag":true},"languages":["en-US"]}}}`
+	if _, err := db.ExecContext(ctx, "UPDATE sdk_channel_app SET config=? WHERE id=10", environmentConfig); err != nil {
 		t.Fatal(err)
 	}
-	var featureValues map[string]any
-	if err := json.Unmarshal(publicConfig.Features, &featureValues); err != nil {
-		t.Fatal(err)
-	}
-	if featureValues["checkText"] != float64(1) || featureValues["ratio"] != 1.5 ||
-		featureValues["mode"] != "strict" || featureValues["enabled"] != true {
-		t.Fatalf("features scalar values changed: %s", publicConfig.Features)
-	}
-	nested, ok := featureValues["nested"].(map[string]any)
-	if !ok || nested["flag"] != false || nested["empty"] != nil {
-		t.Fatalf("features nested object changed: %s", publicConfig.Features)
-	}
-	languages, ok := featureValues["languages"].([]any)
-	if !ok || len(languages) != 3 || languages[0] != "zh-CN" || languages[1] != float64(2) || languages[2] != true {
-		t.Fatalf("features array changed: %s", publicConfig.Features)
+	for _, tc := range []struct {
+		env, mode string
+		checkText float64
+		enabled   bool
+	}{
+		{"test", "test", 1, true},
+		{"prod", "prod", 0, false},
+	} {
+		t.Run("features_"+tc.env, func(t *testing.T) {
+			publicConfig, err := store.LookupPublicConfig(ctx, "app1001", tc.env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var featureValues map[string]any
+			if err := json.Unmarshal(publicConfig.Features, &featureValues); err != nil {
+				t.Fatal(err)
+			}
+			if featureValues["checkText"] != tc.checkText || featureValues["mode"] != tc.mode ||
+				featureValues["enabled"] != tc.enabled {
+				t.Fatalf("%s features mismatch: %s", tc.env, publicConfig.Features)
+			}
+			if _, leaked := featureValues["prod"]; leaked {
+				t.Fatalf("%s response leaked environment wrapper: %s", tc.env, publicConfig.Features)
+			}
+		})
 	}
 
 	for _, invalid := range []string{
@@ -222,7 +256,7 @@ func TestLookupMySQL(t *testing.T) {
 			t.Fatalf("invalid features root %s: %v", invalid, err)
 		}
 	}
-	oversized := `{"features":{"payload":"` + strings.Repeat("x", model.MaxFeaturesBytes) + `"}}`
+	oversized := `{"features":{"test":{"payload":"` + strings.Repeat("x", model.MaxFeaturesBytes) + `"},"prod":{}}}`
 	if _, err := db.ExecContext(ctx, "UPDATE sdk_channel_app SET config=? WHERE id=10", oversized); err != nil {
 		t.Fatal(err)
 	}
