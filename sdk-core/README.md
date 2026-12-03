@@ -24,7 +24,7 @@ go run ./cmd/sdk-core -config configs/config-dev.yaml
 
 发货使用 `orderNotify.workers`（默认 4，范围 1～32）设置单实例在途任务上限，空队列、候选页扫描结束或数据库失败后的等待时间固定为 `500ms`；在途任务完成会提前唤醒。调度先只读预览最多 128 个候选，取得目标额度后才按主键重新检查并领取，候选不持有租约。页内打散降低多实例争抢相同 ID，陈旧或锁定的候选跳过，保留分页进度与剩余候选；分页使用数据库时间固定扫描上界，持续新增任务不能阻止游标回到先前跳过的目标。修改配置后需重启 SDK Core。订单和调度共享现有 `database.maxOpenConns` 连接池，增加并发前应观察数据库连接等待和游戏通知耗时。
 
-新库按 [数据库文档](../admin/public/docs/guide.html#database) 初始化，旧库手动检查增量 SQL；服务不会执行 DDL。订单与发货必须幂等，支付回调是否已成功完成需基于持久化状态判断。公开配置接口固定返回 `snKey`、`zoneKey`、可选 `tsKey` 和动态 JSON 对象 `features`；按请求环境分别读取 `features.test` / `features.prod`，缺少对应环境时返回 `{}`。Core 只读取公开字段，不加载渠道包完整配置或密钥。每个环境的 features 最大 64 KiB，内部键值支持任意 JSON 类型；该对象会公开给游戏端，禁止存放密钥、Token 等敏感信息。迁移前的旧版平铺对象在过渡期仍可读取，存量数据通过 [V0031](../db/incremental/V0031__channel_app_features_env.sql) 分别复制到测试和正式环境。游戏接入约定见 [渠道包动态功能配置](../sdk-client/game-config-features.md)。需要增加其他固定公开字段时同步更新查询、DTO、测试和接口文档。
+新库按 [数据库文档](../admin/public/docs/guide.html#database) 初始化，旧库手动检查增量 SQL；服务不会执行 DDL。订单与发货必须幂等，支付回调是否已成功完成需基于持久化状态判断。公开配置接口固定返回 `snKey`、`zoneKey`、可选 `tsKey` 和动态 JSON 对象 `features`；按请求环境分别读取 `features.test` / `features.prod`；未配置整个 `features` 时返回 `{}`，环境对象均需存在但允许为空。Core 只读取公开字段，不加载渠道包完整配置或密钥。每个环境的 features 最大 64 KiB，内部键值支持任意 JSON 类型；该对象会公开给游戏端，禁止存放密钥、Token 等敏感信息。迁移前的旧版平铺对象在过渡期仍可读取，存量数据通过 [V0031](../db/incremental/V0031__channel_app_features_env.sql) 分别复制到测试和正式环境。游戏接入约定见 [渠道包动态功能配置](../sdk-client/game-config-features.md)。需要增加其他固定公开字段时同步更新查询、DTO、测试和接口文档。
 
 SDK 管理接口已迁移至独立的 `sdk-admin` 模块，路径为 `/api/sdk/admin/**`。SDK Core 不再加载管理密钥或注册管理路由。
 
