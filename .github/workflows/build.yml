@@ -15,9 +15,74 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Go 静态检查、人工 SQL 及集群端到端回归均在非容器环境执行。
+  # 先识别变更模块，避免无关模块占用 Runner。
+  changes:
+    name: Detect changed paths
+    if: ${{ github.event_name != 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      go: ${{ steps.filter.outputs.go }}
+      access: ${{ steps.filter.outputs.access }}
+      admin: ${{ steps.filter.outputs.admin }}
+      sdk_client_java: ${{ steps.filter.outputs.sdk_client_java }}
+      integration: ${{ steps.filter.outputs.integration }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Identify affected modules
+        id: filter
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "pull_request" ]]; then
+            base="$BASE_SHA"
+          else
+            base="$BEFORE_SHA"
+          fi
+
+          if [[ -z "$base" || "$base" =~ ^0+$ ]]; then
+            for output in go access admin sdk_client_java integration; do
+              echo "$output=true" >> "$GITHUB_OUTPUT"
+            done
+            exit 0
+          fi
+
+          changed_file="$RUNNER_TEMP/changed-files.txt"
+          git diff --name-only "$base" "$HEAD_SHA" > "$changed_file"
+          has_path() { grep -Eq "$1" "$changed_file"; }
+
+          for output in go access admin sdk_client_java integration; do
+            echo "$output=false" >> "$GITHUB_OUTPUT"
+          done
+
+          if has_path '^(config-center/|shared/|\.github/workflows/build\.yml$)'; then
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          fi
+          if has_path '^(config-center-access/|shared/|\.github/workflows/build\.yml$)'; then
+            echo "access=true" >> "$GITHUB_OUTPUT"
+          fi
+          if has_path '^(admin/|\.github/workflows/build\.yml$)'; then
+            echo "admin=true" >> "$GITHUB_OUTPUT"
+          fi
+          if has_path '^(sdk-client/x-game-java/|\.github/workflows/build\.yml$)'; then
+            echo "sdk_client_java=true" >> "$GITHUB_OUTPUT"
+          fi
+          if has_path '^(config-center/|config-center-access/|shared/|db/|scripts/ci_smoke\.py$|scripts/ci_schema_sql_smoke\.py$|\.github/workflows/build\.yml$)'; then
+            echo "integration=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  # Go config-center 与 shared 的完整测试。
   go:
     name: Go config center
+    needs: changes
+    if: ${{ always() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.go == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
@@ -27,14 +92,13 @@ jobs:
       GOWORK: off
       TEST_CONFIG_DB_DSN: root:integration-test-only@tcp(127.0.0.1:3306)/config_center_go_test?parseTime=true&loc=UTC
     steps:
-      - uses: actions/checkout@v4
-      # 在 Runner 原生 MySQL 上执行数据访问回归，避免依赖容器服务。
+      - uses: actions/checkout@v7
       - name: 初始化本机 MySQL
         run: |
           sudo systemctl start mysql.service
           mysql -uroot -proot -e "ALTER USER 'root'@'localhost' IDENTIFIED BY 'integration-test-only';"
           mysql -uroot -pintegration-test-only -e "CREATE DATABASE config_center_go_test CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;"
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version: "1.27.3"
           cache-dependency-path: |
@@ -57,7 +121,9 @@ jobs:
 
   access:
     name: Go access
-    runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ always() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.access == 'true') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
       GOWORK: off
@@ -65,8 +131,8 @@ jobs:
       run:
         working-directory: config-center-access
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version: "1.27.3"
           cache-dependency-path: |
@@ -82,13 +148,15 @@ jobs:
 
   admin:
     name: Vue admin
-    runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ always() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.admin == 'true') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
       run:
         working-directory: admin
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
@@ -103,17 +171,19 @@ jobs:
 
   sdk-client-java:
     name: Java game SDK client
-    runs-on: ubuntu-latest
+    needs: changes
+    if: ${{ always() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.sdk_client_java == 'true') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 12
     defaults:
       run:
         working-directory: sdk-client/x-game-java
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '8'
+          java-version: "8"
           cache: gradle
           cache-dependency-path: sdk-client/x-game-java/**/*.gradle*
       - name: Run SDK tests and build shaded JAR
@@ -123,6 +193,8 @@ jobs:
 
   integration:
     name: Go MySQL manual SQL + two instances + Webhook E2E
+    needs: changes
+    if: ${{ always() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.integration == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     env:
@@ -133,8 +205,7 @@ jobs:
       CONFIG_SUBSCRIBER_SECRET: ci-subscriber-secret-0123456789abcdef0123456789
       ADMIN_AUTH_SECRET: ci-admin-signing-secret-0123456789abcdef
     steps:
-      - uses: actions/checkout@v4
-      # SQL 回归用例会开启 GTID；确保运行实例启用了二进制日志。
+      - uses: actions/checkout@v7
       - name: 初始化本机 MySQL 与二进制日志
         run: |
           sudo tee /etc/mysql/mysql.conf.d/99-middle-platform-ci.cnf >/dev/null <<'EOF'
@@ -146,7 +217,7 @@ jobs:
           sudo systemctl start mysql.service
           mysql -uroot -proot -e "ALTER USER 'root'@'localhost' IDENTIFIED BY 'integration-test';"
           mysql -uroot -pintegration-test -e "CREATE DATABASE config_center CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci; CREATE DATABASE config_access CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;"
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version: "1.27.3"
           cache-dependency-path: '**/go.sum'
@@ -167,15 +238,48 @@ jobs:
 
   ci-gate:
     name: CI Gate
-    needs: [go, access, admin, integration, sdk-client-java]
+    needs: [changes, go, access, admin, integration, sdk-client-java]
     if: ${{ always() }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
-      - name: Require all checks
+      - name: Require only affected checks to pass
+        shell: bash
         env:
-          RESULTS: ${{ join(needs.*.result, ',') }}
+          EVENT_NAME: ${{ github.event_name }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          CHANGES_REQUIRED: ${{ github.event_name != 'workflow_dispatch' }}
+          GO_REQUIRED: ${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.go == 'true' }}
+          GO_RESULT: ${{ needs.go.result }}
+          ACCESS_REQUIRED: ${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.access == 'true' }}
+          ACCESS_RESULT: ${{ needs.access.result }}
+          ADMIN_REQUIRED: ${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.admin == 'true' }}
+          ADMIN_RESULT: ${{ needs.admin.result }}
+          JAVA_REQUIRED: ${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.sdk_client_java == 'true' }}
+          JAVA_RESULT: ${{ needs.sdk-client-java.result }}
+          INTEGRATION_REQUIRED: ${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.integration == 'true' }}
+          INTEGRATION_RESULT: ${{ needs.integration.result }}
         run: |
-          if [[ "$RESULTS" != "success,success,success,success,success" ]]; then
-            echo "::error::One or more checks failed or were skipped: $RESULTS"
-            exit 1
-          fi
+          set -euo pipefail
+          check_job() {
+            local label="$1" required="$2" result="$3"
+            if [[ "$required" == "true" ]]; then
+              if [[ "$result" != "success" ]]; then
+                echo "::error::$label is required but finished as $result"
+                return 1
+              fi
+            elif [[ "$result" != "skipped" ]]; then
+              echo "::error::$label should be skipped but finished as $result"
+              return 1
+            fi
+            echo "$label: $result (required=$required)"
+          }
+
+          status=0
+          check_job "Changed-path detection" "$CHANGES_REQUIRED" "$CHANGES_RESULT" || status=1
+          check_job "Go config center" "$GO_REQUIRED" "$GO_RESULT" || status=1
+          check_job "Go access" "$ACCESS_REQUIRED" "$ACCESS_RESULT" || status=1
+          check_job "Vue admin" "$ADMIN_REQUIRED" "$ADMIN_RESULT" || status=1
+          check_job "Java SDK client" "$JAVA_REQUIRED" "$JAVA_RESULT" || status=1
+          check_job "MySQL/Webhook E2E" "$INTEGRATION_REQUIRED" "$INTEGRATION_RESULT" || status=1
+          exit "$status"
