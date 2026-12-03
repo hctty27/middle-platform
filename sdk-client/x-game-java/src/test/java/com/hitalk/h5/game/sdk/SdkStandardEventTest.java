@@ -1,0 +1,186 @@
+package com.hitalk.h5.game.sdk;
+
+import com.sun.net.httpserver.HttpServer;
+import org.junit.Test;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+import static org.junit.Assert.*;
+
+public class SdkStandardEventTest {
+    private static SdkRole sampleRole() {
+        return SdkRole.builder("open-1", "1001", "玩家一", "2", "二区")
+                .ip("127.0.0.1")
+                .professionId("3")
+                .roleLevel(12)
+                .vipLevel(2)
+                .reincarnationLevel(1)
+                .rechargeTotalCent(6400L)
+                .build();
+    }
+
+    @Test
+    public void buildsAllRoleAndServerEventSchemas() {
+        SdkRole base = SdkRole.builder("open-1", "1001", "玩家一", "2", "二区").build();
+        SdkEvent create = SdkEvent.roleCreate(base, 1793700000100L);
+        assertEquals("role_create", create.getName());
+        assertEquals(1793700000100L, create.getEventTimeMs());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> createRole = (Map<String, Object>) create.getExt().get("role");
+        assertEquals(1, createRole.get("role_level"));
+        assertFalse(createRole.containsKey("ip"));
+        assertFalse(createRole.containsKey("profession_id"));
+
+        SdkRole detailed = sampleRole();
+        SdkFamily family = SdkFamily.ofNullable(88, "青云宗");
+        assertNotNull(family);
+        assertNull(SdkFamily.ofNullable(0, "青云宗"));
+        assertNull(SdkFamily.ofNullable(88, " "));
+
+        SdkEvent effective = SdkEvent.roleCreateEffective(detailed, 1L, 1793700000200L);
+        assertEquals("role_create_effective", effective.getName());
+        assertEquals(1L, effective.getExt().get("effective_value"));
+
+        SdkEvent activeNoFamily = SdkEvent.roleActive(detailed, 120L, 1793700000300L, null);
+        assertEquals("role_active", activeNoFamily.getName());
+        assertEquals(120L, activeNoFamily.getExt().get("active_value"));
+        assertFalse(activeNoFamily.getExt().containsKey("family"));
+
+        SdkEvent activeWithFamily = SdkEvent.roleActive(detailed, 150L, 1793700000400L, family);
+        assertTrue(activeWithFamily.getExt().containsKey("family"));
+
+        SdkEvent login = SdkEvent.roleLogin(detailed, 1793700000500L, family);
+        assertEquals("role_login", login.getName());
+        assertTrue(login.getExt().containsKey("family"));
+
+        SdkEvent offline = SdkEvent.roleOffline(detailed, 1793700000500L, 1793700000900L, family);
+        assertEquals("role_offline", offline.getName());
+        assertEquals(1793700000500L, offline.getExt().get("login_at_ms"));
+        assertEquals(1793700000900L, offline.getEventTimeMs());
+
+        SdkEvent localChat = SdkEvent.localChat(detailed, "hello", 1793700001000L);
+        assertEquals("role_chat", localChat.getName());
+        assertTrue(localChat.isChatTraffic());
+        assertEquals("local", localChat.getExt().get("chat_type"));
+
+        SdkEvent familyChat = SdkEvent.familyChat(detailed, family, "hi", 1793700001100L);
+        assertEquals("family", familyChat.getExt().get("chat_type"));
+        assertTrue(familyChat.getExt().containsKey("family"));
+
+        SdkRole recipient = SdkRole.builder("open-2", "1002", "玩家二", "3", "三区").build();
+        SdkEvent privateChat = SdkEvent.privateChat(detailed, recipient, "dm", 1793700001200L);
+        assertEquals("private", privateChat.getExt().get("chat_type"));
+        assertTrue(privateChat.getExt().containsKey("recipient"));
+
+        SdkEvent serverOpen = SdkEvent.serverOpen(7, " 七区 ", true, 1793700001300L);
+        assertEquals("server_open", serverOpen.getName());
+        assertFalse(serverOpen.isChatTraffic());
+        assertEquals("7", serverOpen.getExt().get("server_id"));
+        assertEquals("七区", serverOpen.getExt().get("server_name"));
+        assertEquals(1, serverOpen.getExt().get("server_open_type"));
+    }
+
+    @Test
+    public void rejectsInvalidRoleFamilyAndEventInputs() {
+        try {
+            SdkRole.builder("open-1", "1001", " ", "2", "二区").build();
+            fail("expected blank role name rejection");
+        } catch (IllegalArgumentException expected) {
+        }
+        try {
+            SdkFamily.of("0", "  ");
+            fail("expected blank family rejection");
+        } catch (IllegalArgumentException expected) {
+        }
+        SdkRole incompleteChatSender = SdkRole.builder("open-1", "1001", "玩家一", "2", "二区")
+                .roleLevel(-1)
+                .vipLevel(1)
+                .build();
+        try {
+            SdkEvent.localChat(incompleteChatSender, "msg", 1000L);
+            fail("expected missing role_level rejection");
+        } catch (IllegalArgumentException expected) {
+        }
+        try {
+            SdkEvent.roleOffline(sampleRole(), 2000L, 1999L, null);
+            fail("expected offline before login rejection");
+        } catch (IllegalArgumentException expected) {
+        }
+        try {
+            SdkEvent.serverOpen(1, String.join("", Collections.nCopies(257, "a")), false, 1000L);
+            fail("expected oversized server name rejection");
+        } catch (IllegalArgumentException expected) {
+        }
+    }
+
+    @Test
+    public void postsSignedTypedRoleAndServerEventsOverHttp() throws Exception {
+        List<String> eventBodies = new CopyOnWriteArrayList<>();
+        List<String> serverBodies = new CopyOnWriteArrayList<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/service/events/test", exchange -> {
+            byte[] body = readAll(exchange.getRequestBody());
+            String appId = exchange.getRequestHeaders().getFirst("x-app-id");
+            String timestamp = exchange.getRequestHeaders().getFirst("x-timestamp");
+            String nonce = exchange.getRequestHeaders().getFirst("x-nonce");
+            String sig = exchange.getRequestHeaders().getFirst("x-signature");
+            assertEquals(SdkSigner.sign("secret", "POST", "/api/service/events/test", appId, timestamp, nonce, body), sig);
+            eventBodies.add(new String(body, StandardCharsets.UTF_8));
+            byte[] resp = "{\"code\":0,\"data\":true}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, resp.length);
+            exchange.getResponseBody().write(resp);
+            exchange.close();
+        });
+        server.createContext("/api/service/events/server", exchange -> {
+            byte[] body = readAll(exchange.getRequestBody());
+            String timestamp = exchange.getRequestHeaders().getFirst("x-timestamp");
+            String nonce = exchange.getRequestHeaders().getFirst("x-nonce");
+            String sig = exchange.getRequestHeaders().getFirst("x-signature");
+            assertEquals(SdkSigner.signGameBody("secret", "POST", "/api/service/events/server", timestamp, nonce, body), sig);
+            serverBodies.add(new String(body, StandardCharsets.UTF_8));
+            byte[] resp = "{\"code\":0,\"data\":{\"env\":\"test\",\"total\":1,\"success\":1,\"failed\":0,\"skipped\":0}}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, resp.length);
+            exchange.getResponseBody().write(resp);
+            exchange.close();
+        });
+        server.start();
+        try {
+            SdkClient client = SdkClient.getOrCreate("http://127.0.0.1:" + server.getAddress().getPort(), "secret", SdkEnv.TEST);
+            SdkRole role = sampleRole();
+            client.reportEvent("app001", SdkEvent.roleCreateEffective(role, 1L, 1793700000123L));
+            client.reportEvent("app001", SdkEvent.roleActive(role, 80L, 1793700000456L, SdkFamily.ofNullable(9, "星辰")));
+            Map<String, Object> serverResp = client.reportServerEvent("xl", "cn", "s1",
+                    SdkEvent.serverOpen(1, "一区", false, 1793700000789L));
+
+            assertEquals(2, eventBodies.size());
+            Map<?, ?> first = SdkJson.parseMap(eventBodies.get(0));
+            assertEquals("role_create_effective", first.get("event"));
+            assertTrue(((Map<?, ?>) first.get("ext")).get("effective_value") instanceof Number);
+
+            Map<?, ?> second = SdkJson.parseMap(eventBodies.get(1));
+            assertEquals("role_active", second.get("event"));
+            assertTrue(((Map<?, ?>) second.get("ext")).get("active_value") instanceof Number);
+
+            assertEquals(1, serverBodies.size());
+            assertEquals(1, ((Number) serverResp.get("success")).intValue());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private static byte[] readAll(InputStream input) throws java.io.IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[1024];
+        for (int n; (n = input.read(buf)) != -1;) {
+            out.write(buf, 0, n);
+        }
+        return out.toByteArray();
+    }
+}
