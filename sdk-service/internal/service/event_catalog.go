@@ -176,12 +176,9 @@ func loadEventSnapshot(ctx context.Context,db EventQueryer)(*eventSnapshot,error
     if err:=strictEventJSON(schemaRaw,&def.schema);err!=nil || def.schema==nil || def.schema.Type!="object" || def.schema.compile(0)!=nil{return nil,model.ErrInvalidConfig}
    }else if !(mode=="legacy_role" && scope=="game" && (code=="role_login"||code=="role_create"||code=="role_offline"||code=="role_create_effective"||code=="role_active")) && !(mode=="legacy_chat" && scope=="game" && code=="role_chat") && !(mode=="legacy_server" && scope=="server" && code=="server_open"){return nil,model.ErrInvalidConfig}
    var aliases []string
-   if strictEventJSON(aliasesRaw,&aliases)!=nil || len(aliases)>32{return nil,model.ErrInvalidConfig}
-   if mode!="schema"{
-    // Built-in events accept only their canonical, current game event name.
-    if len(aliases)!=0{return nil,model.ErrInvalidConfig}
-   }
-   for _,name:=range append([]string{code},aliases...){
+   if strictEventJSON(aliasesRaw,&aliases)!=nil || len(aliases)!=0{return nil,model.ErrInvalidConfig}
+   // The catalog has one canonical event name per definition; aliases are disabled.
+   for _,name:=range []string{code}{
     k:=scope+"/"+name
     if name=="" || len(name)>128 || strings.TrimSpace(name)!=name || strings.Contains(name,"/") || s.definitions[k]!=nil{return nil,model.ErrInvalidConfig}
     s.definitions[k]=def

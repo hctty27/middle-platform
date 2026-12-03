@@ -75,7 +75,6 @@ const originalKey = ref('')
 const definition = ref<Definition>({ scope:'game',code:'',name:'',aliases:[],validationMode:'schema',schema:{},enabled:true })
 const platform = ref<Platform>({code:'',name:'',protocol:'legacy_openapi_v1',enabled:true})
 const mapping = ref<Mapping>({scope:'game',eventCode:'',platformCode:'',platformEvent:'',rules:[],enabled:true})
-const aliasText = ref('')
 const jsonText = ref('')
 const definitionChoice = ref('')
 const editorError = ref('')
@@ -83,7 +82,6 @@ const reusableMappings = computed(() => (draft.value?.mappings ?? []).filter(m =
 function openDefinition(row?: Definition) {
   editKind.value = 'definitions'; originalKey.value = row ? defKey(row) : ''
   definition.value = row ? clone(row) : {scope:'game',code:'',name:'',aliases:[],validationMode:'schema',schema:{type:'object',additionalProperties:false,properties:{},required:[]},enabled:true}
-  aliasText.value = definition.value.aliases.join(', ')
   jsonText.value = pretty(definition.value.schema); editorError.value=''; editing.value = true
 }
 function openPlatform(row?: Platform) {
@@ -104,7 +102,7 @@ function saveEditor() {
   try {
     if (editKind.value === 'definitions') {
       const d = clone(definition.value)
-      d.aliases = aliasText.value.split(',').map(v=>v.trim()).filter(Boolean)
+      d.aliases = []
       d.schema = parseSafe(jsonText.value)
       if (!validCode(d.code) || !d.name.trim() || !d.schema || typeof d.schema !== 'object' || Array.isArray(d.schema)) throw new Error('请填写合法事件编码、名称及 Schema 对象')
       const key = defKey(d)
@@ -195,7 +193,6 @@ onMounted(()=>void reload())
      <el-table-column prop="name" label="名称" min-width="125"/>
      <el-table-column prop="code" label="事件编码" min-width="180"/>
      <el-table-column prop="scope" label="类型" width="95"/>
-     <el-table-column label="别名" min-width="120"><template #default="{row}">{{row.aliases.join(', ')||'—'}}</template></el-table-column>
      <el-table-column prop="validationMode" label="校验模式" min-width="130"/>
      <el-table-column label="启用" width="85"><template #default="{row}"><el-switch v-model="row.enabled"/></template></el-table-column>
      <el-table-column label="操作" width="130"><template #default="{row}"><el-button link type="primary" @click="openDefinition(row)">编辑</el-button><el-button link type="danger" :disabled="builtIn(row)" @click="removeDefinition(row)">删除</el-button></template></el-table-column>
@@ -222,7 +219,6 @@ onMounted(()=>void reload())
     <template v-if="editKind==='definitions'">
      <el-form-item label="事件类型"><el-select v-model="definition.scope" :disabled="!!originalKey"><el-option label="游戏事件" value="game"/><el-option label="区服事件" value="server"/></el-select></el-form-item>
      <el-form-item label="事件编码"><el-input v-model="definition.code" :disabled="!!originalKey"/></el-form-item><el-form-item label="事件名称"><el-input v-model="definition.name"/></el-form-item>
-     <el-form-item label="兼容别名"><el-input v-model="aliasText" :disabled="builtIn(definition)" placeholder="英文逗号分隔"/></el-form-item>
      <el-form-item label="校验模式">{{definition.validationMode}}</el-form-item>
      <el-form-item label="参数 Schema"><el-input v-model="jsonText" type="textarea" :rows="12" :disabled="builtIn(definition)" spellcheck="false"/></el-form-item>
      <el-form-item label="启用"><el-switch v-model="definition.enabled"/></el-form-item>

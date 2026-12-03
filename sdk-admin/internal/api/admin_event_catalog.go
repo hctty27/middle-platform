@@ -101,23 +101,19 @@ var legacyEventModes=map[string]string{
  "game/role_create_effective":"legacy_role","game/role_active":"legacy_role","game/role_chat":"legacy_chat",
  "server/server_open":"legacy_server",
 }
-var legacyEventAliases=map[string]string{
- "game/role_login":"login","game/role_offline":"offline","game/role_create_effective":"efficient_create_role","game/role_chat":"chat",
-}
 func validateAdminCatalog(c eventAdminCatalog)error{
  if c.Definitions==nil||c.Platforms==nil||c.Mappings==nil||len(c.Definitions)>512||len(c.Platforms)>64||len(c.Mappings)>2048{return errors.New("配置列表缺失或超过上限")}
  defs:=map[string]bool{};names:=map[string]bool{};platforms:=map[string]bool{};mappings:=map[string]bool{}
  reserved:=map[string]bool{}
  for key:=range legacyEventModes{reserved[key]=true}
- for key,alias:=range legacyEventAliases{scope,_,_:=strings.Cut(key,"/");reserved[definitionKey(scope,alias)]=true}
  for _,d:=range c.Definitions{
   key:=definitionKey(d.Scope,d.Code)
   if (d.Scope!="game"&&d.Scope!="server")||!eventCodePattern.MatchString(d.Code)||!catalogName(d.Name,128)||d.Enabled==nil||d.Aliases==nil||len(d.Aliases)>32||defs[key]{return fmt.Errorf("事件定义不合法：%s",key)}
   if mode,ok:=legacyEventModes[key];ok{
-   alias:=legacyEventAliases[key]
-   if d.ValidationMode!=mode || alias==""&&len(d.Aliases)!=0 || alias!=""&&(len(d.Aliases)!=1||d.Aliases[0]!=alias){return fmt.Errorf("存量事件必须保留协议及别名：%s",key)}
-  }else if d.ValidationMode!="schema"||reserved[key]{return fmt.Errorf("新增事件必须使用 schema 且不能占用旧协议：%s",key)}
-  for _,name:=range append([]string{d.Code},d.Aliases...){
+   if d.ValidationMode!=mode || len(d.Aliases)!=0{return fmt.Errorf("存量事件只允许标准事件名：%s",key)}
+  }else if d.ValidationMode!="schema"||reserved[key]{return fmt.Errorf("新增事件必须使用 schema 且不能占用标准事件：%s",key)}
+  if len(d.Aliases)!=0{return fmt.Errorf("事件别名已停用，请使用唯一标准事件名：%s",key)}
+  for _,name:=range []string{d.Code}{
    k:=definitionKey(d.Scope,name)
    if !eventCodePattern.MatchString(name)||names[k]||reserved[k]&&legacyEventModes[key]==""{return fmt.Errorf("事件编码或别名冲突：%s",k)}
    names[k]=true
