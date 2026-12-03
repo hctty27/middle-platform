@@ -53,7 +53,7 @@ type BoundGroup struct {
 	SDKConfig       json.RawMessage
 }
 
-// ConfigResponse 是公开 AppID 配置接口的固定响应结构，不包含游戏或平台密钥。
+// ConfigResponse 是公开 AppID 配置接口的响应结构；features 原样保留动态 JSON，不包含游戏或平台密钥。
 type ConfigResponse struct {
 	SnKey   string  `json:"snKey"`
 	ZoneKey string  `json:"zoneKey"`
