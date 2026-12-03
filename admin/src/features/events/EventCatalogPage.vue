@@ -478,7 +478,7 @@ onMounted(()=>void reload())
        </el-select>
       </div>
       <el-checkbox v-model="previewDraft" @change="onPreviewSourceChange">使用当前草稿</el-checkbox>
-      <el-button type="primary" plain :loading="previewBusy" :disabled="!selectedPreviewDefinition || !selectedPreviewPlatform" @click="preview">刷新预览</el-button>
+      <el-button type="primary" plain :loading="previewBusy" :disabled="!selectedPreviewDefinition || !selectedPreviewPlatform" @click="preview()">刷新预览</el-button>
       <el-text v-if="selectedPreviewDefinition && !previewPlatforms.length" type="warning" size="small">该事件暂无启用的平台映射</el-text>
      </div>
      <div class="event-preview">
