@@ -323,7 +323,7 @@ x-signature: &lt;使用 gameSecret 计算的 HMAC-SHA-256 小写签名&gt;
 <h3>旧协议角色事件（迁移期兼容）</h3>
 <p>游戏分别使用 <code>login</code>、<code>role_create</code>、<code>offline</code>；字段放在 <code>ext</code>。不要提交方舟字段名、发行方封装或未知字段，也不要传 <code>null</code>。</p>
 <div class="table-wrap"><table><thead><tr><th>ext 字段</th><th>类型</th><th>要求与说明</th></tr></thead><tbody>
-<tr><td><code>role</code></td><td>object</td><td>五个角色事件必填，字段见下文</td></tr>
+<tr><td><code>role</code></td><td>object</td><td>三个角色事件必填，字段见下文</td></tr>
 <tr><td><code>login_at_ms</code></td><td>integer</td><td>登录、离线必填：本次会话进入游戏的 Unix 毫秒</td></tr>
 <tr><td><code>created_at_ms</code></td><td>integer</td><td>创角必填：创建成功的 Unix 毫秒</td></tr>
 <tr><td><code>offline_at_ms</code></td><td>integer</td><td>离线必填：同一会话结束的 Unix 毫秒，不得早于登录时间</td></tr>
