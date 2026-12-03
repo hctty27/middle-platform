@@ -22,6 +22,9 @@ func TestCatalogChatSeedParity(t *testing.T){
   def.mappings[string(match[2])]=m
  }
  s:=&eventSnapshot{definitions:map[string]*eventDefinition{"game/role_chat":def}}
+ migrated:=standardMigrationDefinition(t,"game","role_chat")
+ for _,channel:=range []string{"fangzhou","wanxin"}{migrated.mappings[channel]=standardMigrationMapping(t,"game","role_chat",channel,"chat")}
+ current:=&eventSnapshot{definitions:map[string]*eventDefinition{"game/role_chat":migrated}}
  for _,tc:=range []struct{kind,extra string}{
   {"local",""},{"cross_server",""},{"private",`"recipient":`+recipient},{"family",`"family":{"id":"f","name":"family"}`},
  }{
@@ -32,12 +35,15 @@ func TestCatalogChatSeedParity(t *testing.T){
     want,werr:=adaptChatEvent(body,channel)
     standard:=standardizeLegacyTestBody(body)
     got,err:=s.game(standard,channel)
+    next,nextErr:=current.game(standard,channel)
+    if !errors.Is(nextErr,err)||!bytes.Equal(next,got){t.Fatalf("V0030 %s/%s: got %s want %s err %v want %v",channel,tc.kind,next,got,nextErr,err)}
     if werr!=nil{if !errors.Is(err,werr){t.Fatalf("%s: %v want %v",channel,err,werr)};continue}
     if err!=nil || !bytes.Equal(got,want){t.Fatalf("%s/%s got %s want %s err %v",channel,tc.kind,got,want,err)}
    }
   }
  }
  for _,body:=range [][]byte{chatBody("private",""),chatBody("local",`"recipient":`+recipient),chatBody("family",""),chatBody("unknown","")}{
+  if _,err:=current.game(standardizeLegacyTestBody(body),"fangzhou");!errors.Is(err,model.ErrInvalidChat){t.Fatalf("V0030 accepted invalid %s: %v",body,err)}
   if _,err:=s.game(standardizeLegacyTestBody(body),"fangzhou");!errors.Is(err,model.ErrInvalidChat){t.Fatalf("accepted invalid %s: %v",body,err)}
  }
  def.mappings["fangzhou"].enabled=false

@@ -386,7 +386,8 @@ func (d *eventDefinition) prepareGame(raw []byte,data map[string]any)(map[string
   return eventObject(normalized)
  }
  at,ok:=eventInt(data["event_time_ms"])
- if len(data)!=3||!ok||at<=0||d.schema==nil||!d.schema.validAt(data["ext"],at){return nil,model.ErrInvalidRoleEvent}
+ if len(data)!=3||!ok||at<=0||d.schema==nil{return nil,model.ErrInvalidRoleEvent}
+ if !d.schema.validAt(data["ext"],at){if data["event"]=="role_chat"{return nil,model.ErrInvalidChat};return nil,model.ErrInvalidRoleEvent}
  return data,nil
 }
 func (s *eventSnapshot) game(raw []byte,channel string)([]byte,error){

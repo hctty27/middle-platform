@@ -424,6 +424,13 @@ CREATE DATABASE manual_seconds_access CHARACTER SET utf8mb4 COLLATE utf8mb4_0900
       SELECT id,602,'test',1,JSON_OBJECT('keep',true) FROM sdk_service WHERE code='event_report';""")
     mysql(database="manual_event_upgrade", script=event_migration)
     standard_migration = source("db/incremental/V0030__standard_event_schema.sql")
+    # Customized mappings must not be silently overwritten by V0030.
+    mysql(database="manual_event_upgrade", script="""UPDATE sdk_platform_event_mapping SET mapping_config=JSON_ARRAY(JSON_OBJECT('from','/ext/test','to','/ext/test')) WHERE id=1;""")
+    mysql(database="manual_event_upgrade", script=standard_migration, ok=False)
+    assert_sql("SELECT COUNT(*) FROM manual_event_upgrade.sdk_event_definition WHERE validation_mode='schema'", "0")
+    # Restore the original seed for the actual migration test.
+    mysql(database="manual_event_upgrade", script="DROP TABLE sdk_platform_event_mapping; DROP TABLE sdk_event_definition; DROP TABLE sdk_event_platform;")
+    mysql(database="manual_event_upgrade", script=event_migration)
     mysql(database="manual_event_upgrade", script=standard_migration)
     mysql(database="manual_event_upgrade", script=standard_migration)
     for database in ("manual_fresh", "manual_event_upgrade"):
