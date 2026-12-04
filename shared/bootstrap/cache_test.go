@@ -6,7 +6,7 @@ import (
 )
 
 func TestCacheConfig(t *testing.T) {
-	for _, ttl := range []string{"0s", "1s", "5s"} {
+	for _, ttl := range []string{"0s", "1s", "5s", "30m"} {
 		c := DefaultCacheConfig(ttl)
 		if err := c.Validate(); err != nil {
 			t.Fatal(err)
@@ -18,7 +18,7 @@ func TestCacheConfig(t *testing.T) {
 		}
 	}
 	cases := []func(*CacheConfig){
-		func(c *CacheConfig) { c.TTL = "bad" }, func(c *CacheConfig) { c.TTL = "-1s" }, func(c *CacheConfig) { c.TTL = "6s" },
+		func(c *CacheConfig) { c.TTL = "bad" }, func(c *CacheConfig) { c.TTL = "-1s" }, func(c *CacheConfig) { c.TTL = "30m1s" },
 		func(c *CacheConfig) { c.MaxEntries = 0 }, func(c *CacheConfig) { c.MaxEntries = 65537 },
 		func(c *CacheConfig) { c.MaxInflight = 0 }, func(c *CacheConfig) { c.MaxInflight = 257 },
 		func(c *CacheConfig) { c.LoadTimeout = "0s" }, func(c *CacheConfig) { c.LoadTimeout = "6s" }, func(c *CacheConfig) { c.LoadTimeout = "bad" },
