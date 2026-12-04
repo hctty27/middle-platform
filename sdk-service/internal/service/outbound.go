@@ -87,6 +87,7 @@ func (s *OutboundService) forward(r *http.Request, env, appID, code string, body
 		if save {
 			if err:=s.archiveEvent(r.Context(),buildEventArchiveRecord(target.ChannelAppID,target.Env,eventType,originalBody));err!=nil{return err}
 			archived = true
+			save = false
 		}
 		if !target.PlatformDisabled {
 			// Archiving is an independent destination. If this event has no enabled
