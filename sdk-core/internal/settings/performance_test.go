@@ -48,7 +48,7 @@ func TestExamplePerformanceConfiguration(t *testing.T) {
 }
 func TestPerformanceInvalidConfigurations(t *testing.T) {
 	for _, extra := range []string{
-		"configCache:\n  ttl: 6s\n", "configCache:\n  maxInflight: 0\n", "configCache:\n  unknown: true\n",
+		"configCache:\n  ttl: 30m1s\n", "configCache:\n  maxInflight: 0\n", "configCache:\n  unknown: true\n",
 		"server:\n  requestTimeout: 0s\n", "server:\n  requestTimeout: 11s\n",
 		"orderNotify:\n  hostConcurrency: -1\n", "orderNotify:\n  hostConcurrency: 4\n", "orderNotify:\n  maxIdleConns: 0\n",
 		"orderNotify:\n  maxIdleConnsPerHost: 33\n", "orderNotify:\n  maxConnsPerHost: 0\n", "orderNotify:\n  idleConnTimeout: bad\n",
@@ -63,8 +63,8 @@ func TestPerformanceInvalidConfigurations(t *testing.T) {
 
 // Restored YAML knobs control the runtime DB idle pool and cache without changing defaults.
 func TestRestoredPerformanceOptions(t *testing.T) {
-	c, err := loadPerformanceConfig(t, "database:\n  maxIdleConns: 16\nconfigCache:\n  ttl: 5s\n  maxEntries: 8192\n  maxInflight: 24\n")
-	if err != nil || c.Database.MaxIdleConns != 16 || c.ConfigCache.TTL != "5s" ||
+	c, err := loadPerformanceConfig(t, "database:\n  maxIdleConns: 16\nconfigCache:\n  ttl: 30m\n  maxEntries: 8192\n  maxInflight: 24\n")
+	if err != nil || c.Database.MaxIdleConns != 16 || c.ConfigCache.TTL != "30m" ||
 		c.ConfigCache.MaxEntries != 8192 || c.ConfigCache.MaxInflight != 24 {
 		t.Fatalf("restored settings: %+v %v", c, err)
 	}
