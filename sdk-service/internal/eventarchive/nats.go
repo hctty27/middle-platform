@@ -124,7 +124,7 @@ func (p *Publisher) Archive(ctx context.Context, record service.EventArchiveReco
 	if p == nil || p.js == nil || p.subject == "" {
 		return errors.New("NATS 事件归档未初始化")
 	}
-	if record.ChannelAppID <= 0 || record.EventType == "" ||
+	if record.ChannelAppID <= 0 || record.EventType == "" || len(record.EventType)>128 ||
 		(record.Env != "test" && record.Env != "prod") ||
 		len(record.Data) == 0 || !json.Valid(record.Data) {
 		return ErrInvalidRecord

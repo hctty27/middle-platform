@@ -24,11 +24,14 @@ func (a *concurrentArchiveRecorder) Archive(_ context.Context, r EventArchiveRec
 func TestServerEventArchiveUsesRealChannelAppIDs(t *testing.T) {
 	raw := []byte(`{"game_code":"g","region_code":"r","server_group_code":"sg","event":"server_open","event_time_ms":1793700000123,"ext":{"server_id":"s1","server_name":"一区"}}`)
 	a, b := catalogTarget("app1", ""), catalogTarget("app2", "")
+	c := catalogTarget("app3", "")
+	c.ChannelAppID=43
+	c.EventArchive=archivepolicy.Policy{Enabled:true,Mode:"selected",EventTypes:[]string{"pay"}}
 	a.ChannelAppID, b.ChannelAppID = 41, 42
 	a.EventArchive=archivepolicy.Policy{Enabled:true,Mode:"all"}
 	b.EventArchive=archivepolicy.Policy{Enabled:true,Mode:"selected",EventTypes:[]string{"server_open"}}
 	archiver := &concurrentArchiveRecorder{}
-	svc := &OutboundService{ServerEventRoutes: catalogServerRoutes{[]model.ServerEventTarget{a,b}}, Archiver: archiver}
+	svc := &OutboundService{ServerEventRoutes: catalogServerRoutes{[]model.ServerEventTarget{a,b,c}}, Archiver: archiver}
 	req, input := signedCatalogServer(t, raw)
 	if _, err := svc.ReportServerEvent(req, input, raw); err != nil { t.Fatal(err) }
 	if len(archiver.records) != 2 { t.Fatalf("expected two package messages: %+v", archiver.records) }

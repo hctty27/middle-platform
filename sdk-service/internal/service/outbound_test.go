@@ -203,3 +203,22 @@ func TestOutboundEventArchiveFailurePreventsPlatformDelivery(t *testing.T) {
 		t.Fatalf("platform failure was not archived: %+v", archiver.records)
 	}
 }
+
+func TestArchiveSelectionAndMissingPublisher(t *testing.T) {
+	const raw = `{"event":"role_login","event_time_ms":1793700000123,"ext":{"role":{"open_id":"u1","role_id":"r1","role_name":"role","original_server_id":"s1","original_server_name":"server"}}}`
+	routes := &fakeOutboundRoutes{enabled:true,eventReportChannel:"fangzhou",policy:archivepolicy.Policy{Enabled:true,Mode:"selected",EventTypes:[]string{"pay"}}}
+	sender:=&fakePlatformSender{}
+	archive:=&fakeEventArchiver{}
+	svc:=&OutboundService{Routes:routes,Sender:sender,Archiver:archive}
+	body:=[]byte(raw)
+	req:=httptest.NewRequest(http.MethodPost,"/api/service/events/test",nil)
+	ts,nonce:=strconv.FormatInt(time.Now().Unix(),10),"0011223344556677"
+	req.Header.Set("x-app-id","110006")
+	req.Header.Set("x-timestamp",ts)
+	req.Header.Set("x-nonce",nonce)
+	req.Header.Set("x-signature",signature.SignGameRequest([]byte("game-secret"),req.Method,req.URL.EscapedPath(),"110006",ts,nonce,body))
+	if err:=svc.ReportEvent(req,"test","110006",body);err!=nil||len(archive.records)!=0||sender.calls!=1{t.Fatalf("unselected: %v",err)}
+	routes.policy.EventTypes=[]string{"role_login"}
+	svc.Archiver=nil
+	if err:=svc.ReportEvent(req,"test","110006",body);!errors.Is(err,model.ErrArchiveUnavailable)||sender.calls!=1{t.Fatalf("missing publisher: %v",err)}
+}

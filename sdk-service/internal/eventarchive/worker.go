@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -49,6 +50,7 @@ func RunWorker(ctx context.Context,path string) error {
 	defer ln.Close()
 	mux:=http.NewServeMux()
 	mux.HandleFunc("/health/live",func(w http.ResponseWriter,_ *http.Request){w.WriteHeader(200)})
+	var ready atomic.Bool
 	var db *sql.DB
 	var p *Publisher
 	if cfg.Enabled {
@@ -70,7 +72,7 @@ func RunWorker(ctx context.Context,path string) error {
 	mux.HandleFunc("/health/ready",func(w http.ResponseWriter,r *http.Request){
 		if cfg.Enabled {
 			check,cancel:=context.WithTimeout(r.Context(),time.Second);defer cancel()
-			if !p.conn.IsConnected() || db.PingContext(check)!=nil {w.WriteHeader(503);return}
+			if !ready.Load() || !p.conn.IsConnected() || db.PingContext(check)!=nil {w.WriteHeader(503);return}
 		}
 		w.WriteHeader(200)
 	})
@@ -94,7 +96,7 @@ func RunWorker(ctx context.Context,path string) error {
 	}
 	if err!=nil{return err}
 	if info.Config.Storage!=nats.FileStorage||info.Config.Discard!=nats.DiscardNew||info.Config.Retention!=nats.LimitsPolicy||
-		info.Config.MaxAge!=0||info.Config.MaxBytes!=dlq.MaxBytes||info.Config.MaxMsgs!=dlq.MaxMsgs||
+		info.Config.Replicas!=cfg.EventArchive.Replicas||info.Config.MaxAge!=0||info.Config.MaxBytes!=dlq.MaxBytes||info.Config.MaxMsgs!=dlq.MaxMsgs||
 		len(info.Config.Subjects)!=1||info.Config.Subjects[0]!=deadLetterSubject{return errors.New("DLQ Stream 配置不匹配")}
 	consumer:=&nats.ConsumerConfig{Durable:durable,AckPolicy:nats.AckExplicitPolicy,DeliverPolicy:nats.DeliverAllPolicy,
 		FilterSubject:cfg.EventArchive.Subject,AckWait:60*time.Second,MaxDeliver:-1,MaxAckPending:batchSize*4}
@@ -109,6 +111,8 @@ func RunWorker(ctx context.Context,path string) error {
 	sub,err:=js.PullSubscribe(cfg.EventArchive.Subject,durable,nats.Bind(cfg.EventArchive.Stream,durable))
 	if err!=nil{return err}
 	defer sub.Unsubscribe()
+	ready.Store(true)
+	defer ready.Store(false)
 	for ctx.Err()==nil {
 		select{case err:=<-done:return err;default:}
 		msgs,err:=sub.Fetch(batchSize,nats.MaxWait(500*time.Millisecond))
@@ -167,7 +171,7 @@ func processBatch(ctx context.Context,db *sql.DB,js nats.JetStreamContext,msgs [
 		return
 	}
 	// InnoDB commits the single multi-row statement before acknowledging any message.
-	for _,e:=range entries {if err:=e.msg.Ack();err!=nil{slog.Warn("归档 ACK 失败，允许幂等重投")}}
+	for _,e:=range entries {if err:=e.msg.AckSync(nats.AckWait(2*time.Second));err!=nil{slog.Warn("归档 ACK 失败，允许幂等重投")}}
 }
 
 func deadLetter(ctx context.Context,js nats.JetStreamContext,msg *nats.Msg,reason string) {
@@ -175,6 +179,7 @@ func deadLetter(ctx context.Context,js nats.JetStreamContext,msg *nats.Msg,reaso
 	if err!=nil {_=msg.NakWithDelay(5*time.Second);return}
 	dlq:=nats.NewMsg(deadLetterSubject)
 	dlq.Data=msg.Data
+	dlq.Header=nats.Header{}
 	dlq.Header.Set("Nats-Msg-Id",fmt.Sprintf("%s-%d",meta.Stream,meta.Sequence.Stream))
 	dlq.Header.Set("Archive-Failure",reason)
 	publishCtx,cancel:=context.WithTimeout(ctx,2*time.Second)

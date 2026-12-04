@@ -22,16 +22,16 @@ onMounted(async()=>{loading.value=true;try{
 </script>
 <template>
  <div v-loading="loading" style="width:100%">
-  <el-switch :model-value="policy.enabled" :disabled="readonly" active-text="开启保存" inactive-text="关闭保存" @change="value=>change({enabled:value===true})"/>
+  <el-switch :model-value="policy.enabled" :disabled="readonly" active-text="开启保存" inactive-text="关闭保存" @change="(value: string | number | boolean)=>change({enabled:value===true})"/>
   <template v-if="policy.enabled">
    <div style="margin:8px 0">
-    <el-radio-group :model-value="policy.mode" :disabled="readonly" @change="value=>change({mode:value==='all'?'all':'selected'})">
+    <el-radio-group :model-value="policy.mode" :disabled="readonly" @change="(value: string | number | boolean)=>change({mode:value==='all'?'all':'selected'})">
      <el-radio-button value="all">全部事件</el-radio-button>
      <el-radio-button value="selected">指定事件</el-radio-button>
     </el-radio-group>
    </div>
    <el-alert v-if="error" :title="error" type="warning" :closable="false"/>
-   <el-select v-if="policy.mode==='selected'" :model-value="policy.eventTypes" multiple filterable clearable :disabled="readonly || !!error" placeholder="选择需要保存的事件" style="width:100%" @update:model-value="value=>change({eventTypes:value})">
+   <el-select v-if="policy.mode==='selected'" :model-value="policy.eventTypes" multiple filterable clearable :disabled="readonly || !!error" placeholder="选择需要保存的事件" style="width:100%" @update:model-value="(value: string[])=>change({eventTypes:value})">
     <el-option-group v-for="group in groups" :key="group.title" :label="group.title">
      <el-option v-for="d in group.items" :key="d.scope+'/'+d.code" :label="d.name+' ('+d.code+')'" :value="d.code"/>
     </el-option-group>
