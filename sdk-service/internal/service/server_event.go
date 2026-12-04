@@ -99,25 +99,14 @@ func (s *OutboundService) ReportServerEvent(r *http.Request, input model.ServerE
 		report.Results[i] = result
 	}
 
-	// Persist each selected package before platform dispatch; other packages remain independent.
-	var archiveWG sync.WaitGroup
-	archiveFailed:=make([]bool,len(route.Targets))
-	for i,target:=range route.Targets {
-		if target.AppStatus!=1 || !target.ConfigValid || !target.EventArchive.Saves(input.Event) {continue}
-		archiveWG.Add(1)
-		go func(i int,target model.ServerEventTarget){
-			defer archiveWG.Done()
-			if err:=s.archiveEvent(r.Context(),buildEventArchiveRecord(target.ChannelAppID,route.Env,input.Event,rawBody));err!=nil{
-				archiveFailed[i]=true
-				report.Results[i].Status="failed"
-				report.Results[i].Reason="archive_publish_failed"
-			}
-		}(i,target)
+	// Enqueue each selected package without waiting for NATS or modifying
+	// the platform delivery report. No per-event goroutines are created here.
+	for _, target := range route.Targets {
+		if target.AppStatus != 1 || !target.ConfigValid || !target.EventArchive.Saves(input.Event) {
+			continue
+		}
+		s.archiveEvent(r.Context(), buildEventArchiveRecord(target.ChannelAppID, route.Env, input.Event, rawBody))
 	}
-	archiveWG.Wait()
-	eligible:=pending[:0]
-	for _,item:=range pending {if !archiveFailed[item.index]{eligible=append(eligible,item)}}
-	pending=eligible
 
 	if len(pending) > 0 {
 		if s.Sender == nil {

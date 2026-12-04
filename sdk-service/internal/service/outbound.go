@@ -3,8 +3,8 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	"hitall.com/middle-platform/sdk-service/internal/auth"
@@ -16,6 +16,7 @@ type PlatformSender interface {
 	Send(context.Context, string, string, string, []byte) error
 }
 
+// EventArchiver enqueues a best-effort archive task without network I/O or waiting for capacity.
 type EventArchiver interface {
 	Archive(context.Context, EventArchiveRecord) error
 }
@@ -39,6 +40,7 @@ type OutboundService struct {
 	Sender            PlatformSender
 	EventCatalog      *EventCatalog
 	Archiver          EventArchiver
+	archiveEnqueueFailures atomic.Uint64
 }
 
 func buildEventArchiveRecord(channelAppID int64, env, eventType string, original []byte) EventArchiveRecord {
@@ -48,13 +50,16 @@ func buildEventArchiveRecord(channelAppID int64, env, eventType string, original
 	}
 }
 
-func (s *OutboundService) archiveEvent(ctx context.Context, record EventArchiveRecord) error {
-	if s.Archiver == nil {return model.ErrArchiveUnavailable}
-	if err := s.Archiver.Archive(ctx, record); err != nil {
-		logging.FromContext(ctx).WarnContext(ctx, "事件归档写入失败", "event_type", record.EventType, "channel_app_id", record.ChannelAppID)
-		return fmt.Errorf("%w: %v",model.ErrArchiveUnavailable,err)
+func (s *OutboundService) archiveEvent(ctx context.Context, record EventArchiveRecord) {
+	if s.Archiver != nil && s.Archiver.Archive(ctx, record) == nil {
+		return
 	}
-	return nil
+	// Count every rejected enqueue but sample logs to avoid flooding the request
+	// path during a prolonged outage. Do not include payloads or connection secrets.
+	n := s.archiveEnqueueFailures.Add(1)
+	if n == 1 || n&(n-1) == 0 {
+		logging.FromContext(ctx).WarnContext(ctx, "事件归档未入队", "dropped_total", n)
+	}
 }
 
 func (s *OutboundService) forward(r *http.Request, env, appID, code string, body []byte) error {
@@ -83,17 +88,16 @@ func (s *OutboundService) forward(r *http.Request, env, appID, code string, body
 		if loadErr!=nil{return loadErr}
 		eventType,data,validateErr:=snapshot.gameData(body)
 		if validateErr!=nil{return validateErr}
-		archived := false
+		archiveSelected := save
 		if save {
-			if err:=s.archiveEvent(r.Context(),buildEventArchiveRecord(target.ChannelAppID,target.Env,eventType,originalBody));err!=nil{return err}
-			archived = true
+			s.archiveEvent(r.Context(),buildEventArchiveRecord(target.ChannelAppID,target.Env,eventType,originalBody))
 			save = false
 		}
 		if !target.PlatformDisabled {
 			// Archiving is an independent destination. If this event has no enabled
 			// mapping for the selected platform, keep the archived event and skip
-			// platform delivery instead of turning a successful archive into HTTP 422.
-			if archived && !snapshot.hasGameMapping(eventType,target.EventReportChannel) {
+			// platform delivery. Archive success/failure is not a business result.
+			if archiveSelected && !snapshot.hasGameMapping(eventType,target.EventReportChannel) {
 				return nil
 			}
 			body,err=snapshot.mapGame(eventType,data,target.EventReportChannel)
@@ -101,7 +105,7 @@ func (s *OutboundService) forward(r *http.Request, env, appID, code string, body
 		}
 	}
 	if save {
-		if err:=s.archiveEvent(r.Context(),buildEventArchiveRecord(target.ChannelAppID,target.Env,envelope.Event,originalBody));err!=nil{return err}
+		s.archiveEvent(r.Context(),buildEventArchiveRecord(target.ChannelAppID,target.Env,envelope.Event,originalBody))
 	}
 	if target.PlatformDisabled{return nil}
 	return s.Sender.Send(r.Context(),code,appID,target.AppSecret,body)
