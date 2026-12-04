@@ -2,32 +2,61 @@ package service
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"time"
 
 	"hitall.com/middle-platform/sdk-service/internal/auth"
 	"hitall.com/middle-platform/sdk-service/internal/model"
+	"hitall.com/middle-platform/shared/logging"
 )
 
-// PlatformSender 定义向上游平台发送业务消息的能力。
 type PlatformSender interface {
 	Send(context.Context, string, string, string, []byte) error
 }
 
-// OutboundService 负责将游戏上报的事件和订阅消息转发给平台。
+type EventArchiver interface {
+	Archive(context.Context, EventArchiveRecord) error
+}
+
+// EventArchiveRecord contains only the original game event and its channel package identity.
+type EventArchiveRecord struct {
+	ID           string          `json:"id"`
+	ChannelAppID int64           `json:"channel_app_id"`
+	EventType    string          `json:"event_type"`
+	Env          string          `json:"env"`
+	Data         json.RawMessage `json:"data"`
+}
+
 type ServerEventRouteReader interface {
 	LookupServerEvent(context.Context, string, string, string) (model.ServerEventRoute, error)
 }
 
 type OutboundService struct {
-	Routes           ServiceRouteReader
+	Routes            ServiceRouteReader
 	ServerEventRoutes ServerEventRouteReader
 	Sender            PlatformSender
 	EventCatalog      *EventCatalog
+	Archiver          EventArchiver
 }
 
-// forward 先检查渠道服务开关和环境绑定，再校验游戏签名。
-// 发往平台时使用渠道密钥重新签名，不透传游戏签名。
+func buildEventArchiveRecord(channelAppID int64, env, eventType string, original []byte) EventArchiveRecord {
+	return EventArchiveRecord{
+		ChannelAppID: channelAppID, EventType: eventType, Env: env,
+		Data: append(json.RawMessage(nil), original...),
+	}
+}
+
+func (s *OutboundService) archiveEvent(ctx context.Context, record EventArchiveRecord) error {
+	if s.Archiver == nil {return model.ErrArchiveUnavailable}
+	if err := s.Archiver.Archive(ctx, record); err != nil {
+		logging.FromContext(ctx).WarnContext(ctx, "事件归档写入失败", "event_type", record.EventType, "channel_app_id", record.ChannelAppID)
+		return fmt.Errorf("%w: %v",model.ErrArchiveUnavailable,err)
+	}
+	return nil
+}
+
 func (s *OutboundService) forward(r *http.Request, env, appID, code string, body []byte) error {
 	target, err := s.Routes.LookupService(r.Context(), appID, env, code)
 	if err != nil {
@@ -39,27 +68,41 @@ func (s *OutboundService) forward(r *http.Request, env, appID, code string, body
 	if err := auth.VerifyGameRequest(r, appID, target.GameSecret, body, time.Now()); err != nil {
 		return err
 	}
-	if code == "event_report" {
-		if s.EventCatalog == nil {
-			body, err = adaptReportedEvent(body, target.EventReportChannel)
-		} else {
-			snapshot, loadErr := s.EventCatalog.snapshot(r.Context())
-			if loadErr != nil { return loadErr }
-			body, err = snapshot.game(body, target.EventReportChannel)
+	if code!="event_report" {return s.Sender.Send(r.Context(),code,appID,target.AppSecret,body)}
+	originalBody:=append([]byte(nil),body...)
+	var envelope struct { Event string `json:"event"` }
+	if json.Unmarshal(body,&envelope)!=nil {return model.ErrInvalidRoleEvent}
+	save:=target.EventArchive.Saves(envelope.Event)
+	if target.PlatformDisabled && !save {return model.ErrDisabled}
+	if s.EventCatalog==nil {
+		// Legacy fallback is used in tests; the production catalog validates independently.
+		body,err=adaptReportedEvent(body,target.EventReportChannel)
+		if err!=nil{return err}
+	} else {
+		snapshot,loadErr:=s.EventCatalog.snapshot(r.Context())
+		if loadErr!=nil{return loadErr}
+		eventType,data,validateErr:=snapshot.gameData(body)
+		if validateErr!=nil{return validateErr}
+		if save {
+			if err:=s.archiveEvent(r.Context(),buildEventArchiveRecord(target.ChannelAppID,target.Env,eventType,originalBody));err!=nil{return err}
+			save=false
 		}
-		if err != nil {
-			return err
+		if !target.PlatformDisabled {
+			body,err=snapshot.mapGame(eventType,data,target.EventReportChannel)
+			if err!=nil{return err}
 		}
 	}
-	return s.Sender.Send(r.Context(), code, appID, target.AppSecret, body)
+	if save {
+		if err:=s.archiveEvent(r.Context(),buildEventArchiveRecord(target.ChannelAppID,target.Env,envelope.Event,originalBody));err!=nil{return err}
+	}
+	if target.PlatformDisabled{return nil}
+	return s.Sender.Send(r.Context(),code,appID,target.AppSecret,body)
 }
 
-// ReportEvent 转发游戏事件上报请求。
 func (s *OutboundService) ReportEvent(r *http.Request, env, appID string, body []byte) error {
 	return s.forward(r, env, appID, "event_report", body)
 }
 
-// SendSubscribe 转发游戏订阅消息推送请求。
 func (s *OutboundService) SendSubscribe(r *http.Request, env, appID string, body []byte) error {
 	return s.forward(r, env, appID, "subscribe_message", body)
 }

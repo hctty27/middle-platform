@@ -23,7 +23,7 @@ func TestLookupServerEventUsesRegionEnvironment(t *testing.T) {
 		db := sql.OpenDB(c)
 		got,err := New(db).LookupServerEvent(context.Background(),"game","region","group")
 		db.Close()
-		if err != nil || got.Env != env || got.GameSecret != "game-secret" || len(got.Targets) != 2 || got.Targets[0].AppSecret != "secret1" || got.Targets[1].ChannelEnabled != 0 { t.Fatalf("unexpected route: %v %v",got,err) }
+		if err != nil || got.Env != env || got.GameSecret != "game-secret" || len(got.Targets) != 2 || got.Targets[0].ChannelAppID != 1 || got.Targets[1].ChannelAppID != 2 || got.Targets[0].AppSecret != "secret1" || got.Targets[1].ChannelEnabled != 0 { t.Fatalf("unexpected route: %v %v",got,err) }
 		for _, condition := range []string{"r.game_id=g.id","sg.game_id=g.id","sg.region_id=r.id","a.game_id=g.id","a.prod_server_group_id","a.test_server_group_id","ch.env=r.env_type"} {
 			if !strings.Contains(c.query,condition) { t.Fatalf("missing SQL predicate %s",condition) }
 		}

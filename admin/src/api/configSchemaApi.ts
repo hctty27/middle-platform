@@ -15,7 +15,9 @@ export interface FieldSchema {
   'x-group'?: string
   'x-order'?: number
   'x-placeholder'?: string
-  'x-editor'?: 'json' | 'switch'
+  'x-editor'?: 'json' | 'switch' | 'event-archive'
+  items?: FieldSchema
+  required?: string[]
   'x-maxBytes'?: number
 }
 export interface ConfigSchema {
@@ -67,12 +69,18 @@ function validateField(value: unknown, field: FieldSchema, name: string, allowNu
         throw new Error(name + ' 不能超过 ' + field['x-maxBytes'] + ' 字节')
       }
     }
+    for (const key of field.required ?? []) if (!(key in value)) throw new Error(name + "." + key + " 为必填字段")
     for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
       const rule = field.properties?.[key] ??
         (typeof field.additionalProperties === 'object' ? field.additionalProperties : undefined)
       if (rule) validateField(nested, rule, name + '.' + key, allowNull)
       else if (field.additionalProperties === false) throw new Error(name + '.' + key + ' 不受支持')
     }
+    return
+  }
+  if (field.type === 'array') {
+    if (!Array.isArray(value)) throw new Error(name + ' 必须是数组')
+    if (field.items) value.forEach((item, i) => validateField(item, field.items!, name + '[' + i + ']', allowNull))
     return
   }
   if (field.type === 'string') {

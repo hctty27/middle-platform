@@ -1,0 +1,15 @@
+# Copy to /data/middle-platform/config/sdk-event-worker.yaml.
+enabled: false
+healthAddress: 127.0.0.1:8232
+databaseDSN: ""
+eventArchive:
+  enabled: false
+  url: ""
+  stream: SDK_EVENT_ARCHIVE
+  subject: sdk.event.archive
+  maxAge: 0s
+  maxBytes: 5368709120
+  maxMessages: 10000000
+  replicas: 1
+  connectTimeout: 2s
+  publishTimeout: 500ms

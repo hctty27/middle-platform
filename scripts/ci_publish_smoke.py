@@ -622,6 +622,15 @@ exit $code
         self.assertNotIn("config-center-access:8291", remote_calls[-1])
         self.assertNotIn("sdk-core-3:8213", remote_calls[-1])
 
+    def test_sdk_event_worker_restart_plan(self):
+        self.write_config()
+        (self.root / "cli-override.txt").write_text("Service=sdk-event-worker\n", encoding="ascii")
+        result, calls = self.invoke("restart-plan")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        remote = [line for line in calls if line.startswith("ssh|")][-1]
+        self.assertIn("sdk-event-worker:8232", remote)
+        self.assertNotIn("sdk-service-1:8221", remote)
+
     def test_sdk_service_plan_includes_four_ports(self):
         self.write_config()
         (self.root / "cli-override.txt").write_text("Service=sdk-service\n", encoding="ascii")

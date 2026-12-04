@@ -128,6 +128,8 @@ func serveEventReport(w http.ResponseWriter, r *http.Request, events EventReport
 
 func classifyOutboundFailure(err error) (failure string, reason string, skew int64, hasSkew bool) {
 	switch {
+	case errors.Is(err, model.ErrArchiveUnavailable):
+		return "archive_publish_failed", "", 0, false
 	case errors.Is(err, model.ErrNotFound):
 		return "not_found", "", 0, false
 	case errors.Is(err, model.ErrDisabled):
@@ -182,6 +184,8 @@ func serveOutbound(w http.ResponseWriter, r *http.Request, code string,
 	if err := send(r, env, appID, body); err != nil {
 		status, message := http.StatusServiceUnavailable, "渠道服务暂不可用"
 		switch {
+		case errors.Is(err, model.ErrArchiveUnavailable):
+			status, message = 503, "事件归档服务暂不可用"
 		case errors.Is(err, model.ErrNotFound):
 			status, message = 404, "渠道包不存在或未绑定该环境"
 		case errors.Is(err, model.ErrDisabled):

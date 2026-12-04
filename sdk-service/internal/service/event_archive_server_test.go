@@ -1,0 +1,50 @@
+package service
+
+import (
+	"context"
+	"sync"
+	"testing"
+
+	"hitall.com/middle-platform/sdk-service/internal/model"
+	archivepolicy "hitall.com/middle-platform/shared/eventarchive"
+)
+
+type concurrentArchiveRecorder struct {
+	mu sync.Mutex
+	records []EventArchiveRecord
+}
+
+func (a *concurrentArchiveRecorder) Archive(_ context.Context, r EventArchiveRecord) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.records = append(a.records, r)
+	return nil
+}
+
+func TestServerEventArchiveUsesRealChannelAppIDs(t *testing.T) {
+	raw := []byte(`{"game_code":"g","region_code":"r","server_group_code":"sg","event":"server_open","event_time_ms":1793700000123,"ext":{"server_id":"s1","server_name":"一区"}}`)
+	a, b := catalogTarget("app1", ""), catalogTarget("app2", "")
+	c := catalogTarget("app3", "")
+	c.ChannelAppID=43
+	c.EventArchive=archivepolicy.Policy{Enabled:true,Mode:"selected",EventTypes:[]string{"pay"}}
+	a.ChannelAppID, b.ChannelAppID = 41, 42
+	a.EventArchive=archivepolicy.Policy{Enabled:true,Mode:"all"}
+	b.EventArchive=archivepolicy.Policy{Enabled:true,Mode:"selected",EventTypes:[]string{"server_open"}}
+	archiver := &concurrentArchiveRecorder{}
+	svc := &OutboundService{ServerEventRoutes: catalogServerRoutes{[]model.ServerEventTarget{a,b,c}}, Archiver: archiver}
+	req, input := signedCatalogServer(t, raw)
+	if _, err := svc.ReportServerEvent(req, input, raw); err != nil { t.Fatal(err) }
+	if len(archiver.records) != 2 { t.Fatalf("expected two package messages: %+v", archiver.records) }
+	seen := map[int64]bool{}
+	for _, r := range archiver.records {
+		if r.EventType != "server_open" || r.Env != "test" || string(r.Data) != string(raw) {
+			t.Fatalf("wrong archive record: %+v", r)
+		}
+		seen[r.ChannelAppID] = true
+	}
+	if !seen[41] || !seen[42] { t.Fatalf("wrong channel app IDs: %v", seen) }
+	svc.ServerEventRoutes = catalogServerRoutes{}
+	req, input = signedCatalogServer(t, raw)
+	if _, err := svc.ReportServerEvent(req, input, raw); err != nil { t.Fatal(err) }
+	if len(archiver.records) != 2 { t.Fatal("no target must not produce an archive record") }
+}

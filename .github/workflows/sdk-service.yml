@@ -6,11 +6,13 @@ on:
     paths:
       - 'sdk-service/**'
       - 'shared/**'
+      - 'db/archive/**'
       - '.github/workflows/sdk-service.yml'
   pull_request:
     paths:
       - 'sdk-service/**'
       - 'shared/**'
+      - 'db/archive/**'
       - 'config-center/db/sql/**'
       - '.github/workflows/sdk-service.yml'
   workflow_dispatch:
@@ -44,3 +46,16 @@ jobs:
           go test -race -count=1 ./...
           go vet ./...
           go build -buildvcs=false ./cmd/sdk-service
+          go build -buildvcs=false ./cmd/sdk-event-worker
+      - name: JetStream and research MySQL integration
+        working-directory: sdk-service
+        run: |
+          set -euo pipefail
+          cleanup() {
+            docker rm -f sdk-archive-ci-nats sdk-archive-ci-mysql >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          docker run -d --name sdk-archive-ci-nats -p 127.0.0.1:14222:4222 nats:2.11 -js
+          docker run -d --name sdk-archive-ci-mysql -p 127.0.0.1:13306:3306 \
+            -e MYSQL_ROOT_PASSWORD=archive-ci-only -e MYSQL_DATABASE=sdk_archive_ci mysql:8.4
+          SDK_ARCHIVE_E2E=1 go test -race -count=1 -timeout=3m ./internal/eventarchive -run '^TestArchiveJetStreamMySQLIntegration$'

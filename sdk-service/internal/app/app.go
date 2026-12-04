@@ -18,6 +18,7 @@ import (
 	"hitall.com/middle-platform/sdk-service/internal/adapter/serverquery"
 	"hitall.com/middle-platform/sdk-service/internal/adapter/transport"
 	"hitall.com/middle-platform/sdk-service/internal/api"
+	"hitall.com/middle-platform/sdk-service/internal/eventarchive"
 	"hitall.com/middle-platform/sdk-service/internal/platform"
 	"hitall.com/middle-platform/sdk-service/internal/service"
 	"hitall.com/middle-platform/sdk-service/internal/settings"
@@ -117,7 +118,19 @@ func Run(configPath string) error {
 	eventTTL, _ := time.ParseDuration(cfg.ConfigCache.TTL)
 	eventCatalog, err := service.NewEventCatalog(initCtx, db, eventTTL)
 	if err != nil { return fmt.Errorf("初始化事件配置失败（请先执行 V0028）: %w", err) }
-	outbound := &service.OutboundService{Routes: routes, ServerEventRoutes: repository, Sender: publisher, EventCatalog: eventCatalog}
+	var archiver service.EventArchiver
+	if cfg.EventArchive.Enabled {
+		archivePublisher, archiveErr := eventarchive.New(initCtx, cfg.EventArchive)
+		if archiveErr != nil {
+			return fmt.Errorf("初始化 NATS 事件归档失败: %w", archiveErr)
+		}
+		defer archivePublisher.Close()
+		archiver = archivePublisher
+	}
+	outbound := &service.OutboundService{
+		Routes: routes, ServerEventRoutes: repository, Sender: publisher,
+		EventCatalog: eventCatalog, Archiver: archiver,
+	}
 
 	requestTimeout, _ := time.ParseDuration(cfg.Server.RequestTimeout)
 	routerOptions := api.RouterOptions{RequestTimeout: requestTimeout}
