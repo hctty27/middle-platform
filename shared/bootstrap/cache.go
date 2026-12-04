@@ -21,8 +21,8 @@ func DefaultCacheConfig(ttl string) CacheConfig {
 
 func (c CacheConfig) Validate() error {
 	ttl, err := time.ParseDuration(c.TTL)
-	if err != nil || ttl < 0 || ttl > 5*time.Second {
-		return errors.New("configCache.ttl 必须在 0s 到 5s 之间")
+	if err != nil || ttl < 0 || ttl > 30*time.Minute {
+		return errors.New("configCache.ttl 必须在 0s 到 30m 之间")
 	}
 	if c.MaxEntries < 1 || c.MaxEntries > 65536 {
 		return errors.New("configCache.maxEntries 必须在 1 到 65536 之间")
