@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+
+	archivepolicy "hitall.com/middle-platform/shared/eventarchive"
 )
 
 var (
+	ErrArchiveUnavailable = errors.New("事件归档服务暂不可用")
 	ErrNotFound         = errors.New("渠道包不存在或未绑定环境")
 	ErrDisabled         = errors.New("当前渠道环境未启用对应服务")
 	ErrInvalidConfig    = errors.New("SDK 服务配置不合法")
@@ -22,6 +25,9 @@ var (
 
 // Target 保存已验证的渠道环境路由、上下游密钥及游戏接口地址。
 type Target struct {
+	ChannelAppID       int64
+	EventArchive archivepolicy.Policy
+	PlatformDisabled bool
 	AppID              string
 	Env                string
 	GameCode           string
@@ -210,6 +216,9 @@ type ServerOpenEvent struct {
 
 // ServerEventTarget 保存绑定当前区服组的渠道包及其上报配置。
 type ServerEventTarget struct {
+	ChannelAppID       int64
+	EventArchive archivepolicy.Policy
+	PlatformDisabled bool
 	AppCode            string
 	AppStatus          int
 	GlobalEnabled      int

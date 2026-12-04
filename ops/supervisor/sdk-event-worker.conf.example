@@ -1,0 +1,18 @@
+[program:sdk-event-worker]
+command=/data/middle-platform/bin/sdk-event-worker -config /data/middle-platform/config/sdk-event-worker.yaml
+directory=/data/middle-platform
+user=root
+umask=027
+autostart=true
+autorestart=unexpected
+exitcodes=0
+startsecs=3
+startretries=5
+stopsignal=TERM
+stopwaitsecs=40
+stopasgroup=true
+redirect_stderr=true
+stdout_logfile=/data/middle-platform/logs/sdk-event-worker.log
+stdout_logfile_maxbytes=50MB
+stdout_logfile_backups=5
+environment=GOMEMLIMIT="256MiB"

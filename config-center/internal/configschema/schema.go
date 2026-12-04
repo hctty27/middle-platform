@@ -55,7 +55,7 @@ func validateChannelFeatures(raw json.RawMessage) error {
 
 // SDK 专属配置不得被重新写入基础配置和同步快照。
 var sdkOwned = map[string]string{
-	"gameSecret": "game", "serviceAdapters": "game",
+	"gameSecret": "game", "serviceAdapters": "game", "eventArchive": "channel_app",
 	"payNotifyUrl": "region", "userCheckUrl": "region",
 	"roleQueryUrl": "region", "serverQueryUrl": "region", "roleControlUrl": "region",
 }

@@ -79,6 +79,9 @@ func (s *OutboundService) ReportServerEvent(r *http.Request, input model.ServerE
 			result.Status, result.Reason = "skipped", "channel_not_configured"
 		case !supports(target.EventReportChannel):
 			result.Status, result.Reason = "skipped", "event_not_supported"
+		case strings.TrimSpace(target.AppSecret) == "" && target.EventArchive.Saves(input.Event):
+			// The platform leg is optional for an event selected for archival.
+			result.Status, result.Reason = "skipped", "app_secret_missing"
 		case strings.TrimSpace(target.AppSecret) == "":
 			result.Status, result.Reason = "failed", "app_secret_missing"
 		default:
@@ -95,6 +98,26 @@ func (s *OutboundService) ReportServerEvent(r *http.Request, input model.ServerE
 		}
 		report.Results[i] = result
 	}
+
+	// Persist each selected package before platform dispatch; other packages remain independent.
+	var archiveWG sync.WaitGroup
+	archiveFailed:=make([]bool,len(route.Targets))
+	for i,target:=range route.Targets {
+		if target.AppStatus!=1 || !target.ConfigValid || !target.EventArchive.Saves(input.Event) {continue}
+		archiveWG.Add(1)
+		go func(i int,target model.ServerEventTarget){
+			defer archiveWG.Done()
+			if err:=s.archiveEvent(r.Context(),buildEventArchiveRecord(target.ChannelAppID,route.Env,input.Event,rawBody));err!=nil{
+				archiveFailed[i]=true
+				report.Results[i].Status="failed"
+				report.Results[i].Reason="archive_publish_failed"
+			}
+		}(i,target)
+	}
+	archiveWG.Wait()
+	eligible:=pending[:0]
+	for _,item:=range pending {if !archiveFailed[item.index]{eligible=append(eligible,item)}}
+	pending=eligible
 
 	if len(pending) > 0 {
 		if s.Sender == nil {
@@ -122,6 +145,7 @@ func (s *OutboundService) ReportServerEvent(r *http.Request, input model.ServerE
 			wg.Wait()
 		}
 	}
+
 
 	for _, result := range report.Results {
 		switch result.Status {

@@ -25,3 +25,17 @@ platform:
 log:
   level: info
   accessEnabled: false
+
+# 可选 NATS JetStream 事件归档。默认关闭，不影响现有上报链路。
+# 生产环境建议通过 SDK_EVENT_ARCHIVE_ENABLED / SDK_EVENT_ARCHIVE_URL 环境变量启用并注入连接地址。
+eventArchive:
+  enabled: false
+  url: ""
+  stream: SDK_EVENT_ARCHIVE
+  subject: sdk.event.archive
+  maxAge: 0s
+  maxBytes: 5368709120
+  maxMessages: 10000000
+  replicas: 1
+  connectTimeout: 2s
+  publishTimeout: 500ms

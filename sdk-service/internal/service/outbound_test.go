@@ -14,12 +14,14 @@ import (
 	"hitall.com/middle-platform/sdk-service/internal/auth"
 	"hitall.com/middle-platform/sdk-service/internal/model"
 	"hitall.com/middle-platform/shared/signature"
+	archivepolicy "hitall.com/middle-platform/shared/eventarchive"
 )
 
 type fakeOutboundRoutes struct {
 	code               string
 	enabled            bool
 	eventReportChannel string
+	policy archivepolicy.Policy
 }
 
 func (r *fakeOutboundRoutes) LookupService(_ context.Context, appID, env, code string) (model.Target, error) {
@@ -27,18 +29,19 @@ func (r *fakeOutboundRoutes) LookupService(_ context.Context, appID, env, code s
 	if !r.enabled {
 		return model.Target{}, model.ErrDisabled
 	}
-	return model.Target{AppID: appID, Env: env, GameSecret: "game-secret", AppSecret: "platform-secret", EventReportChannel: r.eventReportChannel}, nil
+	return model.Target{AppID: appID, Env: env, ChannelAppID: 42, EventArchive:r.policy, GameSecret: "game-secret", AppSecret: "platform-secret", EventReportChannel: r.eventReportChannel}, nil
 }
 
 type fakePlatformSender struct {
 	calls                     int
 	code, appID, secret, body string
+	err                       error
 }
 
 func (s *fakePlatformSender) Send(_ context.Context, code, appID, secret string, body []byte) error {
 	s.calls++
 	s.code, s.appID, s.secret, s.body = code, appID, secret, string(body)
-	return nil
+	return s.err
 }
 
 func TestOutboundServiceChecksSignatureAndSwitch(t *testing.T) {
@@ -125,5 +128,150 @@ func TestOutboundPayloadTypeContract(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(`{"open_id":"u1","tpl_id":"tpl","data":"{}"}`), &out); err != nil || out.Data != "{}" {
 		t.Fatalf("订阅消息 data 应保持字符串: %+v %v", out, err)
+	}
+}
+
+
+type fakeEventArchiver struct {
+	records []EventArchiveRecord
+	err     error
+}
+
+func (a *fakeEventArchiver) Archive(_ context.Context, record EventArchiveRecord) error {
+	a.records = append(a.records, record)
+	return a.err
+}
+
+func TestOutboundEventArchiveContainsOnlyOriginalPayload(t *testing.T) {
+	const raw = `{"event":"role_login","event_time_ms":1793700000123,"ext":{"role":{"open_id":"u1","role_id":"r1","role_name":"role","original_server_id":"s1","original_server_name":"server"}}}`
+	routes := &fakeOutboundRoutes{enabled: true, eventReportChannel: "fangzhou",policy:archivepolicy.Policy{Enabled:true,Mode:"all"}}
+	sender := &fakePlatformSender{}
+	archiver := &fakeEventArchiver{}
+	svc := &OutboundService{Routes: routes, Sender: sender, Archiver: archiver}
+	body := []byte(raw)
+	req := httptest.NewRequest(http.MethodPost, "/api/service/events/test", nil)
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
+	nonce := "0011223344556677"
+	req.Header.Set("x-app-id", "110006")
+	req.Header.Set("x-timestamp", ts)
+	req.Header.Set("x-nonce", nonce)
+	req.Header.Set("x-signature", signature.SignGameRequest([]byte("game-secret"), req.Method, req.URL.EscapedPath(), "110006", ts, nonce, body))
+
+	if err := svc.ReportEvent(req, "test", "110006", body); err != nil {
+		t.Fatal(err)
+	}
+	if len(archiver.records) != 1 {
+		t.Fatalf("archive records = %d, want 1", len(archiver.records))
+	}
+	record := archiver.records[0]
+	if record.ChannelAppID != 42 || record.Env != "test" || record.EventType != "role_login" || string(record.Data) != raw {
+		t.Fatalf("unexpected archive record: %+v", record)
+	}
+	if sender.body == raw {
+		t.Fatal("platform payload must still use its mapped format")
+	}
+	encoded, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"game-secret", "platform-secret", "x-signature"} {
+		if strings.Contains(string(encoded), secret) {
+			t.Fatalf("archive leaked secret %q: %s", secret, encoded)
+		}
+	}
+}
+
+func TestOutboundEventArchiveFailurePreventsPlatformDelivery(t *testing.T) {
+	const raw = `{"event":"role_login","event_time_ms":1793700000123,"ext":{"role":{"open_id":"u1","role_id":"r1","role_name":"role","original_server_id":"s1","original_server_name":"server"}}}`
+	routes := &fakeOutboundRoutes{enabled: true, eventReportChannel: "fangzhou",policy:archivepolicy.Policy{Enabled:true,Mode:"all"}}
+	sender := &fakePlatformSender{err: errors.New("platform unavailable")}
+	archiver := &fakeEventArchiver{err: errors.New("nats unavailable")}
+	svc := &OutboundService{Routes: routes, Sender: sender, Archiver: archiver}
+	body := []byte(raw)
+	req := httptest.NewRequest(http.MethodPost, "/api/service/events/test", nil)
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
+	nonce := "0011223344556677"
+	req.Header.Set("x-app-id", "110006")
+	req.Header.Set("x-timestamp", ts)
+	req.Header.Set("x-nonce", nonce)
+	req.Header.Set("x-signature", signature.SignGameRequest([]byte("game-secret"), req.Method, req.URL.EscapedPath(), "110006", ts, nonce, body))
+
+	if err := svc.ReportEvent(req, "test", "110006", body); !errors.Is(err,model.ErrArchiveUnavailable) || sender.calls!=0 {
+		t.Fatal("archive failure must prevent platform delivery")
+	}
+	if len(archiver.records) != 1 || archiver.records[0].EventType != "role_login" || string(archiver.records[0].Data) != raw {
+		t.Fatalf("platform failure was not archived: %+v", archiver.records)
+	}
+}
+
+func TestArchiveSelectionAndMissingPublisher(t *testing.T) {
+	const raw = `{"event":"role_login","event_time_ms":1793700000123,"ext":{"role":{"open_id":"u1","role_id":"r1","role_name":"role","original_server_id":"s1","original_server_name":"server"}}}`
+	routes := &fakeOutboundRoutes{enabled:true,eventReportChannel:"fangzhou",policy:archivepolicy.Policy{Enabled:true,Mode:"selected",EventTypes:[]string{"pay"}}}
+	sender:=&fakePlatformSender{}
+	archive:=&fakeEventArchiver{}
+	svc:=&OutboundService{Routes:routes,Sender:sender,Archiver:archive}
+	body:=[]byte(raw)
+	req:=httptest.NewRequest(http.MethodPost,"/api/service/events/test",nil)
+	ts,nonce:=strconv.FormatInt(time.Now().Unix(),10),"0011223344556677"
+	req.Header.Set("x-app-id","110006")
+	req.Header.Set("x-timestamp",ts)
+	req.Header.Set("x-nonce",nonce)
+	req.Header.Set("x-signature",signature.SignGameRequest([]byte("game-secret"),req.Method,req.URL.EscapedPath(),"110006",ts,nonce,body))
+	if err:=svc.ReportEvent(req,"test","110006",body);err!=nil||len(archive.records)!=0||sender.calls!=1{t.Fatalf("unselected: %v",err)}
+	routes.policy.EventTypes=[]string{"role_login"}
+	svc.Archiver=nil
+	if err:=svc.ReportEvent(req,"test","110006",body);!errors.Is(err,model.ErrArchiveUnavailable)||sender.calls!=1{t.Fatalf("missing publisher: %v",err)}
+}
+
+
+func TestOutboundEventArchiveSucceedsWithoutPlatformMapping(t *testing.T) {
+	const raw = `{"event":"role_login","event_time_ms":1793700000123,"ext":{}}`
+	definition := &eventDefinition{
+		mode: "schema",
+		enabled: true,
+		schema: &eventSchema{Type: "object", Properties: map[string]*eventSchema{}},
+		mappings: map[string]*eventMapping{
+			"mapped": {event: "mapped_login", enabled: true},
+		},
+	}
+	catalog := &EventCatalog{
+		ttl: time.Minute,
+		load: func(context.Context) (*eventSnapshot, error) {
+			return &eventSnapshot{definitions: map[string]*eventDefinition{"game/role_login": definition}}, nil
+		},
+	}
+
+	for _, channel := range []string{"", "fangzhou", "mapped"} {
+		t.Run("channel_"+channel, func(t *testing.T) {
+			routes := &fakeOutboundRoutes{
+				enabled: true,
+				eventReportChannel: channel,
+				policy: archivepolicy.Policy{Enabled: true, Mode: "all"},
+			}
+			sender := &fakePlatformSender{}
+			archiver := &fakeEventArchiver{}
+			svc := &OutboundService{Routes: routes, Sender: sender, Archiver: archiver, EventCatalog: catalog}
+			body := []byte(raw)
+			req := httptest.NewRequest(http.MethodPost, "/api/service/events/test", nil)
+			ts, nonce := strconv.FormatInt(time.Now().Unix(), 10), "0011223344556677"
+			req.Header.Set("x-app-id", "110006")
+			req.Header.Set("x-timestamp", ts)
+			req.Header.Set("x-nonce", nonce)
+			req.Header.Set("x-signature", signature.SignGameRequest([]byte("game-secret"), req.Method, req.URL.EscapedPath(), "110006", ts, nonce, body))
+
+			if err := svc.ReportEvent(req, "test", "110006", body); err != nil {
+				t.Fatalf("event report failed for channel %q: %v", channel, err)
+			}
+			if len(archiver.records) != 1 || archiver.records[0].EventType != "role_login" || string(archiver.records[0].Data) != raw {
+				t.Fatalf("expected exactly one archived record: %+v", archiver.records)
+			}
+			wantCalls := 0
+			if channel == "mapped" {
+				wantCalls = 1
+			}
+			if sender.calls != wantCalls {
+				t.Fatalf("platform calls = %d, want %d for channel %q", sender.calls, wantCalls, channel)
+			}
+		})
 	}
 }

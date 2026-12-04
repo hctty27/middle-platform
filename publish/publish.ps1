@@ -12,7 +12,7 @@ param(
     [switch]$SkipBuild,
     [switch]$SkipRestart,
     [switch]$Fast,
-    [ValidateSet('all', 'config-center', 'config-center-access', 'sdk-core', 'sdk-service', 'sdk-admin', 'admin')]
+    [ValidateSet('all', 'config-center', 'config-center-access', 'sdk-core', 'sdk-service', 'sdk-event-worker', 'sdk-admin', 'admin')]
     [string]$Service = 'all',
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9.-]*$')]
     [string]$ServerHost,
@@ -125,6 +125,7 @@ function Get-RestartPlan {
             $selected.Add(('{0}:{1}' -f $item.Name, $item.Port))
         }
     }
+    if ($SelectedService -eq 'sdk-event-worker') { $selected.Add('sdk-event-worker:8232') }
     if ($configured.ContainsKey('config-center-access') -and
         $SelectedService -eq 'config-center-access') {
         $selected.Add('config-center-access:8291')

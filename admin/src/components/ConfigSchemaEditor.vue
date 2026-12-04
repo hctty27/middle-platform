@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import JsonConfigEditor from './JsonConfigEditor.vue'
+import EventArchiveEditor from './EventArchiveEditor.vue'
 import {
   getConfigSchema, getConfigValue, getConfigScalarValue, getConfigJsonValue, parseConfigObject, redactConfig,
   setConfigJsonValue, setConfigScalarValue, setConfigValue, validateConfigAgainstSchema,
@@ -30,7 +31,7 @@ let sequence = 0
 function refreshJsonDrafts(raw: string) {
   const next: Record<string, string> = {}
   for (const [key, rule] of Object.entries(schema.value?.schema.properties ?? {})) {
-    if (rule['x-editor'] === 'json') {
+    if ((rule['x-editor'] === 'json' || rule['x-editor'] === 'event-archive')) {
       try { next[key] = getConfigJsonValue(raw, key) }
       catch { next[key] = '{}' }
     }
@@ -74,7 +75,7 @@ const fields = computed<FormField[]>(() => {
   const result: FormField[] = []
   for (const [key, rule] of Object.entries(schema.value?.schema.properties ?? {})) {
     const group = rule['x-group'] || '其他配置'
-    if (rule.type === 'object' && rule.properties) {
+    if (rule.type === 'object' && rule.properties && rule['x-editor'] !== 'event-archive') {
       for (const [nestedKey, nestedRule] of Object.entries(rule.properties)) {
         result.push({
           key: key + '.' + nestedKey, title: nestedRule.title || nestedKey,
@@ -191,6 +192,7 @@ function displayValue(field: FormField): string {
           <JsonConfigEditor v-else-if="field.rule['x-editor'] === 'json'"
                             :model-value="jsonValueOf(field.key)" :rows="8"
                             @update:model-value="(value: string) => changeJsonField(field.key, value)" />
+          <EventArchiveEditor v-else-if="field.rule['x-editor'] === 'event-archive'" :model-value="jsonValueOf(field.key)" @update:model-value="(value: string) => changeJsonField(field.key, value)" />
           <el-select v-else-if="field.rule.enum?.length" :model-value="valueOf(field.key)"
                      :placeholder="field.rule['x-placeholder'] || '请选择'"
                      clearable style="width:100%"
@@ -215,6 +217,7 @@ function displayValue(field: FormField): string {
           <el-descriptions-item v-for="field in group.items" :key="field.key" :label="field.title">
             <JsonConfigEditor v-if="field.rule['x-editor'] === 'json'"
                               :model-value="jsonValueOf(field.key)" :rows="8" readonly />
+            <EventArchiveEditor v-else-if="field.rule['x-editor'] === 'event-archive'" :model-value="jsonValueOf(field.key)" readonly />
             <template v-else>{{ displayValue(field) }}</template>
           </el-descriptions-item>
         </el-descriptions>

@@ -12,6 +12,7 @@ import (
 
 	"hitall.com/middle-platform/sdk-service/internal/adapter"
 	"hitall.com/middle-platform/sdk-service/internal/model"
+	archivepolicy "hitall.com/middle-platform/shared/eventarchive"
 )
 
 // Store 只读访问配置中心数据库，为各业务服务提供环境绑定与路由信息。
@@ -47,7 +48,7 @@ SELECT a.config, g.code, COALESCE(gs.config, JSON_OBJECT()), COALESCE(rs.config,
 LEFT JOIN sdk_node_config rs ON rs.node_id=r.id` + routeSwitches
 
 const outboundRouteQuery = `
-SELECT a.config, COALESCE(gs.config, JSON_OBJECT()),
+SELECT a.config, a.id, COALESCE(gs.config, JSON_OBJECT()),
     COALESCE(sv.enabled, 0), COALESCE(ch.enabled, 0)` + routeBinding + routeSwitches
 
 // VerifySchema 检查服务所需的表结构和服务目录是否已初始化。
@@ -209,9 +210,10 @@ func (s *Store) LookupService(ctx context.Context, appID, env, serviceCode strin
 
 func (s *Store) lookupOutboundRoute(ctx context.Context, appID, env, serviceCode string) (model.Target, error) {
 	var appJSON, gameJSON []byte
+	var channelAppID int64
 	var globalEnabled, channelEnabled int
 	err := s.db.QueryRowContext(ctx, outboundRouteQuery, env, env, serviceCode, env, appID).Scan(
-		&appJSON, &gameJSON, &globalEnabled, &channelEnabled,
+		&appJSON, &channelAppID, &gameJSON, &globalEnabled, &channelEnabled,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.Target{}, model.ErrNotFound
@@ -219,26 +221,39 @@ func (s *Store) lookupOutboundRoute(ctx context.Context, appID, env, serviceCode
 	if err != nil {
 		return model.Target{}, fmt.Errorf("查询 SDK 服务路由失败: %w", err)
 	}
-	if globalEnabled != 1 || channelEnabled != 1 {
-		return model.Target{}, model.ErrDisabled
-	}
+	if (globalEnabled!=0 && globalEnabled!=1)||(channelEnabled!=0 && channelEnabled!=1) {return model.Target{},model.ErrInvalidConfig}
+	platformDisabled := globalEnabled != 1 || channelEnabled != 1
+	if platformDisabled && serviceCode!="event_report" { return model.Target{},model.ErrDisabled }
 
 	var app struct {
 		AppSecret          string          `json:"appSecret"`
 		EventReportChannel json.RawMessage `json:"eventReportChannel"`
+		EventArchive json.RawMessage `json:"eventArchive"`
 	}
 	var game struct {
 		GameSecret string `json:"gameSecret"`
 	}
 	if json.Unmarshal(appJSON, &app) != nil || json.Unmarshal(gameJSON, &game) != nil ||
-		strings.TrimSpace(app.AppSecret) == "" || strings.TrimSpace(game.GameSecret) == "" {
+		strings.TrimSpace(game.GameSecret) == "" {
 		return model.Target{}, model.ErrInvalidConfig
 	}
 	// The stored eventReportChannel key is shared by chat and role events. Invalid or
 	// absent values must not disrupt unrelated events or subscription messages.
+	var policy archivepolicy.Policy
+	if serviceCode=="event_report" {
+		policy,err=archivepolicy.Parse(app.EventArchive)
+		if err!=nil {return model.Target{},model.ErrInvalidConfig}
+	}
+	if platformDisabled && !policy.Enabled {return model.Target{},model.ErrDisabled}
 	var eventReportChannel string
 	_ = json.Unmarshal(app.EventReportChannel, &eventReportChannel)
-	return model.Target{AppID: appID, Env: env, AppSecret: app.AppSecret, GameSecret: game.GameSecret, EventReportChannel: eventReportChannel}, nil
+	// Archive-only delivery must not depend on a platform callback secret.
+	platformUnavailable := platformDisabled
+	if serviceCode == "event_report" && policy.Enabled && strings.TrimSpace(app.AppSecret) == "" {
+		platformUnavailable = true
+	}
+	if !platformUnavailable && strings.TrimSpace(app.AppSecret)=="" {return model.Target{},model.ErrInvalidConfig}
+	return model.Target{AppID: appID, Env: env, ChannelAppID: channelAppID, EventArchive: policy, PlatformDisabled: platformUnavailable, AppSecret: app.AppSecret, GameSecret: game.GameSecret, EventReportChannel: eventReportChannel}, nil
 }
 
 
@@ -306,16 +321,20 @@ func (s *Store) LookupServerEvent(ctx context.Context, gameCode, regionCode, ser
 			continue
 		}
 		target := model.ServerEventTarget{
+			ChannelAppID: appID.Int64,
 			AppCode: appCode.String, AppStatus: int(appStatus.Int64),
 			GlobalEnabled: globalEnabled, ChannelEnabled: channelEnabled,
 		}
 		var app struct {
 			AppSecret          string `json:"appSecret"`
 			EventReportChannel string `json:"eventReportChannel"`
+			EventArchive json.RawMessage `json:"eventArchive"`
 		}
 		if appStatus.Valid && appCode.Valid && strings.TrimSpace(appCode.String) != "" &&
 			json.Unmarshal(appJSON, &app) == nil {
-			target.ConfigValid = true
+			policy, policyErr := archivepolicy.Parse(app.EventArchive)
+			target.EventArchive = policy
+			target.ConfigValid = policyErr == nil
 			target.AppSecret = app.AppSecret
 			target.EventReportChannel = app.EventReportChannel
 		}
