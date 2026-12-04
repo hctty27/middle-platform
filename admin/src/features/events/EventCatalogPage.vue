@@ -308,6 +308,106 @@ function extractRawObjectField(source: string, field: string): string {
   }
   throw new Error('平台请求 JSON 不完整')
 }
+function formatJsonPreservingNumbers(source: string, indentSize = 2): string {
+  let index = 0
+  const indent = (depth: number) => ' '.repeat(depth * indentSize)
+  const skipWhitespace = () => {
+    while (index < source.length && (source[index] === ' ' || source[index] === '\n' || source[index] === '\r' || source[index] === '\t')) {
+      index++
+    }
+  }
+  const readStringToken = (): string => {
+    const start = index
+    if (source[index] !== '"') throw new Error('JSON 字符串格式不正确')
+    index++
+    while (index < source.length) {
+      const char = source[index]
+      if (char === '\\') {
+        index += 2
+        continue
+      }
+      index++
+      if (char === '"') return source.slice(start, index)
+    }
+    throw new Error('JSON 字符串未闭合')
+  }
+  const parseValue = (depth: number): string => {
+    skipWhitespace()
+    const char = source[index]
+
+    if (char === '{') {
+      index++
+      skipWhitespace()
+      if (source[index] === '}') {
+        index++
+        return '{}'
+      }
+      const entries: string[] = []
+      while (index < source.length) {
+        skipWhitespace()
+        const key = readStringToken()
+        skipWhitespace()
+        if (source[index] !== ':') throw new Error('JSON 对象缺少冒号')
+        index++
+        const value = parseValue(depth + 1)
+        entries.push(indent(depth + 1) + key + ': ' + value)
+        skipWhitespace()
+        if (source[index] === ',') {
+          index++
+          continue
+        }
+        if (source[index] === '}') {
+          index++
+          break
+        }
+        throw new Error('JSON 对象分隔符不正确')
+      }
+      return '{\n' + entries.join(',\n') + '\n' + indent(depth) + '}'
+    }
+
+    if (char === '[') {
+      index++
+      skipWhitespace()
+      if (source[index] === ']') {
+        index++
+        return '[]'
+      }
+      const entries: string[] = []
+      while (index < source.length) {
+        const value = parseValue(depth + 1)
+        entries.push(indent(depth + 1) + value)
+        skipWhitespace()
+        if (source[index] === ',') {
+          index++
+          continue
+        }
+        if (source[index] === ']') {
+          index++
+          break
+        }
+        throw new Error('JSON 数组分隔符不正确')
+      }
+      return '[\n' + entries.join(',\n') + '\n' + indent(depth) + ']'
+    }
+
+    if (char === '"') return readStringToken()
+
+    const start = index
+    while (index < source.length) {
+      const current = source[index]
+      if (current === ',' || current === ']' || current === '}' || current === ' ' || current === '\n' || current === '\r' || current === '\t') break
+      index++
+    }
+    if (index === start) throw new Error('JSON 值格式不正确')
+    return source.slice(start, index)
+  }
+
+  const formatted = parseValue(0)
+  skipWhitespace()
+  if (index !== source.length) throw new Error('JSON 存在多余内容')
+  return formatted
+}
+
 function previewFailureMessage(error: unknown): string {
   const responseData = (error as { response?: { data?: unknown } } | null)?.response?.data
   if (typeof responseData === 'string') {
@@ -404,7 +504,8 @@ async function preview(expectedRevision?: number) {
     const rawResponse = typeof response.data === 'string' ? response.data : pretty(response.data)
     const output = extractRawObjectField(rawResponse, 'body')
     JSON.parse(output)
-    if (requestRevision === previewRevision) previewOutput.value = output
+    const formattedOutput = formatJsonPreservingNumbers(output)
+    if (requestRevision === previewRevision) previewOutput.value = formattedOutput
   } catch (error) {
     if (requestRevision === previewRevision) {
       previewOutput.value = ''
