@@ -3,6 +3,7 @@ package eventarchive
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -141,5 +142,75 @@ func TestArchiveJetStreamMySQLIntegration(t *testing.T) {
 	})
 	dlqRecord,err=js.GetMsg(deadLetterStream,1,nats.Context(ctx))
 	if err!=nil||dlqRecord.Header.Get("Archive-Failure")!="invalid_message"{t.Fatalf("invalid message DLQ record: %+v %v",dlqRecord,err)}
+
+	// A malformed JSON value can pass Go's decoder but fail MySQL's JSON column.
+	// The valid sibling must still commit and must not be sent to the DLQ.
+	const batchStream = "SDK_EVENT_ARCHIVE_BATCH_TEST"
+	const batchSubject = "sdk.event.archive.batch-test"
+	const batchDurable = "sdk-event-archive-batch-test"
+	_, err = js.AddStream(&nats.StreamConfig{
+		Name: batchStream, Subjects: []string{batchSubject}, Storage: nats.FileStorage,
+		Retention: nats.WorkQueuePolicy, Discard: nats.DiscardNew,
+		MaxBytes: cfg.MaxBytes, MaxMsgs: cfg.MaxMessages, MaxMsgSize: maxArchiveMessageBytes,
+		Replicas: cfg.Replicas,
+	})
+	if err != nil { t.Fatal(err) }
+	defer func() { _ = js.DeleteStream(batchStream) }()
+	_, err = js.AddConsumer(batchStream, &nats.ConsumerConfig{
+		Durable: batchDurable, AckPolicy: nats.AckExplicitPolicy, DeliverPolicy: nats.DeliverAllPolicy,
+		FilterSubject: batchSubject, MaxDeliver: -1, MaxAckPending: 10,
+	})
+	if err != nil { t.Fatal(err) }
+	batchSub, err := js.PullSubscribe(batchSubject, batchDurable, nats.Bind(batchStream, batchDurable))
+	if err != nil { t.Fatal(err) }
+	defer batchSub.Unsubscribe()
+
+	validRecord := service.EventArchiveRecord{
+		ID: "33333333333333333333333333333333", ChannelAppID: 42,
+		EventType: "role_login", Env: "test",
+		Data: json.RawMessage(`{"event":"role_login","ext":{"role_id":"valid-sibling"}}`),
+	}
+	validRaw, err := json.Marshal(validRecord)
+	if err != nil { t.Fatal(err) }
+	const invalidRecordID = "44444444444444444444444444444444"
+	invalidRaw := []byte(`{"id":"44444444444444444444444444444444","channel_app_id":42,"event_type":"role_login","env":"test","data":{"text":"\ud800"}}`)
+	if _, err := decodeRecord(invalidRaw); err != nil {
+		t.Fatalf("expected Go JSON decoder to accept the MySQL-invalid original payload: %v", err)
+	}
+	dlqBefore, err := js.StreamInfo(deadLetterStream)
+	if err != nil { t.Fatal(err) }
+	if _, err = js.Publish(batchSubject, validRaw); err != nil { t.Fatal(err) }
+	if _, err = js.Publish(batchSubject, invalidRaw); err != nil { t.Fatal(err) }
+	firstBatch, fetchErr := batchSub.Fetch(2, nats.MaxWait(2*time.Second))
+	if len(firstBatch) != 2 {
+		t.Fatalf("expected both sibling records in one batch, got %d messages: %v", len(firstBatch), fetchErr)
+	}
+	processBatch(ctx, db, js, firstBatch, 25*time.Millisecond)
+
+	batchDone := false
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		var next []*nats.Msg
+		next, fetchErr = batchSub.Fetch(1, nats.MaxWait(100*time.Millisecond))
+		if len(next) > 0 {
+			processBatch(ctx, db, js, next, 25*time.Millisecond)
+		} else if fetchErr != nil && !errors.Is(fetchErr, nats.ErrTimeout) {
+			t.Fatalf("batch isolation fetch: %v", fetchErr)
+		}
+		var validCount, invalidCount int
+		validErr := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM sdk_event_archive WHERE id=?", validRecord.ID).Scan(&validCount)
+		invalidErr := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM sdk_event_archive WHERE id=?", invalidRecordID).Scan(&invalidCount)
+		dlqInfo, dlqErr := js.StreamInfo(deadLetterStream)
+		sourceInfo, sourceErr := js.StreamInfo(batchStream)
+		if validErr == nil && invalidErr == nil && dlqErr == nil && sourceErr == nil &&
+			validCount == 1 && invalidCount == 0 &&
+			dlqInfo.State.Msgs == dlqBefore.State.Msgs+1 && sourceInfo.State.Msgs == 0 {
+			batchDone = true
+			break
+		}
+	}
+	if !batchDone {
+		t.Fatal("one invalid record blocked its valid batch sibling or failed to reach DLQ")
+	}
 
 }

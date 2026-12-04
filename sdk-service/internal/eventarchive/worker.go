@@ -172,9 +172,22 @@ func processBatch(ctx context.Context,db *sql.DB,js nats.JetStreamContext,msgs [
 	_,err:=db.ExecContext(writeCtx,query,args...)
 	if err!=nil {
 		slog.Warn("研发数据库批量归档失败","count",len(entries))
+		// A failed multi-row INSERT can be caused by one record whose original JSON
+		// MySQL cannot store. If the database is reachable, isolate records so one
+		// poison payload cannot force otherwise valid events into the DLQ.
+		if pingErr:=db.PingContext(writeCtx); pingErr!=nil {
+			for _,e:=range entries { retryDatabaseWrite(ctx,js,e.msg,retryDelay) }
+			return
+		}
 		for _,e:=range entries {
-			meta,metaErr:=e.msg.Metadata()
-			if metaErr==nil&&databaseRetryExhausted(meta.NumDelivered) {deadLetter(ctx,js,e.msg,"database_write_failed",retryDelay)} else {_=e.msg.NakWithDelay(retryDelay)}
+			singleQuery,singleArgs:=batchSQL([]archiveBatchEntry{e})
+			if _,singleErr:=db.ExecContext(writeCtx,singleQuery,singleArgs...); singleErr==nil {
+				if ackErr:=e.msg.AckSync(nats.AckWait(2*time.Second)); ackErr!=nil {
+					slog.Warn("单条归档 ACK 失败，允许幂等重投")
+				}
+				continue
+			}
+			retryDatabaseWrite(ctx,js,e.msg,retryDelay)
 		}
 		return
 	}
@@ -184,6 +197,15 @@ func processBatch(ctx context.Context,db *sql.DB,js nats.JetStreamContext,msgs [
 
 func databaseRetryExhausted(delivered uint64) bool {
 	return delivered >= retryLimit
+}
+
+func retryDatabaseWrite(ctx context.Context,js nats.JetStreamContext,msg *nats.Msg,retryDelay time.Duration) {
+	meta,metaErr:=msg.Metadata()
+	if metaErr==nil&&databaseRetryExhausted(meta.NumDelivered) {
+		deadLetter(ctx,js,msg,"database_write_failed",retryDelay)
+		return
+	}
+	_=msg.NakWithDelay(retryDelay)
 }
 
 func deadLetter(ctx context.Context,js nats.JetStreamContext,msg *nats.Msg,reason string,retryDelay time.Duration) {
