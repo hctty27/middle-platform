@@ -1,6 +1,7 @@
 **/.gradle/
 **/build/
 **/out/
+sdk-client/x-game-java/bin/
 **/.idea/
 *.iml
 **/node_modules/
