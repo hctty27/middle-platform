@@ -83,11 +83,18 @@ func (s *OutboundService) forward(r *http.Request, env, appID, code string, body
 		if loadErr!=nil{return loadErr}
 		eventType,data,validateErr:=snapshot.gameData(body)
 		if validateErr!=nil{return validateErr}
+		archived := false
 		if save {
 			if err:=s.archiveEvent(r.Context(),buildEventArchiveRecord(target.ChannelAppID,target.Env,eventType,originalBody));err!=nil{return err}
-			save=false
+			archived = true
 		}
 		if !target.PlatformDisabled {
+			// Archiving is an independent destination. If this event has no enabled
+			// mapping for the selected platform, keep the archived event and skip
+			// platform delivery instead of turning a successful archive into HTTP 422.
+			if archived && !snapshot.hasGameMapping(eventType,target.EventReportChannel) {
+				return nil
+			}
 			body,err=snapshot.mapGame(eventType,data,target.EventReportChannel)
 			if err!=nil{return err}
 		}

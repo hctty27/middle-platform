@@ -29,11 +29,17 @@ func TestServerEventArchiveUsesRealChannelAppIDs(t *testing.T) {
 	c.EventArchive=archivepolicy.Policy{Enabled:true,Mode:"selected",EventTypes:[]string{"pay"}}
 	a.ChannelAppID, b.ChannelAppID = 41, 42
 	a.EventArchive=archivepolicy.Policy{Enabled:true,Mode:"all"}
+	a.EventReportChannel = "wanxin"
+	a.AppSecret = ""
 	b.EventArchive=archivepolicy.Policy{Enabled:true,Mode:"selected",EventTypes:[]string{"server_open"}}
 	archiver := &concurrentArchiveRecorder{}
 	svc := &OutboundService{ServerEventRoutes: catalogServerRoutes{[]model.ServerEventTarget{a,b,c}}, Archiver: archiver}
 	req, input := signedCatalogServer(t, raw)
-	if _, err := svc.ReportServerEvent(req, input, raw); err != nil { t.Fatal(err) }
+	report, err := svc.ReportServerEvent(req, input, raw)
+	if err != nil { t.Fatal(err) }
+	if report.Failed != 0 || report.Results[0].Status != "skipped" || report.Results[0].Reason != "app_secret_missing" {
+		t.Fatalf("archive-only server event should not fail without platform secret: %+v", report)
+	}
 	if len(archiver.records) != 2 { t.Fatalf("expected two package messages: %+v", archiver.records) }
 	seen := map[int64]bool{}
 	for _, r := range archiver.records {

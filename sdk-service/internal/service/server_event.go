@@ -79,6 +79,9 @@ func (s *OutboundService) ReportServerEvent(r *http.Request, input model.ServerE
 			result.Status, result.Reason = "skipped", "channel_not_configured"
 		case !supports(target.EventReportChannel):
 			result.Status, result.Reason = "skipped", "event_not_supported"
+		case strings.TrimSpace(target.AppSecret) == "" && target.EventArchive.Saves(input.Event):
+			// The platform leg is optional for an event selected for archival.
+			result.Status, result.Reason = "skipped", "app_secret_missing"
 		case strings.TrimSpace(target.AppSecret) == "":
 			result.Status, result.Reason = "failed", "app_secret_missing"
 		default:
