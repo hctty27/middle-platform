@@ -222,3 +222,50 @@ func TestArchiveSelectionAndMissingPublisher(t *testing.T) {
 	svc.Archiver=nil
 	if err:=svc.ReportEvent(req,"test","110006",body);!errors.Is(err,model.ErrArchiveUnavailable)||sender.calls!=1{t.Fatalf("missing publisher: %v",err)}
 }
+
+
+func TestOutboundEventArchiveSucceedsWithoutPlatformMapping(t *testing.T) {
+	const raw = `{"event":"role_login","event_time_ms":1793700000123,"ext":{}}`
+	definition := &eventDefinition{
+		mode: "schema",
+		enabled: true,
+		schema: &eventSchema{Type: "object", Properties: map[string]*eventSchema{}},
+		mappings: map[string]*eventMapping{},
+	}
+	catalog := &EventCatalog{
+		ttl: time.Minute,
+		load: func(context.Context) (*eventSnapshot, error) {
+			return &eventSnapshot{definitions: map[string]*eventDefinition{"game/role_login": definition}}, nil
+		},
+	}
+
+	for _, channel := range []string{"", "fangzhou"} {
+		t.Run("channel_"+channel, func(t *testing.T) {
+			routes := &fakeOutboundRoutes{
+				enabled: true,
+				eventReportChannel: channel,
+				policy: archivepolicy.Policy{Enabled: true, Mode: "all"},
+			}
+			sender := &fakePlatformSender{}
+			archiver := &fakeEventArchiver{}
+			svc := &OutboundService{Routes: routes, Sender: sender, Archiver: archiver, EventCatalog: catalog}
+			body := []byte(raw)
+			req := httptest.NewRequest(http.MethodPost, "/api/service/events/test", nil)
+			ts, nonce := strconv.FormatInt(time.Now().Unix(), 10), "0011223344556677"
+			req.Header.Set("x-app-id", "110006")
+			req.Header.Set("x-timestamp", ts)
+			req.Header.Set("x-nonce", nonce)
+			req.Header.Set("x-signature", signature.SignGameRequest([]byte("game-secret"), req.Method, req.URL.EscapedPath(), "110006", ts, nonce, body))
+
+			if err := svc.ReportEvent(req, "test", "110006", body); err != nil {
+				t.Fatalf("archive-only event should succeed without a platform mapping: %v", err)
+			}
+			if len(archiver.records) != 1 || archiver.records[0].EventType != "role_login" || string(archiver.records[0].Data) != raw {
+				t.Fatalf("unexpected archived records: %+v", archiver.records)
+			}
+			if sender.calls != 0 {
+				t.Fatalf("platform should not receive an unmapped event, calls = %d", sender.calls)
+			}
+		})
+	}
+}

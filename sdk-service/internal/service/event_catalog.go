@@ -419,6 +419,12 @@ func (s *eventSnapshot) mapGame(event string,data map[string]any,channel string)
  m:=d.mappings[channel];if m==nil || !m.enabled{return nil,model.ErrInvalidConfig}
  return m.apply(data)
 }
+func (s *eventSnapshot) hasGameMapping(event,channel string)bool{
+ d:=s.definitions["game/"+event]
+ if d==nil{return false}
+ m:=d.mappings[channel]
+ return m!=nil&&m.enabled
+}
 func (s *eventSnapshot) game(raw []byte,channel string)([]byte,error){
  event,data,err:=s.gameData(raw);if err!=nil{return nil,err}
  return s.mapGame(event,data,channel)
