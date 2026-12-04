@@ -47,7 +47,7 @@ SELECT a.config, g.code, COALESCE(gs.config, JSON_OBJECT()), COALESCE(rs.config,
 LEFT JOIN sdk_node_config rs ON rs.node_id=r.id` + routeSwitches
 
 const outboundRouteQuery = `
-SELECT a.config, COALESCE(gs.config, JSON_OBJECT()),
+SELECT a.config, g.code, COALESCE(gs.config, JSON_OBJECT()),
     COALESCE(sv.enabled, 0), COALESCE(ch.enabled, 0)` + routeBinding + routeSwitches
 
 // VerifySchema 检查服务所需的表结构和服务目录是否已初始化。
@@ -209,9 +209,10 @@ func (s *Store) LookupService(ctx context.Context, appID, env, serviceCode strin
 
 func (s *Store) lookupOutboundRoute(ctx context.Context, appID, env, serviceCode string) (model.Target, error) {
 	var appJSON, gameJSON []byte
+	var gameCode string
 	var globalEnabled, channelEnabled int
 	err := s.db.QueryRowContext(ctx, outboundRouteQuery, env, env, serviceCode, env, appID).Scan(
-		&appJSON, &gameJSON, &globalEnabled, &channelEnabled,
+		&appJSON, &gameCode, &gameJSON, &globalEnabled, &channelEnabled,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.Target{}, model.ErrNotFound
@@ -238,7 +239,7 @@ func (s *Store) lookupOutboundRoute(ctx context.Context, appID, env, serviceCode
 	// absent values must not disrupt unrelated events or subscription messages.
 	var eventReportChannel string
 	_ = json.Unmarshal(app.EventReportChannel, &eventReportChannel)
-	return model.Target{AppID: appID, Env: env, AppSecret: app.AppSecret, GameSecret: game.GameSecret, EventReportChannel: eventReportChannel}, nil
+	return model.Target{AppID: appID, Env: env, GameCode: gameCode, AppSecret: app.AppSecret, GameSecret: game.GameSecret, EventReportChannel: eventReportChannel}, nil
 }
 
 

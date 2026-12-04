@@ -27,7 +27,7 @@ func (r *fakeOutboundRoutes) LookupService(_ context.Context, appID, env, code s
 	if !r.enabled {
 		return model.Target{}, model.ErrDisabled
 	}
-	return model.Target{AppID: appID, Env: env, GameSecret: "game-secret", AppSecret: "platform-secret", EventReportChannel: r.eventReportChannel}, nil
+	return model.Target{AppID: appID, Env: env, GameCode: "game1", GameSecret: "game-secret", AppSecret: "platform-secret", EventReportChannel: r.eventReportChannel}, nil
 }
 
 type fakePlatformSender struct {
@@ -162,7 +162,7 @@ func TestOutboundEventArchiveContainsOriginalAndPlatformPayload(t *testing.T) {
 		t.Fatalf("archive records = %d, want 1", len(archiver.records))
 	}
 	record := archiver.records[0]
-	if record.Source != "game" || record.Env != "test" || record.AppID != "110006" ||
+	if record.Source != "game" || record.Env != "test" || record.GameCode != "game1" || record.AppID != "110006" ||
 		record.Platform != "fangzhou" || record.Event != "role_login" ||
 		record.DeliveryStatus != "success" || string(record.OriginalPayload) != raw ||
 		string(record.PlatformPayload) != sender.body || record.EventTimeMS == nil ||
