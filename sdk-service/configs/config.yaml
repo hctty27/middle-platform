@@ -7,8 +7,8 @@ database:
 game:
   timeout: 5s
 
-# 默认缓存 5s；服务停用、验签密钥撤销和用户核验开关变更可能延迟生效。
-# 如需实时读取，可设 ttl: 0s（此时绕过缓存合并与 maxInflight 限制）。
+# 统一缓存 TTL（路由和事件目录共用），范围 0s 到 30m，默认 5s。
+# 延长 TTL 会延迟服务停用、密钥撤销及开关变更；0s 绕过缓存合并与 maxInflight 限制。
 configCache:
   ttl: 5s
   maxEntries: 4096
