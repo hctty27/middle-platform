@@ -63,15 +63,15 @@ func runWorker(ctx context.Context, path string, retryDelay time.Duration) error
 	var p *Publisher
 	if cfg.Enabled {
 		parsed,err:=bootstrap.ParseMySQLUTC(cfg.DatabaseDSN)
-		if err!=nil || parsed.DBName=="" || strings.EqualFold(parsed.DBName,"config_center"){return errors.New("必须配置独立研发数据库 DSN")}
+		if err!=nil || parsed.DBName=="" {return errors.New("必须配置包含数据库名称的事件归档 DSN（生产使用 config_center）")}
 		db,err=bootstrap.OpenMySQL(bootstrap.MySQLConfig{DSN:cfg.DatabaseDSN,MaxOpenConns:5,MaxIdleConns:2,ConnMaxLifetime:"5m"})
 		if err!=nil{return err}
 		defer db.Close()
 		start,cancel:=context.WithTimeout(ctx,15*time.Second)
 		defer cancel()
-		if err:=db.PingContext(start);err!=nil{return fmt.Errorf("研发数据库连接失败: %w",err)}
+		if err:=db.PingContext(start);err!=nil{return fmt.Errorf("事件归档数据库连接失败: %w",err)}
 		rows,err:=db.QueryContext(start,"SELECT id,channel_app_id,event_type,env,data FROM sdk_event_archive LIMIT 0")
-		if err!=nil{return fmt.Errorf("请先执行研发数据库归档 SQL: %w",err)}
+		if err!=nil{return fmt.Errorf("请先执行事件归档建表 SQL: %w",err)}
 		rows.Close()
 		p,err=New(start,cfg.EventArchive)
 		if err!=nil{return err}
@@ -171,7 +171,7 @@ func processBatch(ctx context.Context,db *sql.DB,js nats.JetStreamContext,msgs [
 	query,args:=batchSQL(entries)
 	_,err:=db.ExecContext(writeCtx,query,args...)
 	if err!=nil {
-		slog.Warn("研发数据库批量归档失败","count",len(entries))
+		slog.Warn("事件归档数据库批量写入失败","count",len(entries))
 		// A failed multi-row INSERT can be caused by one record whose original JSON
 		// MySQL cannot store. If the database is reachable, isolate records so one
 		// poison payload cannot force otherwise valid events into the DLQ.

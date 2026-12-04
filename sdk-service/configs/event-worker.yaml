@@ -1,6 +1,7 @@
 # Copy to /data/middle-platform/config/sdk-event-worker.yaml.
 enabled: false
 healthAddress: 127.0.0.1:8232
+# 指向可写 config_center，建议通过 SDK_EVENT_WORKER_DSN 注入。
 databaseDSN: ""
 eventArchive:
   enabled: false

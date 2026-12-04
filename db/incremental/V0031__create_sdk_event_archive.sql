@@ -1,4 +1,4 @@
--- Run only in the separate research database. Never in config_center.
+-- V0031: 在可写 config_center 权威库手工执行；不要在 config_access 执行。
 CREATE TABLE IF NOT EXISTS sdk_event_archive (
  id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT '归档记录ID',
  channel_app_id BIGINT NOT NULL,

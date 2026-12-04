@@ -33,7 +33,7 @@ func TestArchiveJetStreamMySQLIntegration(t *testing.T) {
 	if os.Getenv("SDK_ARCHIVE_E2E")!="1"{t.Skip("requires disposable CI NATS/MySQL containers")}
 	ctx,cancel:=context.WithCancel(context.Background())
 	defer cancel()
-	const dsn="root:archive-ci-only@tcp(127.0.0.1:13306)/sdk_archive_ci"
+	const dsn="root:archive-ci-only@tcp(127.0.0.1:13306)/config_center"
 	const url="nats://127.0.0.1:14222"
 	db,err:=bootstrap.OpenMySQL(bootstrap.MySQLConfig{DSN:dsn,MaxOpenConns:2,MaxIdleConns:1,ConnMaxLifetime:"2m"})
 	if err!=nil{t.Fatal(err)}
@@ -41,7 +41,7 @@ func TestArchiveJetStreamMySQLIntegration(t *testing.T) {
 	awaitArchive(t,90*time.Second,"MySQL startup",func()bool{
 		c,cancel:=context.WithTimeout(ctx,time.Second);defer cancel();return db.PingContext(c)==nil
 	})
-	ddl,err:=os.ReadFile("../../../db/archive/V0001__create_sdk_event_archive.sql")
+	ddl,err:=os.ReadFile("../../../db/incremental/V0031__create_sdk_event_archive.sql")
 	if err!=nil{t.Fatal(err)}
 	if _,err=db.ExecContext(ctx,string(ddl));err!=nil{t.Fatal(err)}
 	cfg:=settings.EventArchive{Enabled:true,URL:url,Stream:"SDK_EVENT_ARCHIVE",Subject:"sdk.event.archive",
@@ -103,6 +103,28 @@ func TestArchiveJetStreamMySQLIntegration(t *testing.T) {
 	awaitArchive(t,15*time.Second,"duplicate acknowledged",drained)
 	var count int
 	if err=db.QueryRowContext(ctx,"SELECT COUNT(*) FROM sdk_event_archive WHERE id=?",record.ID).Scan(&count);err!=nil||count!=1{t.Fatalf("duplicate row: %d %v",count,err)}
+
+	// The real SDK-side asynchronous publisher must survive HTTP cancellation
+	// and deliver the original event through JetStream into config_center.
+	async := NewAsync(cfg)
+	asyncRecord := service.EventArchiveRecord{
+		ID: "55555555555555555555555555555555", ChannelAppID: 42,
+		EventType: "role_login", Env: "prod", Data: json.RawMessage(`{"event":"role_login","ext":{"role_id":"async-ci"}}`),
+	}
+	requestCtx, cancelRequest := context.WithCancel(ctx)
+	err = async.Archive(requestCtx, asyncRecord)
+	cancelRequest()
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 10*time.Second)
+	async.Shutdown(shutdownCtx)
+	cancelShutdown()
+	if err != nil { t.Fatal(err) }
+	if async.published.Load() != 1 { t.Fatal("async publisher did not receive PubAck") }
+	awaitArchive(t,15*time.Second,"async event committed",func()bool{
+		var env, role string
+		err := db.QueryRowContext(ctx,"SELECT env,JSON_UNQUOTE(JSON_EXTRACT(data,'$.ext.role_id')) FROM sdk_event_archive WHERE id=?",asyncRecord.ID).Scan(&env,&role)
+		return err==nil && env=="prod" && role=="async-ci"
+	})
+	awaitArchive(t,15*time.Second,"async message acknowledged",drained)
 
 	// A transient MySQL write failure must be retried ten times before DLQ transfer.
 	retryRecord:=service.EventArchiveRecord{ID:"abcdef0123456789abcdef0123456789",ChannelAppID:42,EventType:"role_login",Env:"test",Data:json.RawMessage(`{"event":"role_login","ext":{"role_id":"r2"}}`)}

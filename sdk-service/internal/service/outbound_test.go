@@ -181,7 +181,7 @@ func TestOutboundEventArchiveContainsOnlyOriginalPayload(t *testing.T) {
 	}
 }
 
-func TestOutboundEventArchiveFailurePreventsPlatformDelivery(t *testing.T) {
+func TestOutboundEventArchiveFailureDoesNotPreventPlatformDelivery(t *testing.T) {
 	const raw = `{"event":"role_login","event_time_ms":1793700000123,"ext":{"role":{"open_id":"u1","role_id":"r1","role_name":"role","original_server_id":"s1","original_server_name":"server"}}}`
 	routes := &fakeOutboundRoutes{enabled: true, eventReportChannel: "fangzhou",policy:archivepolicy.Policy{Enabled:true,Mode:"all"}}
 	sender := &fakePlatformSender{err: errors.New("platform unavailable")}
@@ -196,11 +196,15 @@ func TestOutboundEventArchiveFailurePreventsPlatformDelivery(t *testing.T) {
 	req.Header.Set("x-nonce", nonce)
 	req.Header.Set("x-signature", signature.SignGameRequest([]byte("game-secret"), req.Method, req.URL.EscapedPath(), "110006", ts, nonce, body))
 
-	if err := svc.ReportEvent(req, "test", "110006", body); !errors.Is(err,model.ErrArchiveUnavailable) || sender.calls!=0 {
-		t.Fatal("archive failure must prevent platform delivery")
+	if err := svc.ReportEvent(req, "test", "110006", body); !errors.Is(err,sender.err) || sender.calls!=1 {
+		t.Fatal("archive failure must not replace platform result or prevent platform delivery")
 	}
 	if len(archiver.records) != 1 || archiver.records[0].EventType != "role_login" || string(archiver.records[0].Data) != raw {
 		t.Fatalf("platform failure was not archived: %+v", archiver.records)
+	}
+	sender.err = nil
+	if err := svc.ReportEvent(req, "test", "110006", body); err != nil || sender.calls != 2 {
+		t.Fatalf("archive failure changed successful platform result: %v", err)
 	}
 }
 
@@ -220,7 +224,7 @@ func TestArchiveSelectionAndMissingPublisher(t *testing.T) {
 	if err:=svc.ReportEvent(req,"test","110006",body);err!=nil||len(archive.records)!=0||sender.calls!=1{t.Fatalf("unselected: %v",err)}
 	routes.policy.EventTypes=[]string{"role_login"}
 	svc.Archiver=nil
-	if err:=svc.ReportEvent(req,"test","110006",body);!errors.Is(err,model.ErrArchiveUnavailable)||sender.calls!=1{t.Fatalf("missing publisher: %v",err)}
+	if err:=svc.ReportEvent(req,"test","110006",body);err!=nil||sender.calls!=2{t.Fatalf("missing archive publisher must not affect platform delivery: %v",err)}
 }
 
 

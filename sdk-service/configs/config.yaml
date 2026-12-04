@@ -26,7 +26,7 @@ log:
   level: info
   accessEnabled: false
 
-# 可选 NATS JetStream 事件归档。默认关闭，不影响现有上报链路。
+# 可选 NATS JetStream 事件归档。默认关闭；启用后仍为非阻塞旁路，不改变游戏返回。
 # 生产环境建议通过 SDK_EVENT_ARCHIVE_ENABLED / SDK_EVENT_ARCHIVE_URL 环境变量启用并注入连接地址。
 eventArchive:
   enabled: false

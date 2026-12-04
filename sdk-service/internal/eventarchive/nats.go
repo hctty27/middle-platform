@@ -151,7 +151,7 @@ func (p *Publisher) Archive(ctx context.Context, record service.EventArchiveReco
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	publishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), p.publishTimeout)
+	publishCtx, cancel := context.WithTimeout(ctx, p.publishTimeout)
 	defer cancel()
 	if _, err := p.js.PublishMsg(msg, nats.Context(publishCtx)); err != nil {
 		return fmt.Errorf("JetStream 归档发布失败: %w", err)

@@ -120,11 +120,13 @@ func Run(configPath string) error {
 	if err != nil { return fmt.Errorf("初始化事件配置失败（请先执行 V0028）: %w", err) }
 	var archiver service.EventArchiver
 	if cfg.EventArchive.Enabled {
-		archivePublisher, archiveErr := eventarchive.New(initCtx, cfg.EventArchive)
-		if archiveErr != nil {
-			return fmt.Errorf("初始化 NATS 事件归档失败: %w", archiveErr)
-		}
-		defer archivePublisher.Close()
+		// The optional archive must not become a startup/readiness dependency.
+		archivePublisher := eventarchive.NewAsync(cfg.EventArchive)
+		defer func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			archivePublisher.Shutdown(ctx)
+		}()
 		archiver = archivePublisher
 	}
 	outbound := &service.OutboundService{
