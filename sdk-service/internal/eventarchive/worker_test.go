@@ -8,3 +8,19 @@ func TestDecodeAndBatchArchive(t *testing.T) {
 	if len(args)!=10||!strings.Contains(q,"(?,?,?,?,?),(?,?,?,?,?)")||!strings.Contains(q,"ON DUPLICATE KEY UPDATE"){t.Fatalf("%s %v",q,args)}
 	if _,err:=decodeRecord([]byte(`{"id":"bad","channel_app_id":42,"event_type":"role_login","env":"test","data":{}}`));err==nil{t.Fatal("invalid id accepted")}
 }
+
+
+func TestDatabaseRetryLimit(t *testing.T) {
+	for _, tc := range []struct {
+		delivered uint64
+		want      bool
+	}{
+		{delivered: 9, want: false},
+		{delivered: 10, want: true},
+		{delivered: 11, want: true},
+	} {
+		if got := databaseRetryExhausted(tc.delivered); got != tc.want {
+			t.Errorf("databaseRetryExhausted(%d) = %v, want %v", tc.delivered, got, tc.want)
+		}
+	}
+}

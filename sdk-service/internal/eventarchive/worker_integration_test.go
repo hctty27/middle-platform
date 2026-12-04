@@ -22,7 +22,7 @@ func awaitArchive(t *testing.T, timeout time.Duration, what string, condition fu
 	deadline:=time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		if condition(){return}
-		time.Sleep(150*time.Millisecond)
+		time.Sleep(50*time.Millisecond)
 	}
 	t.Fatalf("timed out: %s",what)
 }
@@ -66,7 +66,7 @@ func TestArchiveJetStreamMySQLIntegration(t *testing.T) {
 	t.Setenv("SDK_EVENT_ARCHIVE_URL",url)
 	t.Setenv("SDK_EVENT_WORKER_DSN",dsn)
 	done:=make(chan error,1)
-	go func(){done<-RunWorker(ctx,path)}()
+	go func(){done<-runWorker(ctx,path,25*time.Millisecond)}()
 	defer func(){
 		cancel()
 		select{case err:=<-done:if err!=nil{t.Errorf("worker: %v",err)}
@@ -102,9 +102,44 @@ func TestArchiveJetStreamMySQLIntegration(t *testing.T) {
 	awaitArchive(t,15*time.Second,"duplicate acknowledged",drained)
 	var count int
 	if err=db.QueryRowContext(ctx,"SELECT COUNT(*) FROM sdk_event_archive WHERE id=?",record.ID).Scan(&count);err!=nil||count!=1{t.Fatalf("duplicate row: %d %v",count,err)}
-	if _,err=js.Publish(cfg.Subject,[]byte(`{"bad":true}`));err!=nil{t.Fatal(err)}
-	awaitArchive(t,15*time.Second,"invalid message durably dead-lettered",func()bool{
-		info,err:=js.StreamInfo(deadLetterStream)
-		return err==nil&&info.State.Msgs==1&&drained()
+
+	// A transient MySQL write failure must be retried ten times before DLQ transfer.
+	retryRecord:=service.EventArchiveRecord{ID:"abcdef0123456789abcdef0123456789",ChannelAppID:42,EventType:"role_login",Env:"test",Data:json.RawMessage(`{"event":"role_login","ext":{"role_id":"r2"}}`)}
+	if _,err=db.ExecContext(ctx,"RENAME TABLE sdk_event_archive TO sdk_event_archive_unavailable");err!=nil{t.Fatal(err)}
+	tableRenamed:=true
+	defer func(){if tableRenamed{_,_ = db.ExecContext(context.Background(),"RENAME TABLE sdk_event_archive_unavailable TO sdk_event_archive")}}()
+	if err=p.Archive(ctx,retryRecord);err!=nil{t.Fatal(err)}
+	awaitArchive(t,15*time.Second,"database failure reaches DLQ after retry limit",func()bool{
+		dlqInfo,dlqErr:=js.StreamInfo(deadLetterStream)
+		sourceInfo,sourceErr:=js.StreamInfo(cfg.Stream)
+		return dlqErr==nil&&sourceErr==nil&&dlqInfo.State.Msgs==1&&sourceInfo.State.Msgs==0
 	})
+	if _,err=db.ExecContext(ctx,"RENAME TABLE sdk_event_archive_unavailable TO sdk_event_archive");err!=nil{t.Fatal(err)}
+	tableRenamed=false
+	if err=db.QueryRowContext(ctx,"SELECT COUNT(*) FROM sdk_event_archive WHERE id=?",retryRecord.ID).Scan(&count);err!=nil||count!=0{t.Fatalf("failed database write unexpectedly committed: %d %v",count,err)}
+	dlqRecord,err:=js.GetMsg(deadLetterStream,1,nats.Context(ctx))
+	if err!=nil||dlqRecord.Header.Get("Archive-Failure")!="database_write_failed"{t.Fatalf("database failure DLQ record: %+v %v",dlqRecord,err)}
+
+	// If the DLQ is unavailable, the source message must remain unacked and be retried.
+	consumerBefore,err:=js.ConsumerInfo(cfg.Stream,durable)
+	if err!=nil{t.Fatal(err)}
+	if err=js.DeleteStream(deadLetterStream);err!=nil{t.Fatal(err)}
+	if _,err=js.Publish(cfg.Subject,[]byte(`{"bad":true}`));err!=nil{t.Fatal(err)}
+	awaitArchive(t,15*time.Second,"failed DLQ publish causes source redelivery",func()bool{
+		consumer,consumerErr:=js.ConsumerInfo(cfg.Stream,durable)
+		source,sourceErr:=js.StreamInfo(cfg.Stream)
+		return consumerErr==nil&&sourceErr==nil&&consumer.NumRedelivered>consumerBefore.NumRedelivered&&source.State.Msgs==1
+	})
+	dlqConfig:=&nats.StreamConfig{Name:deadLetterStream,Subjects:[]string{deadLetterSubject},Storage:nats.FileStorage,
+		Retention:nats.LimitsPolicy,Discard:nats.DiscardNew,MaxBytes:cfg.MaxBytes,MaxMsgs:cfg.MaxMessages,
+		MaxMsgSize:maxArchiveMessageBytes,Replicas:cfg.Replicas,Duplicates:2*time.Minute}
+	if _,err=js.AddStream(dlqConfig);err!=nil{t.Fatal(err)}
+	awaitArchive(t,15*time.Second,"original message reaches DLQ after it recovers",func()bool{
+		dlqInfo,dlqErr:=js.StreamInfo(deadLetterStream)
+		sourceInfo,sourceErr:=js.StreamInfo(cfg.Stream)
+		return dlqErr==nil&&sourceErr==nil&&dlqInfo.State.Msgs==1&&sourceInfo.State.Msgs==0
+	})
+	dlqRecord,err=js.GetMsg(deadLetterStream,1,nats.Context(ctx))
+	if err!=nil||dlqRecord.Header.Get("Archive-Failure")!="invalid_message"{t.Fatalf("invalid message DLQ record: %+v %v",dlqRecord,err)}
+
 }

@@ -245,15 +245,10 @@ func (s *Store) lookupOutboundRoute(ctx context.Context, appID, env, serviceCode
 		if err!=nil {return model.Target{},model.ErrInvalidConfig}
 	}
 	if platformDisabled && !policy.Enabled {return model.Target{},model.ErrDisabled}
+	if !platformDisabled && strings.TrimSpace(app.AppSecret)=="" {return model.Target{},model.ErrInvalidConfig}
 	var eventReportChannel string
 	_ = json.Unmarshal(app.EventReportChannel, &eventReportChannel)
-	// Archive-only delivery must not depend on a platform callback secret.
-	platformUnavailable := platformDisabled
-	if serviceCode == "event_report" && policy.Enabled && strings.TrimSpace(app.AppSecret) == "" {
-		platformUnavailable = true
-	}
-	if !platformUnavailable && strings.TrimSpace(app.AppSecret)=="" {return model.Target{},model.ErrInvalidConfig}
-	return model.Target{AppID: appID, Env: env, ChannelAppID: channelAppID, EventArchive: policy, PlatformDisabled: platformUnavailable, AppSecret: app.AppSecret, GameSecret: game.GameSecret, EventReportChannel: eventReportChannel}, nil
+	return model.Target{AppID: appID, Env: env, ChannelAppID: channelAppID, EventArchive: policy, PlatformDisabled: platformDisabled, AppSecret: app.AppSecret, GameSecret: game.GameSecret, EventReportChannel: eventReportChannel}, nil
 }
 
 

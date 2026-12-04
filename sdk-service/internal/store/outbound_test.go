@@ -113,22 +113,3 @@ func TestLookupRoleQueryKeepsGenericRoute(t *testing.T) {
 		t.Fatalf("expected the original role lookup, got error %v and query %s", err, connector.query)
 	}
 }
-
-
-func TestLookupOutboundRouteAllowsArchiveWithoutPlatformSecret(t *testing.T) {
-	const appConfig = `{"eventArchive":{"enabled":true,"mode":"all","eventTypes":[]}}`
-	connector := &checkConnector{
-		columns: []string{"config", "channel_app_id", "game_config", "global_enabled", "channel_enabled"},
-		rows: [][]driver.Value{{appConfig, int64(42), `{"gameSecret":"game-secret"}`, int64(1), int64(1)}},
-	}
-	db := sql.OpenDB(connector)
-	defer db.Close()
-
-	got, err := New(db).LookupService(context.Background(), "app1", "test", "event_report")
-	if err != nil {
-		t.Fatalf("archive-only route should not require a platform secret: %v", err)
-	}
-	if !got.EventArchive.Enabled || !got.PlatformDisabled || got.ChannelAppID != 42 || got.GameSecret != "game-secret" {
-		t.Fatalf("unexpected archive-only route: %+v", got)
-	}
-}

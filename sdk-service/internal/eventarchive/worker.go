@@ -32,7 +32,16 @@ const deadLetterSubject = "sdk.event.archive.dlq"
 const retryLimit = 10
 const batchSize = 50
 
-func RunWorker(ctx context.Context,path string) error {
+const defaultRetryDelay = 5 * time.Second
+
+func RunWorker(ctx context.Context, path string) error {
+	return runWorker(ctx, path, defaultRetryDelay)
+}
+
+func runWorker(ctx context.Context, path string, retryDelay time.Duration) error {
+	if retryDelay <= 0 {
+		retryDelay = defaultRetryDelay
+	}
 	cfg:=workerConfig{HealthAddress:"127.0.0.1:8232", EventArchive:settings.EventArchive{
 		Stream:"SDK_EVENT_ARCHIVE",Subject:"sdk.event.archive",MaxAge:"0s",MaxBytes:5*1024*1024*1024,
 		MaxMessages:10_000_000,Replicas:1,ConnectTimeout:"2s",PublishTimeout:"500ms",
@@ -115,7 +124,7 @@ func RunWorker(ctx context.Context,path string) error {
 	for ctx.Err()==nil {
 		select{case err:=<-done:return err;default:}
 		msgs,err:=sub.Fetch(batchSize,nats.MaxWait(500*time.Millisecond))
-		if len(msgs)>0 {processBatch(ctx,db,js,msgs)}
+		if len(msgs)>0 {processBatch(ctx,db,js,msgs,retryDelay)}
 		if err!=nil&&!errors.Is(err,nats.ErrTimeout) {
 			slog.Warn("归档拉取失败")
 			select{case <-ctx.Done():return nil;case <-time.After(time.Second):}
@@ -149,11 +158,11 @@ func batchSQL(entries []archiveBatchEntry)(string,[]any) {
 	return "INSERT INTO sdk_event_archive (id,channel_app_id,event_type,env,data) VALUES "+strings.Join(values,",")+" ON DUPLICATE KEY UPDATE id=id",args
 }
 
-func processBatch(ctx context.Context,db *sql.DB,js nats.JetStreamContext,msgs []*nats.Msg) {
+func processBatch(ctx context.Context,db *sql.DB,js nats.JetStreamContext,msgs []*nats.Msg,retryDelay time.Duration) {
 	entries:=make([]archiveBatchEntry,0,len(msgs))
 	for _,msg:=range msgs {
 		r,err:=decodeRecord(msg.Data)
-		if err!=nil {deadLetter(ctx,js,msg,"invalid_message");continue}
+		if err!=nil {deadLetter(ctx,js,msg,"invalid_message",retryDelay);continue}
 		entries=append(entries,archiveBatchEntry{msg,r})
 	}
 	if len(entries)==0{return}
@@ -165,7 +174,7 @@ func processBatch(ctx context.Context,db *sql.DB,js nats.JetStreamContext,msgs [
 		slog.Warn("研发数据库批量归档失败","count",len(entries))
 		for _,e:=range entries {
 			meta,metaErr:=e.msg.Metadata()
-			if metaErr==nil&&meta.NumDelivered>=retryLimit {deadLetter(ctx,js,e.msg,"database_write_failed")} else {_=e.msg.NakWithDelay(5*time.Second)}
+			if metaErr==nil&&databaseRetryExhausted(meta.NumDelivered) {deadLetter(ctx,js,e.msg,"database_write_failed",retryDelay)} else {_=e.msg.NakWithDelay(retryDelay)}
 		}
 		return
 	}
@@ -173,9 +182,13 @@ func processBatch(ctx context.Context,db *sql.DB,js nats.JetStreamContext,msgs [
 	for _,e:=range entries {if err:=e.msg.AckSync(nats.AckWait(2*time.Second));err!=nil{slog.Warn("归档 ACK 失败，允许幂等重投")}}
 }
 
-func deadLetter(ctx context.Context,js nats.JetStreamContext,msg *nats.Msg,reason string) {
+func databaseRetryExhausted(delivered uint64) bool {
+	return delivered >= retryLimit
+}
+
+func deadLetter(ctx context.Context,js nats.JetStreamContext,msg *nats.Msg,reason string,retryDelay time.Duration) {
 	meta,err:=msg.Metadata()
-	if err!=nil {_=msg.NakWithDelay(5*time.Second);return}
+	if err!=nil {_=msg.NakWithDelay(retryDelay);return}
 	dlq:=nats.NewMsg(deadLetterSubject)
 	dlq.Data=msg.Data
 	dlq.Header=nats.Header{}
@@ -185,7 +198,7 @@ func deadLetter(ctx context.Context,js nats.JetStreamContext,msg *nats.Msg,reaso
 	defer cancel()
 	if _,err:=js.PublishMsg(dlq,nats.Context(publishCtx));err!=nil {
 		slog.Warn("归档死信转移失败，保留原消息")
-		_=msg.NakWithDelay(5*time.Second);return
+		_=msg.NakWithDelay(retryDelay);return
 	}
 	_=msg.Ack()
 }
