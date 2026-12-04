@@ -22,6 +22,7 @@ var (
 
 // Target 保存已验证的渠道环境路由、上下游密钥及游戏接口地址。
 type Target struct {
+	ChannelAppID       int64
 	AppID              string
 	Env                string
 	GameCode           string
@@ -210,6 +211,7 @@ type ServerOpenEvent struct {
 
 // ServerEventTarget 保存绑定当前区服组的渠道包及其上报配置。
 type ServerEventTarget struct {
+	ChannelAppID       int64
 	AppCode            string
 	AppStatus          int
 	GlobalEnabled      int

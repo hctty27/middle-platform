@@ -27,7 +27,7 @@ func (r *fakeOutboundRoutes) LookupService(_ context.Context, appID, env, code s
 	if !r.enabled {
 		return model.Target{}, model.ErrDisabled
 	}
-	return model.Target{AppID: appID, Env: env, GameCode: "game1", GameSecret: "game-secret", AppSecret: "platform-secret", EventReportChannel: r.eventReportChannel}, nil
+	return model.Target{AppID: appID, Env: env, ChannelAppID: 42, GameSecret: "game-secret", AppSecret: "platform-secret", EventReportChannel: r.eventReportChannel}, nil
 }
 
 type fakePlatformSender struct {
@@ -140,7 +140,7 @@ func (a *fakeEventArchiver) Archive(_ context.Context, record EventArchiveRecord
 	return a.err
 }
 
-func TestOutboundEventArchiveContainsOriginalAndPlatformPayload(t *testing.T) {
+func TestOutboundEventArchiveContainsOnlyOriginalPayload(t *testing.T) {
 	const raw = `{"event":"role_login","event_time_ms":1793700000123,"ext":{"role":{"open_id":"u1","role_id":"r1","role_name":"role","original_server_id":"s1","original_server_name":"server"}}}`
 	routes := &fakeOutboundRoutes{enabled: true, eventReportChannel: "fangzhou"}
 	sender := &fakePlatformSender{}
@@ -162,12 +162,11 @@ func TestOutboundEventArchiveContainsOriginalAndPlatformPayload(t *testing.T) {
 		t.Fatalf("archive records = %d, want 1", len(archiver.records))
 	}
 	record := archiver.records[0]
-	if record.Source != "game" || record.Env != "test" || record.GameCode != "game1" || record.AppID != "110006" ||
-		record.Platform != "fangzhou" || record.Event != "role_login" ||
-		record.DeliveryStatus != "success" || string(record.OriginalPayload) != raw ||
-		string(record.PlatformPayload) != sender.body || record.EventTimeMS == nil ||
-		*record.EventTimeMS != 1793700000123 {
+	if record.ChannelAppID != 42 || record.Env != "test" || record.EventType != "role_login" || string(record.Data) != raw {
 		t.Fatalf("unexpected archive record: %+v", record)
+	}
+	if sender.body == raw {
+		t.Fatal("platform payload must still use its mapped format")
 	}
 	encoded, err := json.Marshal(record)
 	if err != nil {
@@ -198,8 +197,7 @@ func TestOutboundEventArchiveFailureDoesNotChangeDeliveryResult(t *testing.T) {
 	if err := svc.ReportEvent(req, "test", "110006", body); err == nil {
 		t.Fatal("platform failure must still be returned")
 	}
-	if len(archiver.records) != 1 || archiver.records[0].DeliveryStatus != "failed" ||
-		archiver.records[0].DeliveryReason != "internal_error" {
+	if len(archiver.records) != 1 || archiver.records[0].EventType != "role_login" || string(archiver.records[0].Data) != raw {
 		t.Fatalf("platform failure was not archived: %+v", archiver.records)
 	}
 }

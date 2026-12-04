@@ -27,18 +27,18 @@ func testLookupOutboundRoute(t *testing.T, serviceCode string) {
 		row  []driver.Value
 		want error
 	}{
-		{"ignores unrelated adapter configuration", "test", []driver.Value{appConfig, "game1", gameConfig, int64(1), int64(1)}, nil},
+		{"ignores unrelated adapter configuration", "test", []driver.Value{appConfig, int64(42), gameConfig, int64(1), int64(1)}, nil},
 		{"missing environment binding", "prod", nil, model.ErrNotFound},
 		{"invalid environment", "invalid", nil, model.ErrNotFound},
 		{"legacy environment belongs only at SDK entry", "review", nil, model.ErrNotFound},
-		{"global switch off", "test", []driver.Value{appConfig, "game1", gameConfig, int64(0), int64(1)}, model.ErrDisabled},
-		{"channel switch off", "test", []driver.Value{appConfig, "game1", gameConfig, int64(1), int64(0)}, model.ErrDisabled},
-		{"missing app secret", "test", []driver.Value{`{}`, "game1", gameConfig, int64(1), int64(1)}, model.ErrInvalidConfig},
-		{"blank game secret", "test", []driver.Value{appConfig, "game1", `{"gameSecret":" "}`, int64(1), int64(1)}, model.ErrInvalidConfig},
-		{"invalid game secret type", "test", []driver.Value{appConfig, "game1", `{"gameSecret":123}`, int64(1), int64(1)}, model.ErrInvalidConfig},
+		{"global switch off", "test", []driver.Value{appConfig, int64(42), gameConfig, int64(0), int64(1)}, model.ErrDisabled},
+		{"channel switch off", "test", []driver.Value{appConfig, int64(42), gameConfig, int64(1), int64(0)}, model.ErrDisabled},
+		{"missing app secret", "test", []driver.Value{`{}`, int64(42), gameConfig, int64(1), int64(1)}, model.ErrInvalidConfig},
+		{"blank game secret", "test", []driver.Value{appConfig, int64(42), `{"gameSecret":" "}`, int64(1), int64(1)}, model.ErrInvalidConfig},
+		{"invalid game secret type", "test", []driver.Value{appConfig, int64(42), `{"gameSecret":123}`, int64(1), int64(1)}, model.ErrInvalidConfig},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			connector := &checkConnector{columns: []string{"config", "game_code", "game_config", "global_enabled", "channel_enabled"}}
+			connector := &checkConnector{columns: []string{"config", "channel_app_id", "game_config", "global_enabled", "channel_enabled"}}
 			if tc.row != nil {
 				connector.rows = [][]driver.Value{tc.row}
 			}
@@ -49,7 +49,7 @@ func testLookupOutboundRoute(t *testing.T, serviceCode string) {
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("error = %v, want %v", err, tc.want)
 			}
-			if tc.want == nil && (got.AppID != "app1" || got.Env != tc.env || got.AppSecret != "app-secret" || got.GameSecret != "game-secret" || got.GameCode != "game1" || got.AdapterName != "" || got.RoleQueryURL != "") {
+			if tc.want == nil && (got.AppID != "app1" || got.Env != tc.env || got.AppSecret != "app-secret" || got.GameSecret != "game-secret" || got.ChannelAppID != 42 || got.AdapterName != "" || got.RoleQueryURL != "") {
 				t.Fatal("unexpected outbound routing fields")
 			}
 			if tc.env == "invalid" || tc.env == "review" {
@@ -90,7 +90,7 @@ func TestOutboundEventReportChannelSharedAcrossEnvironments(t *testing.T) {
 		{`{"appSecret":"app-secret","chatAdapter":"fangzhou"}`, "test", ""},
 		{`{"appSecret":"app-secret","chatAdapter":"fangzhou","eventReportChannel":""}`, "test", ""},
 	} {
-		connector := &checkConnector{columns: []string{"config", "game_code", "game_config", "global_enabled", "channel_enabled"}, rows: [][]driver.Value{{tc.config, "game1", `{"gameSecret":"game-secret"}`, int64(1), int64(1)}}}
+		connector := &checkConnector{columns: []string{"config", "channel_app_id", "game_config", "global_enabled", "channel_enabled"}, rows: [][]driver.Value{{tc.config, int64(42), `{"gameSecret":"game-secret"}`, int64(1), int64(1)}}}
 		db := sql.OpenDB(connector)
 		got, err := New(db).LookupService(context.Background(), "app1", tc.env, "event_report")
 		db.Close()

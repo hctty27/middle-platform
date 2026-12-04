@@ -3,13 +3,11 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"time"
 
 	"hitall.com/middle-platform/sdk-service/internal/auth"
 	"hitall.com/middle-platform/sdk-service/internal/model"
-	"hitall.com/middle-platform/sdk-service/internal/platform"
 	"hitall.com/middle-platform/shared/logging"
 )
 
@@ -21,25 +19,13 @@ type EventArchiver interface {
 	Archive(context.Context, EventArchiveRecord) error
 }
 
+// EventArchiveRecord contains only the original game event and its channel package identity.
 type EventArchiveRecord struct {
-	SchemaVersion    int             `json:"schema_version"`
-	RecordID         string          `json:"record_id,omitempty"`
-	CreatedAt        time.Time       `json:"created_at"`
-	RequestID        string          `json:"request_id,omitempty"`
-	Source           string          `json:"source"`
-	Env              string          `json:"env"`
-	GameCode         string          `json:"game_code"`
-	RegionCode       string          `json:"region_code,omitempty"`
-	ServerGroupCode  string          `json:"server_group_code,omitempty"`
-	AppID            string          `json:"app_id,omitempty"`
-	Platform         string          `json:"platform,omitempty"`
-	Event            string          `json:"event"`
-	EventTimeMS      *int64          `json:"event_time_ms,omitempty"`
-	OriginalPayload  json.RawMessage `json:"original_payload"`
-	PlatformPayload  json.RawMessage `json:"platform_payload,omitempty"`
-	DeliveryStatus   string          `json:"delivery_status"`
-	DeliveryReason   string          `json:"delivery_reason,omitempty"`
-	DurationMS       int64           `json:"duration_ms"`
+	ID           string          `json:"id"`
+	ChannelAppID int64           `json:"channel_app_id"`
+	EventType    string          `json:"event_type"`
+	Env          string          `json:"env"`
+	Data         json.RawMessage `json:"data"`
 }
 
 type ServerEventRouteReader interface {
@@ -54,22 +40,10 @@ type OutboundService struct {
 	Archiver          EventArchiver
 }
 
-func buildEventArchiveRecord(ctx context.Context, source, env, gameCode, regionCode, groupCode,
-	appID, platformName string, original, platformPayload []byte, status, reason string,
-	duration time.Duration) EventArchiveRecord {
-	var envelope struct {
-		Event       string `json:"event"`
-		EventTimeMS *int64 `json:"event_time_ms"`
-	}
-	_ = json.Unmarshal(original, &envelope)
+func buildEventArchiveRecord(channelAppID int64, env, eventType string, original []byte) EventArchiveRecord {
 	return EventArchiveRecord{
-		SchemaVersion: 1, CreatedAt: time.Now().UTC(), RequestID: logging.RequestID(ctx),
-		Source: source, Env: env, GameCode: gameCode, RegionCode: regionCode,
-		ServerGroupCode: groupCode, AppID: appID, Platform: platformName,
-		Event: envelope.Event, EventTimeMS: envelope.EventTimeMS,
-		OriginalPayload: append(json.RawMessage(nil), original...),
-		PlatformPayload: append(json.RawMessage(nil), platformPayload...),
-		DeliveryStatus: status, DeliveryReason: reason, DurationMS: duration.Milliseconds(),
+		ChannelAppID: channelAppID, EventType: eventType, Env: env,
+		Data: append(json.RawMessage(nil), original...),
 	}
 }
 
@@ -79,23 +53,8 @@ func (s *OutboundService) archiveEvent(ctx context.Context, record EventArchiveR
 	}
 	if err := s.Archiver.Archive(ctx, record); err != nil {
 		logging.FromContext(ctx).WarnContext(ctx, "事件归档写入失败",
-			"event", record.Event, "app_id", record.AppID, "platform", record.Platform,
+			"event_type", record.EventType, "channel_app_id", record.ChannelAppID,
 			"failure", "archive_publish_failed", "error", err)
-	}
-}
-
-func archiveFailureReason(err error) string {
-	switch {
-	case errors.Is(err, context.DeadlineExceeded):
-		return "platform_timeout"
-	case errors.Is(err, platform.ErrPublishEndpointMissing):
-		return "endpoint_missing"
-	case errors.Is(err, platform.ErrPublishRejected):
-		return "platform_rejected"
-	case errors.Is(err, model.ErrInvalidConfig):
-		return "invalid_config"
-	default:
-		return "internal_error"
 	}
 }
 
@@ -110,8 +69,11 @@ func (s *OutboundService) forward(r *http.Request, env, appID, code string, body
 	if err := auth.VerifyGameRequest(r, appID, target.GameSecret, body, time.Now()); err != nil {
 		return err
 	}
-	originalBody := append([]byte(nil), body...)
+	var originalBody []byte
 	if code == "event_report" {
+		if s.Archiver != nil {
+			originalBody = append([]byte(nil), body...)
+		}
 		if s.EventCatalog == nil {
 			body, err = adaptReportedEvent(body, target.EventReportChannel)
 		} else {
@@ -125,16 +87,14 @@ func (s *OutboundService) forward(r *http.Request, env, appID, code string, body
 			return err
 		}
 	}
-	started := time.Now()
 	sendErr := s.Sender.Send(r.Context(), code, appID, target.AppSecret, body)
-	if code == "event_report" {
-		status, reason := "success", ""
-		if sendErr != nil {
-			status, reason = "failed", archiveFailureReason(sendErr)
+	if code == "event_report" && s.Archiver != nil {
+		var envelope struct {
+			Event string `json:"event"`
 		}
-		s.archiveEvent(r.Context(), buildEventArchiveRecord(r.Context(), "game", target.Env,
-			target.GameCode, "", "", appID, target.EventReportChannel,
-			originalBody, body, status, reason, time.Since(started)))
+		if err := json.Unmarshal(originalBody, &envelope); err == nil {
+			s.archiveEvent(r.Context(), buildEventArchiveRecord(target.ChannelAppID, target.Env, envelope.Event, originalBody))
+		}
 	}
 	return sendErr
 }

@@ -124,23 +124,17 @@ func (p *Publisher) Archive(ctx context.Context, record service.EventArchiveReco
 	if p == nil || p.js == nil || p.subject == "" {
 		return errors.New("NATS 事件归档未初始化")
 	}
-	if len(record.OriginalPayload) == 0 || !json.Valid(record.OriginalPayload) ||
-		(len(record.PlatformPayload) > 0 && !json.Valid(record.PlatformPayload)) ||
-		record.Source == "" || record.Event == "" || record.DeliveryStatus == "" {
+	if record.ChannelAppID <= 0 || record.EventType == "" ||
+		(record.Env != "test" && record.Env != "prod") ||
+		len(record.Data) == 0 || !json.Valid(record.Data) {
 		return ErrInvalidRecord
 	}
-	if record.SchemaVersion == 0 {
-		record.SchemaVersion = 1
-	}
-	if record.CreatedAt.IsZero() {
-		record.CreatedAt = time.Now().UTC()
-	}
-	if record.RecordID == "" {
+	if record.ID == "" {
 		id, err := newRecordID()
 		if err != nil {
 			return fmt.Errorf("生成事件归档 ID 失败: %w", err)
 		}
-		record.RecordID = id
+		record.ID = id
 	}
 	payload, err := json.Marshal(record)
 	if err != nil {
@@ -152,7 +146,7 @@ func (p *Publisher) Archive(ctx context.Context, record service.EventArchiveReco
 	msg := nats.NewMsg(p.subject)
 	msg.Data = payload
 	msg.Header = nats.Header{}
-	msg.Header.Set("Nats-Msg-Id", record.RecordID)
+	msg.Header.Set("Nats-Msg-Id", record.ID)
 
 	if ctx == nil {
 		ctx = context.Background()

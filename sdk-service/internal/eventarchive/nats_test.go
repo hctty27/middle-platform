@@ -64,11 +64,8 @@ func TestArchivePublishesRecordWithDeduplicationID(t *testing.T) {
 	js := &fakeJetStream{}
 	p := &Publisher{js: js, subject: "sdk.event.archive", publishTimeout: time.Second}
 	record := service.EventArchiveRecord{
-		Source: "game", Env: "test", GameCode: "g1", AppID: "a1",
-		Platform: "fangzhou", Event: "role_login",
-		OriginalPayload: json.RawMessage(`{"event":"role_login","event_time_ms":1793700000123,"ext":{}}`),
-		PlatformPayload: json.RawMessage(`{"event":"login","ext":{}}`),
-		DeliveryStatus: "success",
+		ChannelAppID: 42, Env: "test", EventType: "role_login",
+		Data: json.RawMessage(`{"event":"role_login","event_time_ms":1793700000123,"ext":{}}`),
 	}
 	if err := p.Archive(context.Background(), record); err != nil {
 		t.Fatal(err)
@@ -81,9 +78,19 @@ func TestArchivePublishesRecordWithDeduplicationID(t *testing.T) {
 	if err := json.Unmarshal(js.published.Data, &stored); err != nil {
 		t.Fatal(err)
 	}
-	if stored.RecordID == "" || stored.SchemaVersion != 1 || stored.Source != "game" ||
-		stored.Event != "role_login" || stored.DeliveryStatus != "success" {
+	if stored.ID == "" || stored.ID != js.published.Header.Get("Nats-Msg-Id") ||
+		stored.ChannelAppID != 42 || stored.EventType != "role_login" ||
+		stored.Env != "test" || string(stored.Data) != string(record.Data) {
 		t.Fatalf("unexpected stored archive record: %+v", stored)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(js.published.Data, &fields); err != nil || len(fields) != 5 {
+		t.Fatalf("expected exactly five fields: %s, %v", js.published.Data, err)
+	}
+	for _, key := range []string{"id", "channel_app_id", "event_type", "env", "data"} {
+		if _, ok := fields[key]; !ok {
+			t.Fatalf("missing field %s", key)
+		}
 	}
 }
 
@@ -93,9 +100,8 @@ func TestArchiveRejectsInvalidAndOversizedRecords(t *testing.T) {
 		t.Fatalf("invalid record error = %v", err)
 	}
 	record := service.EventArchiveRecord{
-		Source: "game", Event: "role_login", DeliveryStatus: "success",
-		OriginalPayload: json.RawMessage(`{"event":"role_login"}`),
-		PlatformPayload: json.RawMessage(`{"payload":"` + strings.Repeat("a", maxArchiveMessageBytes) + `"}`),
+		ChannelAppID: 42, Env: "test", EventType: "role_login",
+		Data: json.RawMessage(`{"payload":"` + strings.Repeat("a", maxArchiveMessageBytes) + `"}`),
 	}
 	if err := p.Archive(context.Background(), record); !errors.Is(err, ErrRecordTooLarge) {
 		t.Fatalf("oversized record error = %v", err)

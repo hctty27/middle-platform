@@ -4,7 +4,7 @@
 
 本阶段不包含 MySQL 备份、Binlog 归档或数据库恢复脚本。
 
-SDK Service 可选使用 NATS JetStream 归档游戏事件及平台投递结果，部署和保留策略见 [NATS JetStream 事件归档](nats-event-archive.md)。该功能默认关闭。
+SDK Service 可选使用 NATS JetStream 归档按渠道包关联的原始游戏与区服事件，部署和保留策略见 [NATS JetStream 事件归档](nats-event-archive.md)。该功能默认关闭。
 
 ## 进程与实例拓扑
 
