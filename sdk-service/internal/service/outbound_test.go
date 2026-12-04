@@ -197,7 +197,7 @@ func TestOutboundEventArchiveFailurePreventsPlatformDelivery(t *testing.T) {
 	req.Header.Set("x-signature", signature.SignGameRequest([]byte("game-secret"), req.Method, req.URL.EscapedPath(), "110006", ts, nonce, body))
 
 	if err := svc.ReportEvent(req, "test", "110006", body); !errors.Is(err,model.ErrArchiveUnavailable) || sender.calls!=0 {
-		t.Fatal("platform failure must still be returned")
+		t.Fatal("archive failure must prevent platform delivery")
 	}
 	if len(archiver.records) != 1 || archiver.records[0].EventType != "role_login" || string(archiver.records[0].Data) != raw {
 		t.Fatalf("platform failure was not archived: %+v", archiver.records)

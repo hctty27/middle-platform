@@ -4,7 +4,7 @@ set -euo pipefail
 
 usage() {
     cat <<'USAGE'
-Usage: deploy-local.sh <absolute-archive-path> [--service all|config-center|config-center-access|sdk-core|sdk-service|sdk-admin|admin] [--skip-restart] [--root /data/middle-platform]
+Usage: deploy-local.sh <absolute-archive-path> [--service all|config-center|config-center-access|sdk-core|sdk-service|sdk-event-worker|sdk-admin|admin] [--skip-restart] [--root /data/middle-platform]
 
 The archive must match the selected service (use package.ps1 -Service for partial releases).
 Requires publish-remote.sh in the same directory. SQL is never executed.
@@ -35,7 +35,7 @@ while [[ $# -gt 0 ]]; do
 done
 [[ -n "$archive" ]] || { usage >&2; exit 2; }
 case "$service" in
-    all|config-center|config-center-access|sdk-core|sdk-service|sdk-admin|admin) ;;
+    all|config-center|config-center-access|sdk-core|sdk-service|sdk-event-worker|sdk-admin|admin) ;;
     *) die "Unsupported service: $service" ;;
 esac
 [[ "$service" != admin ]] || restart=0

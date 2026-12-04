@@ -114,8 +114,8 @@ func validateStream(info *nats.StreamInfo, cfg settings.EventArchive) error {
 	if !matched {
 		return fmt.Errorf("现有 JetStream Stream %s 未绑定 subject %s", cfg.Stream, cfg.Subject)
 	}
-	if info.Config.MaxAge <= 0 && info.Config.MaxBytes <= 0 && info.Config.MaxMsgs <= 0 {
-		return errors.New("现有 JetStream 归档 Stream 没有有效的容量或保留期限上限")
+	if info.Config.MaxBytes != cfg.MaxBytes || info.Config.MaxMsgs != cfg.MaxMessages || info.Config.Replicas != cfg.Replicas {
+		return errors.New("现有 JetStream 归档 Stream 的容量或副本数与配置不一致")
 	}
 	return nil
 }

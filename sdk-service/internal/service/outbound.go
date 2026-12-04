@@ -69,7 +69,7 @@ func (s *OutboundService) forward(r *http.Request, env, appID, code string, body
 		return err
 	}
 	if code!="event_report" {return s.Sender.Send(r.Context(),code,appID,target.AppSecret,body)}
-	originalBody:=body
+	originalBody:=append([]byte(nil),body...)
 	var envelope struct { Event string `json:"event"` }
 	if json.Unmarshal(body,&envelope)!=nil {return model.ErrInvalidRoleEvent}
 	save:=target.EventArchive.Saves(envelope.Event)
@@ -83,6 +83,10 @@ func (s *OutboundService) forward(r *http.Request, env, appID, code string, body
 		if loadErr!=nil{return loadErr}
 		eventType,data,validateErr:=snapshot.gameData(body)
 		if validateErr!=nil{return validateErr}
+		if save {
+			if err:=s.archiveEvent(r.Context(),buildEventArchiveRecord(target.ChannelAppID,target.Env,eventType,originalBody));err!=nil{return err}
+			save=false
+		}
 		if !target.PlatformDisabled {
 			body,err=snapshot.mapGame(eventType,data,target.EventReportChannel)
 			if err!=nil{return err}

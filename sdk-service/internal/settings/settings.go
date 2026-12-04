@@ -175,3 +175,6 @@ func validateEventArchive(cfg EventArchive) error {
 	}
 	return nil
 }
+
+// ValidateArchiveConfig is shared by the publisher and archive worker.
+func ValidateArchiveConfig(cfg EventArchive) error {return validateEventArchive(cfg)}

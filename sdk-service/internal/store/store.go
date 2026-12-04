@@ -221,6 +221,7 @@ func (s *Store) lookupOutboundRoute(ctx context.Context, appID, env, serviceCode
 	if err != nil {
 		return model.Target{}, fmt.Errorf("查询 SDK 服务路由失败: %w", err)
 	}
+	if (globalEnabled!=0 && globalEnabled!=1)||(channelEnabled!=0 && channelEnabled!=1) {return model.Target{},model.ErrInvalidConfig}
 	platformDisabled := globalEnabled != 1 || channelEnabled != 1
 	if platformDisabled && serviceCode!="event_report" { return model.Target{},model.ErrDisabled }
 
