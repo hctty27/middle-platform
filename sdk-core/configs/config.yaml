@@ -4,7 +4,8 @@ database:
   maxOpenConns: 30
   maxIdleConns: 10
 
-# 5s 缓存会延迟配置、停用及密钥变更的可见性；如需实时读取可改为 0s。
+# 统一缓存 TTL（SDK Core 内所有缓存共用），范围 0s 到 30m，默认 5s。
+# 延长 TTL 会延迟配置、停用及密钥变更的可见性；0s 表示关闭缓存。
 configCache:
   ttl: 5s
   maxEntries: 4096

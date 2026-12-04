@@ -42,7 +42,7 @@ type orderConfigSnapshot struct {
 // three read methods, not separately to each method. Keys and values must never
 // be logged; Stats exposes only the shared cache's fixed-size counters.
 //
-// Pass validated cfg.ConfigCache.Options() (deployment default TTL: 1s). TTL=0
+// Pass validated cfg.ConfigCache.Options() (deployment default TTL: 5s, maximum TTL: 30m). TTL=0
 // disables caching, miss coalescing and load limiting; it is NOT a default TTL.
 // Disabled reads use the caller context directly and still copy mutable results.
 // Enabled reads honor each caller's cancellation independently; a shared load

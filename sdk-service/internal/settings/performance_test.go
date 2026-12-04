@@ -62,7 +62,7 @@ func TestExamplePerformanceConfiguration(t *testing.T) {
 }
 func TestPerformanceInvalidConfigurations(t *testing.T) {
 	for _, extra := range []string{
-		"configCache:\n  ttl: -1s\n", "configCache:\n  maxEntries: 0\n", "configCache:\n  loadTimeout: 0s\n",
+		"configCache:\n  ttl: -1s\n", "configCache:\n  ttl: 30m1s\n", "configCache:\n  maxEntries: 0\n", "configCache:\n  loadTimeout: 0s\n",
 		"server:\n  requestTimeout: bad\n", "server:\n  requestTimeout: 36s\n", "server:\n  requestTimeout: 0s\n",
 	} {
 		t.Run(extra, func(t *testing.T) {
@@ -105,8 +105,8 @@ func TestRestoredPoolCacheAndPlatformOptions(t *testing.T) {
 	if err != nil || c.Database.MaxOpenConns != 20 || c.Database.MaxIdleConns != 12 {
 		t.Fatalf("database options: %+v %v", c.Database, err)
 	}
-	c, err = loadPerformanceConfig(t, "configCache:\n  ttl: 5s\n  maxEntries: 8192\n  maxInflight: 16\nplatform:\n  maxIdlePerHost: 64\n  eventMaxConns: 128\n")
-	if err != nil || c.ConfigCache.TTL != "5s" || c.ConfigCache.MaxEntries != 8192 ||
+	c, err = loadPerformanceConfig(t, "configCache:\n  ttl: 30m\n  maxEntries: 8192\n  maxInflight: 16\nplatform:\n  maxIdlePerHost: 64\n  eventMaxConns: 128\n")
+	if err != nil || c.ConfigCache.TTL != "30m" || c.ConfigCache.MaxEntries != 8192 ||
 		c.ConfigCache.MaxInflight != 16 || c.Platform.MaxIdlePerHost != 64 || c.Platform.EventMaxConns != 128 ||
 		!c.Platform.IsolateConnections {
 		t.Fatalf("cache/platform options: %+v %v", c, err)
