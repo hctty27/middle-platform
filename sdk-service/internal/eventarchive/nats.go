@@ -88,14 +88,15 @@ func (p *Publisher) ensureStream(ctx context.Context, cfg settings.EventArchive)
 		DenyDelete: true,
 		DenyPurge: true,
 	}
-	if _, err := p.js.AddStream(stream, nats.Context(ctx)); err == nil {
+	_, addErr := p.js.AddStream(stream, nats.Context(ctx))
+	if addErr == nil {
 		return nil
 	}
 	info, readErr := p.js.StreamInfo(cfg.Stream, nats.Context(ctx))
 	if readErr == nil {
 		return validateStream(info, cfg)
 	}
-	return fmt.Errorf("创建 JetStream 归档 Stream 失败: %w", err)
+	return fmt.Errorf("创建 JetStream 归档 Stream 失败: %w (再次读取 Stream 失败: %v)", addErr, readErr)
 }
 
 func validateStream(info *nats.StreamInfo, cfg settings.EventArchive) error {

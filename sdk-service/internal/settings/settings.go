@@ -36,56 +36,8 @@ type EventArchive struct {
 	PublishTimeout string `yaml:"publishTimeout"`
 }
 
-var eventArchiveStreamPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}// Package settings 严格解析 SDK Service 配置。
-package settings
-
-import (
-	"errors"
-	"net/url"
-	"os"
-	"regexp"
-	"strconv"
-	"strings"
-	"time"
-
-	"hitall.com/middle-platform/shared/bootstrap"
-	"hitall.com/middle-platform/shared/logging"
-)
-
-// Database 定义 SDK Service 使用的 MySQL 连接池参数。
-type Database struct {
-	DSN             string `yaml:"dsn"`
-	MaxOpenConns    int    `yaml:"maxOpenConns"`
-	MaxIdleConns    int    `yaml:"maxIdleConns"`
-	ConnMaxLifetime string `yaml:"-"`
-}
-
-)
-var eventArchiveSubjectPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+([.][A-Za-z0-9_-]+)*// Package settings 严格解析 SDK Service 配置。
-package settings
-
-import (
-	"errors"
-	"net/url"
-	"os"
-	"regexp"
-	"strconv"
-	"strings"
-	"time"
-
-	"hitall.com/middle-platform/shared/bootstrap"
-	"hitall.com/middle-platform/shared/logging"
-)
-
-// Database 定义 SDK Service 使用的 MySQL 连接池参数。
-type Database struct {
-	DSN             string `yaml:"dsn"`
-	MaxOpenConns    int    `yaml:"maxOpenConns"`
-	MaxIdleConns    int    `yaml:"maxIdleConns"`
-	ConnMaxLifetime string `yaml:"-"`
-}
-
-)
+var eventArchiveStreamPattern = regexp.MustCompile("^[A-Za-z0-9_-]{1,64}$")
+var eventArchiveSubjectPattern = regexp.MustCompile("^[A-Za-z0-9_-]+([.][A-Za-z0-9_-]+)*$")
 
 // Config 汇总服务监听、数据库、游戏超时、平台地址、事件归档及日志配置。
 type Config struct {
