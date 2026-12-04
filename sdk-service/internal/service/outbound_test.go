@@ -33,12 +33,13 @@ func (r *fakeOutboundRoutes) LookupService(_ context.Context, appID, env, code s
 type fakePlatformSender struct {
 	calls                     int
 	code, appID, secret, body string
+	err                       error
 }
 
 func (s *fakePlatformSender) Send(_ context.Context, code, appID, secret string, body []byte) error {
 	s.calls++
 	s.code, s.appID, s.secret, s.body = code, appID, secret, string(body)
-	return nil
+	return s.err
 }
 
 func TestOutboundServiceChecksSignatureAndSwitch(t *testing.T) {
@@ -125,5 +126,80 @@ func TestOutboundPayloadTypeContract(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(`{"open_id":"u1","tpl_id":"tpl","data":"{}"}`), &out); err != nil || out.Data != "{}" {
 		t.Fatalf("订阅消息 data 应保持字符串: %+v %v", out, err)
+	}
+}
+
+
+type fakeEventArchiver struct {
+	records []EventArchiveRecord
+	err     error
+}
+
+func (a *fakeEventArchiver) Archive(_ context.Context, record EventArchiveRecord) error {
+	a.records = append(a.records, record)
+	return a.err
+}
+
+func TestOutboundEventArchiveContainsOriginalAndPlatformPayload(t *testing.T) {
+	const raw = `{"event":"role_login","event_time_ms":1793700000123,"ext":{"role":{"open_id":"u1","role_id":"r1","role_name":"role","original_server_id":"s1","original_server_name":"server"}}}`
+	routes := &fakeOutboundRoutes{enabled: true, eventReportChannel: "fangzhou"}
+	sender := &fakePlatformSender{}
+	archiver := &fakeEventArchiver{}
+	svc := &OutboundService{Routes: routes, Sender: sender, Archiver: archiver}
+	body := []byte(raw)
+	req := httptest.NewRequest(http.MethodPost, "/api/service/events/test", nil)
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
+	nonce := "0011223344556677"
+	req.Header.Set("x-app-id", "110006")
+	req.Header.Set("x-timestamp", ts)
+	req.Header.Set("x-nonce", nonce)
+	req.Header.Set("x-signature", signature.SignGameRequest([]byte("game-secret"), req.Method, req.URL.EscapedPath(), "110006", ts, nonce, body))
+
+	if err := svc.ReportEvent(req, "test", "110006", body); err != nil {
+		t.Fatal(err)
+	}
+	if len(archiver.records) != 1 {
+		t.Fatalf("archive records = %d, want 1", len(archiver.records))
+	}
+	record := archiver.records[0]
+	if record.Source != "game" || record.Env != "test" || record.AppID != "110006" ||
+		record.Platform != "fangzhou" || record.Event != "role_login" ||
+		record.DeliveryStatus != "success" || string(record.OriginalPayload) != raw ||
+		string(record.PlatformPayload) != sender.body || record.EventTimeMS == nil ||
+		*record.EventTimeMS != 1793700000123 {
+		t.Fatalf("unexpected archive record: %+v", record)
+	}
+	encoded, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"game-secret", "platform-secret", "x-signature"} {
+		if strings.Contains(string(encoded), secret) {
+			t.Fatalf("archive leaked secret %q: %s", secret, encoded)
+		}
+	}
+}
+
+func TestOutboundEventArchiveFailureDoesNotChangeDeliveryResult(t *testing.T) {
+	const raw = `{"event":"role_login","event_time_ms":1793700000123,"ext":{"role":{"open_id":"u1","role_id":"r1","role_name":"role","original_server_id":"s1","original_server_name":"server"}}}`
+	routes := &fakeOutboundRoutes{enabled: true, eventReportChannel: "fangzhou"}
+	sender := &fakePlatformSender{err: errors.New("platform unavailable")}
+	archiver := &fakeEventArchiver{err: errors.New("nats unavailable")}
+	svc := &OutboundService{Routes: routes, Sender: sender, Archiver: archiver}
+	body := []byte(raw)
+	req := httptest.NewRequest(http.MethodPost, "/api/service/events/test", nil)
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
+	nonce := "0011223344556677"
+	req.Header.Set("x-app-id", "110006")
+	req.Header.Set("x-timestamp", ts)
+	req.Header.Set("x-nonce", nonce)
+	req.Header.Set("x-signature", signature.SignGameRequest([]byte("game-secret"), req.Method, req.URL.EscapedPath(), "110006", ts, nonce, body))
+
+	if err := svc.ReportEvent(req, "test", "110006", body); err == nil {
+		t.Fatal("platform failure must still be returned")
+	}
+	if len(archiver.records) != 1 || archiver.records[0].DeliveryStatus != "failed" ||
+		archiver.records[0].DeliveryReason != "internal_error" {
+		t.Fatalf("platform failure was not archived: %+v", archiver.records)
 	}
 }

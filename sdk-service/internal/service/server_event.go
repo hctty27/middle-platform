@@ -61,6 +61,8 @@ func (s *OutboundService) ReportServerEvent(r *http.Request, input model.ServerE
 		Results: make([]model.ServerEventTargetResult, len(route.Targets)),
 	}
 	pending := make([]serverEventDelivery, 0, len(route.Targets))
+	platformPayloads := make([][]byte, len(route.Targets))
+	durations := make([]time.Duration, len(route.Targets))
 	for i, target := range route.Targets {
 		result := model.ServerEventTargetResult{AppCode: target.AppCode}
 		switch {
@@ -90,6 +92,7 @@ func (s *OutboundService) ReportServerEvent(r *http.Request, input model.ServerE
 				result.Status, result.Reason = "failed", "invalid_config"
 				err = nil
 			} else {
+				platformPayloads[i] = append([]byte(nil), payload...)
 				pending = append(pending, serverEventDelivery{index: i, target: target, body: payload})
 			}
 		}
@@ -110,7 +113,9 @@ func (s *OutboundService) ReportServerEvent(r *http.Request, input model.ServerE
 			for _, item := range pending {
 				go func(item serverEventDelivery) {
 					defer wg.Done()
+					started := time.Now()
 					err := s.Sender.Send(r.Context(), "event_report", item.target.AppCode, item.target.AppSecret, item.body)
+					durations[item.index] = time.Since(started)
 					if err != nil {
 						report.Results[item.index].Status = "failed"
 						report.Results[item.index].Reason = serverEventPublishFailure(err)
@@ -120,6 +125,30 @@ func (s *OutboundService) ReportServerEvent(r *http.Request, input model.ServerE
 				}(item)
 			}
 			wg.Wait()
+		}
+	}
+
+	if s.Archiver != nil {
+		if len(route.Targets) == 0 {
+			record := buildEventArchiveRecord(r.Context(), "server", route.Env,
+				input.GameCode, input.RegionCode, input.ServerGroupCode, "", "",
+				rawBody, nil, "no_targets", "", 0)
+			s.archiveEvent(r.Context(), record)
+		} else {
+			var archiveWG sync.WaitGroup
+			for i, target := range route.Targets {
+				result := report.Results[i]
+				record := buildEventArchiveRecord(r.Context(), "server", route.Env,
+					input.GameCode, input.RegionCode, input.ServerGroupCode,
+					target.AppCode, target.EventReportChannel, rawBody, platformPayloads[i],
+					result.Status, result.Reason, durations[i])
+				archiveWG.Add(1)
+				go func(record EventArchiveRecord) {
+					defer archiveWG.Done()
+					s.archiveEvent(r.Context(), record)
+				}(record)
+			}
+			archiveWG.Wait()
 		}
 	}
 
