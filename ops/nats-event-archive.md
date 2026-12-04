@@ -18,12 +18,16 @@ SDK 管理端按渠道包设置 eventArchive（测试/正式共享保存策略�
 
 Worker 使用共享 durable pull consumer，50 条一批，MySQL 单条多行 INSERT 提交后 ACK；主键防止同一个消息的重投重复入库，不保证游戏重复 HTTP 请求的业务级去重。数据库失败延迟 5 秒重投，10 次后转独立 DLQ；只有 DLQ 持久化确认后才 ACK 原消息。死信队列不自动过期，满时保留原消息继续重试，需监控容量、积压及死信。
 
+## 数据库
+
+归档表位于权威库 config_center，Worker 使用独立 DSN 和连接池（最多 5 个连接，空闲最多 2 个），不在 SDK 请求线程中直接写 MySQL。归档数据不进入配置同步快照。建议为 Worker 使用独立数据库账号，仅授予 sdk_event_archive 表所需的 SELECT、INSERT、UPDATE 权限。共用 MySQL 实例仍共享 CPU、磁盘 I/O、redo/binlog 与备份资源，应监控写入延迟、磁盘容量和配置接口延迟。没有自动清理机制。
+
 ## 部署
 
 1. 部署启用 JetStream 的 NATS，配置持久磁盘、认证、内网访问及 TLS。
-2. 独立研发数据库执行 db/archive/V0001__create_sdk_event_archive.sql（不要在 config_center 执行）。
-3. 单独构建 Worker：publish/package.ps1 -Service sdk-event-worker。包中包含 Worker 二进制及 sql/archive SQL，不自动执行。默认 all 仍保持现有四后端拓扑，Worker 独立发布避免首次部署破坏现有滚动发布。
-4. 首次安装使用 deploy-local.sh --service sdk-event-worker --skip-restart（同时传入归档文件绝对路径），复制 sdk-service/configs/event-worker.yaml 至 /data/middle-platform/config/sdk-event-worker.yaml，填写 NATS 地址及研发库 DSN（推荐 SDK_EVENT_ARCHIVE_URL 与 SDK_EVENT_WORKER_DSN 环境变量注入）。
+2. 存量权威库 config_center 备份后手工执行 db/incremental/V0031__create_sdk_event_archive.sql；新库的 db/full/config_center.sql 已包含归档表，不需要重复执行。不要在只读 config_access 库执行。
+3. 单独构建 Worker：publish/package.ps1 -Service sdk-event-worker。包中包含 Worker 二进制及 sql/incremental/V0031__create_sdk_event_archive.sql，不自动执行。默认 all 仍保持现有四后端拓扑，Worker 独立发布避免首次部署破坏现有滚动发布。
+4. 首次安装使用 deploy-local.sh --service sdk-event-worker --skip-restart（同时传入归档文件绝对路径），复制 sdk-service/configs/event-worker.yaml 至 /data/middle-platform/config/sdk-event-worker.yaml，填写 NATS 地址及指向可写 config_center 的 DSN（推荐 SDK_EVENT_ARCHIVE_URL 与 SDK_EVENT_WORKER_DSN 环境变量注入）。
 5. 人工应用 ops/supervisor/sdk-event-worker.conf.example，执行 supervisorctl reread/update 启动。健康端口 127.0.0.1:8232；禁用时 Ready 表示正常禁用。启用 Worker 后检查 Ready、数据库入库和 NATS 积压，再打开渠道包开关。
 6. 后续单独滚动发布可选择 sdk-event-worker。不加入 Nginx upstream。
 

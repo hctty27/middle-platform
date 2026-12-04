@@ -195,9 +195,9 @@ try {
 
     # 默认四服务发布包仅包含二进制；显式单服务包保持原有 SQL 分发行为。
     if ($Service -eq 'sdk-event-worker') {
-        $archiveDir = Join-Path $stageDir 'sql/archive'
+        $archiveDir = Join-Path $stageDir 'sql/incremental'
         New-Item -ItemType Directory -Force -Path $archiveDir | Out-Null
-        Copy-Item -LiteralPath (Join-Path $repoRoot 'db/archive/V0001__create_sdk_event_archive.sql') -Destination $archiveDir
+        Copy-Item -LiteralPath (Join-Path $repoRoot 'db/incremental/V0031__create_sdk_event_archive.sql') -Destination $archiveDir
     } elseif ($Service -ne 'all') {
         # 发布包携带人工审核的 SQL，不会在安装或运行服务时执行。
         $sqlDir = Join-Path $stageDir 'sql'

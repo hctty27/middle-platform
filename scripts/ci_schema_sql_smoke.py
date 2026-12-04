@@ -66,6 +66,15 @@ WHERE table_schema='manual_fresh' AND table_name IN
 'config_subscriber_delivery_state','sdk_channel_app','sdk_node_config','game_order')""", "8")
     assert_sql("""SELECT COUNT(*) FROM information_schema.tables
 WHERE table_schema='manual_fresh' AND table_name='config_schema_migrations'""", "0")
+    # 归档表随权威库初始化；存量升级幂等且保留历史记录。
+    assert_sql("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='manual_fresh' AND table_name='sdk_event_archive'", "1")
+    mysql("CREATE DATABASE manual_archive_upgrade CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;")
+    archive_migration = source("db/incremental/V0031__create_sdk_event_archive.sql")
+    mysql(database="manual_archive_upgrade", script=archive_migration)
+    mysql("INSERT INTO manual_archive_upgrade.sdk_event_archive (id,channel_app_id,event_type,env,data) VALUES ('0123456789abcdef0123456789abcdef',42,'role_login','prod',JSON_OBJECT('event','role_login'))")
+    mysql(database="manual_archive_upgrade", script=archive_migration)
+    assert_sql("SELECT COUNT(*) FROM manual_archive_upgrade.sdk_event_archive WHERE channel_app_id=42 AND env='prod'", "1")
+    assert_sql("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='manual_archive_upgrade' AND table_name='sdk_event_archive'", "6")
     assert_sql("SELECT enabled FROM manual_fresh.sdk_service WHERE code='user_check'", "1")
     restore = source("db/incremental/V0015__restore_user_check_service.sql")
     # 已有自定义数据必须在重复执行恢复脚本时保留。
