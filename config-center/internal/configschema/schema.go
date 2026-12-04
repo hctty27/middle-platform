@@ -24,6 +24,7 @@ var fields = map[string][]Field{
 		{Key: "jumpIp", Title: "跳板机 IP", Description: "跳板机 IP，最长 32 个字符", Group: "区服接入", Placeholder: "请输入跳板机 IP", Order: 5},
 		{Key: "regionAlias", Title: "大区别名", Description: "大区别名，最长 32 个字符", Group: "区服接入", Placeholder: "请输入大区别名", Order: 6},
 		{Key: "mergeDomain", Title: "合服域名", Description: "合服域名，最长 500 个字符", Group: "区服接入", Placeholder: "请输入合服域名", Order: 7},
+		{Key: "gameConfigDb", Title: "游戏配置库", Description: "游戏配置库信息，以字符串形式存储，不限制具体内容", Group: "数据库配置", Placeholder: "请输入游戏配置库", Order: 8},
 	},
 	"server_group": {},
 	"channel_app": {
