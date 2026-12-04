@@ -230,7 +230,9 @@ func TestOutboundEventArchiveSucceedsWithoutPlatformMapping(t *testing.T) {
 		mode: "schema",
 		enabled: true,
 		schema: &eventSchema{Type: "object", Properties: map[string]*eventSchema{}},
-		mappings: map[string]*eventMapping{},
+		mappings: map[string]*eventMapping{
+			"mapped": {event: "mapped_login", enabled: true},
+		},
 	}
 	catalog := &EventCatalog{
 		ttl: time.Minute,
@@ -239,7 +241,7 @@ func TestOutboundEventArchiveSucceedsWithoutPlatformMapping(t *testing.T) {
 		},
 	}
 
-	for _, channel := range []string{"", "fangzhou"} {
+	for _, channel := range []string{"", "fangzhou", "mapped"} {
 		t.Run("channel_"+channel, func(t *testing.T) {
 			routes := &fakeOutboundRoutes{
 				enabled: true,
@@ -258,13 +260,17 @@ func TestOutboundEventArchiveSucceedsWithoutPlatformMapping(t *testing.T) {
 			req.Header.Set("x-signature", signature.SignGameRequest([]byte("game-secret"), req.Method, req.URL.EscapedPath(), "110006", ts, nonce, body))
 
 			if err := svc.ReportEvent(req, "test", "110006", body); err != nil {
-				t.Fatalf("archive-only event should succeed without a platform mapping: %v", err)
+				t.Fatalf("event report failed for channel %q: %v", channel, err)
 			}
 			if len(archiver.records) != 1 || archiver.records[0].EventType != "role_login" || string(archiver.records[0].Data) != raw {
-				t.Fatalf("unexpected archived records: %+v", archiver.records)
+				t.Fatalf("expected exactly one archived record: %+v", archiver.records)
 			}
-			if sender.calls != 0 {
-				t.Fatalf("platform should not receive an unmapped event, calls = %d", sender.calls)
+			wantCalls := 0
+			if channel == "mapped" {
+				wantCalls = 1
+			}
+			if sender.calls != wantCalls {
+				t.Fatalf("platform calls = %d, want %d for channel %q", sender.calls, wantCalls, channel)
 			}
 		})
 	}
