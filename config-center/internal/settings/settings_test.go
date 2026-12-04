@@ -198,7 +198,8 @@ func TestExampleLoggingConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasSuffix(string(data), "log:\n  level: info\n  accessEnabled: true\n") {
+	normalized := strings.ReplaceAll(string(data), "\r\n", "\n")
+	if !strings.HasSuffix(normalized, "log:\n  level: info\n  accessEnabled: true\n") {
 		t.Fatal("config-center 示例 YAML 必须显式展示 info 与 accessEnabled=true")
 	}
 	t.Setenv("CONFIG_DB_DSN", "test-dsn")
