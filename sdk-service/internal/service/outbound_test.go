@@ -202,6 +202,10 @@ func TestOutboundEventArchiveFailureDoesNotPreventPlatformDelivery(t *testing.T)
 	if len(archiver.records) != 1 || archiver.records[0].EventType != "role_login" || string(archiver.records[0].Data) != raw {
 		t.Fatalf("platform failure was not archived: %+v", archiver.records)
 	}
+	sender.err = nil
+	if err := svc.ReportEvent(req, "test", "110006", body); err != nil || sender.calls != 2 {
+		t.Fatalf("archive failure changed successful platform result: %v", err)
+	}
 }
 
 func TestArchiveSelectionAndMissingPublisher(t *testing.T) {

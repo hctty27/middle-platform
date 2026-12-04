@@ -133,6 +133,9 @@ func (a *AsyncPublisher) publish(ctx context.Context, record service.EventArchiv
 		if *sink == nil {
 			*sink, err = connect(ctx)
 		}
+		if err == nil && *sink == nil {
+			err = ErrQueueClosed
+		}
 		if err == nil {
 			err = (*sink).Archive(ctx, record)
 			if err == nil { return true }

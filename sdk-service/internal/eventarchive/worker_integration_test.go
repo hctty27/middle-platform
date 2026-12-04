@@ -104,6 +104,28 @@ func TestArchiveJetStreamMySQLIntegration(t *testing.T) {
 	var count int
 	if err=db.QueryRowContext(ctx,"SELECT COUNT(*) FROM sdk_event_archive WHERE id=?",record.ID).Scan(&count);err!=nil||count!=1{t.Fatalf("duplicate row: %d %v",count,err)}
 
+	// The real SDK-side asynchronous publisher must survive HTTP cancellation
+	// and deliver the original event through JetStream into config_center.
+	async := NewAsync(cfg)
+	asyncRecord := service.EventArchiveRecord{
+		ID: "55555555555555555555555555555555", ChannelAppID: 42,
+		EventType: "role_login", Env: "prod", Data: json.RawMessage(`{"event":"role_login","ext":{"role_id":"async-ci"}}`),
+	}
+	requestCtx, cancelRequest := context.WithCancel(ctx)
+	err = async.Archive(requestCtx, asyncRecord)
+	cancelRequest()
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 10*time.Second)
+	async.Shutdown(shutdownCtx)
+	cancelShutdown()
+	if err != nil { t.Fatal(err) }
+	if async.published.Load() != 1 { t.Fatal("async publisher did not receive PubAck") }
+	awaitArchive(t,15*time.Second,"async event committed",func()bool{
+		var env, role string
+		err := db.QueryRowContext(ctx,"SELECT env,JSON_UNQUOTE(JSON_EXTRACT(data,'$.ext.role_id')) FROM sdk_event_archive WHERE id=?",asyncRecord.ID).Scan(&env,&role)
+		return err==nil && env=="prod" && role=="async-ci"
+	})
+	awaitArchive(t,15*time.Second,"async message acknowledged",drained)
+
 	// A transient MySQL write failure must be retried ten times before DLQ transfer.
 	retryRecord:=service.EventArchiveRecord{ID:"abcdef0123456789abcdef0123456789",ChannelAppID:42,EventType:"role_login",Env:"test",Data:json.RawMessage(`{"event":"role_login","ext":{"role_id":"r2"}}`)}
 	if _,err=db.ExecContext(ctx,"RENAME TABLE sdk_event_archive TO sdk_event_archive_unavailable");err!=nil{t.Fatal(err)}
