@@ -74,7 +74,7 @@ func Load(path string) (Config, error) {
 	cfg.Platform.MaxIdlePerHost = 32
 	cfg.EventArchive = EventArchive{
 		Stream: "SDK_EVENT_ARCHIVE", Subject: "sdk.event.archive",
-		MaxAge: "168h", MaxBytes: 5 * 1024 * 1024 * 1024,
+		MaxAge: "0s", MaxBytes: 5 * 1024 * 1024 * 1024,
 		MaxMessages: 10_000_000, Replicas: 1,
 		ConnectTimeout: "2s", PublishTimeout: "500ms",
 	}
@@ -143,8 +143,8 @@ func validateEventArchive(cfg EventArchive) error {
 		return errors.New("eventArchive stream 或 subject 配置不合法")
 	}
 	maxAge, err := time.ParseDuration(cfg.MaxAge)
-	if err != nil || maxAge <= 0 || maxAge > 365*24*time.Hour {
-		return errors.New("eventArchive.maxAge 必须在 0 到 365 天之间")
+	if err != nil || maxAge != 0 {
+		return errors.New("eventArchive.maxAge 必须为 0s，避免未消费消息过期")
 	}
 	if cfg.MaxBytes < 1<<20 || cfg.MaxBytes > 1<<40 ||
 		cfg.MaxMessages < 1 || cfg.MaxMessages > 1_000_000_000 {

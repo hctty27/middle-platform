@@ -76,14 +76,14 @@ func (p *Publisher) ensureStream(ctx context.Context, cfg settings.EventArchive)
 		Name: cfg.Stream,
 		Description: "Middle Platform SDK event archive",
 		Subjects: []string{cfg.Subject},
-		Retention: nats.LimitsPolicy,
+		Retention: nats.WorkQueuePolicy,
 		MaxMsgs: cfg.MaxMessages,
 		MaxBytes: cfg.MaxBytes,
 		MaxAge: maxAge,
 		MaxMsgSize: maxArchiveMessageBytes,
 		Storage: nats.FileStorage,
 		Replicas: cfg.Replicas,
-		Discard: nats.DiscardOld,
+		Discard: nats.DiscardNew,
 		Duplicates: 2 * time.Minute,
 		DenyDelete: true,
 		DenyPurge: true,
@@ -101,8 +101,8 @@ func (p *Publisher) ensureStream(ctx context.Context, cfg settings.EventArchive)
 
 func validateStream(info *nats.StreamInfo, cfg settings.EventArchive) error {
 	if info == nil || info.Config.Storage != nats.FileStorage ||
-		info.Config.Retention != nats.LimitsPolicy {
-		return errors.New("现有 JetStream 归档 Stream 必须使用 file storage 和 limits retention")
+		info.Config.Retention != nats.WorkQueuePolicy || info.Config.Discard != nats.DiscardNew || info.Config.MaxAge != 0 {
+		return errors.New("现有 JetStream 归档 Stream 必须使用 file storage、workqueue retention、discard new 且不自动过期")
 	}
 	matched := false
 	for _, subject := range info.Config.Subjects {

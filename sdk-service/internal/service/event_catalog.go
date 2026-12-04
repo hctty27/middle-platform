@@ -404,17 +404,24 @@ func (d *eventDefinition) prepareGame(raw []byte,data map[string]any)(map[string
  if !d.schema.validAt(data["ext"],at){if data["event"]=="role_chat"{return nil,model.ErrInvalidChat};return nil,model.ErrInvalidRoleEvent}
  return data,nil
 }
-func (s *eventSnapshot) game(raw []byte,channel string)([]byte,error){
- // Every event must be registered under its canonical event name.
+func (s *eventSnapshot) gameData(raw []byte)(string,map[string]any,error){
  var envelope gameEventEnvelope
- if json.Unmarshal(raw,&envelope)!=nil{return nil,model.ErrInvalidRoleEvent}
+ if json.Unmarshal(raw,&envelope)!=nil{return "",nil,model.ErrInvalidRoleEvent}
  d:=s.definitions["game/"+envelope.Event]
- if d==nil{return nil,model.ErrUnsupportedGameEvent}
- data,err:=eventObject(raw);if err!=nil{return nil,err}
- if !d.enabled{return nil,model.ErrDisabled}
- data,err=d.prepareGame(raw,data);if err!=nil{return nil,err}
+ if d==nil{return "",nil,model.ErrUnsupportedGameEvent}
+ data,err:=eventObject(raw);if err!=nil{return "",nil,err}
+ if !d.enabled{return "",nil,model.ErrDisabled}
+ data,err=d.prepareGame(raw,data);if err!=nil{return "",nil,err}
+ return envelope.Event,data,nil
+}
+func (s *eventSnapshot) mapGame(event string,data map[string]any,channel string)([]byte,error){
+ d:=s.definitions["game/"+event]
  m:=d.mappings[channel];if m==nil || !m.enabled{return nil,model.ErrInvalidConfig}
  return m.apply(data)
+}
+func (s *eventSnapshot) game(raw []byte,channel string)([]byte,error){
+ event,data,err:=s.gameData(raw);if err!=nil{return nil,err}
+ return s.mapGame(event,data,channel)
 }
 func (s *eventSnapshot) server(input model.ServerEventRequest,raw []byte)(*eventDefinition,map[string]any,error){
  d:=s.definitions["server/"+input.Event]

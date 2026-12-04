@@ -40,7 +40,7 @@ func archiveTestConfig() settings.EventArchive {
 	return settings.EventArchive{
 		Enabled: true, URL: "nats://localhost:4222",
 		Stream: "SDK_EVENT_ARCHIVE", Subject: "sdk.event.archive",
-		MaxAge: "168h", MaxBytes: 5 * 1024 * 1024 * 1024,
+		MaxAge: "0s", MaxBytes: 5 * 1024 * 1024 * 1024,
 		MaxMessages: 10_000_000, Replicas: 1,
 		ConnectTimeout: "2s", PublishTimeout: "500ms",
 	}
@@ -53,8 +53,8 @@ func TestEnsureStreamCreatesBoundedFileStream(t *testing.T) {
 		t.Fatal(err)
 	}
 	if js.added == nil || js.added.Storage != nats.FileStorage ||
-		js.added.Retention != nats.LimitsPolicy || js.added.MaxBytes <= 0 ||
-		js.added.MaxAge <= 0 || js.added.MaxMsgs <= 0 ||
+		js.added.Retention != nats.WorkQueuePolicy || js.added.MaxBytes <= 0 ||
+		js.added.MaxAge != 0 || js.added.Discard != nats.DiscardNew || js.added.MaxMsgs <= 0 ||
 		js.added.Subjects[0] != "sdk.event.archive" {
 		t.Fatalf("unexpected stream config: %+v", js.added)
 	}

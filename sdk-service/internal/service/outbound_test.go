@@ -14,12 +14,14 @@ import (
 	"hitall.com/middle-platform/sdk-service/internal/auth"
 	"hitall.com/middle-platform/sdk-service/internal/model"
 	"hitall.com/middle-platform/shared/signature"
+	archivepolicy "hitall.com/middle-platform/shared/eventarchive"
 )
 
 type fakeOutboundRoutes struct {
 	code               string
 	enabled            bool
 	eventReportChannel string
+	policy archivepolicy.Policy
 }
 
 func (r *fakeOutboundRoutes) LookupService(_ context.Context, appID, env, code string) (model.Target, error) {
@@ -27,7 +29,7 @@ func (r *fakeOutboundRoutes) LookupService(_ context.Context, appID, env, code s
 	if !r.enabled {
 		return model.Target{}, model.ErrDisabled
 	}
-	return model.Target{AppID: appID, Env: env, ChannelAppID: 42, GameSecret: "game-secret", AppSecret: "platform-secret", EventReportChannel: r.eventReportChannel}, nil
+	return model.Target{AppID: appID, Env: env, ChannelAppID: 42, EventArchive:r.policy, GameSecret: "game-secret", AppSecret: "platform-secret", EventReportChannel: r.eventReportChannel}, nil
 }
 
 type fakePlatformSender struct {
@@ -142,7 +144,7 @@ func (a *fakeEventArchiver) Archive(_ context.Context, record EventArchiveRecord
 
 func TestOutboundEventArchiveContainsOnlyOriginalPayload(t *testing.T) {
 	const raw = `{"event":"role_login","event_time_ms":1793700000123,"ext":{"role":{"open_id":"u1","role_id":"r1","role_name":"role","original_server_id":"s1","original_server_name":"server"}}}`
-	routes := &fakeOutboundRoutes{enabled: true, eventReportChannel: "fangzhou"}
+	routes := &fakeOutboundRoutes{enabled: true, eventReportChannel: "fangzhou",policy:archivepolicy.Policy{Enabled:true,Mode:"all"}}
 	sender := &fakePlatformSender{}
 	archiver := &fakeEventArchiver{}
 	svc := &OutboundService{Routes: routes, Sender: sender, Archiver: archiver}
@@ -179,9 +181,9 @@ func TestOutboundEventArchiveContainsOnlyOriginalPayload(t *testing.T) {
 	}
 }
 
-func TestOutboundEventArchiveFailureDoesNotChangeDeliveryResult(t *testing.T) {
+func TestOutboundEventArchiveFailurePreventsPlatformDelivery(t *testing.T) {
 	const raw = `{"event":"role_login","event_time_ms":1793700000123,"ext":{"role":{"open_id":"u1","role_id":"r1","role_name":"role","original_server_id":"s1","original_server_name":"server"}}}`
-	routes := &fakeOutboundRoutes{enabled: true, eventReportChannel: "fangzhou"}
+	routes := &fakeOutboundRoutes{enabled: true, eventReportChannel: "fangzhou",policy:archivepolicy.Policy{Enabled:true,Mode:"all"}}
 	sender := &fakePlatformSender{err: errors.New("platform unavailable")}
 	archiver := &fakeEventArchiver{err: errors.New("nats unavailable")}
 	svc := &OutboundService{Routes: routes, Sender: sender, Archiver: archiver}
@@ -194,7 +196,7 @@ func TestOutboundEventArchiveFailureDoesNotChangeDeliveryResult(t *testing.T) {
 	req.Header.Set("x-nonce", nonce)
 	req.Header.Set("x-signature", signature.SignGameRequest([]byte("game-secret"), req.Method, req.URL.EscapedPath(), "110006", ts, nonce, body))
 
-	if err := svc.ReportEvent(req, "test", "110006", body); err == nil {
+	if err := svc.ReportEvent(req, "test", "110006", body); !errors.Is(err,model.ErrArchiveUnavailable) || sender.calls!=0 {
 		t.Fatal("platform failure must still be returned")
 	}
 	if len(archiver.records) != 1 || archiver.records[0].EventType != "role_login" || string(archiver.records[0].Data) != raw {

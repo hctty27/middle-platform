@@ -33,7 +33,7 @@ eventArchive:
   url: ""
   stream: SDK_EVENT_ARCHIVE
   subject: sdk.event.archive
-  maxAge: 168h
+  maxAge: 0s
   maxBytes: 5368709120
   maxMessages: 10000000
   replicas: 1

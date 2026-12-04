@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"hitall.com/middle-platform/sdk-service/internal/model"
+	archivepolicy "hitall.com/middle-platform/shared/eventarchive"
 )
 
 type concurrentArchiveRecorder struct {
@@ -24,6 +25,8 @@ func TestServerEventArchiveUsesRealChannelAppIDs(t *testing.T) {
 	raw := []byte(`{"game_code":"g","region_code":"r","server_group_code":"sg","event":"server_open","event_time_ms":1793700000123,"ext":{"server_id":"s1","server_name":"一区"}}`)
 	a, b := catalogTarget("app1", ""), catalogTarget("app2", "")
 	a.ChannelAppID, b.ChannelAppID = 41, 42
+	a.EventArchive=archivepolicy.Policy{Enabled:true,Mode:"all"}
+	b.EventArchive=archivepolicy.Policy{Enabled:true,Mode:"selected",EventTypes:[]string{"server_open"}}
 	archiver := &concurrentArchiveRecorder{}
 	svc := &OutboundService{ServerEventRoutes: catalogServerRoutes{[]model.ServerEventTarget{a,b}}, Archiver: archiver}
 	req, input := signedCatalogServer(t, raw)

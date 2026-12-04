@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -47,15 +48,13 @@ func buildEventArchiveRecord(channelAppID int64, env, eventType string, original
 	}
 }
 
-func (s *OutboundService) archiveEvent(ctx context.Context, record EventArchiveRecord) {
-	if s.Archiver == nil {
-		return
-	}
+func (s *OutboundService) archiveEvent(ctx context.Context, record EventArchiveRecord) error {
+	if s.Archiver == nil {return model.ErrArchiveUnavailable}
 	if err := s.Archiver.Archive(ctx, record); err != nil {
-		logging.FromContext(ctx).WarnContext(ctx, "事件归档写入失败",
-			"event_type", record.EventType, "channel_app_id", record.ChannelAppID,
-			"failure", "archive_publish_failed", "error", err)
+		logging.FromContext(ctx).WarnContext(ctx, "事件归档写入失败", "event_type", record.EventType, "channel_app_id", record.ChannelAppID)
+		return fmt.Errorf("%w: %v",model.ErrArchiveUnavailable,err)
 	}
+	return nil
 }
 
 func (s *OutboundService) forward(r *http.Request, env, appID, code string, body []byte) error {
@@ -69,34 +68,31 @@ func (s *OutboundService) forward(r *http.Request, env, appID, code string, body
 	if err := auth.VerifyGameRequest(r, appID, target.GameSecret, body, time.Now()); err != nil {
 		return err
 	}
-	var originalBody []byte
-	if code == "event_report" {
-		if s.Archiver != nil {
-			originalBody = append([]byte(nil), body...)
-		}
-		if s.EventCatalog == nil {
-			body, err = adaptReportedEvent(body, target.EventReportChannel)
-		} else {
-			snapshot, loadErr := s.EventCatalog.snapshot(r.Context())
-			if loadErr != nil {
-				return loadErr
-			}
-			body, err = snapshot.game(body, target.EventReportChannel)
-		}
-		if err != nil {
-			return err
-		}
-	}
-	sendErr := s.Sender.Send(r.Context(), code, appID, target.AppSecret, body)
-	if code == "event_report" && s.Archiver != nil {
-		var envelope struct {
-			Event string `json:"event"`
-		}
-		if err := json.Unmarshal(originalBody, &envelope); err == nil {
-			s.archiveEvent(r.Context(), buildEventArchiveRecord(target.ChannelAppID, target.Env, envelope.Event, originalBody))
+	if code!="event_report" {return s.Sender.Send(r.Context(),code,appID,target.AppSecret,body)}
+	originalBody:=body
+	var envelope struct { Event string `json:"event"` }
+	if json.Unmarshal(body,&envelope)!=nil {return model.ErrInvalidRoleEvent}
+	save:=target.EventArchive.Saves(envelope.Event)
+	if target.PlatformDisabled && !save {return model.ErrDisabled}
+	if s.EventCatalog==nil {
+		// Legacy fallback is used in tests; the production catalog validates independently.
+		body,err=adaptReportedEvent(body,target.EventReportChannel)
+		if err!=nil{return err}
+	} else {
+		snapshot,loadErr:=s.EventCatalog.snapshot(r.Context())
+		if loadErr!=nil{return loadErr}
+		eventType,data,validateErr:=snapshot.gameData(body)
+		if validateErr!=nil{return validateErr}
+		if !target.PlatformDisabled {
+			body,err=snapshot.mapGame(eventType,data,target.EventReportChannel)
+			if err!=nil{return err}
 		}
 	}
-	return sendErr
+	if save {
+		if err:=s.archiveEvent(r.Context(),buildEventArchiveRecord(target.ChannelAppID,target.Env,envelope.Event,originalBody));err!=nil{return err}
+	}
+	if target.PlatformDisabled{return nil}
+	return s.Sender.Send(r.Context(),code,appID,target.AppSecret,body)
 }
 
 func (s *OutboundService) ReportEvent(r *http.Request, env, appID string, body []byte) error {

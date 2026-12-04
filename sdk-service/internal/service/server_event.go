@@ -96,6 +96,26 @@ func (s *OutboundService) ReportServerEvent(r *http.Request, input model.ServerE
 		report.Results[i] = result
 	}
 
+	// Persist each selected package before platform dispatch; other packages remain independent.
+	var archiveWG sync.WaitGroup
+	archiveFailed:=make([]bool,len(route.Targets))
+	for i,target:=range route.Targets {
+		if target.AppStatus!=1 || !target.ConfigValid || !target.EventArchive.Saves(input.Event) {continue}
+		archiveWG.Add(1)
+		go func(i int,target model.ServerEventTarget){
+			defer archiveWG.Done()
+			if err:=s.archiveEvent(r.Context(),buildEventArchiveRecord(target.ChannelAppID,route.Env,input.Event,rawBody));err!=nil{
+				archiveFailed[i]=true
+				report.Results[i].Status="failed"
+				report.Results[i].Reason="archive_publish_failed"
+			}
+		}(i,target)
+	}
+	archiveWG.Wait()
+	eligible:=pending[:0]
+	for _,item:=range pending {if !archiveFailed[item.index]{eligible=append(eligible,item)}}
+	pending=eligible
+
 	if len(pending) > 0 {
 		if s.Sender == nil {
 			for _, item := range pending {
@@ -123,22 +143,6 @@ func (s *OutboundService) ReportServerEvent(r *http.Request, input model.ServerE
 		}
 	}
 
-	if s.Archiver != nil {
-		var archiveWG sync.WaitGroup
-		for _, target := range route.Targets {
-			// There is no archive record without a real channel package.
-			if target.ChannelAppID <= 0 {
-				continue
-			}
-			record := buildEventArchiveRecord(target.ChannelAppID, route.Env, input.Event, rawBody)
-			archiveWG.Add(1)
-			go func(record EventArchiveRecord) {
-				defer archiveWG.Done()
-				s.archiveEvent(r.Context(), record)
-			}(record)
-		}
-		archiveWG.Wait()
-	}
 
 	for _, result := range report.Results {
 		switch result.Status {

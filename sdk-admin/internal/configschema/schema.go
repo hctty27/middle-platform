@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	archivepolicy "hitall.com/middle-platform/shared/eventarchive"
 )
 
 const MaxFeaturesBytes = 64 * 1024
@@ -35,6 +36,7 @@ var fields = map[string][]Field{
 		{Key: "tsKey", Title: "TS Key", Description: "SDK Core 公开配置接口返回的可选字段", Group: "公开配置", Order: 1},
 		{Key: "appSecret", Title: "平台 App Secret", Description: "平台回调验签使用的服务端密钥", Group: "安全与签名", Secret: true, Order: 2},
 		{Key: "eventReportChannel", Title: "上报渠道", Description: "所有事件共用，适用于所有环境；选项来自事件平台目录，未配置时不转发", Group: "事件上报", Placeholder: "未配置（禁用）", Order: 3},
+		{Key:"eventArchive", Title:"事件保存", Description:"按渠道包保存原始游戏及区服事件", Group:"事件保存", Order:5},
 		{Key: "features", Title: "功能配置", Description: "可选功能开关和自定义扩展配置；禁止存放密钥、Token 等敏感信息", Group: "功能配置", Order: 4},
 	},
 }
@@ -67,6 +69,17 @@ func Schema(nodeType string) (map[string]any, bool) {
 		item := map[string]any{
 			"type": "string", "title": field.Title, "description": field.Description,
 			"x-group": field.Group, "x-order": field.Order, "x-placeholder": field.Placeholder,
+		}
+		if field.Key=="eventArchive" {
+			item["type"]="object"
+			item["x-editor"]="event-archive"
+			item["additionalProperties"]=false
+			item["required"]=[]string{"enabled","mode","eventTypes"}
+			item["properties"]=map[string]any{
+				"enabled":map[string]any{"type":"boolean"},
+				"mode":map[string]any{"type":"string","enum":[]string{"all","selected"}},
+				"eventTypes":map[string]any{"type":"array","items":map[string]any{"type":"string"}},
+			}
 		}
 		if field.Key == "features" {
 			item["type"] = "object"
@@ -140,6 +153,7 @@ func Validate(nodeType, raw string) error {
 		if !exists {
 			continue
 		}
+		if field.Key=="eventArchive" {if _,err:=archivepolicy.Parse(value);err!=nil{return err};continue}
 		if field.Key == "features" {
 			var features map[string]json.RawMessage
 			if err := json.Unmarshal(value, &features); err != nil || features == nil {
