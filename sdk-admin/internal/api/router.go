@@ -30,6 +30,7 @@ func Router(db *sql.DB, secret string) http.Handler {
  registerAdminRoutes(mux, db)
  registerEventAdminRoutes(mux, db)
  registerAdminOrderRoutes(mux, db)
+ registerEventRecordRoutes(mux, db)
  mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, _ *http.Request) {
   writeJSON(w, 200, map[string]string{"status":"UP"})
  })
