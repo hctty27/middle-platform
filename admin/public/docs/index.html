@@ -759,15 +759,15 @@ Content-Type: application/json
 <tr><td><code>gameId</code></td><td>Query</td><td>int64</td><td>是</td><td>游戏节点 ID，必须大于 0</td></tr>
 <tr><td><code>channelAppId</code></td><td>Query</td><td>int64</td><td>是</td><td>渠道应用数值 ID，必须大于 0</td></tr>
 <tr><td><code>env</code></td><td>Query</td><td>string</td><td>是</td><td><code>prod</code> 正式或 <code>test</code> 测试</td></tr>
-<tr><td><code>startTime</code></td><td>Query</td><td>string / RFC3339</td><td>是</td><td>查询开始时间，包含边界；必须携带时区</td></tr>
-<tr><td><code>endTime</code></td><td>Query</td><td>string / RFC3339</td><td>是</td><td>查询结束时间，不包含边界；必须晚于开始时间</td></tr>
+<tr><td><code>startTime</code></td><td>Query</td><td>string / RFC3339Nano</td><td>是</td><td>查询开始时间，包含边界；必须携带时区</td></tr>
+<tr><td><code>endTime</code></td><td>Query</td><td>string / RFC3339Nano</td><td>是</td><td>查询结束时间，不包含边界；必须晚于开始时间</td></tr>
 <tr><td><code>eventType</code></td><td>Query</td><td>string</td><td>否</td><td>事件编码；省略或空字符串表示查询全部事件</td></tr>
 <tr><td><code>cursor</code></td><td>Query</td><td>string</td><td>否</td><td>上一页响应中的 <code>nextCursor</code>；不透明游标，原样传回</td></tr>
 </tbody></table></div>
 <h3>请求示例</h3>
 <div class="codebox"><div class="codehead"><span>GET 请求</span><button class="copy" type="button" aria-label="复制示例">复制</button></div><pre><code>GET /api/sdk/admin/event-records?gameId=551&amp;channelAppId=12&amp;env=prod&amp;startTime=2026-12-01T00:00:00Z&amp;endTime=2026-12-02T00:00:00Z&amp;eventType=role_login
-X-Timestamp: 1796083200
-X-Nonce: 0123456789abcdef
+X-Timestamp: （当前 Unix 秒时间戳）
+X-Nonce: （每次请求生成的 16 位小写十六进制随机数）
 X-Signature: （按管理签名规范计算）</code></pre></div>
 <h3>成功响应（HTTP 200）</h3>
 <div class="codebox"><div class="codehead"><span>JSON</span><button class="copy" type="button" aria-label="复制示例">复制</button></div><pre><code>{
@@ -798,8 +798,8 @@ X-Signature: （按管理签名规范计算）</code></pre></div>
 <tr><td><code>env</code></td><td>Query</td><td>string</td><td>是</td><td><code>prod</code> 或 <code>test</code></td></tr>
 </tbody></table></div>
 <div class="codebox"><div class="codehead"><span>GET 请求</span><button class="copy" type="button" aria-label="复制示例">复制</button></div><pre><code>GET /api/sdk/admin/event-records/0123456789abcdef0123456789abcdef?gameId=551&amp;channelAppId=12&amp;env=prod
-X-Timestamp: 1796083200
-X-Nonce: 0123456789abcdef
+X-Timestamp: （当前 Unix 秒时间戳）
+X-Nonce: （每次请求生成的 16 位小写十六进制随机数）
 X-Signature: （按管理签名规范计算）</code></pre></div>
 <h3>成功响应（HTTP 200）</h3>
 <div class="codebox"><div class="codehead"><span>JSON</span><button class="copy" type="button" aria-label="复制示例">复制</button></div><pre><code>{
