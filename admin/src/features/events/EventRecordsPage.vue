@@ -64,7 +64,7 @@ const loading = ref(false)
 const drawer = ref(false)
 const detail = ref<EventRecordDetail | null>(null)
 const detailLoading = ref(false)
-const detailJSON = computed(() => detail.value ? JSON.stringify(detail.value.data, null, 2) : '')
+const detailJSON = computed(() => detail.value ? (JSON.stringify(detail.value.data, null, 2) ?? '') : '')
 
 let appSequence = 0
 let listSequence = 0
@@ -73,7 +73,7 @@ let listController: AbortController | undefined
 let detailController: AbortController | undefined
 
 const eventNames = computed(() => new Map(
-  definitions.value.map(item => [item.code, (item.scope === 'server' ? '区服 · ' : '游戏 · ') + item.name])
+  definitions.value.map(item => [item.code, (item.scope === 'server' ? '区服 · ' : '游戏 · ') + item.name + (item.enabled ? '' : '（已停用）')])
 ))
 
 function beijingDateTime(value: Date): string {
@@ -145,7 +145,7 @@ async function loadDefinitions() {
   definitionsLoading.value = true
   try {
     const { data } = await sdkAdminApi.get<EventCatalog>('/admin/event-catalog')
-    definitions.value = (data.definitions ?? []).filter(item => item.enabled)
+    definitions.value = data.definitions ?? []
   } catch (error) {
     ElMessage.warning(apiErrorMessage(error, '加载事件类型失败，仍可查询全部事件'))
   } finally {
