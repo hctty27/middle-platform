@@ -36,6 +36,16 @@
 管理后台「事件映射」支持逐字段配置来源、目标、转换器、默认值、必填、空值省略、枚举与条件，也可切换高级 JSON。公共字段通过从已有映射选择并复制复用（独立副本，不是运行时引用），因此无跨事件联动变更或新增规则表。Schema 仍使用 JSON 编辑。模拟校验后统一发布。
 
 
+## 事件归档查询
+
+SDK Admin 提供只读事件归档查询接口：
+
+- GET \`/api/sdk/admin/event-records\`：按 \`gameId\`、\`channelAppId\`、\`env\`、\`startTime\`、\`endTime\` 查询事件记录；可选 \`eventType\` 和 \`cursor\`，固定每页 50 条。
+- GET \`/api/sdk/admin/event-records/{id}\`：在指定游戏、渠道应用和环境范围内查询单条记录及原始 JSON。
+- 两个接口均使用现有 \`/api/sdk/admin\` HMAC-SHA256 管理签名，设置最多 2 个并发查询和 3 秒处理超时。
+- 不新增数据库表或 SQL；复用现有 \`sdk_event_archive\`。数据库中的 \`channel_app_id\` 继续保存数值 ID，响应同时提供 \`channelAppCode\`。
+- 完整请求参数、分页游标、响应示例及错误码见 [管理接口文档](../admin/public/docs/index.html#a-sdk-event-records)。
+
 ## 渠道包动态功能配置
 
 渠道应用的 `config.features` 是公开给游戏端的动态 JSON 对象。根节点必须是对象，内部键名和值类型不设白名单，可使用字符串、数字、布尔值、对象、数组和 null；最大 64 KiB。后台使用独立 JSON 编辑器，保存时校验根节点和大小。缺少该字段时公开配置接口返回 `features: {}`。该对象会直接返回给游戏端，严禁放入密钥、Token 或其他敏感数据；正式服、测试服和 review 兼容请求共用渠道包这份配置。
