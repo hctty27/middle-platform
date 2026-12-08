@@ -349,6 +349,12 @@ async function save() {
   saving.value = true
   try {
     const moving = !creating.value && form.nodeType === 'region' && editorNode.value?.parentId !== form.parentId
+    const codeChanged = !creating.value && !!editorNode.value && editorNode.value.code !== form.code
+    if (codeChanged) {
+      try {
+        await ElMessageBox.confirm('修改业务编码后，旧编码不再可用，游戏服需同步调整区服事件参数。有关联渠道包时禁止修改。确定继续吗？', '修改业务编码', { type: 'warning' })
+      } catch { return }
+    }
     if (moving) {
       try {
         await ElMessageBox.confirm('更换所属游戏会迁移下属区服组，并使用目标游戏的游戏级配置。存在渠道绑定时禁止迁移。确定继续吗？', '更换所属游戏', { type: 'warning' })
@@ -364,7 +370,8 @@ async function save() {
     } else if (editorNode.value) {
       const result = await nodeApi.updateNode(editorNode.value.id, {
         name: form.name, status: form.status, config: form.config, remark: form.remark, envType: form.envType, marketType: form.marketType,
-        ...(moving ? { parentId: form.parentId } : {})
+        ...(moving ? { parentId: form.parentId } : {}),
+        ...(codeChanged ? { code: form.code } : {})
       })
       const summary = toSummary(result.data)
       if (moving) {
@@ -381,12 +388,13 @@ async function save() {
         }
         if (selected.value) await loadChildren()
         if (searchWord.value.trim()) await searchAll()
-      } else if (selected.value?.id === summary.id) {
-        selected.value = summary
+      } else {
+        if (selected.value?.id === summary.id) selected.value = summary
         breadcrumbs.value = breadcrumbs.value.map(item => item.id === summary.id ? summary : item)
+        if (codeChanged && searchWord.value.trim()) await searchAll()
       }
       const cached = treeRef.value?.getNode(summary.id)
-      if (cached) Object.assign(cached.data, { name: summary.name, status: summary.status, envType: summary.envType, marketType: summary.marketType })
+      if (cached) Object.assign(cached.data, { code: summary.code, name: summary.name, status: summary.status, envType: summary.envType, marketType: summary.marketType })
       await refreshTreeParent(summary.parentId)
       if (selected.value?.id === summary.parentId) await loadChildren()
     }

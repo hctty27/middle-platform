@@ -17,6 +17,8 @@ type CreateNodeRequest struct {
 
 // UpdateNodeRequest 定义修改节点允许更新的字段。
 type UpdateNodeRequest struct {
+	// 省略或 null 保留编码；修改须通过渠道关联校验。
+	Code *string `json:"code"`
 	// 仅大区允许更换所属游戏；省略或 null 保留原值。
 	ParentID *int64 `json:"parentId"`
 	// 环境分类由服务端执行节点类型与修改约束校验。

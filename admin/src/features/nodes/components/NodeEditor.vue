@@ -37,7 +37,9 @@ const emit = defineEmits<{
               <div class="muted form-tip">更换游戏会迁移下属区服组；须先解除渠道包绑定。</div>
             </el-form-item>
             <el-form-item v-else label="父节点 ID（根据层级推导）"><el-input :model-value="String(form.parentId)" disabled /></el-form-item>
-            <el-form-item label="业务编码"><el-input v-model="form.code" :disabled="!creating" maxlength="128" autocomplete="off" /></el-form-item>
+            <el-form-item label="业务编码"><el-input v-model="form.code" :disabled="saving || (!creating && form.nodeType === 'channel_app')" maxlength="128" autocomplete="off" />
+              <div v-if="!creating" class="muted form-tip">有关联渠道包时禁止修改；修改后外部接口需使用新编码。</div>
+            </el-form-item>
             <el-form-item label="节点名称"><el-input v-model="form.name" maxlength="128" show-word-limit autocomplete="off" /></el-form-item>
           </div>
           <el-form-item v-if="form.nodeType === 'game'" label="运营地区" required>

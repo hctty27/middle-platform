@@ -24,8 +24,8 @@ export const nodeApi = {
   createNode: (form: NodeForm) =>
     api.post<NodeRecord>('/admin/nodes', form),
 
-  // 大区可通过可选 parentId 修改所属游戏。
-  updateNode: (id: number, changes: Pick<NodeForm, 'name' | 'status' | 'config' | 'remark' | 'envType' | 'marketType'> & Partial<Pick<NodeForm, 'parentId'>>) =>
+  // 基础节点可选 code；大区可选 parentId。
+  updateNode: (id: number, changes: Pick<NodeForm, 'name' | 'status' | 'config' | 'remark' | 'envType' | 'marketType'> & Partial<Pick<NodeForm, 'parentId' | 'code'>>) =>
     api.put<NodeRecord>('/admin/nodes/' + id, changes),
 
   deleteNode: (id: number) =>

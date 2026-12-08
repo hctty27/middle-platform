@@ -179,6 +179,17 @@ func (s *Store) Update(ctx context.Context, id int64, input UpdateNodeRequest) (
 			return Node{}, fmt.Errorf("%w: %w", ErrConflict, ErrRegionEnvInUse)
 		}
 	}
+	code := current.Code
+	codeChanged := input.Code != nil && *input.Code != current.Code
+	if codeChanged {
+		code = *input.Code
+		if strings.TrimSpace(code) == "" || len([]rune(code)) > 128 {
+			return Node{}, ErrInvalid
+		}
+		if err := validateNodeCodeChange(ctx, tx, current); err != nil {
+			return Node{}, err
+		}
+	}
 	moving := false
 	if input.ParentID != nil {
 		if current.NodeType != "region" || *input.ParentID <= 0 {
@@ -186,7 +197,7 @@ func (s *Store) Update(ctx context.Context, id int64, input UpdateNodeRequest) (
 		}
 		moving = *input.ParentID != current.Parent()
 		if moving {
-			if err := moveRegion(ctx, tx, id, *input.ParentID); err != nil {
+			if err := moveRegion(ctx, tx, id, *input.ParentID, code); err != nil {
 				return Node{}, err
 			}
 		}
@@ -198,9 +209,9 @@ func (s *Store) Update(ctx context.Context, id int64, input UpdateNodeRequest) (
 		input.Name, *input.Status, input.Remark, input.Config, input.EnvType, marketType, id).Scan(&unchanged); err != nil {
 		return Node{}, err
 	}
-	if moving || !unchanged.Valid || !unchanged.Bool {
-		_, err := tx.ExecContext(ctx, `UPDATE config_node SET name=?,status=?,config=?,remark=?,env_type=?,market_type=?,updated_at=UTC_TIMESTAMP() WHERE id=?`,
-			input.Name, *input.Status, input.Config, input.Remark, input.EnvType, marketType, id)
+	if moving || codeChanged || !unchanged.Valid || !unchanged.Bool {
+		_, err := tx.ExecContext(ctx, `UPDATE config_node SET name=?,status=?,config=?,remark=?,env_type=?,market_type=?,code=?,updated_at=UTC_TIMESTAMP() WHERE id=?`,
+			input.Name, *input.Status, input.Config, input.Remark, input.EnvType, marketType, code, id)
 		if err != nil {
 			return Node{}, databaseError(err)
 		}
@@ -218,8 +229,49 @@ func (s *Store) Update(ctx context.Context, id int64, input UpdateNodeRequest) (
 	return current, nil
 }
 
+// validateNodeCodeChange 在全局版本锁内检查所有关联，不按渠道包状态过滤。
+func validateNodeCodeChange(ctx context.Context, tx *sql.Tx, node Node) error {
+	var query string
+	var args []any
+	switch node.NodeType {
+	case "game":
+		query = "SELECT code FROM sdk_channel_app WHERE game_id=? ORDER BY code LIMIT 20"
+		args = []any{node.ID}
+	case "region":
+		query = `SELECT DISTINCT a.code FROM sdk_channel_app a
+			JOIN config_node sg ON (sg.id=a.prod_server_group_id OR sg.id=a.test_server_group_id)
+			WHERE sg.node_type='server_group' AND sg.region_id=? ORDER BY a.code LIMIT 20`
+		args = []any{node.ID}
+	case "server_group":
+		query = "SELECT code FROM sdk_channel_app WHERE prod_server_group_id=? OR test_server_group_id=? ORDER BY code LIMIT 20"
+		args = []any{node.ID, node.ID}
+	default:
+		return ErrInvalid
+	}
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var codes []string
+	for rows.Next() {
+		var code string
+		if err := rows.Scan(&code); err != nil {
+			return err
+		}
+		codes = append(codes, code)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(codes) > 0 {
+		return fmt.Errorf("%w: %w；关联渠道包（最多显示20个）：%s", ErrConflict, ErrNodeCodeInUse, strings.Join(codes, "、"))
+	}
+	return nil
+}
+
 // moveRegion 在全局版本锁保护下迁移大区及区服组，拒绝所有现有渠道绑定。
-func moveRegion(ctx context.Context, tx *sql.Tx, regionID, gameID int64) error {
+func moveRegion(ctx context.Context, tx *sql.Tx, regionID, gameID int64, code string) error {
 	var kind string
 	err := tx.QueryRowContext(ctx, "SELECT node_type FROM config_node WHERE id=?", gameID).Scan(&kind)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -253,7 +305,7 @@ func moveRegion(ctx context.Context, tx *sql.Tx, regionID, gameID int64) error {
 	if len(codes) > 0 {
 		return fmt.Errorf("%w: %w；绑定渠道包（最多显示20个）：%s", ErrConflict, ErrRegionGameInUse, strings.Join(codes, "、"))
 	}
-	if _, err := tx.ExecContext(ctx, "UPDATE config_node SET game_id=?,updated_at=UTC_TIMESTAMP() WHERE id=?", gameID, regionID); err != nil {
+	if _, err := tx.ExecContext(ctx, "UPDATE config_node SET game_id=?,code=?,updated_at=UTC_TIMESTAMP() WHERE id=?", gameID, code, regionID); err != nil {
 		return databaseError(err)
 	}
 	rows, err = tx.QueryContext(ctx, "SELECT id FROM config_node WHERE node_type='server_group' AND region_id=? ORDER BY id", regionID)

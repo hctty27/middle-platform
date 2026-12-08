@@ -642,6 +642,81 @@ func TestDatabaseWriteAndWebhookIntegration(t *testing.T) {
 		}
 	})
 
+	t.Run("change node code", func(t *testing.T) {
+		disabled := 0
+		env := "prod"
+		create := func(parent int64, kind, code string, regionEnv *string) Node {
+			t.Helper()
+			n, err := store.Create(ctx, CreateNodeRequest{ParentID: parent, NodeType: kind, EnvType: regionEnv, Code: code, Name: code, Status: &enabled, Config: "{}"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return n
+		}
+		g := create(0, "game", "rename-game", nil)
+		r := create(g.ID, "region", "rename-region", &env)
+		sg := create(r.ID, "server_group", "rename-group", nil)
+		sibling := create(r.ID, "server_group", "rename-sibling", nil)
+		change := func(n Node, code string) (Node, error) {
+			return store.Update(ctx, n.ID, UpdateNodeRequest{Code: &code, EnvType: n.EnvType, MarketType: n.MarketType, Name: n.Name, Status: &enabled, Config: n.Config, Remark: n.Remark})
+		}
+		revision := func() int64 {
+			t.Helper()
+			v, err := store.Revision(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return v.Revision
+		}
+		a, err := store.CreateChannelApp(ctx, model.CreateChannelAppRequest{GameID: g.ID, Code: "rename-app", Name: "App", Status: &disabled, Config: "{}", ProdServerGroupID: &sg.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := revision()
+		for _, n := range []Node{g, r, sg} {
+			if _, err := change(n, n.Code+"-new"); !errors.Is(err, ErrNodeCodeInUse) || !errors.Is(err, ErrConflict) {
+				t.Fatalf("bound code change %s: %v", n.NodeType, err)
+			}
+			if _, err := change(n, n.Code); err != nil {
+				t.Fatalf("unchanged code rejected: %v", err)
+			}
+		}
+		if revision() != before {
+			t.Fatal("rejected or unchanged code advanced revision")
+		}
+		if _, err := store.UpdateChannelApp(ctx, a.ID, model.UpdateChannelAppRequest{Name: a.Name, Status: &disabled, Config: a.Config}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := change(g, "rename-game-new"); !errors.Is(err, ErrNodeCodeInUse) {
+			t.Fatalf("unbound channel still belongs to game: %v", err)
+		}
+		if err := store.DeleteChannelApp(ctx, a.ID); err != nil {
+			t.Fatal(err)
+		}
+		before = revision()
+		if _, err := change(sg, sibling.Code); !errors.Is(err, ErrDuplicateCode) {
+			t.Fatalf("duplicate code: %v", err)
+		}
+		if _, err := change(sg, " "); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("blank code: %v", err)
+		}
+		if revision() != before {
+			t.Fatal("invalid code advanced revision")
+		}
+		for _, n := range []Node{g, r, sg} {
+			before := revision()
+			newCode := n.Code + "-new"
+			out, err := change(n, newCode)
+			if err != nil || out.ID != n.ID || out.Code != newCode || out.ParentID != n.ParentID || out.Config != n.Config {
+				t.Fatalf("change code: %+v %v", out, err)
+			}
+			events, err := store.Changes(ctx, before, 100)
+			if err != nil || len(events) != 1 || events[0].NodeID != n.ID || events[0].Operation != "UPSERT" || revision() != before+1 {
+				t.Fatalf("code change events: %+v %v", events, err)
+			}
+		}
+	})
+
 	// 已解除绑定的大区即使仍有区服组，也可以变更环境；版本和增量事件必须同步。
 	t.Run("region environment change", func(t *testing.T) {
 		update := func(node Node, env string) (Node, error) {
