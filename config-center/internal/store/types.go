@@ -32,6 +32,7 @@ var ErrRegionHasServerGroups = model.ErrRegionHasServerGroups
 var ErrServerGroupInUse = model.ErrServerGroupInUse
 var ErrRegionEnvInUse = model.ErrRegionEnvInUse
 var ErrRegionGameInUse = model.ErrRegionGameInUse
+var ErrNodeCodeInUse = model.ErrNodeCodeInUse
 
 // summary 统一生成管理端列表摘要，避免在各 SQL 查询中重复构造结构。
 func summary(n Node) NodeSummary { return model.Summary(n) }

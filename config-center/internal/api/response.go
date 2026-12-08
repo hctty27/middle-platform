@@ -58,6 +58,8 @@ func respond(w http.ResponseWriter, value any, err error) {
 		writeCodedError(w, http.StatusConflict, "REGION_HAS_SERVER_GROUPS", ErrRegionHasServerGroups.Error())
 	case errors.Is(err, ErrServerGroupInUse):
 		writeCodedError(w, http.StatusConflict, "SERVER_GROUP_IN_USE", ErrServerGroupInUse.Error())
+	case errors.Is(err, ErrNodeCodeInUse):
+		writeCodedError(w, http.StatusConflict, "NODE_CODE_IN_USE", err.Error())
 	case errors.Is(err, ErrRegionGameInUse):
 		writeCodedError(w, http.StatusConflict, "REGION_GAME_IN_USE", err.Error())
 	case errors.Is(err, ErrRegionEnvInUse):

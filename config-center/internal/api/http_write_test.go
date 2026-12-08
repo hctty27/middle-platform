@@ -145,6 +145,21 @@ func TestRegionEnvInUseErrorResponse(t *testing.T) {
 	}
 }
 
+func TestNodeCodeInUseErrorResponse(t *testing.T) {
+	rec := httptest.NewRecorder()
+	respond(rec, nil, fmt.Errorf("%w: %w；关联渠道包：app1", ErrConflict, ErrNodeCodeInUse))
+	var payload struct {
+		Code  string `json:"code"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusConflict || payload.Code != "NODE_CODE_IN_USE" || !strings.Contains(payload.Error, "app1") {
+		t.Fatalf("status=%d payload=%+v", rec.Code, payload)
+	}
+}
+
 // TestCreateRejectsMalformedJSON 验证新建节点时拒绝格式不合法的请求体。
 func TestCreateRejectsMalformedJSON(t *testing.T) {
 	handler := RouterWithWrites(stubReader{}, &fakeWriter{})
