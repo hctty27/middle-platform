@@ -584,6 +584,64 @@ func TestDatabaseWriteAndWebhookIntegration(t *testing.T) {
 		t.Fatalf("expected global channel code conflict, got %v", err)
 	}
 
+	t.Run("move region", func(t *testing.T) {
+		env := "test"
+		r, err := store.Create(ctx, CreateNodeRequest{ParentID: game.ID, NodeType: "region", EnvType: &env, Code: "move-region", Name: "Move", Status: &enabled, Config: "{}"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		g, err := store.Create(ctx, CreateNodeRequest{ParentID: r.ID, NodeType: "server_group", Code: "move-group", Name: "Group", Status: &enabled, Config: "{}"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, err := store.CreateChannelApp(ctx, model.CreateChannelAppRequest{GameID: game.ID, Code: "move-app", Name: "App", Status: &enabled, Config: "{}", TestServerGroupID: &g.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := UpdateNodeRequest{ParentID: &otherGame.ID, EnvType: &env, Name: r.Name, Status: &enabled, Config: r.Config}
+		before, err := store.Revision(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.Update(ctx, r.ID, req); !errors.Is(err, ErrRegionGameInUse) || !errors.Is(err, ErrConflict) {
+			t.Fatalf("bound move: %v", err)
+		}
+		after, err := store.Revision(ctx)
+		if err != nil || after != before {
+			t.Fatalf("rejected move revision: %+v %+v %v", before, after, err)
+		}
+		if _, err := store.UpdateChannelApp(ctx, a.ID, model.UpdateChannelAppRequest{Name: a.Name, Status: &enabled, Config: a.Config}); err != nil {
+			t.Fatal(err)
+		}
+		before, err = store.Revision(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		moved, err := store.Update(ctx, r.ID, req)
+		if err != nil || moved.ParentID != otherGame.ID || moved.ID != r.ID {
+			t.Fatalf("move region: %+v %v", moved, err)
+		}
+		child, err := store.Node(ctx, g.ID)
+		if err != nil || child.GameID == nil || *child.GameID != otherGame.ID || child.RegionID == nil || *child.RegionID != r.ID {
+			t.Fatalf("move child: %+v %v", child, err)
+		}
+		after, err = store.Revision(ctx)
+		if err != nil || after.Revision != before.Revision+2 {
+			t.Fatalf("move revision: %+v %+v %v", before, after, err)
+		}
+		events, err := store.Changes(ctx, before.Revision, 100)
+		if err != nil || len(events) != 2 || events[0].NodeID != g.ID || events[1].NodeID != r.ID || events[0].Operation != "UPSERT" || events[1].Operation != "UPSERT" {
+			t.Fatalf("move events: %+v %v", events, err)
+		}
+		if _, err := store.Update(ctx, r.ID, req); err != nil {
+			t.Fatal(err)
+		}
+		same, err := store.Revision(ctx)
+		if err != nil || same != after {
+			t.Fatalf("same parent revision: %+v %+v %v", after, same, err)
+		}
+	})
+
 	// 已解除绑定的大区即使仍有区服组，也可以变更环境；版本和增量事件必须同步。
 	t.Run("region environment change", func(t *testing.T) {
 		update := func(node Node, env string) (Node, error) {

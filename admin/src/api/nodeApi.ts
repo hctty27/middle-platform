@@ -24,8 +24,8 @@ export const nodeApi = {
   createNode: (form: NodeForm) =>
     api.post<NodeRecord>('/admin/nodes', form),
 
-  // 更新操作只提交可修改字段，不改变节点所属层级和编码。
-  updateNode: (id: number, changes: Pick<NodeForm, 'name' | 'status' | 'config' | 'remark' | 'envType' | 'marketType'>) =>
+  // 大区可通过可选 parentId 修改所属游戏。
+  updateNode: (id: number, changes: Pick<NodeForm, 'name' | 'status' | 'config' | 'remark' | 'envType' | 'marketType'> & Partial<Pick<NodeForm, 'parentId'>>) =>
     api.put<NodeRecord>('/admin/nodes/' + id, changes),
 
   deleteNode: (id: number) =>

@@ -35,6 +35,7 @@ var ErrGameHasChannelApps = model.ErrGameHasChannelApps
 var ErrRegionHasServerGroups = model.ErrRegionHasServerGroups
 var ErrServerGroupInUse = model.ErrServerGroupInUse
 var ErrRegionEnvInUse = model.ErrRegionEnvInUse
+var ErrRegionGameInUse = model.ErrRegionGameInUse
 
 // Reader 定义只读接口所依赖的存储能力。
 type Reader interface {
