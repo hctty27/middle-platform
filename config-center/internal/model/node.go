@@ -24,6 +24,7 @@ var (
 	ErrGameHasChannelApps    = errors.New("该游戏下还有渠道应用，请先删除渠道应用")
 	ErrRegionHasServerGroups = errors.New("该大区下还有区服组，请先删除所属区服组")
 	ErrServerGroupInUse      = errors.New("该区服组仍被渠道应用绑定，请先解除绑定")
+	ErrRegionGameInUse       = errors.New("大区仍有渠道包绑定，请先解除绑定后再更换所属游戏")
 	ErrRegionEnvInUse        = errors.New("当前大区存在与目标环境不兼容的渠道绑定，请先调整渠道绑定后再修改环境")
 )
 

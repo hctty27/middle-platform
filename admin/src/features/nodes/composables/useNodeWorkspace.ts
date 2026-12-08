@@ -42,6 +42,7 @@ const childrenLoading = ref(false)
 const drawerVisible = ref(false)
 const creating = ref(false)
 const editorNode = ref<NodeSummary | null>(null)
+const gameOptions = ref<NodeSummary[]>([])
 const detailLoading = ref(false)
 const saving = ref(false)
 const form = reactive({
@@ -295,7 +296,12 @@ async function openEditor(node: NodeSummary) {
   detailController = controller
   try {
     const result = await nodeApi.getNode(node.id, controller.signal)
-    if (sequence === detailSequence) setForm(result.data)
+    const games = result.data.nodeType === 'region' ? (await nodeApi.getTreeChildren(0)).data : []
+    if (sequence === detailSequence) {
+      editorNode.value = toSummary(result.data)
+      gameOptions.value = games.filter(item => item.nodeType === 'game')
+      setForm(result.data)
+    }
   } catch (error) {
     if (sequence === detailSequence && !axios.isCancel(error)) {
       ElMessage.error(apiErrorMessage(error, '节点详情加载失败'))
@@ -342,6 +348,12 @@ async function save() {
   }
   saving.value = true
   try {
+    const moving = !creating.value && form.nodeType === 'region' && editorNode.value?.parentId !== form.parentId
+    if (moving) {
+      try {
+        await ElMessageBox.confirm('更换所属游戏会迁移下属区服组，并使用目标游戏的游戏级配置。存在渠道绑定时禁止迁移。确定继续吗？', '更换所属游戏', { type: 'warning' })
+      } catch { return }
+    }
     if (creating.value) {
       const result = await nodeApi.createNode(form)
       await refreshTreeParent(result.data.parentId)
@@ -351,10 +363,25 @@ async function save() {
       }
     } else if (editorNode.value) {
       const result = await nodeApi.updateNode(editorNode.value.id, {
-        name: form.name, status: form.status, config: form.config, remark: form.remark, envType: form.envType, marketType: form.marketType
+        name: form.name, status: form.status, config: form.config, remark: form.remark, envType: form.envType, marketType: form.marketType,
+        ...(moving ? { parentId: form.parentId } : {})
       })
       const summary = toSummary(result.data)
-      if (selected.value?.id === summary.id) {
+      if (moving) {
+        await refreshTreeParent(editorNode.value.parentId)
+        await refreshTreeParent(summary.parentId)
+        if (selected.value && breadcrumbs.value.some(item => item.id === summary.id)) {
+          try {
+            const path = await nodeApi.getPath(selected.value.id)
+            selected.value = path.data.node
+            breadcrumbs.value = path.data.path
+          } catch {
+            ElMessage.warning('迁移成功，但路径刷新失败，请手动刷新')
+          }
+        }
+        if (selected.value) await loadChildren()
+        if (searchWord.value.trim()) await searchAll()
+      } else if (selected.value?.id === summary.id) {
         selected.value = summary
         breadcrumbs.value = breadcrumbs.value.map(item => item.id === summary.id ? summary : item)
       }
@@ -435,6 +462,6 @@ onBeforeUnmount(() => {
   }
 
   return {
-    selectById, labels, nextType, treeProps, treeRef, treeScrollRef, treeVersion, restoredExpandedKeys, searchWord, searchMatches, searchLoading, selected, breadcrumbs, children, childTotal, childPage, childSize, childSearch, regionFilter, onRegionFilterChange, childrenLoading, drawerVisible, creating, detailLoading, saving, form, nextLabel, editorTitle, loadTree, onExpand, onCollapse, onTreeClick, onSearchInput, openMatch, openChild, navigateBreadcrumb, onChildSearch, onPageChange, openEditor, openCreate, beforeDrawerClose, closeEditor, save, removeNode, refresh
+    selectById, labels, nextType, treeProps, treeRef, treeScrollRef, treeVersion, restoredExpandedKeys, searchWord, searchMatches, searchLoading, selected, breadcrumbs, children, childTotal, childPage, childSize, childSearch, regionFilter, onRegionFilterChange, childrenLoading, drawerVisible, creating, detailLoading, saving, form, gameOptions, nextLabel, editorTitle, loadTree, onExpand, onCollapse, onTreeClick, onSearchInput, openMatch, openChild, navigateBreadcrumb, onChildSearch, onPageChange, openEditor, openCreate, beforeDrawerClose, closeEditor, save, removeNode, refresh
   }
 }

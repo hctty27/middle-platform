@@ -179,6 +179,18 @@ func (s *Store) Update(ctx context.Context, id int64, input UpdateNodeRequest) (
 			return Node{}, fmt.Errorf("%w: %w", ErrConflict, ErrRegionEnvInUse)
 		}
 	}
+	moving := false
+	if input.ParentID != nil {
+		if current.NodeType != "region" || *input.ParentID <= 0 {
+			return Node{}, ErrInvalid
+		}
+		moving = *input.ParentID != current.Parent()
+		if moving {
+			if err := moveRegion(ctx, tx, id, *input.ParentID); err != nil {
+				return Node{}, err
+			}
+		}
+	}
 	// 只有数据确实变化时才递增全局 revision，避免无意义的回调广播。
 	var unchanged sql.NullBool
 	if err := tx.QueryRowContext(ctx, `SELECT (name <=> ?) AND (status <=> ?) AND (remark <=> ?)
@@ -186,7 +198,7 @@ func (s *Store) Update(ctx context.Context, id int64, input UpdateNodeRequest) (
 		input.Name, *input.Status, input.Remark, input.Config, input.EnvType, marketType, id).Scan(&unchanged); err != nil {
 		return Node{}, err
 	}
-	if !unchanged.Valid || !unchanged.Bool {
+	if moving || !unchanged.Valid || !unchanged.Bool {
 		_, err := tx.ExecContext(ctx, `UPDATE config_node SET name=?,status=?,config=?,remark=?,env_type=?,market_type=?,updated_at=UTC_TIMESTAMP() WHERE id=?`,
 			input.Name, *input.Status, input.Config, input.Remark, input.EnvType, marketType, id)
 		if err != nil {
@@ -204,6 +216,72 @@ func (s *Store) Update(ctx context.Context, id int64, input UpdateNodeRequest) (
 		return Node{}, err
 	}
 	return current, nil
+}
+
+// moveRegion 在全局版本锁保护下迁移大区及区服组，拒绝所有现有渠道绑定。
+func moveRegion(ctx context.Context, tx *sql.Tx, regionID, gameID int64) error {
+	var kind string
+	err := tx.QueryRowContext(ctx, "SELECT node_type FROM config_node WHERE id=?", gameID).Scan(&kind)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrInvalid
+	}
+	if err != nil {
+		return err
+	}
+	if kind != "game" {
+		return ErrInvalid
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT a.code FROM sdk_channel_app a
+		JOIN config_node sg ON (sg.id=a.prod_server_group_id OR sg.id=a.test_server_group_id)
+		WHERE sg.node_type='server_group' AND sg.region_id=? ORDER BY a.code LIMIT 20`, regionID)
+	if err != nil {
+		return err
+	}
+	var codes []string
+	for rows.Next() {
+		var code string
+		if err := rows.Scan(&code); err != nil {
+			rows.Close()
+			return err
+		}
+		codes = append(codes, code)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(codes) > 0 {
+		return fmt.Errorf("%w: %w；绑定渠道包（最多显示20个）：%s", ErrConflict, ErrRegionGameInUse, strings.Join(codes, "、"))
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE config_node SET game_id=?,updated_at=UTC_TIMESTAMP() WHERE id=?", gameID, regionID); err != nil {
+		return databaseError(err)
+	}
+	rows, err = tx.QueryContext(ctx, "SELECT id FROM config_node WHERE node_type='server_group' AND region_id=? ORDER BY id", regionID)
+	if err != nil {
+		return err
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE config_node SET game_id=?,updated_at=UTC_TIMESTAMP() WHERE node_type='server_group' AND region_id=?", gameID, regionID); err != nil {
+		return databaseError(err)
+	}
+	for _, id := range ids {
+		if err := recordChange(ctx, tx, id, "UPSERT"); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Delete 拒绝删除仍有子节点的配置并记录删除事件。

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 编辑抽屉保持展示层职责：表单校验、保存和关闭决策由父级工作区处理。
-import type { NodeForm, NodeType } from '../types'
+import type { NodeForm, NodeType, NodeSummary } from '../types'
 import ConfigSchemaEditor from '../../../components/ConfigSchemaEditor.vue'
 import { regionEnvLabels } from '../types'
 
@@ -11,6 +11,7 @@ defineProps<{
   saving: boolean
   creating: boolean
   form: NodeForm
+  gameOptions: NodeSummary[]
   labels: Record<NodeType, string>
   beforeClose: (done: () => void) => void
 }>()
@@ -29,7 +30,13 @@ const emit = defineEmits<{
         <el-form v-if="!detailLoading" label-position="top" class="node-form" autocomplete="off">
           <div class="form-grid">
             <el-form-item label="节点类型"><el-input :model-value="labels[form.nodeType]" disabled /></el-form-item>
-            <el-form-item label="父节点 ID（根据层级推导）"><el-input :model-value="String(form.parentId)" disabled /></el-form-item>
+            <el-form-item v-if="form.nodeType === 'region' && !creating" label="所属游戏" required>
+              <el-select v-model="form.parentId" filterable :disabled="saving" placeholder="请选择所属游戏">
+                <el-option v-for="game in gameOptions" :key="game.id" :label="game.name + ' (' + game.code + ')'" :value="game.id" />
+              </el-select>
+              <div class="muted form-tip">更换游戏会迁移下属区服组；须先解除渠道包绑定。</div>
+            </el-form-item>
+            <el-form-item v-else label="父节点 ID（根据层级推导）"><el-input :model-value="String(form.parentId)" disabled /></el-form-item>
             <el-form-item label="业务编码"><el-input v-model="form.code" :disabled="!creating" maxlength="128" autocomplete="off" /></el-form-item>
             <el-form-item label="节点名称"><el-input v-model="form.name" maxlength="128" show-word-limit autocomplete="off" /></el-form-item>
           </div>
