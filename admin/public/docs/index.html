@@ -335,9 +335,13 @@ Content-Type: text/plain
 <h3>请求 Header</h3>
 <p>Content-Type: application/json；x-timestamp（Unix 秒，允许前后 5 分钟）；x-nonce（16 位小写十六进制）；x-signature（64 位小写十六进制）。</p>
 <h3>唯一请求协议</h3>
-<p>顶层必须且只能包含 <code>game_code</code>、<code>region_code</code>、<code>server_group_code</code>、<code>event</code>、<code>event_time_ms</code>、<code>ext</code>。本期仅实现 <code>server_open</code>；event_time_ms 必填，正 int64 Unix 毫秒。旧 <code>ext.open_at_ms</code> 格式已移除。</p>
+<p>顶层必须且只能包含 <code>game_code</code>、<code>region_code</code>、<code>server_group_code</code>、<code>event</code>、<code>event_time_ms</code>、<code>ext</code>。默认支持 <code>server_open</code> 和 <code>server_online</code>（V0034），运行时以已发布事件目录为准；event_time_ms 必填，正 int64 Unix 毫秒。旧 <code>ext.open_at_ms</code> 格式已移除。</p>
 <pre><code>{"game_code":"game001","region_code":"region001","server_group_code":"group001","event":"server_open","event_time_ms":1793700000123,"ext":{"server_id":"1001","server_name":"一区","server_open_type":2}}</code></pre>
 <p><code>ext.server_id</code>、<code>ext.server_name</code> 必填；<code>server_open_type</code> 可选，1 表示自动开服、2 表示手动开服，不传时中台默认 2。只向启用且 eventReportChannel=wanxin 的渠道包发送 open_server_notice；平台 timestamp 为 event_time_ms 整除 1000 的秒级整数，event_time 为原始毫秒字符串。不传角色信息。</p>
+<h3>区服在线（server_online）</h3>
+<pre><code>{"game_code":"game001","region_code":"01","server_group_code":"test","event":"server_online","event_time_ms":1793700000123,"ext":{"server_id":"1001","server_name":"一区","online_count":128}}</code></pre>
+<p>区服在线人数上报。外层六字段必填；server_id、server_name、online_count 必填，五类终端在线人数均可选，均为非负 int64，允许 0；无真实值时省略，不传 null，不默认补 0，不传 profession_id/profession_name。仅向符合条件的方舟渠道包分发 online，timestamp 转为 Unix 秒；默认不归档（渠道包可自行选择，已配置全部事件的包仍会归档）。</p>
+<p>选填字段：<code>ios_online_count</code>、<code>android_online_count</code>、<code>pc_online_count</code>、<code>h5_online_count</code>、<code>other_online_count</code>。区服 ID、名称沿用开服事件字符串约束。</p>
 <h3>响应</h3>
 <pre><code>{"code":0,"message":"ok","data":{"total":2,"success":1,"failed":0,"skipped":1,"results":[{"app_code":"app001","status":"success"},{"app_code":"app002","status":"skipped","reason":"event_not_supported"}]}}</code></pre>
 <p>存在失败时 HTTP 502，data 保留逐包结果。无目标或全部跳过时 HTTP 200。无投递表、无自动重试；超时可能已有部分渠道包收到通知，重试可能重复通知。必须在测试环境确认平台接受无角色字段的开服报文。</p>

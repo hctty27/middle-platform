@@ -20,6 +20,7 @@
 |活跃|role_active|顶层 event_time_ms|
 |聊天|role_chat|顶层 event_time_ms|
 |开服|server_open|顶层 event_time_ms|
+|在线|server_online|顶层 event_time_ms|
 
 所有事件必须提供顶层 event_time_ms（正 int64，Unix 毫秒）。下线还必须提供 ext.login_at_ms（不得晚于 event_time_ms），它表示本次登录时间，并非旧协议兼容字段。只允许表中唯一事件名；旧事件名、旧时间字段、旧家族字段及字符串 active_value 均拒绝。所有事件必须在中台登记并启用，新事件还须配置对应平台映射。
 
@@ -87,7 +88,24 @@ chat_type、content、sender 必填；private 必传 recipient，不传 family�
 ```json
 {"game_code":"game001","region_code":"01","server_group_code":"test","event":"server_open","event_time_ms":1793700000123,"ext":{"server_id":"1001","server_name":"一区","server_open_type":2}}
 ```
-外层六字段必填；server_id、server_name 必填，server_open_type 可选（1 自动、2 手动，默认 2）。仅向符合条件的玩心渠道包分发；环境由大区确定。server_online 尚未实现。
+外层六字段必填；server_id、server_name 必填，server_open_type 可选（1 自动、2 手动，默认 2）。仅向符合条件的玩心渠道包分发；环境由大区确定。
+
+### 区服在线
+```json
+{"game_code":"game001","region_code":"01","server_group_code":"test","event":"server_online","event_time_ms":1793700000123,"ext":{"server_id":"1001","server_name":"一区","online_count":128}}
+```
+区服在线人数上报。外层六字段必填；server_id、server_name、online_count 必填，五类终端在线人数均可选，均为非负 int64，允许 0；无真实值时省略，不传 null，不默认补 0，不传 profession_id/profession_name。仅向符合条件的方舟渠道包分发 online，timestamp 转为 Unix 秒；默认不归档（渠道包可自行选择，已配置全部事件的包仍会归档）。
+
+| ext 字段 | 类型 | 要求 |
+|---|---|---|
+| server_id | string | 必填，区服 ID（1–128 字符，首尾无空白） |
+| server_name | string | 必填，区服名（1–256 字符，首尾无空白） |
+| online_count | 非负 int64 | 必填，总在线人数 |
+| ios_online_count | 非负 int64 | 可选，iOS 在线人数 |
+| android_online_count | 非负 int64 | 可选，Android 在线人数 |
+| pc_online_count | 非负 int64 | 可选，PC 在线人数 |
+| h5_online_count | 非负 int64 | 可选，H5 在线人数 |
+| other_online_count | 非负 int64 | 可选，其他 在线人数 |
 
 ## 5. Java SDK
 
@@ -95,6 +113,8 @@ chat_type、content、sender 必填；private 必传 recipient，不传 family�
 sdk.reportEvent(appId, "role_login", loginAtMs, ext);
 Map<String, Object> result = sdk.reportServerEvent(
     gameCode, regionCode, serverGroupCode, "server_open", openAtMs, ext);
+// onlineExt 包含 server_id、server_name、online_count 及可选终端人数
+sdk.reportServerEvent(gameCode, regionCode, serverGroupCode, "server_online", onlineAtMs, onlineExt);
 ```
 
 Java SDK 只保留带 long eventTimeMs 的新方法；不再提供旧重载。ext 不放事件主时间字段。使用实际发生时间，不要在重试时替换为当前时间。
@@ -103,7 +123,7 @@ Java SDK 只保留带 long eventTimeMs 的新方法；不再提供旧重载。ex
 
 角色/聊天成功 HTTP 200、{"code":0,"message":"success","data":true}。参数错误 400、验签失败 401、渠道关闭 403、未找到 404、配置不支持 422、平台失败 502、超时 504。区服成功 HTTP 200，data 为 env、total、success、failed、skipped、results；存在失败时 HTTP 502 并保留逐包结果。重复上报可能重复投递；超时不代表未送达。
 
-游戏已切换新协议。部署中台前先执行 V0028、V0029 数据库脚本，再部署服务端；先在测试环境验证七类事件及平台实际接收，再发布生产。平台 event/ext、字段类型、单位、业务默认值和签名不变。完整机器可读定义见 game-server.openapi.json。
+游戏已切换新协议。部署中台前先执行 V0028、V0029 数据库脚本，再部署服务端；已升级至 V0033 的库执行 V0034 后可上报区服在线，无需新增接口或修改 SDK；先在测试环境验证八类默认事件及平台实际接收，再发布生产。平台 event/ext、字段类型、单位、业务默认值和签名不变。完整机器可读定义见 game-server.openapi.json。
 
 
 > V0030：本文件字段列表为初始默认定义。中台管理后台「事件管理 → 事件定义」的已发布 Schema 为运行时校验依据。标准事件与自定义事件共用 Schema 校验器，修改字段前应与游戏开发方确认，平台映射独立维护。
