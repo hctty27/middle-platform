@@ -442,13 +442,23 @@ CREATE DATABASE manual_seconds_access CHARACTER SET utf8mb4 COLLATE utf8mb4_0900
     mysql(database="manual_event_upgrade", script=event_migration)
     mysql(database="manual_event_upgrade", script=standard_migration)
     mysql(database="manual_event_upgrade", script=standard_migration)
+    mysql(database="manual_event_upgrade", script=source("db/incremental/V0032__event_default_archive.sql"))
+    online_migration = source("db/incremental/V0034__server_online_event.sql")
+    mysql(database="manual_event_upgrade", script=online_migration)
+    mysql(database="manual_event_upgrade", script=online_migration)
+    mysql(database="manual_fresh", script=online_migration)
     for database in ("manual_fresh", "manual_event_upgrade"):
+        assert_sql(f"""SELECT COUNT(*) FROM {database}.sdk_event_definition
+          WHERE event_scope='server' AND event_code='server_online' AND default_archive=0
+          AND JSON_LENGTH(ext_schema,'$.required')=3
+          AND JSON_CONTAINS(JSON_EXTRACT(ext_schema,'$.required'),JSON_QUOTE('online_count'))=1
+          AND JSON_CONTAINS_PATH(ext_schema,'one','$.properties.profession_id','$.properties.profession_name')=0""", "1")
         assert_sql(f"""SELECT COUNT(*) FROM information_schema.columns
           WHERE table_schema='{database}' AND table_name IN
           ('sdk_event_definition','sdk_event_platform','sdk_platform_event_mapping')
           AND column_name IN ('created_at','updated_at') AND data_type='datetime'
           AND datetime_precision=0""", "6")
-        assert_sql(f"SELECT COUNT(*) FROM {database}.sdk_event_definition WHERE enabled=1 AND validation_mode='schema'", "7")
+        assert_sql(f"SELECT COUNT(*) FROM {database}.sdk_event_definition WHERE enabled=1 AND validation_mode='schema'", "8")
         assert_sql(f"SELECT COUNT(*) FROM {database}.sdk_event_platform WHERE enabled=1 AND protocol_code='legacy_openapi_v1'", "2")
         assert_sql(f"SELECT COUNT(*) FROM {database}.sdk_platform_event_mapping WHERE enabled=1 AND version=2", "8")
         assert_sql(f"""SELECT CONCAT(p.code,':',d.event_scope,':',d.event_code,':',m.platform_event)
@@ -458,7 +468,7 @@ CREATE DATABASE manual_seconds_access CHARACTER SET utf8mb4 COLLATE utf8mb4_0900
           ORDER BY p.code,d.event_code""",
           "fangzhou:game:role_active:role_login\nfangzhou:game:role_chat:chat\nfangzhou:game:role_create:role_create\n"
           "fangzhou:game:role_create_effective:role_create_effective\nfangzhou:game:role_login:login\n"
-          "fangzhou:game:role_offline:offline\nwanxin:game:role_chat:chat\nwanxin:server:server_open:open_server_notice")
+          "fangzhou:game:role_offline:offline\nfangzhou:server:server_online:online\nwanxin:game:role_chat:chat\nwanxin:server:server_open:open_server_notice")
     # 比较全量和增量的实际映射数据，而非只验证表存在。
     def catalog_rows(database):
         return mysql(f"""SELECT p.code,d.event_scope,d.event_code,d.aliases,d.validation_mode,
@@ -481,7 +491,7 @@ CREATE DATABASE manual_seconds_access CHARACTER SET utf8mb4 COLLATE utf8mb4_0900
       (platform_id,definition_id,platform_event,mapping_config)
       VALUES(999999,999999,'invalid',JSON_ARRAY());""", ok=False)
     mysql(database="manual_event_upgrade", script=event_migration, ok=False)
-    assert_sql("SELECT COUNT(*) FROM manual_event_upgrade.sdk_platform_event_mapping", "8")
+    assert_sql("SELECT COUNT(*) FROM manual_event_upgrade.sdk_platform_event_mapping", "9")
 
     print("通过：手动 SQL 初始化、升级、现有事件绑定保留、GTID 与数据库约束", flush=True)
 
