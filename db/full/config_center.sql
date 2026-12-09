@@ -198,12 +198,14 @@ CREATE TABLE sdk_event_definition (
  validation_mode VARCHAR(24) COLLATE utf8mb4_bin NOT NULL DEFAULT 'schema',
  ext_schema JSON NOT NULL,
  enabled TINYINT NOT NULL DEFAULT 1,
+ default_archive TINYINT NOT NULL DEFAULT 0 COMMENT '新建渠道包时是否默认保存',
  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
  UNIQUE KEY uk_sdk_event_definition (event_scope,event_code),
  CHECK (event_scope IN ('game','server')),
  CHECK (validation_mode IN ('schema','legacy_role','legacy_server','legacy_chat')),
  CHECK (enabled IN (0,1)),
+ CHECK (default_archive IN (0,1)),
  CHECK (JSON_TYPE(aliases)='ARRAY'),
  CHECK (JSON_TYPE(ext_schema)='OBJECT')
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='SDK事件定义';
@@ -352,3 +354,7 @@ CREATE TABLE sdk_event_archive (
  KEY idx_app_event_time (channel_app_id, env, event_type, created_at),
  CONSTRAINT chk_archive_env CHECK (env IN ('test','prod'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- 新建渠道包默认保存事件
+UPDATE sdk_event_definition SET default_archive=1
+WHERE event_scope='game' AND event_code IN ('role_create','role_login','role_offline');
