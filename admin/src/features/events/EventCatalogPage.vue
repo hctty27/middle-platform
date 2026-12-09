@@ -7,7 +7,7 @@ import EventMappingEditor from './EventMappingEditor.vue'
 import EventSchemaEditor from './EventSchemaEditor.vue'
 
 type Scope = 'game' | 'server'
-interface Definition { scope: Scope; code: string; name: string; aliases: string[]; validationMode: string; schema: unknown; enabled: boolean }
+interface Definition { scope: Scope; code: string; name: string; aliases: string[]; validationMode: string; schema: unknown; enabled: boolean; defaultArchive: boolean }
 interface Platform { code: string; name: string; protocol: string; enabled: boolean }
 interface Mapping { scope: Scope; eventCode: string; platformCode: string; platformEvent: string; rules: unknown; enabled: boolean; version?: number }
 interface Catalog { revision: string; definitions: Definition[]; platforms: Platform[]; mappings: Mapping[] }
@@ -73,7 +73,7 @@ function parseSafe(text: string): unknown {
 const editKind = ref<'definitions' | 'platforms' | 'mappings'>('definitions')
 const editing = ref(false)
 const originalKey = ref('')
-const definition = ref<Definition>({ scope:'game',code:'',name:'',aliases:[],validationMode:'schema',schema:{},enabled:true })
+const definition = ref<Definition>({ scope:'game',code:'',name:'',aliases:[],validationMode:'schema',schema:{},enabled:true,defaultArchive:false })
 const platform = ref<Platform>({code:'',name:'',protocol:'legacy_openapi_v1',enabled:true})
 const mapping = ref<Mapping>({scope:'game',eventCode:'',platformCode:'',platformEvent:'',rules:[],enabled:true})
 const jsonText = ref('')
@@ -82,7 +82,7 @@ const editorError = ref('')
 const reusableMappings = computed(() => (draft.value?.mappings ?? []).filter(m => mapKey(m) !== originalKey.value).map(m => ({key:mapKey(m),label:m.platformCode+' / '+m.eventCode+' → '+m.platformEvent,rules:m.rules})))
 function openDefinition(row?: Definition) {
   editKind.value = 'definitions'; originalKey.value = row ? defKey(row) : ''
-  definition.value = row ? clone(row) : {scope:'game',code:'',name:'',aliases:[],validationMode:'schema',schema:{type:'object',additionalProperties:false,properties:{},required:[]},enabled:true}
+  definition.value = row ? clone(row) : {scope:'game',code:'',name:'',aliases:[],validationMode:'schema',schema:{type:'object',additionalProperties:false,properties:{},required:[]},enabled:true,defaultArchive:false}
   jsonText.value = pretty(definition.value.schema); editorError.value=''; editing.value = true
 }
 function openPlatform(row?: Platform) {
@@ -552,6 +552,7 @@ onMounted(()=>void reload())
      <el-table-column prop="scope" label="类型" width="95"/>
      <el-table-column prop="validationMode" label="校验模式" min-width="130"/>
      <el-table-column label="启用" width="85"><template #default="{row}"><el-switch v-model="row.enabled"/></template></el-table-column>
+     <el-table-column label="默认保存" width="100"><template #default="{row}"><el-switch v-model="row.defaultArchive"/></template></el-table-column>
      <el-table-column label="操作" width="130"><template #default="{row}"><el-button link type="primary" @click="openDefinition(row)">编辑</el-button><el-button link type="danger" :disabled="builtIn(row)" @click="removeDefinition(row)">删除</el-button></template></el-table-column>
     </el-table>
     <el-table v-if="tab==='platforms'" :data="platforms" stripe>
@@ -620,6 +621,7 @@ onMounted(()=>void reload())
      <p class="muted">使用字段编辑维护嵌套参数、类型、必填、枚举、范围和条件校验；复杂规则可切换高级 JSON。title、description、examples 仅用于说明，不参与参数校验。</p>
      <el-form-item label="参数 Schema" label-width="105px"><EventSchemaEditor v-if="editing && definition.validationMode === 'schema'" v-model="jsonText" /><el-input v-else v-model="jsonText" type="textarea" :rows="8" disabled spellcheck="false"/></el-form-item>
      <el-form-item label="启用"><el-switch v-model="definition.enabled"/></el-form-item>
+     <el-form-item label="默认保存"><el-switch v-model="definition.defaultArchive"/><span class="muted">仅影响新建渠道包的初始选择</span></el-form-item>
     </template>
     <template v-else-if="editKind==='platforms'">
      <el-form-item label="平台编码"><el-input v-model="platform.code" :disabled="!!originalKey"/></el-form-item><el-form-item label="平台名称"><el-input v-model="platform.name"/></el-form-item><el-form-item label="协议">{{platform.protocol}}</el-form-item><el-form-item label="启用"><el-switch v-model="platform.enabled"/></el-form-item>

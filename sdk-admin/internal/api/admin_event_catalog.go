@@ -25,6 +25,7 @@ type eventAdminDefinition struct {
  ValidationMode string `json:"validationMode"`
  Schema json.RawMessage `json:"schema"`
  Enabled *bool `json:"enabled"`
+ DefaultArchive *bool `json:"defaultArchive"`
 }
 type eventAdminPlatform struct {
  Code string `json:"code"`
@@ -56,15 +57,15 @@ func registerEventAdminRoutes(mux *http.ServeMux,db *sql.DB){
 
 func readEventCatalog(ctx context.Context,q eventconfig.Queryer)(eventAdminCatalog,error){
  c:=eventAdminCatalog{Definitions:[]eventAdminDefinition{},Platforms:[]eventAdminPlatform{},Mappings:[]eventAdminMapping{}}
- rows,err:=q.QueryContext(ctx,`SELECT event_scope,event_code,event_name,aliases,validation_mode,ext_schema,enabled FROM sdk_event_definition ORDER BY event_scope,event_code`)
+ rows,err:=q.QueryContext(ctx,`SELECT event_scope,event_code,event_name,aliases,validation_mode,ext_schema,enabled,default_archive FROM sdk_event_definition ORDER BY event_scope,event_code`)
  if err!=nil{return c,err}
  for rows.Next(){
   var d eventAdminDefinition
   var aliases []byte
-  var enabled bool
-  if err=rows.Scan(&d.Scope,&d.Code,&d.Name,&aliases,&d.ValidationMode,&d.Schema,&enabled);err!=nil{rows.Close();return c,err}
+  var enabled, defaultArchive bool
+  if err=rows.Scan(&d.Scope,&d.Code,&d.Name,&aliases,&d.ValidationMode,&d.Schema,&enabled,&defaultArchive);err!=nil{rows.Close();return c,err}
   if err=json.Unmarshal(aliases,&d.Aliases);err!=nil{rows.Close();return c,err}
-  d.Enabled=&enabled;c.Definitions=append(c.Definitions,d)
+  d.Enabled=&enabled;d.DefaultArchive=&defaultArchive;c.Definitions=append(c.Definitions,d)
  }
  err=rows.Err();rows.Close();if err!=nil{return c,err}
  rows,err=q.QueryContext(ctx,`SELECT code,name,protocol_code,enabled FROM sdk_event_platform ORDER BY code`)
@@ -143,9 +144,9 @@ func stageEventCatalog(ctx context.Context,tx *sql.Tx,old,c eventAdminCatalog)er
  defs:=map[string]bool{};platforms:=map[string]bool{};mappings:=map[string]bool{}
  for _,d:=range c.Definitions{
   aliases,err:=json.Marshal(d.Aliases);if err!=nil{return err}
-  _,err=tx.ExecContext(ctx,`INSERT INTO sdk_event_definition(event_scope,event_code,event_name,aliases,validation_mode,ext_schema,enabled)
- VALUES(?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE event_name=VALUES(event_name),aliases=VALUES(aliases),
- validation_mode=VALUES(validation_mode),ext_schema=VALUES(ext_schema),enabled=VALUES(enabled)`,d.Scope,d.Code,d.Name,aliases,d.ValidationMode,[]byte(d.Schema),*d.Enabled)
+  _,err=tx.ExecContext(ctx,`INSERT INTO sdk_event_definition(event_scope,event_code,event_name,aliases,validation_mode,ext_schema,enabled,default_archive)
+ VALUES(?,?,?,?,?,?,?,COALESCE(?,0)) ON DUPLICATE KEY UPDATE event_name=VALUES(event_name),aliases=VALUES(aliases),
+ validation_mode=VALUES(validation_mode),ext_schema=VALUES(ext_schema),enabled=VALUES(enabled),default_archive=COALESCE(?,default_archive)`,d.Scope,d.Code,d.Name,aliases,d.ValidationMode,[]byte(d.Schema),*d.Enabled,d.DefaultArchive,d.DefaultArchive)
   if err!=nil{return err};defs[definitionKey(d.Scope,d.Code)]=true
  }
  for _,p:=range c.Platforms{
