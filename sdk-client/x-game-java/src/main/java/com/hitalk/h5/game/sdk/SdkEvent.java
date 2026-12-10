@@ -137,6 +137,39 @@ public final class SdkEvent {
         return new SdkEvent("server_open", openAtMs, ext, false);
     }
 
+    public static SdkEvent serverOnline(int serverId, String serverName, long onlineCount, long reportAtMs) {
+        return serverOnline(serverId, serverName, onlineCount, reportAtMs, null, null, null, null, null);
+    }
+
+    public static SdkEvent serverOnline(int serverId, String serverName, long onlineCount, long reportAtMs,
+                                        Long iosOnlineCount, Long androidOnlineCount, Long pcOnlineCount,
+                                        Long h5OnlineCount, Long otherOnlineCount) {
+        String validName = trimCode(serverName, MAX_SERVER_NAME_CHARS);
+        if (serverId <= 0 || validName == null || onlineCount < 0 || reportAtMs <= 0) {
+            throw new IllegalArgumentException("区服事件参数不合法");
+        }
+        Map<String, Object> ext = new LinkedHashMap<>();
+        ext.put("server_id", String.valueOf(serverId));
+        ext.put("server_name", validName);
+        ext.put("online_count", onlineCount);
+        putOptionalNonNegative(ext, "ios_online_count", iosOnlineCount);
+        putOptionalNonNegative(ext, "android_online_count", androidOnlineCount);
+        putOptionalNonNegative(ext, "pc_online_count", pcOnlineCount);
+        putOptionalNonNegative(ext, "h5_online_count", h5OnlineCount);
+        putOptionalNonNegative(ext, "other_online_count", otherOnlineCount);
+        return new SdkEvent("server_online", reportAtMs, ext, false);
+    }
+
+    private static void putOptionalNonNegative(Map<String, Object> ext, String key, Long value) {
+        if (value == null) {
+            return;
+        }
+        if (value < 0) {
+            throw new IllegalArgumentException("区服事件参数不合法");
+        }
+        ext.put(key, value);
+    }
+
     private static void requireChatSender(SdkRole sender, String content, long sentAtMs) {
         if (sender == null
                 || sender.getRoleLevel() == null

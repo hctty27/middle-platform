@@ -60,12 +60,14 @@ public class SdkAsyncTest {
             assertTrue(eventLatch.await(5, TimeUnit.SECONDS));
 
             async.submitServerEvent(okClient, "xl", "cn", "s1", SdkEvent.serverOpen(1, "一区", false, 1793700000300L));
+            async.submitServerEvent(okClient, "xl", "cn", "s1", SdkEvent.serverOnline(1, "一区", 42L, 1793700000350L));
             async.submitEvent(null, "app001", SdkEvent.roleCreate(role, 1793700000400L));
             assertEquals(1L, async.getSkippedUnconfiguredCount());
 
             async.shutdown();
-            assertEquals(1, infos.size());
-            assertTrue(infos.get(0).contains("server_open事件上报完成"));
+            assertEquals(2, infos.size());
+            assertTrue(infos.stream().anyMatch(m -> m.contains("server_open事件上报完成") && m.contains("openType=2")));
+            assertTrue(infos.stream().anyMatch(m -> m.contains("server_online事件上报完成") && m.contains("onlineCount=42") && !m.contains("openType=")));
             assertTrue(warns.stream().anyMatch(w -> w.contains("未配置中台SDK")));
             assertFalse(String.join("\n", warns).contains("super-secret-value"));
         } finally {

@@ -185,13 +185,21 @@ final class SdkAsync {
                                  String serverGroupCode, SdkEvent event) {
         try {
             Map<String, Object> report = client.reportServerEvent(gameCode, regionCode, serverGroupCode, event);
-            infoLogger.accept("[sdk-event] " + event.getName() + "事件上报完成，areaId=" + event.getExt().get("server_id")
-                    + "，openType=" + event.getExt().get("server_open_type")
-                    + "，env=" + report.get("env")
-                    + "，total=" + report.get("total")
-                    + "，success=" + report.get("success")
-                    + "，failed=" + report.get("failed")
-                    + "，skipped=" + report.get("skipped"));
+            StringBuilder detail = new StringBuilder();
+            detail.append("[sdk-event] ").append(event.getName())
+                    .append("事件上报完成，areaId=").append(event.getExt().get("server_id"));
+            if (event.getExt().containsKey("server_open_type")) {
+                detail.append("，openType=").append(event.getExt().get("server_open_type"));
+            }
+            if (event.getExt().containsKey("online_count")) {
+                detail.append("，onlineCount=").append(event.getExt().get("online_count"));
+            }
+            detail.append("，env=").append(report.get("env"))
+                    .append("，total=").append(report.get("total"))
+                    .append("，success=").append(report.get("success"))
+                    .append("，failed=").append(report.get("failed"))
+                    .append("，skipped=").append(report.get("skipped"));
+            infoLogger.accept(detail.toString());
         } catch (Exception e) {
             recordEventFailure(event.getName(), e);
         }

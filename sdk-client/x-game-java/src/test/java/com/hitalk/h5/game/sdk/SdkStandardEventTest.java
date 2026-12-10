@@ -85,6 +85,26 @@ public class SdkStandardEventTest {
         assertEquals("7", serverOpen.getExt().get("server_id"));
         assertEquals("七区", serverOpen.getExt().get("server_name"));
         assertEquals(1, serverOpen.getExt().get("server_open_type"));
+
+        SdkEvent serverOnlineMinimal = SdkEvent.serverOnline(7, " 七区 ", 128L, 1793700001400L);
+        assertEquals("server_online", serverOnlineMinimal.getName());
+        assertFalse(serverOnlineMinimal.isChatTraffic());
+        assertEquals(1793700001400L, serverOnlineMinimal.getEventTimeMs());
+        assertEquals("7", serverOnlineMinimal.getExt().get("server_id"));
+        assertEquals("七区", serverOnlineMinimal.getExt().get("server_name"));
+        assertEquals(128L, serverOnlineMinimal.getExt().get("online_count"));
+        assertFalse(serverOnlineMinimal.getExt().containsKey("ios_online_count"));
+        assertFalse(serverOnlineMinimal.getExt().containsKey("android_online_count"));
+        assertFalse(serverOnlineMinimal.getExt().containsKey("pc_online_count"));
+        assertFalse(serverOnlineMinimal.getExt().containsKey("h5_online_count"));
+        assertFalse(serverOnlineMinimal.getExt().containsKey("other_online_count"));
+
+        SdkEvent serverOnlineTerminal = SdkEvent.serverOnline(7, "七区", 10L, 1793700001500L, 0L, 4L, 2L, null, 4L);
+        assertEquals(0L, serverOnlineTerminal.getExt().get("ios_online_count"));
+        assertEquals(4L, serverOnlineTerminal.getExt().get("android_online_count"));
+        assertEquals(2L, serverOnlineTerminal.getExt().get("pc_online_count"));
+        assertFalse(serverOnlineTerminal.getExt().containsKey("h5_online_count"));
+        assertEquals(4L, serverOnlineTerminal.getExt().get("other_online_count"));
     }
 
     @Test
@@ -116,6 +136,31 @@ public class SdkStandardEventTest {
         try {
             SdkEvent.serverOpen(1, String.join("", Collections.nCopies(257, "a")), false, 1000L);
             fail("expected oversized server name rejection");
+        } catch (IllegalArgumentException expected) {
+        }
+        try {
+            SdkEvent.serverOnline(1, "一区", -1L, 1000L);
+            fail("expected negative online_count rejection");
+        } catch (IllegalArgumentException expected) {
+        }
+        try {
+            SdkEvent.serverOnline(1, "一区", 1L, 1000L, null, null, -1L, null, null);
+            fail("expected negative terminal count rejection");
+        } catch (IllegalArgumentException expected) {
+        }
+        try {
+            SdkEvent.serverOnline(0, "一区", 1L, 1000L);
+            fail("expected invalid serverId rejection");
+        } catch (IllegalArgumentException expected) {
+        }
+        try {
+            SdkEvent.serverOnline(1, "  ", 1L, 1000L);
+            fail("expected blank serverName rejection");
+        } catch (IllegalArgumentException expected) {
+        }
+        try {
+            SdkEvent.serverOnline(1, "一区", 1L, 0L);
+            fail("expected non-positive reportAtMs rejection");
         } catch (IllegalArgumentException expected) {
         }
     }
