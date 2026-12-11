@@ -51,7 +51,7 @@ func TestOrderStoreLifecycle(t *testing.T) {
 	if _, err = db.ExecContext(ctx, "ALTER TABLE game_order ADD COLUMN paid_amount BIGINT UNSIGNED DEFAULT NULL"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.ExecContext(ctx, "ALTER TABLE game_order DROP CHECK chk_order_notify, ADD CONSTRAINT chk_order_notify CHECK (notify_status IN (0,1,2,3))"); err != nil { t.Fatal(err) }
+	if _, err = db.ExecContext(ctx, "ALTER TABLE game_order DROP CHECK chk_order_notify, ADD CONSTRAINT chk_order_notify CHECK (notify_status IN (0,1,2,3,4))"); err != nil { t.Fatal(err) }
 	repo := NewOrderStore(db)
 	userID, areaID, openID := int64(2147483647), int64(2), "openid"
 	source := model.Order{AppID: "app1", GameID: 1, Env: "test", GameOrderID: "g1", Amount: 600, Attach: "", UserID: &userID, AreaID: &areaID, OpenID: &openID, GameNotifyURL: "https://game.example.com/notify"}
@@ -137,6 +137,12 @@ func TestOrderStoreLifecycle(t *testing.T) {
 	if _, err = db.ExecContext(ctx, "UPDATE game_order SET next_notify_at=UTC_TIMESTAMP() WHERE id=?", h.ID); err != nil { t.Fatal(err) }
 	if got, err := repo.ClaimCandidate(ctx, model.NotifyCandidate{ID:h.ID,GameNotifyURL:h.GameNotifyURL}); err != nil || got != nil { t.Fatalf("held claim: %+v %v", got, err) }
 	if err := repo.CompleteNotify(ctx,h.ID,0,nil); !errors.Is(err,model.ErrNotifyResultNotApplied) { t.Fatalf("held completion: %v",err) }
+	if _, err = db.ExecContext(ctx, "UPDATE game_order SET notify_status=4,last_notify_error='verified abnormal' WHERE id=?", h.ID); err != nil { t.Fatal(err) }
+	if err = repo.ConfirmPayment(ctx, h.ID, "held-platform", paidAt, 300, false); err != nil { t.Fatal(err) }
+	h, err = repo.ByID(ctx, h.ID)
+	if err != nil || h.NotifyStatus != 4 { t.Fatalf("rejected callback changed state: %+v %v", h, err) }
+	if got, err := repo.ClaimCandidate(ctx, model.NotifyCandidate{ID:h.ID,GameNotifyURL:h.GameNotifyURL}); err != nil || got != nil { t.Fatalf("rejected claim: %+v %v", got, err) }
+	if err := repo.CompleteNotify(ctx,h.ID,0,nil); !errors.Is(err,model.ErrNotifyResultNotApplied) { t.Fatalf("rejected completion: %v",err) }
 	claimed, err := repo.ClaimDue(ctx)
 	if err != nil {
 		t.Fatal(err)

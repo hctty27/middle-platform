@@ -58,7 +58,7 @@ func TestConcurrentNotifyClaims(t *testing.T) {
 	if _, err = first.ExecContext(ctx, "ALTER TABLE game_order ADD COLUMN paid_amount BIGINT UNSIGNED DEFAULT NULL"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = first.ExecContext(ctx, "ALTER TABLE game_order DROP CHECK chk_order_notify, ADD CONSTRAINT chk_order_notify CHECK (notify_status IN (0,1,2,3))"); err != nil { t.Fatal(err) }
+	if _, err = first.ExecContext(ctx, "ALTER TABLE game_order DROP CHECK chk_order_notify, ADD CONSTRAINT chk_order_notify CHECK (notify_status IN (0,1,2,3,4))"); err != nil { t.Fatal(err) }
 	stores := []*OrderStore{NewOrderStore(first), NewOrderStore(second)}
 	// Concurrent inserts exercise the unique-key duplicate path on both stores.
 	userID, areaID, openID := int64(1), int64(2), "openid"
