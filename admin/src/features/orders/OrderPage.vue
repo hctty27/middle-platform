@@ -34,6 +34,7 @@ interface Stats {
   paidAmount: string
   pending: number
   failed: number
+  manualPending: number
   paidNotified: number
 }
 const env = ref('prod')
@@ -71,8 +72,9 @@ function money(value: string | number) {
   return '¥' + (cents / 100n).toLocaleString('zh-CN') + '.' + (cents % 100n).toString().padStart(2, '0')
 }
 function notifyLabel(o: Order) {
-  return o.paymentStatus === 0 ? '未触发' : o.notifyStatus === 1 ? '通知成功' : o.notifyStatus === 2 ? '通知失败' : '待通知'
+  return o.paymentStatus === 0 ? '未触发' : o.notifyStatus === 1 ? '通知成功' : o.notifyStatus === 2 ? '通知失败' : o.notifyStatus === 3 ? '待人工发货' : '待通知'
 }
+function canManual(o: Order) { return o.paymentStatus === 1 && o.notifyStatus === 3 }
 function canRetry(o: Detail) {
   return o.paymentStatus === 1 && o.notifyStatus === 2 && !!o.nextNotifyAt
 }
@@ -81,6 +83,7 @@ const cards = computed(() => [
   { label: '今日支付订单', value: stats.value?.paid ?? '—' },
   { label: '今日支付金额', value: stats.value ? money(stats.value.paidAmount) : '—' },
   { label: '已支付待通知', value: stats.value?.pending ?? '—' },
+  { label: '待人工发货', value: stats.value?.manualPending ?? '—' },
   { label: '通知失败（含历史）', value: stats.value?.failed ?? '—' },
   { label: '今日支付订单通知成功率', value: stats.value?.paid ? (stats.value.paidNotified / stats.value.paid * 100).toFixed(2) + '%' : '—' }
 ])
@@ -184,6 +187,24 @@ async function openDetail(row: Order) {
     if (seq === detailSeq) detailLoading.value = false
   }
 }
+async function manualFulfillment(row: Order) {
+  const gameId = props.gameId
+  if (!gameId || !canManual(row) || retrying.value) return
+  retrying.value = true
+  try {
+    await ElMessageBox.confirm(`请核实平台交易后确认发货。下单金额：${money(row.amount)}；支付金额：${row.paidAmount == null ? '—' : money(row.paidAmount)}。游戏仍按下单金额发货。`, '确认手动发货', { type: 'warning', confirmButtonText: '确认发货' })
+    if (gameId !== props.gameId) return
+    await sdkAdminApi.post('/admin/orders/' + encodeURIComponent(row.id) + '/manual-fulfillment', undefined, { params: { gameId } })
+    ElMessage.success('已安排人工发货')
+    if (gameId === props.gameId) {
+      if (drawer.value && detail.value?.id === row.id) void openDetail(row)
+      void loadList(cursors.value[cursors.value.length - 1] ?? '')
+      void loadStats()
+    }
+  } catch (e) {
+    if (e !== 'cancel' && e !== 'close') ElMessage.warning(apiErrorMessage(e, '安排人工发货失败'))
+  } finally { retrying.value = false }
+}
 async function retry() {
   const row = detail.value
   const gameId = props.gameId
@@ -239,7 +260,7 @@ onBeforeUnmount(() => { ++listSeq; ++statSeq; ++detailSeq; listController?.abort
       </el-form-item>
       <el-form-item label="通知">
         <el-select v-model="notification" style="width: 120px">
-          <el-option label="全部" value="" /><el-option label="待通知" value="0" /><el-option label="成功" value="1" /><el-option label="失败" value="2" />
+          <el-option label="全部" value="" /><el-option label="待通知" value="0" /><el-option label="成功" value="1" /><el-option label="失败" value="2" /><el-option label="待人工发货" value="3" />
         </el-select>
       </el-form-item>
       <el-form-item label="创建日期">
@@ -270,7 +291,7 @@ onBeforeUnmount(() => { ++listSeq; ++statSeq; ++detailSeq; listController?.abort
       <el-table-column prop="notifyAttempts" label="领取次数" width="95" />
       <el-table-column label="创建时间" min-width="175"><template #default="{ row }">{{ displayTime(row.createdAt) }}</template></el-table-column>
       <el-table-column label="支付时间" min-width="175"><template #default="{ row }">{{ displayTime(row.paidAt) }}</template></el-table-column>
-      <el-table-column label="操作" width="85" fixed="right"><template #default="{ row }"><el-button link type="primary" @click="openDetail(row)">详情</el-button></template></el-table-column>
+      <el-table-column label="操作" width="155" fixed="right"><template #default="{ row }"><el-button link type="primary" @click="openDetail(row)">详情</el-button><el-button v-if="canManual(row)" link type="warning" :disabled="retrying" @click="manualFulfillment(row)">手动发货</el-button></template></el-table-column>
     </el-table>
     <div class="order-pagination">
       <el-button :disabled="cursors.length <= 1 || loading" @click="previous">上一页</el-button>
@@ -299,6 +320,7 @@ onBeforeUnmount(() => { ++listSeq; ++statSeq; ++detailSeq; listController?.abort
           <el-descriptions-item label="最近通知错误">{{ detail.lastNotifyError || '—' }}</el-descriptions-item>
           <el-descriptions-item label="透传参数"><pre class="order-attach">{{ detail.attach }}</pre></el-descriptions-item>
         </el-descriptions>
+        <el-button v-if="detail && canManual(detail)" class="order-retry" type="warning" :loading="retrying" @click="manualFulfillment(detail)">手动发货</el-button>
         <el-button v-if="detail && canRetry(detail)" class="order-retry" type="warning" :loading="retrying" @click="retry">重试发货通知</el-button>
       </div>
     </el-drawer>
