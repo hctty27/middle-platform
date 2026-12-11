@@ -36,17 +36,22 @@ type Publisher struct {
 }
 
 func New(ctx context.Context, cfg settings.EventArchive) (*Publisher, error) {
+	return newPublisher(ctx,cfg,"middle-platform-sdk-service-event-archive")
+}
+
+func newPublisher(ctx context.Context,cfg settings.EventArchive,name string, extra ...nats.Option) (*Publisher,error) {
 	if !cfg.Enabled {
 		return nil, nil
 	}
 	connectTimeout, _ := time.ParseDuration(cfg.ConnectTimeout)
 	publishTimeout, _ := time.ParseDuration(cfg.PublishTimeout)
-	conn, err := nats.Connect(cfg.URL,
-		nats.Name("middle-platform-sdk-service-event-archive"),
+	opts := []nats.Option{
+		nats.Name(name),
 		nats.Timeout(connectTimeout),
 		nats.MaxReconnects(-1),
 		nats.ReconnectWait(2*time.Second),
-	)
+	}
+	conn, err := nats.Connect(cfg.URL,append(opts,extra...)...)
 	if err != nil {
 		return nil, fmt.Errorf("连接 NATS 失败: %w", err)
 	}
