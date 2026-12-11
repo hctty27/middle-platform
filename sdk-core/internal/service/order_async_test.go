@@ -108,3 +108,22 @@ func TestConcurrentCallbacksOnlyConfirmPayment(t *testing.T) {
 		t.Fatalf("callback state mismatch: %+v confirmations=%d", orders.order, orders.confirmations)
 	}
 }
+
+func TestAmountMismatchCallbackAcknowledgedAndHeld(t *testing.T) {
+	orders := &asyncOrderRepo{order: model.Order{ID: 17, AppID: "app1001", GameOrderID: "game-1", Env: "prod", Amount: 100, Attach: "item-1"}}
+	svc := &OrderService{Orders: orders, PlatformSecretReader: asyncPlatformSecret{}}
+	cb := model.PaymentCallback{OrderNo: "platform-1", GameOrderID: "game-1", Amount: 30, Attach: "item-1", PaidAt: "2026-11-02T13:00:00Z"}
+	ts := strconv.FormatInt(time.Now().Unix(), 10)
+	nonce := "0123456789abcdef"
+	parts := []string{cb.OrderNo, cb.GameOrderID, "test-platform-secret", nonce, ts}
+	sort.Strings(parts)
+	signature := sha1.Sum([]byte(strings.Join(parts, "_")))
+	header := http.Header{}
+	header.Set("x-timestamp", ts)
+	header.Set("x-nonce", nonce)
+	header.Set("x-signature", hex.EncodeToString(signature[:]))
+	for i := 0; i < 2; i++ {
+		if got, err := svc.Receive(context.Background(), "app1001", header, cb); err != nil || got != nonce { t.Fatalf("held callback acknowledgement: %q %v", got, err) }
+	}
+	if orders.order.PaymentStatus != 1 || orders.order.NotifyStatus != 3 || !orders.order.NextNotifyAt.IsZero() { t.Fatalf("held callback state: %+v", orders.order) }
+}
