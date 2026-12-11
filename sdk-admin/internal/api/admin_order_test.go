@@ -89,7 +89,7 @@ func (*orderTestConn) Begin() (driver.Tx, error) { return nil, fmt.Errorf("unexp
 func (c *orderTestConn) QueryContext(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
 	c.connector.queries = append(c.connector.queries, query)
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	values := []driver.Value{int64(7), int64(1), "app", "test", "order", "", int64(100), int64(0), int64(0), int64(0), now, nil}
+	values := []driver.Value{int64(7), int64(1), "app", "test", "order", "", int64(100), nil, int64(0), int64(0), int64(0), now, nil}
 	if strings.Contains(query, "attach,user_id,area_id,open_id") {
 		if len(args) != 2 || args[0].Value != int64(7) || args[1].Value != int64(1) { return nil, fmt.Errorf("incorrect detail scope: %v", args) }
 		values = append(values, "", c.connector.identity[0], c.connector.identity[1], c.connector.identity[2], nil, nil, nil, "")
@@ -131,6 +131,9 @@ func TestAdminOrderDetailIdentity(t *testing.T) {
 				item := body.Data
 				list := strings.Contains(path, "orders?")
 				if list { item = body.Data["items"].([]any)[0].(map[string]any) }
+				if item["amount"] != float64(100) || item["paidAmount"] != nil {
+					t.Fatalf("unexpected order amounts: %v", item)
+				}
 				for i, key := range []string{"userId", "areaId", "openId"} {
 					value, found := item[key]
 					if list && found { t.Fatalf("list unexpectedly contains %s", key) }

@@ -64,6 +64,10 @@ func TestCreateChannelAppServiceDefaultsMySQL(t *testing.T) {
 	if err := json.Unmarshal(create("new", http.StatusCreated).Body.Bytes(), &app); err != nil || app.ID == 0 {
 		t.Fatalf("decode new channel: %+v, %v", app, err)
 	}
+	var amountCheck string
+	if err := db.QueryRow("SELECT JSON_UNQUOTE(JSON_EXTRACT(config, '$.amountCheck')) FROM sdk_channel_app WHERE id=?", app.ID).Scan(&amountCheck); err != nil || amountCheck != "true" {
+		t.Fatalf("default amountCheck: %q %v", amountCheck, err)
+	}
 	for _,tc:=range []struct{code,platform string;status int}{
 		{"dynamic","new_platform",201},{"paused-app","paused",201},{"unknown","unknown",400},
 	}{
