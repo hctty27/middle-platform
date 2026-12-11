@@ -137,11 +137,13 @@ function scalarValueOf(key: string): string | number | boolean | undefined {
   try { return getConfigScalarValue(props.modelValue, key) }
   catch { return undefined }
 }
-function switchValueOf(key: string): number {
-  return scalarValueOf(key) === 1 ? 1 : 0
+function switchValueOf(field: FormField): number | boolean {
+  const value = scalarValueOf(field.key)
+  if (field.rule.type === 'boolean') return typeof value === 'boolean' ? value : field.rule.default === true
+  return value === 1 ? 1 : 0
 }
 function changeSwitchField(key: string, value: string | number | boolean) {
-  if (value !== 0 && value !== 1) return
+  if (value !== 0 && value !== 1 && typeof value !== 'boolean') return
   try { emit('update:modelValue', setConfigScalarValue(props.modelValue, key, value)) }
   catch { ElMessage.warning('当前 JSON 无效，请先在高级配置中修正') }
 }
@@ -170,6 +172,7 @@ function inputName(field: FormField): string {
 function displayValue(field: FormField): string {
   const scalar = scalarValueOf(field.key)
   if (field.rule['x-editor'] === 'switch') {
+    if (field.rule.type === 'boolean') return switchValueOf(field) ? '开启' : '关闭'
     return scalar === 1 ? '开启' : scalar === 0 ? '关闭' : '未配置'
   }
   const value = valueOf(field.key)
@@ -186,7 +189,7 @@ function displayValue(field: FormField): string {
         <div class="section-heading"><h3>{{ group.name }}</h3></div>
         <el-form-item v-for="field in group.items" :key="field.key" :label="field.title">
           <el-switch v-if="field.rule['x-editor'] === 'switch'"
-                     :model-value="switchValueOf(field.key)" :active-value="1" :inactive-value="0"
+                     :model-value="switchValueOf(field)" :active-value="field.rule.type === 'boolean' ? true : 1" :inactive-value="field.rule.type === 'boolean' ? false : 0"
                      active-text="开启" inactive-text="关闭"
                      @change="(value: string | number | boolean) => changeSwitchField(field.key, value)" />
           <JsonConfigEditor v-else-if="field.rule['x-editor'] === 'json'"

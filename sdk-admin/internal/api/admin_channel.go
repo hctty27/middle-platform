@@ -206,7 +206,7 @@ func (h *adminStore) createChannelApp(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := tx.ExecContext(ctx, `INSERT INTO sdk_channel_app
       (game_id,code,name,status,config,remark,prod_server_group_id,test_server_group_id,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,?,?,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))`,
+      VALUES(?,?,?,?,JSON_INSERT(?, '$.amountCheck', CAST('true' AS JSON)),?,?,?,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))`,
 		req.GameID, req.Code, req.Name, *req.Status, req.Config, nullableText(req.Remark),
 		nullableID(req.ProdServerGroupID), nullableID(req.TestServerGroupID))
 	if err != nil {
@@ -278,7 +278,7 @@ func (h *adminStore) updateChannelApp(w http.ResponseWriter, r *http.Request) {
 		adminError(w, 400, "绑定区服组不合法")
 		return
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE sdk_channel_app SET name=?,status=?,config=?,remark=?,
+	_, err = tx.ExecContext(ctx, `UPDATE sdk_channel_app SET name=?,status=?,config=JSON_INSERT(?, '$.amountCheck', CAST('true' AS JSON)),remark=?,
       prod_server_group_id=?,test_server_group_id=?,
       updated_at=UTC_TIMESTAMP(3) WHERE id=?`, req.Name, *req.Status, req.Config, nullableText(req.Remark),
 		nullableID(req.ProdServerGroupID), nullableID(req.TestServerGroupID), id)

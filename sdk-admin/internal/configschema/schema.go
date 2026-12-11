@@ -33,6 +33,7 @@ var fields = map[string][]Field{
 	},
 	"server_group": {},
 	"channel_app": {
+		{Key: "amountCheck", Title: "金额校验", Description: "所有环境共用；默认开启。关闭后允许平台确认的折扣支付", Group: "支付配置", Order: 6},
 		{Key: "tsKey", Title: "TS Key", Description: "SDK Core 公开配置接口返回的可选字段", Group: "公开配置", Order: 1},
 		{Key: "appSecret", Title: "平台 App Secret", Description: "平台回调验签使用的服务端密钥", Group: "安全与签名", Secret: true, Order: 2},
 		{Key: "eventReportChannel", Title: "上报渠道", Description: "所有事件共用，适用于所有环境；选项来自事件平台目录，未配置时不转发", Group: "事件上报", Placeholder: "未配置（禁用）", Order: 3},
@@ -69,6 +70,11 @@ func Schema(nodeType string) (map[string]any, bool) {
 		item := map[string]any{
 			"type": "string", "title": field.Title, "description": field.Description,
 			"x-group": field.Group, "x-order": field.Order, "x-placeholder": field.Placeholder,
+		}
+		if field.Key == "amountCheck" {
+			item["type"] = "boolean"
+			item["default"] = true
+			item["x-editor"] = "switch"
 		}
 		if field.Key=="eventArchive" {
 			item["type"]="object"
@@ -176,6 +182,14 @@ func Validate(nodeType, raw string) error {
 				default:
 					return fmt.Errorf("features.%s 必须是数字 0 或 1", key)
 				}
+			}
+			continue
+		}
+		if field.Key == "amountCheck" {
+			switch string(bytes.TrimSpace(value)) {
+			case "true", "false":
+			default:
+				return errors.New("amountCheck 必须是布尔值")
 			}
 			continue
 		}

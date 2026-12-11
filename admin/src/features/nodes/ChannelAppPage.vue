@@ -45,7 +45,7 @@ const filteredApps = computed(() => apps.value.filter(item =>
 
 function emptyForm(): AppForm {
   return { code: '', name: '', status: 1,
-    config: '{"features":{"checkText":1,"pay":1}}', remark: '',
+    config: '{"features":{"checkText":1,"pay":1},"amountCheck":true}', remark: '',
     prodServerGroupId: null, testServerGroupId: null }
 }
 function pretty(value: string): string {
