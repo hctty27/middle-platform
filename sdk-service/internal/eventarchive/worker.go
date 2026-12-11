@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/nats-io/nats.go"
 	"hitall.com/middle-platform/sdk-service/internal/service"
 	"hitall.com/middle-platform/sdk-service/internal/settings"
@@ -205,7 +206,7 @@ func processBatch(ctx context.Context,db *sql.DB,js nats.JetStreamContext,msgs [
 	_,err:=db.ExecContext(writeCtx,query,args...)
 	if err!=nil {
 		stats.batchWriteFailed.Add(1)
-		slog.Warn("事件归档数据库批量写入失败","count",len(entries),"duration_ms",time.Since(started).Milliseconds(),"error_type",fmt.Sprintf("%T",err))
+		slog.Warn("事件归档数据库批量写入失败","count",len(entries),"duration_ms",time.Since(started).Milliseconds(),"error_type",fmt.Sprintf("%T",err),"mysql_error_code",mysqlErrorCode(err))
 		// A failed multi-row INSERT can be caused by one record whose original JSON
 		// MySQL cannot store. If the database is reachable, isolate records so one
 		// poison payload cannot force otherwise valid events into the DLQ.
@@ -229,6 +230,13 @@ func processBatch(ctx context.Context,db *sql.DB,js nats.JetStreamContext,msgs [
 	stats.persisted.Add(uint64(len(entries)))
 	slog.Debug("事件归档批量写入成功","count",len(entries),"duration_ms",time.Since(started).Milliseconds())
 	for _,e:=range entries {ackArchived(e,stats)}
+}
+
+// Only log numeric driver codes; MySQL messages may contain raw event data.
+func mysqlErrorCode(err error) uint16 {
+	var mysqlErr *mysql.MySQLError
+	if errors.As(err,&mysqlErr) {return mysqlErr.Number}
+	return 0
 }
 
 func ackArchived(e archiveBatchEntry,stats *archiveStats) {

@@ -207,7 +207,9 @@ func TestArchiveJetStreamMySQLIntegration(t *testing.T) {
 	if len(firstBatch) != 2 {
 		t.Fatalf("expected both sibling records in one batch, got %d messages: %v", len(firstBatch), fetchErr)
 	}
-	processBatch(ctx, db, js, firstBatch, 25*time.Millisecond)
+	stats:=&archiveStats{}
+	processBatch(ctx, db, js, firstBatch, 25*time.Millisecond,stats)
+	if stats.received.Load()!=2 || stats.persisted.Load()!=1 || stats.acked.Load()!=1 || stats.failed.Load()!=1 || stats.batchWriteFailed.Load()!=1 {t.Fatalf("unexpected mixed batch stats: received=%d persisted=%d acked=%d failed=%d batch failures=%d",stats.received.Load(),stats.persisted.Load(),stats.acked.Load(),stats.failed.Load(),stats.batchWriteFailed.Load())}
 
 	batchDone := false
 	deadline := time.Now().Add(15 * time.Second)
@@ -215,7 +217,7 @@ func TestArchiveJetStreamMySQLIntegration(t *testing.T) {
 		var next []*nats.Msg
 		next, fetchErr = batchSub.Fetch(1, nats.MaxWait(100*time.Millisecond))
 		if len(next) > 0 {
-			processBatch(ctx, db, js, next, 25*time.Millisecond)
+			processBatch(ctx, db, js, next, 25*time.Millisecond,stats)
 		} else if fetchErr != nil && !errors.Is(fetchErr, nats.ErrTimeout) {
 			t.Fatalf("batch isolation fetch: %v", fetchErr)
 		}
