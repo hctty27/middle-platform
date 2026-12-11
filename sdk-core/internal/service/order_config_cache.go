@@ -12,7 +12,7 @@ import (
 // Unlike Reader (public configuration), these reads must retain signing secrets.
 type OrderConfigRepository interface {
 	OrderConfigReader
-	LookupPlatformSecret(context.Context, string) (string, error)
+	LookupPlatformPaymentConfig(context.Context, string) (model.PlatformPaymentConfig, error)
 	LookupGameConfig(context.Context, int64) (json.RawMessage, error)
 }
 
@@ -33,7 +33,7 @@ type orderConfigKey struct {
 type orderConfigSnapshot struct {
 	app    model.ChannelApp
 	group  *model.BoundGroup
-	secret string
+	payment model.PlatformPaymentConfig
 	game   json.RawMessage
 }
 
@@ -110,11 +110,16 @@ func (r *CachedOrderReader) Lookup(ctx context.Context, appID, env string) (mode
 }
 
 func (r *CachedOrderReader) LookupPlatformSecret(ctx context.Context, appID string) (string, error) {
+	config, err := r.LookupPlatformPaymentConfig(ctx, appID)
+	return config.Secret, err
+}
+
+func (r *CachedOrderReader) LookupPlatformPaymentConfig(ctx context.Context, appID string) (model.PlatformPaymentConfig, error) {
 	value, err := r.get(ctx, orderConfigKey{kind: orderConfigPlatformSecret, appID: appID}, func(ctx context.Context) (orderConfigSnapshot, error) {
-		secret, err := r.repository.LookupPlatformSecret(ctx, appID)
-		return orderConfigSnapshot{secret: secret}, err
+		config, err := r.repository.LookupPlatformPaymentConfig(ctx, appID)
+		return orderConfigSnapshot{payment: config}, err
 	})
-	return value.secret, err
+	return value.payment, err
 }
 
 func (r *CachedOrderReader) LookupGameConfig(ctx context.Context, gameID int64) (json.RawMessage, error) {

@@ -60,3 +60,9 @@ type ConfigResponse struct {
 	TsKey    *string         `json:"tsKey,omitempty"`
 	Features json.RawMessage `json:"features"`
 }
+
+// PlatformPaymentConfig is the channel-wide callback configuration, shared by all environments.
+type PlatformPaymentConfig struct {
+	Secret string
+	AmountCheck bool
+}
