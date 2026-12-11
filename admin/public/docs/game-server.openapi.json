@@ -439,7 +439,7 @@
         ],
         "operationId": "receivePaymentDelivery",
         "summary": "接收充值发货通知",
-        "description": "完整 URL 由 region.config.payNotifyUrl 配置，不是中台固定路径。URL 必须为 HTTP/HTTPS，不得含查询串或片段，最大 1024 字节。中台超时 5 秒；失败持久化重试，可能重复通知，游戏必须幂等。",
+        "description": "完整 URL 由 region.config.payNotifyUrl 配置，不是中台固定路径。URL 必须为 HTTP/HTTPS，不得含查询串或片段，最大 1024 字节。中台超时 5 秒；失败持久化重试，可能重复通知，游戏必须幂等。待人工发货订单须经人工确认后通知；禁止发货订单不通知。amount 始终为原始下单金额，不是平台折扣后的实付金额。",
         "parameters": [
           {
             "$ref": "#/components/parameters/XAppId"
@@ -937,7 +937,7 @@
             "format": "int64",
             "minimum": 1,
             "maximum": 9007199254740991,
-            "description": "金额，单位分。"
+            "description": "原始下单金额，单位分；折扣支付不改变发货金额。"
           },
           "attach": {
             "type": "string",

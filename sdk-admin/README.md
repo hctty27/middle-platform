@@ -60,7 +60,7 @@ SDK Admin 提供只读事件归档查询接口：
 
 ## 渠道包金额校验与支付金额（V0035）
 
-渠道包管理 GET/POST/PUT 接口的 config（JSON 对象字符串）支持顶层布尔字段 `amountCheck`，测试服、正式服共用，缺省或新建默认 true。关闭后允许实际支付金额大于 0 且不超过原下单金额；验签、订单归属和 attach 校验仍保留。该字段不属于公开 features，不返回给游戏。V1 签名保持不变，未覆盖 amount，因此仅对可信且支持折扣的平台渠道包关闭此开关。
+渠道包管理 GET/POST/PUT 接口的 config（JSON 对象字符串）支持顶层布尔字段 `amountCheck`，测试服、正式服共用，缺省或新建默认 true。关闭后允许实际支付金额大于 0 且不超过原下单金额的订单自动发货（超额仍待人工）；验签、订单归属和 attach 校验仍保留。该字段不属于公开 features，不返回给游戏。V1 签名保持不变，未覆盖 amount，因此仅对可信且支持折扣的平台渠道包关闭此开关。
 
 订单列表和详情的 `amount` 保持为下单金额（人民币分），新增 `paidAmount`（整数或 null，人民币分）；未支付为 null。订单统计的 `paidAmount` 为实付金额之和（字符串）。游戏发货通知仍使用原下单金额。升级前先备份并执行 [V0035](../db/incremental/V0035__channel_amount_check.sql)：历史渠道包全部初始化为 true，已支付历史订单以原 amount 回填，未支付订单保持 null。
 
