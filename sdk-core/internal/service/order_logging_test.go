@@ -41,7 +41,7 @@ func (s *businessLogOrderStore) Find(context.Context, string, string) (model.Ord
 func (s *businessLogOrderStore) Register(context.Context, model.Order) error {
 	return s.registerErr
 }
-func (s *businessLogOrderStore) ConfirmPayment(context.Context, int64, string, time.Time) error {
+func (s *businessLogOrderStore) ConfirmPayment(context.Context, int64, string, time.Time, int64) error {
 	return nil
 }
 func (s *businessLogOrderStore) CompleteNotify(context.Context, int64, int, error) error {
@@ -58,8 +58,8 @@ func (businessLogNotifier) Send(context.Context, model.Order, []byte) error { re
 
 type businessLogSecretReader struct{}
 
-func (businessLogSecretReader) LookupPlatformSecret(context.Context, string) (string, error) {
-	return "test-secret-not-for-logs", nil
+func (businessLogSecretReader) LookupPlatformPaymentConfig(context.Context, string) (model.PlatformPaymentConfig, error) {
+	return model.PlatformPaymentConfig{Secret: "test-secret-not-for-logs", AmountCheck: true}, nil
 }
 
 func captureOrderBusinessLogs(t *testing.T) *bytes.Buffer {

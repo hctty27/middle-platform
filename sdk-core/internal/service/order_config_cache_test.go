@@ -487,3 +487,8 @@ func TestCachedOrderReaderTimeoutCloseAndInvalidOptions(t *testing.T) {
 		}
 	}
 }
+
+func (f *orderCacheFake) LookupPlatformPaymentConfig(ctx context.Context, app string) (model.PlatformPaymentConfig, error) {
+	secret, err := f.LookupPlatformSecret(ctx, app)
+	return model.PlatformPaymentConfig{Secret: secret, AmountCheck: true}, err
+}

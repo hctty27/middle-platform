@@ -68,7 +68,7 @@ func (orderAPIStore) Find(context.Context, string, string) (model.Order, error) 
 	return model.Order{}, model.ErrOrderNotFound
 }
 func (orderAPIStore) Register(context.Context, model.Order) error { return nil }
-func (orderAPIStore) ConfirmPayment(context.Context, int64, string, time.Time) error {
+func (orderAPIStore) ConfirmPayment(context.Context, int64, string, time.Time, int64) error {
 	return nil
 }
 func (orderAPIStore) CompleteNotify(context.Context, int64, int, error) error { return nil }

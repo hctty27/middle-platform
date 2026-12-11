@@ -55,6 +55,9 @@ func TestConcurrentNotifyClaims(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if _, err = first.ExecContext(ctx, "ALTER TABLE game_order ADD COLUMN paid_amount BIGINT UNSIGNED DEFAULT NULL"); err != nil {
+		t.Fatal(err)
+	}
 	stores := []*OrderStore{NewOrderStore(first), NewOrderStore(second)}
 	// Concurrent inserts exercise the unique-key duplicate path on both stores.
 	userID, areaID, openID := int64(1), int64(2), "openid"
@@ -89,7 +92,7 @@ func TestConcurrentNotifyClaims(t *testing.T) {
 		if findErr != nil {
 			t.Fatal(findErr)
 		}
-		if err = stores[0].ConfirmPayment(ctx, found.ID, fmt.Sprintf("platform-%d", i), time.Now().UTC()); err != nil {
+		if err = stores[0].ConfirmPayment(ctx, found.ID, fmt.Sprintf("platform-%d", i), time.Now().UTC(), order.Amount); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -188,7 +191,7 @@ func TestConcurrentNotifyClaims(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = stores[0].ConfirmPayment(ctx, item.ID, "platform-expired", time.Now().UTC()); err != nil {
+	if err = stores[0].ConfirmPayment(ctx, item.ID, "platform-expired", time.Now().UTC(), item.Amount); err != nil {
 		t.Fatal(err)
 	}
 	stale, err := stores[0].ClaimDue(ctx)

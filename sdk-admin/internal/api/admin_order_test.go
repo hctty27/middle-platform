@@ -157,6 +157,7 @@ func TestAdminOrderRetryMySQL(t *testing.T) {
 	ddl:=strings.Replace(string(schema),"CREATE TABLE game_order","CREATE TEMPORARY TABLE game_order",1)
 	if ddl==string(schema) {t.Fatal("cannot construct temporary order schema")}
 	if _,err=db.Exec(ddl);err!=nil {t.Fatal(err)}
+	if _,err=db.Exec("ALTER TABLE game_order ADD COLUMN paid_amount BIGINT UNSIGNED DEFAULT NULL");err!=nil {t.Fatal(err)}
 	insert:=`INSERT INTO game_order(id,appid,game_id,env,game_order_id,amount,attach,game_notify_url,payment_status,notify_status,notify_attempts,last_notify_at,next_notify_at)
 	VALUES (1,'app',1,'test','retry',100,'','https://game.example/notify',1,2,3,DATE_SUB(UTC_TIMESTAMP(),INTERVAL 90 SECOND),DATE_ADD(UTC_TIMESTAMP(),INTERVAL 120 SECOND)),
 	(2,'app',1,'test','leased',100,'','https://game.example/notify',1,2,3,UTC_TIMESTAMP(),DATE_ADD(UTC_TIMESTAMP(),INTERVAL 60 SECOND)),

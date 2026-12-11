@@ -33,7 +33,7 @@ func (f *asyncOrderRepo) Find(_ context.Context, appID, gameOrderID string) (mod
 func (f *asyncOrderRepo) Register(context.Context, model.Order) error {
 	return errors.New("unexpected registration")
 }
-func (f *asyncOrderRepo) ConfirmPayment(_ context.Context, id int64, platformNo string, paidAt time.Time) error {
+func (f *asyncOrderRepo) ConfirmPayment(_ context.Context, id int64, platformNo string, paidAt time.Time, paidAmount int64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.order.ID != id {
@@ -57,8 +57,8 @@ func (f *asyncOrderRepo) ClaimDue(context.Context) (*model.Order, error) {
 
 type asyncPlatformSecret struct{}
 
-func (asyncPlatformSecret) LookupPlatformSecret(context.Context, string) (string, error) {
-	return "test-platform-secret", nil
+func (asyncPlatformSecret) LookupPlatformPaymentConfig(context.Context, string) (model.PlatformPaymentConfig, error) {
+	return model.PlatformPaymentConfig{Secret: "test-platform-secret", AmountCheck: true}, nil
 }
 
 // TestConcurrentCallbacksOnlyConfirmPayment 验证重复回调不竞争通知租约，也不等待游戏服务。
