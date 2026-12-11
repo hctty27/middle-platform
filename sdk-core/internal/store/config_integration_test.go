@@ -261,6 +261,26 @@ func TestLookupMySQL(t *testing.T) {
 	if err != nil || secret != "integration-secret" {
 		t.Fatalf("load app secret: got %q err %v", secret, err)
 	}
+	for _, tc := range []struct {
+		config string
+		want bool
+		invalid bool
+	}{
+		{`{"appSecret":"integration-secret"}`, true, false},
+		{`{"appSecret":"integration-secret","amountCheck":true}`, true, false},
+		{`{"appSecret":"integration-secret","amountCheck":false}`, false, false},
+		{`{"appSecret":"integration-secret","amountCheck":null}`, false, true},
+		{`{"appSecret":"integration-secret","amountCheck":0}`, false, true},
+	} {
+		if _, err := db.ExecContext(ctx, "UPDATE sdk_channel_app SET config=? WHERE id=10", tc.config); err != nil { t.Fatal(err) }
+		got, err := store.LookupPlatformPaymentConfig(ctx, "app1001")
+		if tc.invalid {
+			if !errors.Is(err, model.ErrInvalidConfig) { t.Fatalf("invalid payment config: %v", err) }
+		} else if err != nil || got.AmountCheck != tc.want || got.Secret != "integration-secret" {
+			t.Fatalf("payment config %s: %+v %v", tc.config, got, err)
+		}
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE sdk_channel_app SET config='{"appSecret":"integration-secret"}' WHERE id=10`); err != nil { t.Fatal(err) }
 	if _, err = store.LookupPlatformSecret(ctx, "missing-app"); !errors.Is(err, model.ErrNotFound) {
 		t.Fatalf("missing app: %v", err)
 	}

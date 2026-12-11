@@ -99,7 +99,7 @@ func (s *Store) CreateChannelApp(ctx context.Context, input model.CreateChannelA
 	if err := validateAppGroups(ctx, tx, input.GameID, input.ProdServerGroupID, input.TestServerGroupID); err != nil {
 		return model.ChannelApp{}, err
 	}
-	res, err := tx.ExecContext(ctx, "INSERT INTO sdk_channel_app(game_id,code,name,status,config,remark,prod_server_group_id,test_server_group_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,UTC_TIMESTAMP(),UTC_TIMESTAMP())", input.GameID, input.Code, input.Name, *input.Status, input.Config, input.Remark, input.ProdServerGroupID, input.TestServerGroupID)
+	res, err := tx.ExecContext(ctx, "INSERT INTO sdk_channel_app(game_id,code,name,status,config,remark,prod_server_group_id,test_server_group_id,created_at,updated_at) VALUES(?,?,?,?,JSON_INSERT(?, '$.amountCheck', CAST('true' AS JSON)),?,?,?,UTC_TIMESTAMP(),UTC_TIMESTAMP())", input.GameID, input.Code, input.Name, *input.Status, input.Config, input.Remark, input.ProdServerGroupID, input.TestServerGroupID)
 	if err != nil {
 		return model.ChannelApp{}, databaseError(err)
 	}
@@ -137,7 +137,7 @@ func (s *Store) UpdateChannelApp(ctx context.Context, id int64, input model.Upda
 	if err := validateAppGroups(ctx, tx, existing.GameID, input.ProdServerGroupID, input.TestServerGroupID); err != nil {
 		return model.ChannelApp{}, err
 	}
-	_, err = tx.ExecContext(ctx, "UPDATE sdk_channel_app SET name=?,status=?,config=?,remark=?,prod_server_group_id=?,test_server_group_id=?,updated_at=UTC_TIMESTAMP() WHERE id=?", input.Name, *input.Status, input.Config, input.Remark, input.ProdServerGroupID, input.TestServerGroupID, id)
+	_, err = tx.ExecContext(ctx, "UPDATE sdk_channel_app SET name=?,status=?,config=JSON_INSERT(?, '$.amountCheck', CAST('true' AS JSON)),remark=?,prod_server_group_id=?,test_server_group_id=?,updated_at=UTC_TIMESTAMP() WHERE id=?", input.Name, *input.Status, input.Config, input.Remark, input.ProdServerGroupID, input.TestServerGroupID, id)
 	if err != nil {
 		return model.ChannelApp{}, databaseError(err)
 	}

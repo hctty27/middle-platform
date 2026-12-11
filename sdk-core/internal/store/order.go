@@ -87,7 +87,7 @@ func (s *OrderStore) Register(ctx context.Context, incoming model.Order) error {
 }
 
 // ConfirmPayment 仅首次确认支付，平台订单号不能改绑；支付状态不会回退。
-func (s *OrderStore) ConfirmPayment(ctx context.Context, id int64, platformOrderNo string, paidAt time.Time) error {
+func (s *OrderStore) ConfirmPayment(ctx context.Context, id int64, platformOrderNo string, paidAt time.Time, paidAmount int64) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -95,15 +95,20 @@ func (s *OrderStore) ConfirmPayment(ctx context.Context, id int64, platformOrder
 	defer tx.Rollback()
 	var old sql.NullString
 	var paid uint8
-	err = tx.QueryRowContext(ctx, "SELECT platform_order_no,payment_status FROM game_order WHERE id=? FOR UPDATE", id).Scan(&old, &paid)
+	var oldAmount sql.NullInt64
+	var orderAmount int64
+	err = tx.QueryRowContext(ctx, "SELECT platform_order_no,payment_status,paid_amount,amount FROM game_order WHERE id=? FOR UPDATE", id).Scan(&old, &paid, &oldAmount, &orderAmount)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.ErrOrderNotFound
 	}
 	if err != nil {
 		return err
 	}
+	if paidAmount <= 0 || paidAmount > orderAmount {
+		return model.ErrOrderConflict
+	}
 	if paid == 1 {
-		if !old.Valid || old.String != platformOrderNo {
+		if !old.Valid || old.String != platformOrderNo || !oldAmount.Valid || oldAmount.Int64 != paidAmount {
 			return model.ErrOrderConflict
 		}
 		return tx.Commit()
@@ -112,9 +117,9 @@ func (s *OrderStore) ConfirmPayment(ctx context.Context, id int64, platformOrder
 		return model.ErrOrderConflict
 	}
 	_, err = tx.ExecContext(ctx, `
-        UPDATE game_order SET platform_order_no=?,payment_status=1,paid_at=?,
+        UPDATE game_order SET platform_order_no=?,payment_status=1,paid_at=?,paid_amount=?,
         next_notify_at=UTC_TIMESTAMP() WHERE id=? AND payment_status=0`,
-		platformOrderNo, paidAt.UTC().Truncate(time.Second), id)
+		platformOrderNo, paidAt.UTC().Truncate(time.Second), paidAmount, id)
 	if err != nil {
 		var myErr *mysql.MySQLError
 		if errors.As(err, &myErr) && myErr.Number == 1062 {

@@ -48,6 +48,9 @@ func TestOrderStoreLifecycle(t *testing.T) {
 	if _, err = db.ExecContext(ctx, string(migration)); err != nil {
 		t.Fatal(err)
 	}
+	if _, err = db.ExecContext(ctx, "ALTER TABLE game_order ADD COLUMN paid_amount BIGINT UNSIGNED DEFAULT NULL"); err != nil {
+		t.Fatal(err)
+	}
 	repo := NewOrderStore(db)
 	userID, areaID, openID := int64(2147483647), int64(2), "openid"
 	source := model.Order{AppID: "app1", GameID: 1, Env: "test", GameOrderID: "g1", Amount: 600, Attach: "", UserID: &userID, AreaID: &areaID, OpenID: &openID, GameNotifyURL: "https://game.example.com/notify"}
@@ -92,14 +95,21 @@ func TestOrderStoreLifecycle(t *testing.T) {
 		t.Fatal("snapshot overwritten")
 	}
 	paidAt := time.Now().UTC().Truncate(time.Second)
-	if err = repo.ConfirmPayment(ctx, found.ID, "p1", paidAt); err != nil {
+	if err = repo.ConfirmPayment(ctx, found.ID, "p1", paidAt, 300); err != nil {
 		t.Fatal(err)
 	}
-	if err = repo.ConfirmPayment(ctx, found.ID, "p1", paidAt); err != nil {
+	if err = repo.ConfirmPayment(ctx, found.ID, "p1", paidAt, 300); err != nil {
 		t.Fatalf("duplicate payment: %v", err)
 	}
-	if err = repo.ConfirmPayment(ctx, found.ID, "p2", paidAt); !errors.Is(err, model.ErrOrderConflict) {
+	if err = repo.ConfirmPayment(ctx, found.ID, "p2", paidAt, 300); !errors.Is(err, model.ErrOrderConflict) {
 		t.Fatalf("payment changed: %v", err)
+	}
+	if err = repo.ConfirmPayment(ctx, found.ID, "p1", paidAt, 200); !errors.Is(err, model.ErrOrderConflict) {
+		t.Fatalf("payment amount changed: %v", err)
+	}
+	var storedAmount int64
+	if err = db.QueryRowContext(ctx, "SELECT paid_amount FROM game_order WHERE id=?", found.ID).Scan(&storedAmount); err != nil || storedAmount != 300 {
+		t.Fatalf("paid amount was not preserved: %d %v", storedAmount, err)
 	}
 	other := source
 	other.GameOrderID = "g2"
@@ -110,7 +120,7 @@ func TestOrderStoreLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = repo.ConfirmPayment(ctx, second.ID, "p1", paidAt); !errors.Is(err, model.ErrOrderConflict) {
+	if err = repo.ConfirmPayment(ctx, second.ID, "p1", paidAt, 300); !errors.Is(err, model.ErrOrderConflict) {
 		t.Fatalf("platform unique constraint: %v", err)
 	}
 	claimed, err := repo.ClaimDue(ctx)

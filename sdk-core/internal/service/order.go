@@ -146,7 +146,7 @@ type OrderService struct {
 	Orders       interface {
 		Find(context.Context, string, string) (model.Order, error)
 		Register(context.Context, model.Order) error
-		ConfirmPayment(context.Context, int64, string, time.Time) error
+		ConfirmPayment(context.Context, int64, string, time.Time, int64) error
 		CompleteNotify(context.Context, int64, int, error) error
 		ClaimDue(context.Context) (*model.Order, error)
 	}
@@ -154,7 +154,7 @@ type OrderService struct {
 		LookupGameConfig(context.Context, int64) (json.RawMessage, error)
 	}
 	PlatformSecretReader interface {
-		LookupPlatformSecret(context.Context, string) (string, error)
+		LookupPlatformPaymentConfig(context.Context, string) (model.PlatformPaymentConfig, error)
 	}
 	// HostGate 为可选的每目标非阻塞配额；nil 保持旧行为。
 	HostGate interface {
@@ -347,16 +347,16 @@ func (s *OrderService) Receive(ctx context.Context, appid string, h http.Header,
 	orderID = o.ID
 	previouslyPaid = o.PaymentStatus == 1
 	stage = "load_platform_secret"
-	secret, err := s.PlatformSecretReader.LookupPlatformSecret(ctx, appid)
+	platformConfig, err := s.PlatformSecretReader.LookupPlatformPaymentConfig(ctx, appid)
 	if err != nil {
 		return "", err
 	}
 	stage = "verify_signature"
-	if err = payment.VerifyV1(h, callback, secret); err != nil {
+	if err = payment.VerifyV1(h, callback, platformConfig.Secret); err != nil {
 		return "", err
 	}
 	stage = "verify_order_details"
-	if err = validateCallbackDetails(o, callback); err != nil {
+	if err = validateCallbackDetails(o, callback, platformConfig.AmountCheck && !previouslyPaid); err != nil {
 		return "", err
 	}
 	stage = "parse_paid_at"
@@ -369,7 +369,7 @@ func (s *OrderService) Receive(ctx context.Context, appid string, h http.Header,
 	}
 	paidAt = paidAt.UTC().Truncate(time.Second)
 	stage = "confirm_payment"
-	if err = s.Orders.ConfirmPayment(ctx, o.ID, callback.OrderNo, paidAt); err != nil {
+	if err = s.Orders.ConfirmPayment(ctx, o.ID, callback.OrderNo, paidAt, callback.Amount); err != nil {
 		return "", err
 	}
 	// 支付状态已持久化，立即向平台确认；游戏发货由持久化 Worker 异步处理。
@@ -495,8 +495,8 @@ func (s *OrderService) Validate() error {
 
 // validateCallbackDetails 只核对回调与已登记的业务字段一致性。
 // v1 签名没有覆盖 amount/attach，不能由此证明回调字段未被篡改。
-func validateCallbackDetails(order model.Order, callback model.PaymentCallback) error {
-	if callback.Amount != order.Amount || callback.Attach != order.Attach {
+func validateCallbackDetails(order model.Order, callback model.PaymentCallback, amountCheck bool) error {
+	if callback.Amount <= 0 || callback.Amount > order.Amount || (amountCheck && callback.Amount != order.Amount) || callback.Attach != order.Attach {
 		return model.ErrOrderConflict
 	}
 	return nil

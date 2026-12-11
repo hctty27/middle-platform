@@ -15,7 +15,7 @@ import (
 	"hitall.com/middle-platform/shared/logging"
 )
 
-const adminOrderColumns = "id,game_id,appid,env,game_order_id,COALESCE(platform_order_no,''),amount,payment_status,notify_status,notify_attempts,created_at,paid_at"
+const adminOrderColumns = "id,game_id,appid,env,game_order_id,COALESCE(platform_order_no,''),amount,paid_amount,payment_status,notify_status,notify_attempts,created_at,paid_at"
 
 type adminOrderRow struct {
 	ID string `json:"id"`
@@ -25,6 +25,7 @@ type adminOrderRow struct {
 	GameOrderID string `json:"gameOrderId"`
 	PlatformOrderNo string `json:"platformOrderNo"`
 	Amount int64 `json:"amount"`
+	PaidAmount *int64 `json:"paidAmount"`
 	PaymentStatus int `json:"paymentStatus"`
 	NotifyStatus int `json:"notifyStatus"`
 	NotifyAttempts int `json:"notifyAttempts"`
@@ -45,7 +46,7 @@ type adminOrderDetail struct {
 }
 
 func (o *adminOrderRow) destinations() []any {
-	return []any{&o.ID,&o.GameID,&o.AppID,&o.Env,&o.GameOrderID,&o.PlatformOrderNo,&o.Amount,&o.PaymentStatus,&o.NotifyStatus,&o.NotifyAttempts,&o.CreatedAt,&o.PaidAt}
+	return []any{&o.ID,&o.GameID,&o.AppID,&o.Env,&o.GameOrderID,&o.PlatformOrderNo,&o.Amount,&o.PaidAmount,&o.PaymentStatus,&o.NotifyStatus,&o.NotifyAttempts,&o.CreatedAt,&o.PaidAt}
 }
 
 type adminOrderStats struct {
@@ -252,7 +253,7 @@ func (a *adminOrders) statistics(w http.ResponseWriter,r *http.Request) {
 	createdArgs:=append(append([]any{},args...),start,end)
 	err:=a.db.QueryRowContext(r.Context(),"SELECT COUNT(*) FROM game_order WHERE "+where+" AND created_at>=? AND created_at<?",createdArgs...).Scan(&s.Registered)
 	if err!=nil {orderAdminDBError(w,r,err);return}
-	err=a.db.QueryRowContext(r.Context(),"SELECT COUNT(*),COALESCE(SUM(amount),0),COALESCE(SUM(notify_status=1),0) FROM game_order WHERE "+where+" AND payment_status=1 AND paid_at>=? AND paid_at<?",createdArgs...).Scan(&s.Paid,&s.PaidAmount,&s.PaidNotified)
+	err=a.db.QueryRowContext(r.Context(),"SELECT COUNT(*),COALESCE(SUM(paid_amount),0),COALESCE(SUM(notify_status=1),0) FROM game_order WHERE "+where+" AND payment_status=1 AND paid_at>=? AND paid_at<?",createdArgs...).Scan(&s.Paid,&s.PaidAmount,&s.PaidNotified)
 	if err!=nil {orderAdminDBError(w,r,err);return}
 	err=a.db.QueryRowContext(r.Context(),"SELECT COALESCE(SUM(notify_status=0),0),COALESCE(SUM(notify_status=2),0) FROM game_order WHERE "+where+" AND payment_status=1 AND notify_status IN (0,2)",args...).Scan(&s.Pending,&s.Failed)
 	if err!=nil {orderAdminDBError(w,r,err);return}

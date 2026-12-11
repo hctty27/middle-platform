@@ -28,6 +28,7 @@ var fields = map[string][]Field{
 	},
 	"server_group": {},
 	"channel_app": {
+		{Key: "amountCheck", Title: "金额校验", Description: "所有环境共用；默认开启。关闭后允许平台确认的折扣支付", Group: "支付配置", Order: 6},
 		{Key: "tsKey", Title: "TS Key", Description: "SDK Core 公开配置接口可返回该字段（可选）", Group: "公开配置", Placeholder: "请输入 TS Key", Order: 1},
 		{Key: "appSecret", Title: "平台 App Secret", Description: "平台回调验签使用的服务端密钥", Group: "安全与签名", Placeholder: "请输入平台 App Secret", Secret: true, Order: 2},
 		{Key: "eventReportChannel", Title: "上报渠道", Group: "事件上报", Order: 3},
@@ -115,6 +116,14 @@ func Validate(nodeType, raw string) error {
 	for _, field := range definitions {
 		value, exists := object[field.Key]
 		if !exists {
+			continue
+		}
+		if field.Key == "amountCheck" {
+			switch string(bytes.TrimSpace(value)) {
+			case "true", "false":
+			default:
+				return errors.New("amountCheck 必须是布尔值")
+			}
 			continue
 		}
 		if field.Key == "eventReportChannel" {

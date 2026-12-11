@@ -13,6 +13,11 @@ func TestChannelEventReportChannel(t *testing.T) {
 		valid  bool
 	}{
 		{`{}`, true},
+		{`{"amountCheck":true}`, true},
+		{`{"amountCheck":false}`, true},
+		{`{"amountCheck":0}`, false},
+		{`{"amountCheck":"false"}`, false},
+		{`{"amountCheck":null}`, false},
 		{`{"appSecret":"secret","eventReportChannel":"fangzhou","custom":42}`, true},
 		{`{"eventReportChannel":"wanxin"}`, true},
 		{`{"eventReportChannel":""}`, true},
@@ -35,6 +40,10 @@ func TestChannelEventReportChannel(t *testing.T) {
 		t.Fatal("missing channel schema")
 	}
 	properties := result["schema"].(map[string]any)["properties"].(map[string]any)
+	amountCheck := properties["amountCheck"].(map[string]any)
+	if amountCheck["type"] != "boolean" || amountCheck["default"] != true || amountCheck["x-editor"] != "switch" {
+		t.Fatalf("invalid amount check schema: %v", amountCheck)
+	}
 	chat := properties["eventReportChannel"].(map[string]any)
 	choices, ok := chat["enum"].([]string)
 	if chat["title"] != "上报渠道" || chat["type"] != "string" || !ok || len(choices) != 1 || choices[0] != "" {

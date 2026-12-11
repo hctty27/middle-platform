@@ -60,6 +60,18 @@ SET GLOBAL gtid_mode=ON;""")
     replica = source("db/full/config_access.sql")
 
     mysql(database="manual_fresh", script=init)
+    # V0035: backfill paid orders only; preserve unrelated channel configuration.
+    mysql("CREATE DATABASE manual_payment_upgrade CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;")
+    mysql(database="manual_payment_upgrade", script=order)
+    mysql(database="manual_payment_upgrade", script="""CREATE TABLE sdk_channel_app (id BIGINT PRIMARY KEY, config JSON NOT NULL, updated_at DATETIME NOT NULL);
+      INSERT INTO sdk_channel_app VALUES (1, JSON_OBJECT('custom', 'keep'), UTC_TIMESTAMP()), (2, JSON_OBJECT(), UTC_TIMESTAMP());
+      INSERT INTO game_order(appid,game_id,env,game_order_id,amount,attach,game_notify_url,payment_status) VALUES
+        ('app',1,'test','paid',100,'','https://game.example/notify',1),
+        ('app',1,'prod','unpaid',300,'','https://game.example/notify',0);""")
+    mysql(database="manual_payment_upgrade", script=source("db/incremental/V0035__channel_amount_check.sql"))
+    assert_sql("SELECT amount,paid_amount FROM manual_payment_upgrade.game_order ORDER BY id", "100\t100\n300\tNULL")
+    assert_sql("SELECT JSON_TYPE(JSON_EXTRACT(config,'$.amountCheck')),JSON_UNQUOTE(JSON_EXTRACT(config,'$.amountCheck')) FROM manual_payment_upgrade.sdk_channel_app ORDER BY id", "BOOLEAN\ttrue\nBOOLEAN\ttrue")
+    assert_sql("SELECT JSON_UNQUOTE(JSON_EXTRACT(config,'$.custom')) FROM manual_payment_upgrade.sdk_channel_app WHERE id=1", "keep")
     assert_sql("""SELECT COUNT(*) FROM information_schema.tables
 WHERE table_schema='manual_fresh' AND table_name IN
 ('config_revision','config_node','config_node_change_log','config_subscriber',

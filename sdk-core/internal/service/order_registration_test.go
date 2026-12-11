@@ -50,7 +50,7 @@ func (r *registrationOrderRepository) Register(_ context.Context, order model.Or
 	return nil
 }
 
-func (*registrationOrderRepository) ConfirmPayment(context.Context, int64, string, time.Time) error {
+func (*registrationOrderRepository) ConfirmPayment(context.Context, int64, string, time.Time, int64) error {
 	return nil
 }
 

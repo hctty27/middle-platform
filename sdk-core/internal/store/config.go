@@ -185,22 +185,38 @@ func (s *Store) VerifySchema(ctx context.Context) error {
 // 已登记订单的回调可能发生在渠道包停用或环境绑定变更之后，因此这里不检查 status。
 // AppID 不得删除后复用；旧密钥轮换需要额外的密钥版本机制。
 func (s *Store) LookupPlatformSecret(ctx context.Context, appID string) (string, error) {
+	config, err := s.LookupPlatformPaymentConfig(ctx, appID)
+	return config.Secret, err
+}
+
+// LookupPlatformPaymentConfig loads secret and amount policy from the same global channel snapshot.
+func (s *Store) LookupPlatformPaymentConfig(ctx context.Context, appID string) (model.PlatformPaymentConfig, error) {
 	var raw []byte
 	err := s.db.QueryRowContext(ctx,
 		"SELECT config FROM sdk_channel_app WHERE code = ? LIMIT 1", appID).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", model.ErrNotFound
+		return model.PlatformPaymentConfig{}, model.ErrNotFound
 	}
 	if err != nil {
-		return "", fmt.Errorf("查询平台签名密钥配置失败: %w", err)
+		return model.PlatformPaymentConfig{}, fmt.Errorf("查询平台支付配置失败: %w", err)
 	}
 	var value struct {
 		AppSecret string `json:"appSecret"`
+		AmountCheck json.RawMessage `json:"amountCheck"`
 	}
 	if err := json.Unmarshal(raw, &value); err != nil || value.AppSecret == "" {
-		return "", model.ErrInvalidConfig
+		return model.PlatformPaymentConfig{}, model.ErrInvalidConfig
 	}
-	return value.AppSecret, nil
+	// Only an explicit JSON false disables the check; missing or invalid values fail closed.
+	var enabled bool = true
+	switch string(value.AmountCheck) {
+	case "", "true":
+	case "false":
+		enabled = false
+	default:
+		return model.PlatformPaymentConfig{}, model.ErrInvalidConfig
+	}
+	return model.PlatformPaymentConfig{Secret: value.AppSecret, AmountCheck: enabled}, nil
 }
 
 // LookupGameConfig 通过订单登记时保存的游戏 ID 获取当前游戏主密钥配置。

@@ -11,6 +11,7 @@ interface Order {
   gameOrderId: string
   platformOrderNo: string
   amount: number
+  paidAmount: number | null
   paymentStatus: number
   notifyStatus: number
   notifyAttempts: number
@@ -262,7 +263,8 @@ onBeforeUnmount(() => { ++listSeq; ++statSeq; ++detailSeq; listController?.abort
       <el-table-column prop="platformOrderNo" label="平台订单号" min-width="175" show-overflow-tooltip />
       <el-table-column prop="appid" label="AppID" min-width="130" show-overflow-tooltip />
       <el-table-column label="环境" width="75"><template #default="{ row }">{{ envLabel[row.env] ?? row.env }}</template></el-table-column>
-      <el-table-column label="金额" min-width="100"><template #default="{ row }">{{ money(row.amount) }}</template></el-table-column>
+      <el-table-column label="下单金额" min-width="100"><template #default="{ row }">{{ money(row.amount) }}</template></el-table-column>
+      <el-table-column label="支付金额" min-width="100"><template #default="{ row }">{{ row.paidAmount == null ? '—' : money(row.paidAmount) }}</template></el-table-column>
       <el-table-column label="支付" width="90"><template #default="{ row }"><el-tag :type="row.paymentStatus === 1 ? 'success' : 'info'">{{ row.paymentStatus === 1 ? '已支付' : '未支付' }}</el-tag></template></el-table-column>
       <el-table-column label="发货通知" width="115"><template #default="{ row }"><el-tag :type="row.paymentStatus === 0 ? 'info' : row.notifyStatus === 1 ? 'success' : row.notifyStatus === 2 ? 'danger' : 'warning'">{{ notifyLabel(row) }}</el-tag></template></el-table-column>
       <el-table-column prop="notifyAttempts" label="领取次数" width="95" />
@@ -284,7 +286,8 @@ onBeforeUnmount(() => { ++listSeq; ++statSeq; ++detailSeq; listController?.abort
           <el-descriptions-item label="OpenID">{{ detail.openId ?? '—' }}</el-descriptions-item>
           <el-descriptions-item label="平台订单号">{{ detail.platformOrderNo || '—' }}</el-descriptions-item>
           <el-descriptions-item label="渠道 / 环境">{{ detail.appid }} / {{ envLabel[detail.env] }}</el-descriptions-item>
-          <el-descriptions-item label="金额">{{ money(detail.amount) }}</el-descriptions-item>
+          <el-descriptions-item label="下单金额">{{ money(detail.amount) }}</el-descriptions-item>
+          <el-descriptions-item label="支付金额">{{ detail.paidAmount == null ? '—' : money(detail.paidAmount) }}</el-descriptions-item>
           <el-descriptions-item label="支付状态">{{ detail.paymentStatus === 1 ? '已支付' : '未支付' }}</el-descriptions-item>
           <el-descriptions-item label="发货通知">{{ notifyLabel(detail) }}</el-descriptions-item>
           <el-descriptions-item label="任务领取次数">{{ detail.notifyAttempts }}</el-descriptions-item>

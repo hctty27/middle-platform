@@ -89,7 +89,7 @@ func (*orderTestConn) Begin() (driver.Tx, error) { return nil, fmt.Errorf("unexp
 func (c *orderTestConn) QueryContext(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
 	c.connector.queries = append(c.connector.queries, query)
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	values := []driver.Value{int64(7), int64(1), "app", "test", "order", "", int64(100), int64(0), int64(0), int64(0), now, nil}
+	values := []driver.Value{int64(7), int64(1), "app", "test", "order", "", int64(100), nil, int64(0), int64(0), int64(0), now, nil}
 	if strings.Contains(query, "attach,user_id,area_id,open_id") {
 		if len(args) != 2 || args[0].Value != int64(7) || args[1].Value != int64(1) { return nil, fmt.Errorf("incorrect detail scope: %v", args) }
 		values = append(values, "", c.connector.identity[0], c.connector.identity[1], c.connector.identity[2], nil, nil, nil, "")
@@ -131,6 +131,9 @@ func TestAdminOrderDetailIdentity(t *testing.T) {
 				item := body.Data
 				list := strings.Contains(path, "orders?")
 				if list { item = body.Data["items"].([]any)[0].(map[string]any) }
+				if item["amount"] != float64(100) || item["paidAmount"] != nil {
+					t.Fatalf("unexpected order amounts: %v", item)
+				}
 				for i, key := range []string{"userId", "areaId", "openId"} {
 					value, found := item[key]
 					if list && found { t.Fatalf("list unexpectedly contains %s", key) }
@@ -157,6 +160,7 @@ func TestAdminOrderRetryMySQL(t *testing.T) {
 	ddl:=strings.Replace(string(schema),"CREATE TABLE game_order","CREATE TEMPORARY TABLE game_order",1)
 	if ddl==string(schema) {t.Fatal("cannot construct temporary order schema")}
 	if _,err=db.Exec(ddl);err!=nil {t.Fatal(err)}
+	if _,err=db.Exec("ALTER TABLE game_order ADD COLUMN paid_amount BIGINT UNSIGNED DEFAULT NULL");err!=nil {t.Fatal(err)}
 	insert:=`INSERT INTO game_order(id,appid,game_id,env,game_order_id,amount,attach,game_notify_url,payment_status,notify_status,notify_attempts,last_notify_at,next_notify_at)
 	VALUES (1,'app',1,'test','retry',100,'','https://game.example/notify',1,2,3,DATE_SUB(UTC_TIMESTAMP(),INTERVAL 90 SECOND),DATE_ADD(UTC_TIMESTAMP(),INTERVAL 120 SECOND)),
 	(2,'app',1,'test','leased',100,'','https://game.example/notify',1,2,3,UTC_TIMESTAMP(),DATE_ADD(UTC_TIMESTAMP(),INTERVAL 60 SECOND)),
