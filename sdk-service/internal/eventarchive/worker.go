@@ -14,10 +14,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/nats-io/nats.go"
 	"hitall.com/middle-platform/sdk-service/internal/service"
 	"hitall.com/middle-platform/sdk-service/internal/settings"
 	"hitall.com/middle-platform/shared/bootstrap"
+	"hitall.com/middle-platform/shared/logging"
 )
 
 type workerConfig struct {
@@ -25,6 +27,7 @@ type workerConfig struct {
 	HealthAddress string `yaml:"healthAddress"`
 	DatabaseDSN string `yaml:"databaseDSN"`
 	EventArchive settings.EventArchive `yaml:"eventArchive"`
+	Log logging.Config `yaml:"log"`
 }
 const durable = "sdk-event-archive-writer"
 const deadLetterStream = "SDK_EVENT_ARCHIVE_DLQ"
@@ -35,24 +38,39 @@ const batchSize = 50
 const defaultRetryDelay = 5 * time.Second
 
 func RunWorker(ctx context.Context, path string) error {
-	return runWorker(ctx, path, defaultRetryDelay)
+	cfg, err := loadWorkerConfig(path)
+	if err != nil { return err }
+	if err := logging.Init("sdk-event-worker", cfg.Log); err != nil { return err }
+	return runWorkerConfig(ctx, cfg, defaultRetryDelay)
 }
 
 func runWorker(ctx context.Context, path string, retryDelay time.Duration) error {
-	if retryDelay <= 0 {
-		retryDelay = defaultRetryDelay
-	}
-	cfg:=workerConfig{HealthAddress:"127.0.0.1:8232", EventArchive:settings.EventArchive{
+	cfg, err := loadWorkerConfig(path)
+	if err != nil { return err }
+	return runWorkerConfig(ctx, cfg, retryDelay)
+}
+
+func loadWorkerConfig(path string) (workerConfig,error) {
+	cfg:=workerConfig{Log:logging.Default(),HealthAddress:"127.0.0.1:8232", EventArchive:settings.EventArchive{
 		Stream:"SDK_EVENT_ARCHIVE",Subject:"sdk.event.archive",MaxAge:"0s",MaxBytes:5*1024*1024*1024,
 		MaxMessages:10_000_000,Replicas:1,ConnectTimeout:"2s",PublishTimeout:"500ms",
 	}}
-	if err:=bootstrap.ReadYAML(path,&cfg);err!=nil{return err}
+	cfg.Log.AccessEnabled=false
+	if err:=bootstrap.ReadYAML(path,&cfg);err!=nil{return cfg,err}
+	if err:=cfg.Log.ApplyEnv();err!=nil{return cfg,err}
 	bootstrap.OverrideString("SDK_EVENT_ARCHIVE_URL",&cfg.EventArchive.URL)
 	bootstrap.OverrideString("SDK_EVENT_WORKER_DSN",&cfg.DatabaseDSN)
 	if cfg.Enabled {
 		cfg.EventArchive.Enabled=true
-		if err:=settings.ValidateArchiveConfig(cfg.EventArchive);err!=nil{return err}
+		if err:=settings.ValidateArchiveConfig(cfg.EventArchive);err!=nil{return cfg,err}
 	}
+	return cfg,nil
+}
+
+func runWorkerConfig(ctx context.Context,cfg workerConfig,retryDelay time.Duration) error {
+	if retryDelay <= 0 { retryDelay=defaultRetryDelay }
+	slog.Info("事件归档 Worker 启动","enabled",cfg.Enabled,"health_address",cfg.HealthAddress,"stream",cfg.EventArchive.Stream,"subject",cfg.EventArchive.Subject)
+	defer func(){ if ctx.Err()!=nil { slog.Info("事件归档 Worker 正常关闭") } }()
 	ln,err:=net.Listen("tcp",cfg.HealthAddress)
 	if err!=nil{return err}
 	defer ln.Close()
@@ -73,9 +91,14 @@ func runWorker(ctx context.Context, path string, retryDelay time.Duration) error
 		rows,err:=db.QueryContext(start,"SELECT id,channel_app_id,event_type,env,data FROM sdk_event_archive LIMIT 0")
 		if err!=nil{return fmt.Errorf("请先执行事件归档建表 SQL: %w",err)}
 		rows.Close()
-		p,err=New(start,cfg.EventArchive)
+		slog.Info("事件归档 MySQL 连接及表检查成功","database",parsed.DBName)
+		p,err=newPublisher(start,cfg.EventArchive,"middle-platform-sdk-event-worker",
+			nats.DisconnectErrHandler(func(_ *nats.Conn,err error){ if err!=nil && ctx.Err()==nil {slog.Warn("事件归档 NATS 连接断开","error_type",fmt.Sprintf("%T",err))} }),
+			nats.ReconnectHandler(func(_ *nats.Conn){slog.Info("事件归档 NATS 重连成功")}),
+			nats.ClosedHandler(func(_ *nats.Conn){if ctx.Err()==nil {slog.Warn("事件归档 NATS 连接关闭")}}))
 		if err!=nil{return err}
 		defer p.Close()
+		slog.Info("事件归档 NATS 连接及 Stream 检查成功","stream",cfg.EventArchive.Stream)
 	}
 	mux.HandleFunc("/health/ready",func(w http.ResponseWriter,r *http.Request){
 		if cfg.Enabled {
@@ -88,7 +111,7 @@ func runWorker(ctx context.Context, path string, retryDelay time.Duration) error
 	defer server.Close()
 	done:=make(chan error,1)
 	go func(){done<-server.Serve(ln)}()
-	if !cfg.Enabled {select{case <-ctx.Done():return nil;case err:=<-done:return err}}
+	if !cfg.Enabled {slog.Info("事件归档 Worker 已禁用，仅提供健康检查");select{case <-ctx.Done():return nil;case err:=<-done:return err}}
 	js,err:=p.conn.JetStream()
 	if err!=nil{return err}
 	initCtx,cancel:=context.WithTimeout(ctx,10*time.Second)
@@ -119,14 +142,19 @@ func runWorker(ctx context.Context, path string, retryDelay time.Duration) error
 	sub,err:=js.PullSubscribe(cfg.EventArchive.Subject,durable,nats.Bind(cfg.EventArchive.Stream,durable))
 	if err!=nil{return err}
 	defer sub.Unsubscribe()
+	slog.Info("事件归档消费者初始化成功","stream",cfg.EventArchive.Stream,"consumer",durable,"batch_size",batchSize)
 	ready.Store(true)
 	defer ready.Store(false)
+	stats:=&archiveStats{}
+	stopStats:=startArchiveStats(stats,time.Minute)
+	defer stopStats()
 	for ctx.Err()==nil {
 		select{case err:=<-done:return err;default:}
 		msgs,err:=sub.Fetch(batchSize,nats.MaxWait(500*time.Millisecond))
-		if len(msgs)>0 {processBatch(ctx,db,js,msgs,retryDelay)}
-		if err!=nil&&!errors.Is(err,nats.ErrTimeout) {
-			slog.Warn("归档拉取失败")
+		if len(msgs)>0 {processBatch(ctx,db,js,msgs,retryDelay,stats)}
+		if err!=nil&&!errors.Is(err,nats.ErrTimeout) && ctx.Err()==nil {
+			stats.fetchFailed.Add(1)
+			slog.Warn("归档拉取失败","error_type",fmt.Sprintf("%T",err))
 			select{case <-ctx.Done():return nil;case <-time.After(time.Second):}
 		}
 	}
@@ -158,59 +186,90 @@ func batchSQL(entries []archiveBatchEntry)(string,[]any) {
 	return "INSERT INTO sdk_event_archive (id,channel_app_id,event_type,env,data) VALUES "+strings.Join(values,",")+" ON DUPLICATE KEY UPDATE id=id",args
 }
 
-func processBatch(ctx context.Context,db *sql.DB,js nats.JetStreamContext,msgs []*nats.Msg,retryDelay time.Duration) {
+func processBatch(ctx context.Context,db *sql.DB,js nats.JetStreamContext,msgs []*nats.Msg,retryDelay time.Duration, counters ...*archiveStats) {
+	stats:=&archiveStats{}
+	if len(counters)>0 && counters[0]!=nil {stats=counters[0]}
+	stats.received.Add(uint64(len(msgs)))
+	stats.batches.Add(1)
 	entries:=make([]archiveBatchEntry,0,len(msgs))
 	for _,msg:=range msgs {
 		r,err:=decodeRecord(msg.Data)
-		if err!=nil {deadLetter(ctx,js,msg,"invalid_message",retryDelay);continue}
+		if err!=nil {stats.invalid.Add(1);deadLetter(ctx,js,msg,"invalid_message",retryDelay,stats);continue}
+		slog.Debug("事件归档收到消息","id",r.ID,"channel_app_id",r.ChannelAppID,"event_type",r.EventType,"env",r.Env)
 		entries=append(entries,archiveBatchEntry{msg,r})
 	}
 	if len(entries)==0{return}
 	writeCtx,cancel:=context.WithTimeout(ctx,10*time.Second)
 	defer cancel()
 	query,args:=batchSQL(entries)
+	started:=time.Now()
 	_,err:=db.ExecContext(writeCtx,query,args...)
 	if err!=nil {
-		slog.Warn("事件归档数据库批量写入失败","count",len(entries))
+		stats.batchWriteFailed.Add(1)
+		slog.Warn("事件归档数据库批量写入失败","count",len(entries),"duration_ms",time.Since(started).Milliseconds(),"error_type",fmt.Sprintf("%T",err),"mysql_error_code",mysqlErrorCode(err))
 		// A failed multi-row INSERT can be caused by one record whose original JSON
 		// MySQL cannot store. If the database is reachable, isolate records so one
 		// poison payload cannot force otherwise valid events into the DLQ.
 		if pingErr:=db.PingContext(writeCtx); pingErr!=nil {
-			for _,e:=range entries { retryDatabaseWrite(ctx,js,e.msg,retryDelay) }
+			for _,e:=range entries { stats.failed.Add(1);retryDatabaseWrite(ctx,js,e.msg,retryDelay,stats) }
 			return
 		}
 		for _,e:=range entries {
 			singleQuery,singleArgs:=batchSQL([]archiveBatchEntry{e})
 			if _,singleErr:=db.ExecContext(writeCtx,singleQuery,singleArgs...); singleErr==nil {
-				if ackErr:=e.msg.AckSync(nats.AckWait(2*time.Second)); ackErr!=nil {
-					slog.Warn("单条归档 ACK 失败，允许幂等重投")
-				}
+				stats.persisted.Add(1)
+				ackArchived(e,stats)
 				continue
 			}
-			retryDatabaseWrite(ctx,js,e.msg,retryDelay)
+			stats.failed.Add(1)
+			retryDatabaseWrite(ctx,js,e.msg,retryDelay,stats)
 		}
 		return
 	}
 	// InnoDB commits the single multi-row statement before acknowledging any message.
-	for _,e:=range entries {if err:=e.msg.AckSync(nats.AckWait(2*time.Second));err!=nil{slog.Warn("归档 ACK 失败，允许幂等重投")}}
+	stats.persisted.Add(uint64(len(entries)))
+	slog.Debug("事件归档批量写入成功","count",len(entries),"duration_ms",time.Since(started).Milliseconds())
+	for _,e:=range entries {ackArchived(e,stats)}
+}
+
+// Only log numeric driver codes; MySQL messages may contain raw event data.
+func mysqlErrorCode(err error) uint16 {
+	var mysqlErr *mysql.MySQLError
+	if errors.As(err,&mysqlErr) {return mysqlErr.Number}
+	return 0
+}
+
+func ackArchived(e archiveBatchEntry,stats *archiveStats) {
+	if err:=e.msg.AckSync(nats.AckWait(2*time.Second));err!=nil {
+		stats.ackFailed.Add(1)
+		slog.Warn("归档 ACK 失败，允许幂等重投","id",e.record.ID,"error_type",fmt.Sprintf("%T",err))
+		return
+	}
+	stats.acked.Add(1)
+	slog.Debug("事件归档 ACK 成功","id",e.record.ID,"channel_app_id",e.record.ChannelAppID,"event_type",e.record.EventType,"env",e.record.Env)
 }
 
 func databaseRetryExhausted(delivered uint64) bool {
 	return delivered >= retryLimit
 }
 
-func retryDatabaseWrite(ctx context.Context,js nats.JetStreamContext,msg *nats.Msg,retryDelay time.Duration) {
+func retryDatabaseWrite(ctx context.Context,js nats.JetStreamContext,msg *nats.Msg,retryDelay time.Duration,stats *archiveStats) {
 	meta,metaErr:=msg.Metadata()
 	if metaErr==nil&&databaseRetryExhausted(meta.NumDelivered) {
-		deadLetter(ctx,js,msg,"database_write_failed",retryDelay)
+		deadLetter(ctx,js,msg,"database_write_failed",retryDelay,stats)
 		return
 	}
-	_=msg.NakWithDelay(retryDelay)
+	nakArchive(msg,retryDelay,stats)
 }
 
-func deadLetter(ctx context.Context,js nats.JetStreamContext,msg *nats.Msg,reason string,retryDelay time.Duration) {
+func nakArchive(msg *nats.Msg,retryDelay time.Duration,stats *archiveStats) {
+	if err:=msg.NakWithDelay(retryDelay);err!=nil {stats.nakFailed.Add(1);slog.Warn("归档重投调度失败","error_type",fmt.Sprintf("%T",err));return}
+	stats.retried.Add(1)
+}
+
+func deadLetter(ctx context.Context,js nats.JetStreamContext,msg *nats.Msg,reason string,retryDelay time.Duration,stats *archiveStats) {
 	meta,err:=msg.Metadata()
-	if err!=nil {_=msg.NakWithDelay(retryDelay);return}
+	if err!=nil {stats.deadLetterFailed.Add(1);slog.Warn("归档死信元数据读取失败","reason",reason);nakArchive(msg,retryDelay,stats);return}
 	dlq:=nats.NewMsg(deadLetterSubject)
 	dlq.Data=msg.Data
 	dlq.Header=nats.Header{}
@@ -219,8 +278,11 @@ func deadLetter(ctx context.Context,js nats.JetStreamContext,msg *nats.Msg,reaso
 	publishCtx,cancel:=context.WithTimeout(ctx,2*time.Second)
 	defer cancel()
 	if _,err:=js.PublishMsg(dlq,nats.Context(publishCtx));err!=nil {
-		slog.Warn("归档死信转移失败，保留原消息")
-		_=msg.NakWithDelay(retryDelay);return
+		stats.deadLetterFailed.Add(1)
+		slog.Warn("归档死信转移失败，保留原消息","reason",reason,"stream_sequence",meta.Sequence.Stream,"error_type",fmt.Sprintf("%T",err))
+		nakArchive(msg,retryDelay,stats);return
 	}
-	_=msg.Ack()
+	stats.deadLetter.Add(1)
+	slog.Warn("事件归档转入死信队列","reason",reason,"stream_sequence",meta.Sequence.Stream,"delivered",meta.NumDelivered)
+	if err:=msg.Ack();err!=nil {stats.deadLetterAckFailed.Add(1);slog.Warn("归档死信原消息 ACK 失败","stream_sequence",meta.Sequence.Stream,"error_type",fmt.Sprintf("%T",err))}
 }

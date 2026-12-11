@@ -73,3 +73,7 @@ go build ./cmd/sdk-service
 ### V0030 标准事件 Schema
 
 七类内置标准事件与自定义事件共享 ext_schema；V0034 新增默认区服在线事件 server_online（方舟 online），已升级到 V0033 的库直接执行 V0034 即可，默认不归档，后台事件定义可编辑字段。标准事件编码不可删除。通用扩展 x-non-blank（Unicode 非空白）、x-trimmed（首尾无空白）、x-max-event-time（整数不晚于顶层事件时间）保留原约束。平台映射直接读取标准请求，默认值仍在映射规则中。新服务暂保留旧目录模式以支持升级：先滚动更新全部 sdk-service 和 sdk-admin 实例，再停止事件配置写入、备份数据库并执行 V0030；不要在旧实例仍运行时应用迁移。V0030 对已有自定义标准事件映射中止并要求人工复核，不覆盖它们；不新增持久表。新库完整初始化已包含 V0030，不重复执行 V0028。静态接口文档仅代表默认 Schema。
+
+## sdk-event-worker 归档日志
+
+独立 Worker 使用统一 JSON 日志，默认 info，支持 YAML `log.level` 或 `LOG_LEVEL`。启用后每分钟汇总消费、入库、ACK、重试及死信统计；DEBUG 可查看事件元数据和批量写入耗时，不输出原始 data。详见 [事件归档运维说明](../ops/nats-event-archive.md#worker-日志与运行统计)。不改变 SDK Service 请求日志或归档协议。

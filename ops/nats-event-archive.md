@@ -36,3 +36,25 @@ Worker 使用共享 durable pull consumer，50 条一批，MySQL 单条多行 IN
 6. 后续单独滚动发布可选择 sdk-event-worker。不加入 Nginx upstream。
 
 所有真实地址、账号、密钥由部署者提供，不提交至仓库。当前没有执行真实基础设施部署。
+
+## Worker 日志与运行统计
+
+使用项目统一 JSON 日志模块（北京时间、service=sdk-event-worker、instance=INSTANCE_ID 或主机名），通过 stdout 交给 Supervisor。旧 YAML 无 log 段默认 info；可在 sdk-event-worker.yaml 增加：
+
+~~~yaml
+log:
+  level: info
+~~~
+
+支持 debug/info/warn/error；LOG_LEVEL 可覆盖，重启生效。JSON 格式与 stdout 固定，勿设置已废弃的 LOG_FORMAT/LOG_OUTPUT。Worker 健康检查不输出访问日志。启动记录启用状态、MySQL 表检查、NATS Stream 检查、消费者初始化；正常停机记录关闭。禁用时记录提示，仅提供健康检查，不消费、不输出周期消费统计。启用后独立定时器每 60 秒输出一次统计（无流量也输出），关闭时输出最后一段。
+
+统计为单实例、区间内各处理阶段的消息尝试数，不是去重后的新增行数，也不是 JetStream 全局积压。received=拉取消息数，batches=非空批次，persisted=数据库成功持久化（含幂等重复），acked=入库消息 ACK 确认成功，failed=最终未写入的本次尝试，invalid=无效消息，retried=NAK 重投调度成功，dead_letter=DLQ 发布确认成功；另有 batch_write_failed/fetch_failed/ack_failed/nak_failed/dead_letter_failed/dead_letter_ack_failed 异常计数。统计按实际阶段发生时间计数，跨区间、重投或失败时不保证 received/persisted/acked 相等。DLQ 原消息 ACK 失败单独计数；统计不改变入库/ACK/重投语义。
+
+DEBUG 记录批次写入数量和耗时、有效事件 ID、渠道包 ID、事件类型、环境、ACK 成功；不记录原始 data、DSN、连接密钥。WARN 记录拉取、入库、ACK、重投、死信及连接异常，MySQL 写入错误只记录错误类型/数字错误码，不输出可能含业务数据的原始 SQL 错误消息。正式服建议 info，仅排查时短期开启 debug。
+
+~~~bash
+tail -f /data/middle-platform/logs/sdk-event-worker.log
+supervisorctl tail -f sdk-event-worker
+~~~
+
+本次日志升级只需更新 Worker 二进制，无新增 SQL；不要求更新 SDK Service。保留线上 YAML 现有 NATS/数据库配置，不要用模板覆盖。
