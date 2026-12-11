@@ -32,6 +32,8 @@ func TestAdminOrderFilter(t *testing.T) {
 		{"gameId=1", "game_id=?", true},
 		{"gameId=1&gameOrderId=abc", "game_order_id=?", true},
 		{"gameId=1&notifyStatus=2", "payment_status=1", true},
+		{"gameId=1&notifyStatus=3", "payment_status=1", true},
+		{"gameId=1&notifyStatus=4", "", false},
 		{"gameId=1&pageSize=101", "", false},
 		{"gameId=1&env=bad", "", false},
 		{"gameId=1&cursor=bad", "", false},
@@ -160,18 +162,20 @@ func TestAdminOrderRetryMySQL(t *testing.T) {
 	ddl:=strings.Replace(string(schema),"CREATE TABLE game_order","CREATE TEMPORARY TABLE game_order",1)
 	if ddl==string(schema) {t.Fatal("cannot construct temporary order schema")}
 	if _,err=db.Exec(ddl);err!=nil {t.Fatal(err)}
-	if _,err=db.Exec("ALTER TABLE game_order ADD COLUMN paid_amount BIGINT UNSIGNED DEFAULT NULL");err!=nil {t.Fatal(err)}
+	if _,err=db.Exec("ALTER TABLE game_order ADD COLUMN paid_amount BIGINT UNSIGNED DEFAULT NULL, DROP CHECK chk_order_notify, ADD CONSTRAINT chk_order_notify CHECK (notify_status IN (0,1,2,3))");err!=nil {t.Fatal(err)}
 	insert:=`INSERT INTO game_order(id,appid,game_id,env,game_order_id,amount,attach,game_notify_url,payment_status,notify_status,notify_attempts,last_notify_at,next_notify_at)
 	VALUES (1,'app',1,'test','retry',100,'','https://game.example/notify',1,2,3,DATE_SUB(UTC_TIMESTAMP(),INTERVAL 90 SECOND),DATE_ADD(UTC_TIMESTAMP(),INTERVAL 120 SECOND)),
 	(2,'app',1,'test','leased',100,'','https://game.example/notify',1,2,3,UTC_TIMESTAMP(),DATE_ADD(UTC_TIMESTAMP(),INTERVAL 60 SECOND)),
 	(3,'app',1,'test','unpaid',100,'','https://game.example/notify',0,2,0,NULL,DATE_ADD(UTC_TIMESTAMP(),INTERVAL 120 SECOND)),
 	(4,'app',1,'test','success',100,'','https://game.example/notify',1,1,1,NULL,NULL)`
 	if _,err=db.Exec(insert);err!=nil {t.Fatal(err)}
+	if _,err=db.Exec(`INSERT INTO game_order(id,appid,game_id,env,game_order_id,amount,paid_amount,attach,game_notify_url,payment_status,notify_status) VALUES (5,'app',1,'test','held',100,30,'','https://game.example/notify',1,3)`);err!=nil {t.Fatal(err)}
 	mux:=http.NewServeMux()
 	registerAdminOrderRoutes(mux,db)
 	cases:=[]struct{path string;want int}{
 		{"1/retry?gameId=2",409},{"2/retry?gameId=1",409},{"3/retry?gameId=1",409},
 		{"4/retry?gameId=1",409},{"1/retry?gameId=1",200},{"1/retry?gameId=1",409},
+		{"5/retry?gameId=1",409},{"5/manual-fulfillment?gameId=2",409},{"3/manual-fulfillment?gameId=1",409},{"5/manual-fulfillment?gameId=1",200},{"5/manual-fulfillment?gameId=1",409},
 	}
 	for _,tc:=range cases {
 		rec:=httptest.NewRecorder()
@@ -183,4 +187,6 @@ func TestAdminOrderRetryMySQL(t *testing.T) {
 	var due bool
 	err=db.QueryRow("SELECT notify_attempts,notify_status,next_notify_at<=UTC_TIMESTAMP() FROM game_order WHERE id=1").Scan(&attempts,&status,&due)
 	if err!=nil || attempts!=3 || status!=2 || !due {t.Fatalf("retry changed order state: %v %d %d %v",err,attempts,status,due)}
+	err=db.QueryRow("SELECT notify_attempts,notify_status,next_notify_at<=UTC_TIMESTAMP() FROM game_order WHERE id=5").Scan(&attempts,&status,&due)
+	if err!=nil || attempts!=0 || status!=0 || !due {t.Fatalf("manual release: %v %d %d %v",err,attempts,status,due)}
 }

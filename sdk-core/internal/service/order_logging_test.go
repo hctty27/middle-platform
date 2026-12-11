@@ -41,7 +41,7 @@ func (s *businessLogOrderStore) Find(context.Context, string, string) (model.Ord
 func (s *businessLogOrderStore) Register(context.Context, model.Order) error {
 	return s.registerErr
 }
-func (s *businessLogOrderStore) ConfirmPayment(context.Context, int64, string, time.Time, int64) error {
+func (s *businessLogOrderStore) ConfirmPayment(context.Context, int64, string, time.Time, int64, bool) error {
 	return nil
 }
 func (s *businessLogOrderStore) CompleteNotify(context.Context, int64, int, error) error {

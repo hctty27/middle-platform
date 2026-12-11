@@ -33,7 +33,7 @@ func (f *asyncOrderRepo) Find(_ context.Context, appID, gameOrderID string) (mod
 func (f *asyncOrderRepo) Register(context.Context, model.Order) error {
 	return errors.New("unexpected registration")
 }
-func (f *asyncOrderRepo) ConfirmPayment(_ context.Context, id int64, platformNo string, paidAt time.Time, paidAmount int64) error {
+func (f *asyncOrderRepo) ConfirmPayment(_ context.Context, id int64, platformNo string, paidAt time.Time, paidAmount int64, amountCheck bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.order.ID != id {
@@ -42,6 +42,7 @@ func (f *asyncOrderRepo) ConfirmPayment(_ context.Context, id int64, platformNo 
 	if f.order.PaymentStatus == 1 && f.order.PlatformOrderNo != platformNo {
 		return model.ErrOrderConflict
 	}
+	if f.order.PaymentStatus == 0 && model.RequiresManualFulfillment(f.order.Amount, paidAmount, amountCheck) { f.order.NotifyStatus = 3 }
 	f.order.PaymentStatus = 1
 	f.order.PlatformOrderNo = platformNo
 	f.order.PaidAt = paidAt

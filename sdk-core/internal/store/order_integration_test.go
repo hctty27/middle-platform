@@ -51,6 +51,7 @@ func TestOrderStoreLifecycle(t *testing.T) {
 	if _, err = db.ExecContext(ctx, "ALTER TABLE game_order ADD COLUMN paid_amount BIGINT UNSIGNED DEFAULT NULL"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err = db.ExecContext(ctx, "ALTER TABLE game_order DROP CHECK chk_order_notify, ADD CONSTRAINT chk_order_notify CHECK (notify_status IN (0,1,2,3))"); err != nil { t.Fatal(err) }
 	repo := NewOrderStore(db)
 	userID, areaID, openID := int64(2147483647), int64(2), "openid"
 	source := model.Order{AppID: "app1", GameID: 1, Env: "test", GameOrderID: "g1", Amount: 600, Attach: "", UserID: &userID, AreaID: &areaID, OpenID: &openID, GameNotifyURL: "https://game.example.com/notify"}
@@ -95,16 +96,16 @@ func TestOrderStoreLifecycle(t *testing.T) {
 		t.Fatal("snapshot overwritten")
 	}
 	paidAt := time.Now().UTC().Truncate(time.Second)
-	if err = repo.ConfirmPayment(ctx, found.ID, "p1", paidAt, 300); err != nil {
+	if err = repo.ConfirmPayment(ctx, found.ID, "p1", paidAt, 300, false); err != nil {
 		t.Fatal(err)
 	}
-	if err = repo.ConfirmPayment(ctx, found.ID, "p1", paidAt, 300); err != nil {
+	if err = repo.ConfirmPayment(ctx, found.ID, "p1", paidAt, 300, false); err != nil {
 		t.Fatalf("duplicate payment: %v", err)
 	}
-	if err = repo.ConfirmPayment(ctx, found.ID, "p2", paidAt, 300); !errors.Is(err, model.ErrOrderConflict) {
+	if err = repo.ConfirmPayment(ctx, found.ID, "p2", paidAt, 300, false); !errors.Is(err, model.ErrOrderConflict) {
 		t.Fatalf("payment changed: %v", err)
 	}
-	if err = repo.ConfirmPayment(ctx, found.ID, "p1", paidAt, 200); !errors.Is(err, model.ErrOrderConflict) {
+	if err = repo.ConfirmPayment(ctx, found.ID, "p1", paidAt, 200, false); !errors.Is(err, model.ErrOrderConflict) {
 		t.Fatalf("payment amount changed: %v", err)
 	}
 	var storedAmount int64
@@ -120,9 +121,22 @@ func TestOrderStoreLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = repo.ConfirmPayment(ctx, second.ID, "p1", paidAt, 300); !errors.Is(err, model.ErrOrderConflict) {
+	if err = repo.ConfirmPayment(ctx, second.ID, "p1", paidAt, 300, false); !errors.Is(err, model.ErrOrderConflict) {
 		t.Fatalf("platform unique constraint: %v", err)
 	}
+	// The held order must not be claimed even when a stray schedule exists.
+	held := source
+	held.GameOrderID = "held"
+	if err = repo.Register(ctx, held); err != nil { t.Fatal(err) }
+	h, err := repo.Find(ctx, held.AppID, held.GameOrderID)
+	if err != nil { t.Fatal(err) }
+	if err = repo.ConfirmPayment(ctx, h.ID, "held-platform", paidAt, 300, true); err != nil { t.Fatal(err) }
+	if err = repo.ConfirmPayment(ctx, h.ID, "held-platform", paidAt, 300, false); err != nil { t.Fatal(err) }
+	h, err = repo.ByID(ctx, h.ID)
+	if err != nil || h.PaymentStatus != 1 || h.NotifyStatus != 3 || !h.NextNotifyAt.IsZero() { t.Fatalf("held order: %+v %v", h, err) }
+	if _, err = db.ExecContext(ctx, "UPDATE game_order SET next_notify_at=UTC_TIMESTAMP() WHERE id=?", h.ID); err != nil { t.Fatal(err) }
+	if got, err := repo.ClaimCandidate(ctx, model.NotifyCandidate{ID:h.ID,GameNotifyURL:h.GameNotifyURL}); err != nil || got != nil { t.Fatalf("held claim: %+v %v", got, err) }
+	if err := repo.CompleteNotify(ctx,h.ID,0,nil); !errors.Is(err,model.ErrNotifyResultNotApplied) { t.Fatalf("held completion: %v",err) }
 	claimed, err := repo.ClaimDue(ctx)
 	if err != nil {
 		t.Fatal(err)
