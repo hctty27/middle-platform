@@ -117,6 +117,7 @@ boolean accepted = gameConfirmPayment(notification); // 游戏核对本地订单
 ```
 
 - `candidateSecrets` 与 `targetSecret`、`expectedAppId` 必须来自可信本地配置，不可直接信任请求头或未认证的 `attach`。
+- 发货通知 `amount` 始终为游戏原始下单金额，折扣实付金额不进入通知；待人工发货订单仅在放行后通知，禁止发货订单不通知，SDK 接口无需变更。
 - `verifyTarget` 通过后仍须在业务层核对 `notification.getGameOrderId()`、`notification.getAmount()`、`notification.getAttach()` 和 `notification.getAppId()` 是否与本地订单记录一致。
 
 ## 错误处理

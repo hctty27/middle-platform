@@ -40,7 +40,7 @@ func (s *completionStub) ExecContext(_ context.Context, q string, args []driver.
 	if s.err != nil {
 		return nil, s.err
 	}
-	if !strings.Contains(s.query, "payment_status=1 AND notify_status<>1 AND notify_attempts=?") {
+	if !strings.Contains(s.query, "payment_status=1 AND notify_status IN (0,2) AND notify_attempts=?") {
 		return nil, fmt.Errorf("missing fencing: %s", s.query)
 	}
 	if args[len(args)-1].Value != s.attempt || s.status == 1 {

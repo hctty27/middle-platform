@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"hitall.com/middle-platform/shared/logging"
 )
@@ -55,6 +57,7 @@ type adminOrderStats struct {
 	PaidAmount string `json:"paidAmount"`
 	Pending int64 `json:"pending"`
 	Failed int64 `json:"failed"`
+	ManualPending int64 `json:"manualPending"`
 	PaidNotified int64 `json:"paidNotified"`
 }
 type orderStatsEntry struct {
@@ -74,6 +77,8 @@ func registerAdminOrderRoutes(mux *http.ServeMux, db *sql.DB) {
 	mux.HandleFunc("GET /api/sdk/admin/orders/stats",a.limit(a.statistics))
 	mux.HandleFunc("GET /api/sdk/admin/orders/{id}",a.limit(a.detail))
 	mux.HandleFunc("POST /api/sdk/admin/orders/{id}/retry",a.limit(a.retry))
+	mux.HandleFunc("POST /api/sdk/admin/orders/{id}/manual-fulfillment",a.limit(a.manualFulfillment))
+	mux.HandleFunc("POST /api/sdk/admin/orders/{id}/reject-fulfillment",a.limit(a.rejectFulfillment))
 }
 
 func orderAdminError(w http.ResponseWriter, status int, message string) {
@@ -140,7 +145,7 @@ func orderListFilter(r *http.Request) (string,[]any,int,bool) {
 			args=append(args,v)
 		}
 	}
-	for _,field:=range []struct{param,column string;max int}{{"paymentStatus","payment_status",1},{"notifyStatus","notify_status",2}} {
+	for _,field:=range []struct{param,column string;max int}{{"paymentStatus","payment_status",1},{"notifyStatus","notify_status",4}} {
 		if v:=q.Get(field.param);v!="" {
 			n,err:=strconv.Atoi(v)
 			if err!=nil || n<0 || n>field.max {return "",nil,0,false}
@@ -255,7 +260,7 @@ func (a *adminOrders) statistics(w http.ResponseWriter,r *http.Request) {
 	if err!=nil {orderAdminDBError(w,r,err);return}
 	err=a.db.QueryRowContext(r.Context(),"SELECT COUNT(*),COALESCE(SUM(paid_amount),0),COALESCE(SUM(notify_status=1),0) FROM game_order WHERE "+where+" AND payment_status=1 AND paid_at>=? AND paid_at<?",createdArgs...).Scan(&s.Paid,&s.PaidAmount,&s.PaidNotified)
 	if err!=nil {orderAdminDBError(w,r,err);return}
-	err=a.db.QueryRowContext(r.Context(),"SELECT COALESCE(SUM(notify_status=0),0),COALESCE(SUM(notify_status=2),0) FROM game_order WHERE "+where+" AND payment_status=1 AND notify_status IN (0,2)",args...).Scan(&s.Pending,&s.Failed)
+	err=a.db.QueryRowContext(r.Context(),"SELECT COALESCE(SUM(notify_status=0),0),COALESCE(SUM(notify_status=2),0),COALESCE(SUM(notify_status=3),0) FROM game_order WHERE "+where+" AND payment_status=1 AND notify_status IN (0,2,3)",args...).Scan(&s.Pending,&s.Failed,&s.ManualPending)
 	if err!=nil {orderAdminDBError(w,r,err);return}
 	a.mu.Lock()
 	if len(a.stats)>=256 {clear(a.stats)}
@@ -279,4 +284,47 @@ func (a *adminOrders) retry(w http.ResponseWriter,r *http.Request) {
 	slog.Info("订单手动补偿请求","order_id",id,"game_id",game,"remote_addr",r.RemoteAddr,"scheduled",n==1)
 	if n==0 {orderAdminError(w,409,"订单不存在、无需重试或处于任务租约保护期");return}
 	writeJSON(w,200,response{Code:0,Message:"已安排发货补偿"})
+}
+
+// manualFulfillment is an explicit release of a held order, never a direct delivery.
+func (a *adminOrders) manualFulfillment(w http.ResponseWriter,r *http.Request) {
+	game,id,ok:=orderIdentity(r)
+	if !ok {orderAdminError(w,400,"订单标识不合法");return}
+	result,err:=a.db.ExecContext(r.Context(),`UPDATE game_order
+		SET notify_status=0,next_notify_at=UTC_TIMESTAMP(),last_notify_error=''
+		WHERE id=? AND game_id=? AND payment_status=1 AND notify_status=3
+		AND paid_amount IS NOT NULL AND paid_amount>0`,id,game)
+	if err!=nil {orderAdminDBError(w,r,err);return}
+	n,err:=result.RowsAffected()
+	if err!=nil {orderAdminDBError(w,r,err);return}
+	slog.Info("订单人工发货请求","order_id",id,"game_id",game,"remote_addr",r.RemoteAddr,"scheduled",n==1)
+	if n==0 {orderAdminError(w,409,"订单不存在或不处于待人工发货状态");return}
+	a.mu.Lock()
+	clear(a.stats)
+	a.mu.Unlock()
+	writeJSON(w,200,response{Code:0,Message:"已安排人工发货"})
+}
+
+// rejectFulfillment permanently closes a held order's fulfillment path, without changing payment state.
+func (a *adminOrders) rejectFulfillment(w http.ResponseWriter,r *http.Request) {
+	game,id,ok:=orderIdentity(r)
+	if !ok {orderAdminError(w,400,"订单标识不合法");return}
+	var req struct { Reason string `json:"reason"` }
+	if !adminDecode(w,r,&req) {return}
+	reason:=strings.TrimSpace(req.Reason)
+	if reason=="" || utf8.RuneCountInString(reason)>200 || strings.IndexFunc(reason,unicode.IsControl)>=0 {
+		orderAdminError(w,400,"禁止发货原因必填，最多 200 字，不允许控制字符");return
+	}
+	result,err:=a.db.ExecContext(r.Context(),`UPDATE game_order
+		SET notify_status=4,next_notify_at=NULL,last_notify_error=?
+		WHERE id=? AND game_id=? AND payment_status=1 AND notify_status=3`,reason,id,game)
+	if err!=nil {orderAdminDBError(w,r,err);return}
+	n,err:=result.RowsAffected()
+	if err!=nil {orderAdminDBError(w,r,err);return}
+	slog.Info("订单禁止发货请求","order_id",id,"game_id",game,"remote_addr",r.RemoteAddr,"rejected",n==1)
+	if n==0 {orderAdminError(w,409,"订单不存在或不处于待人工发货状态");return}
+	a.mu.Lock()
+	clear(a.stats)
+	a.mu.Unlock()
+	writeJSON(w,200,response{Code:0,Message:"已禁止发货"})
 }

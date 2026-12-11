@@ -25,7 +25,7 @@ func (r *workerQueueRepo) Register(context.Context, model.Order) error {
 	return errors.New("unexpected Register")
 }
 
-func (r *workerQueueRepo) ConfirmPayment(context.Context, int64, string, time.Time, int64) error {
+func (r *workerQueueRepo) ConfirmPayment(context.Context, int64, string, time.Time, int64, bool) error {
 	return errors.New("unexpected ConfirmPayment")
 }
 

@@ -125,7 +125,7 @@ func TestNotifyClaimUsesTwoStatementsAndDatabaseLeaseSnapshot(t *testing.T) {
 				t.Fatalf("extra SQL or wrong transaction: %+v", stub)
 			}
 			query := stub.queries[0]
-			for _, text := range []string{"game_notify_url", "notify_attempts", "DATE_ADD(UTC_TIMESTAMP(),INTERVAL 60 SECOND)", "payment_status=1", "notify_status<>1", "next_notify_at<=UTC_TIMESTAMP()", "FOR UPDATE SKIP LOCKED"} {
+			for _, text := range []string{"game_notify_url", "notify_attempts", "DATE_ADD(UTC_TIMESTAMP(),INTERVAL 60 SECOND)", "payment_status=1", "notify_status IN (0,2)", "next_notify_at<=UTC_TIMESTAMP()", "FOR UPDATE SKIP LOCKED"} {
 				if !strings.Contains(query.query, text) {
 					t.Errorf("claim SQL missing %q: %s", text, query.query)
 				}
