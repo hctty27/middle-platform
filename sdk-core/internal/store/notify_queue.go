@@ -13,7 +13,7 @@ func (s *OrderStore) ListDue(ctx context.Context, after *model.NotifyCandidate, 
 		return nil, errors.New("通知候选批量必须在 1 到 128 之间")
 	}
 	query := `SELECT id,game_notify_url,next_notify_at,UTC_TIMESTAMP() FROM game_order
-		WHERE payment_status=1 AND notify_status<>1 AND next_notify_at<=UTC_TIMESTAMP()`
+		WHERE payment_status=1 AND notify_status IN (0,2) AND next_notify_at<=UTC_TIMESTAMP()`
 	args := []any{}
 	if after != nil {
 		query += ` AND next_notify_at<=? AND (next_notify_at>? OR (next_notify_at=? AND id>?))`
@@ -44,7 +44,7 @@ func (s *OrderStore) ListDue(ctx context.Context, after *model.NotifyCandidate, 
 func (s *OrderStore) ClaimCandidate(ctx context.Context, candidate model.NotifyCandidate) (*model.Order, error) {
 	return retryClaim(ctx, func() (*model.Order, error) {
 		return s.claimOne(ctx, `SELECT `+claimColumns+` FROM game_order
-			WHERE id=? AND payment_status=1 AND notify_status<>1
+			WHERE id=? AND payment_status=1 AND notify_status IN (0,2)
 			  AND next_notify_at<=UTC_TIMESTAMP()
 			  AND BINARY game_notify_url=BINARY ?
 			FOR UPDATE SKIP LOCKED`, candidate.ID, candidate.GameNotifyURL)

@@ -146,7 +146,7 @@ type OrderService struct {
 	Orders       interface {
 		Find(context.Context, string, string) (model.Order, error)
 		Register(context.Context, model.Order) error
-		ConfirmPayment(context.Context, int64, string, time.Time, int64) error
+		ConfirmPayment(context.Context, int64, string, time.Time, int64, bool) error
 		CompleteNotify(context.Context, int64, int, error) error
 		ClaimDue(context.Context) (*model.Order, error)
 	}
@@ -302,7 +302,7 @@ func (s *OrderService) Register(ctx context.Context, env, appid string, req mode
 
 // Receive 根据已登记订单定位 AppID，验签后仅确认支付并安排持久化通知任务。
 // env 仅标识登记订单所属环境，不参与平台验签密钥选择。
-// 平台负责核对实际收款；SDK Core 按既有 v1 协议验签并核对登记金额，不发起二次查单。
+// 平台负责核对实际收款；SDK Core 按既有 v1 协议验签，金额异常暂停自动发货，不发起二次查单。
 // 注意：v1 签名不覆盖 amount/attach/paid_at，金额比较无法证明这些回调字段的完整性。
 func (s *OrderService) Receive(ctx context.Context, appid string, h http.Header,
 	callback model.PaymentCallback) (nonce string, resultErr error) {
@@ -336,7 +336,7 @@ func (s *OrderService) Receive(ctx context.Context, appid string, h http.Header,
 		logger.InfoContext(ctx, "支付回调确认完成", attrs...)
 	}()
 	if !orderIDPattern.MatchString(appid) || !orderIDPattern.MatchString(callback.GameOrderID) ||
-		!orderIDPattern.MatchString(callback.OrderNo) || callback.Amount <= 0 {
+		!orderIDPattern.MatchString(callback.OrderNo) || callback.Amount <= 0 || callback.Amount > 9007199254740991 {
 		return "", ErrInvalidOrder
 	}
 	stage = "find_order"
@@ -356,7 +356,7 @@ func (s *OrderService) Receive(ctx context.Context, appid string, h http.Header,
 		return "", err
 	}
 	stage = "verify_order_details"
-	if err = validateCallbackDetails(o, callback, platformConfig.AmountCheck && !previouslyPaid); err != nil {
+	if err = validateCallbackDetails(o, callback); err != nil {
 		return "", err
 	}
 	stage = "parse_paid_at"
@@ -369,7 +369,7 @@ func (s *OrderService) Receive(ctx context.Context, appid string, h http.Header,
 	}
 	paidAt = paidAt.UTC().Truncate(time.Second)
 	stage = "confirm_payment"
-	if err = s.Orders.ConfirmPayment(ctx, o.ID, callback.OrderNo, paidAt, callback.Amount); err != nil {
+	if err = s.Orders.ConfirmPayment(ctx, o.ID, callback.OrderNo, paidAt, callback.Amount, platformConfig.AmountCheck); err != nil {
 		return "", err
 	}
 	// 支付状态已持久化，立即向平台确认；游戏发货由持久化 Worker 异步处理。
@@ -495,8 +495,8 @@ func (s *OrderService) Validate() error {
 
 // validateCallbackDetails 只核对回调与已登记的业务字段一致性。
 // v1 签名没有覆盖 amount/attach，不能由此证明回调字段未被篡改。
-func validateCallbackDetails(order model.Order, callback model.PaymentCallback, amountCheck bool) error {
-	if callback.Amount <= 0 || callback.Amount > order.Amount || (amountCheck && callback.Amount != order.Amount) || callback.Attach != order.Attach {
+func validateCallbackDetails(order model.Order, callback model.PaymentCallback) error {
+	if callback.Amount <= 0 || callback.Amount > 9007199254740991 || callback.Attach != order.Attach {
 		return model.ErrOrderConflict
 	}
 	return nil

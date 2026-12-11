@@ -126,7 +126,7 @@ CREATE TABLE game_order (
     platform_order_no VARCHAR(128) COLLATE utf8mb4_bin DEFAULT NULL COMMENT '平台订单号',
     paid_at DATETIME(0) DEFAULT NULL COMMENT '支付完成 UTC 时间',
     payment_status TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '0未支付 1已支付',
-    notify_status TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '0待通知 1成功 2失败',
+    notify_status TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '0待通知 1成功 2失败 3待人工发货',
     notify_attempts INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '通知次数',
     last_notify_at DATETIME(0) DEFAULT NULL COMMENT '最近通知开始 UTC 时间',
     last_notify_error VARCHAR(512) NOT NULL DEFAULT '' COMMENT '脱敏错误',
@@ -146,7 +146,7 @@ CREATE TABLE game_order (
     CONSTRAINT chk_order_env CHECK (env IN ('prod','test','review')),
     CONSTRAINT chk_order_amount CHECK (amount>0),
     CONSTRAINT chk_order_payment CHECK (payment_status IN (0,1)),
-    CONSTRAINT chk_order_notify CHECK (notify_status IN (0,1,2))
+    CONSTRAINT chk_order_notify CHECK (notify_status IN (0,1,2,3))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin COMMENT='游戏充值订单登记';
 
 -- 统一安装脚本：SDK 功能目录和渠道按环境开关。

@@ -87,3 +87,9 @@ type PaymentCallback struct {
 	Attach      string `json:"attach"`
 	PaidAt      string `json:"paid_at"`
 }
+
+// RequiresManualFulfillment evaluates the initial notification policy. Overpayments
+// always require human review, regardless of the discount switch.
+func RequiresManualFulfillment(orderAmount, paidAmount int64, amountCheck bool) bool {
+	return paidAmount > orderAmount || (amountCheck && paidAmount != orderAmount)
+}

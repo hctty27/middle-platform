@@ -87,7 +87,7 @@ func (s *OrderStore) Register(ctx context.Context, incoming model.Order) error {
 }
 
 // ConfirmPayment 仅首次确认支付，平台订单号不能改绑；支付状态不会回退。
-func (s *OrderStore) ConfirmPayment(ctx context.Context, id int64, platformOrderNo string, paidAt time.Time, paidAmount int64) error {
+func (s *OrderStore) ConfirmPayment(ctx context.Context, id int64, platformOrderNo string, paidAt time.Time, paidAmount int64, amountCheck bool) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -104,7 +104,7 @@ func (s *OrderStore) ConfirmPayment(ctx context.Context, id int64, platformOrder
 	if err != nil {
 		return err
 	}
-	if paidAmount <= 0 || paidAmount > orderAmount {
+	if paidAmount <= 0 || paidAmount > 9007199254740991 {
 		return model.ErrOrderConflict
 	}
 	if paid == 1 {
@@ -116,10 +116,18 @@ func (s *OrderStore) ConfirmPayment(ctx context.Context, id int64, platformOrder
 	if old.Valid && old.String != platformOrderNo {
 		return model.ErrOrderConflict
 	}
+	manual := model.RequiresManualFulfillment(orderAmount, paidAmount, amountCheck)
+	notifyStatus := 0
+	notifyError := ""
+	if manual {
+		notifyStatus = 3
+		notifyError = "支付金额与下单金额不一致，待人工发货"
+	}
 	_, err = tx.ExecContext(ctx, `
         UPDATE game_order SET platform_order_no=?,payment_status=1,paid_at=?,paid_amount=?,
-        next_notify_at=UTC_TIMESTAMP() WHERE id=? AND payment_status=0`,
-		platformOrderNo, paidAt.UTC().Truncate(time.Second), paidAmount, id)
+        notify_status=?,last_notify_error=?,next_notify_at=IF(?,NULL,UTC_TIMESTAMP())
+        WHERE id=? AND payment_status=0`,
+		platformOrderNo, paidAt.UTC().Truncate(time.Second), paidAmount, notifyStatus, notifyError, manual, id)
 	if err != nil {
 		var myErr *mysql.MySQLError
 		if errors.As(err, &myErr) && myErr.Number == 1062 {
@@ -154,7 +162,7 @@ func (s *OrderStore) CompleteNotify(ctx context.Context, id int64, attempt int, 
             UPDATE game_order SET notify_status=1,
                 notify_success_at=COALESCE(notify_success_at,UTC_TIMESTAMP()),
                 last_notify_error='',next_notify_at=NULL
-            WHERE id=? AND payment_status=1 AND notify_status<>1
+            WHERE id=? AND payment_status=1 AND notify_status IN (0,2)
               AND notify_attempts=?`, id, attempt)
 		return checkNotifyUpdateResult(result, err)
 	}
@@ -164,7 +172,7 @@ func (s *OrderStore) CompleteNotify(ctx context.Context, id int64, attempt int, 
 		result, err := s.db.ExecContext(ctx, `
 		    UPDATE game_order SET last_notify_error=?,
 		        next_notify_at=DATE_ADD(UTC_TIMESTAMP(),INTERVAL 5 SECOND)
-		    WHERE id=? AND payment_status=1 AND notify_status<>1
+		    WHERE id=? AND payment_status=1 AND notify_status IN (0,2)
 		      AND notify_attempts=?`, model.ErrNotifyDeferred.Error(), id, attempt)
 		return checkNotifyUpdateResult(result, err)
 	}
@@ -176,7 +184,7 @@ func (s *OrderStore) CompleteNotify(ctx context.Context, id int64, attempt int, 
         UPDATE game_order SET notify_status=2,last_notify_error=?,
         next_notify_at=DATE_ADD(UTC_TIMESTAMP(),
             INTERVAL LEAST(3600,30*POW(2,LEAST(7,notify_attempts))) SECOND)
-        WHERE id=? AND payment_status=1 AND notify_status<>1
+        WHERE id=? AND payment_status=1 AND notify_status IN (0,2)
           AND notify_attempts=?`, summary, id, attempt)
 	return checkNotifyUpdateResult(result, err)
 }
@@ -208,7 +216,7 @@ func retryClaim(ctx context.Context, claim func() (*model.Order, error)) (*model
 
 func (s *OrderStore) claimDueOnce(ctx context.Context) (*model.Order, error) {
 	return s.claimOne(ctx, `SELECT `+claimColumns+` FROM game_order
-        WHERE payment_status=1 AND notify_status<>1
+        WHERE payment_status=1 AND notify_status IN (0,2)
           AND next_notify_at<=UTC_TIMESTAMP()
         ORDER BY next_notify_at,id LIMIT 1 FOR UPDATE SKIP LOCKED`)
 }
