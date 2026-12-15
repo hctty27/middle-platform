@@ -167,11 +167,16 @@ func validateEventArchive(cfg EventArchive) error {
 		}
 		return nil
 	}
-	u, err := url.Parse(cfg.URL)
-	if err != nil || (u.Scheme != "nats" && u.Scheme != "tls") ||
-		u.Hostname() == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" ||
-		strings.TrimSpace(cfg.URL) != cfg.URL {
-		return errors.New("eventArchive.url 必须是合法的 nats:// 或 tls:// 地址")
+	// nats.Connect accepts a comma-separated list of seed URLs. Validate each
+	// seed separately rather than parsing the entire list as a single URL.
+	// All seeds must belong to the same NATS cluster (not old and new brokers).
+	for _, seed := range strings.Split(cfg.URL, ",") {
+		u, err := url.Parse(seed)
+		if err != nil || (u.Scheme != "nats" && u.Scheme != "tls") ||
+			u.Hostname() == "" || u.Path != "" || u.RawQuery != "" || u.ForceQuery ||
+			u.Fragment != "" || strings.TrimSpace(seed) != seed {
+			return errors.New("eventArchive.url 必须是合法的 nats:// 或 tls:// 地址，多个地址以逗号分隔且不能包含空项")
+		}
 	}
 	return nil
 }
