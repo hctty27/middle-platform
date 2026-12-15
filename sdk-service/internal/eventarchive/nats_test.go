@@ -133,3 +133,18 @@ func TestEnsureStreamUsesConfiguredReplicas(t *testing.T) {
 		t.Fatal("existing R3 stream was modified")
 	}
 }
+
+func TestValidateArchiveConsumerReplicaCompatibility(t *testing.T) {
+	cfg := archiveTestConfig()
+	cfg.Replicas = 3
+	for _, replicas := range []int{0, 1, 3, 5} {
+		ci := &nats.ConsumerInfo{Config: nats.ConsumerConfig{
+			AckPolicy: nats.AckExplicitPolicy, MaxDeliver: -1,
+			FilterSubject: cfg.Subject, AckWait: time.Minute, Replicas: replicas,
+		}}
+		err := validateArchiveConsumer(ci, cfg)
+		if (err == nil) != (replicas == 0 || replicas == 3) {
+			t.Fatalf("consumer replicas %d: %v", replicas, err)
+		}
+	}
+}
