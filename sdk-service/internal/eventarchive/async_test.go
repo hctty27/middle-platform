@@ -3,15 +3,16 @@ package eventarchive
 import (
 	"context"
 	"errors"
-	"sync"
-	"strings"
 	"fmt"
-	"github.com/nats-io/nats.go"
-	"hitall.com/middle-platform/sdk-service/internal/settings"
+	"net"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"hitall.com/middle-platform/sdk-service/internal/service"
+	"hitall.com/middle-platform/sdk-service/internal/settings"
 )
 
 type testArchiveSink struct {
@@ -150,4 +151,20 @@ func TestArchiveFailureLogsDoNotExposeSecrets(t *testing.T) {
 		if strings.Contains(msg,"secret-password") || strings.Contains(msg,"nats://") ||
 			!strings.Contains(msg,"authorization") { t.Fatalf("unsafe or unhelpful error: %s",msg) }
 	}
+}
+
+func TestEnabledArchiveUnreachableBrokerFailsStartup(t *testing.T) {
+	// Reserve a port without serving the NATS handshake. The client must time
+	// out rather than let an enabled archive accept work.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil { t.Fatal(err) }
+	defer ln.Close()
+	cfg := archiveTestConfig()
+	cfg.URL = "nats://" + ln.Addr().String()
+	cfg.ConnectTimeout = "100ms"
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	a, err := NewAsync(ctx, cfg)
+	if a != nil { stopAsync(t,a) }
+	if err == nil || a != nil { t.Fatal("unresponsive broker allowed startup") }
 }
