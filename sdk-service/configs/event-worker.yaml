@@ -7,12 +7,14 @@ log:
 databaseDSN: ""
 eventArchive:
   enabled: false
+  # 单节点或同一集群的逗号分隔种子地址；不要混合新旧独立 NATS。
   url: ""
   stream: SDK_EVENT_ARCHIVE
   subject: sdk.event.archive
   maxAge: 0s
   maxBytes: 5368709120
   maxMessages: 10000000
+  # 单节点 1，三节点集群 3；主 Stream 和 DLQ 使用相同副本数。
   replicas: 1
   connectTimeout: 2s
   publishTimeout: 500ms

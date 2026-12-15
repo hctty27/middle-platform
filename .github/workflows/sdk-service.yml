@@ -59,3 +59,44 @@ jobs:
           docker run -d --name sdk-archive-ci-mysql -p 127.0.0.1:13306:3306 \
             -e MYSQL_ROOT_PASSWORD=archive-ci-only -e MYSQL_DATABASE=config_center mysql:8.4
           SDK_ARCHIVE_E2E=1 go test -race -count=1 -timeout=3m ./internal/eventarchive -run '^TestArchiveJetStreamMySQLIntegration$'
+
+      - name: Authenticated three-node JetStream failover integration
+        working-directory: sdk-service
+        run: |
+          set -euo pipefail
+          config_dir=$(mktemp -d)
+          cleanup() {
+            docker rm -f sdk-archive-r3-nats1 sdk-archive-r3-nats2 sdk-archive-r3-nats3 >/dev/null 2>&1 || true
+            rm -rf "$config_dir"
+          }
+          trap cleanup EXIT
+          for i in 1 2 3; do
+            client=$((14230 + i))
+            route=$((15230 + i))
+            cat > "$config_dir/nats$i.conf" <<EOF
+          server_name: "sdk-archive-r3-nats$i"
+          listen: "127.0.0.1:$client"
+          client_advertise: "127.0.0.1:$client"
+          authorization { user: "ci-archive", password: "ci-only" }
+          jetstream {
+            store_dir: "/tmp/nats-js"
+            max_memory_store: 16MB
+            max_file_store: 64MB
+          }
+          cluster {
+            name: "sdk-archive-r3-ci"
+            listen: "127.0.0.1:$route"
+            routes: [
+          EOF
+            for j in 1 2 3; do
+              if [ "$i" != "$j" ]; then
+                echo "    nats://127.0.0.1:$((15230 + j))," >> "$config_dir/nats$i.conf"
+              fi
+            done
+            printf '  ]\n}\n' >> "$config_dir/nats$i.conf"
+            chmod 644 "$config_dir/nats$i.conf"
+            docker run -d --network host --name "sdk-archive-r3-nats$i" \
+              -v "$config_dir/nats$i.conf:/etc/nats/cluster.conf:ro" \
+              nats:2.11 -c /etc/nats/cluster.conf
+          done
+          SDK_ARCHIVE_R3_E2E=1 go test -race -count=1 -timeout=3m ./internal/eventarchive -run '^TestArchiveR3FailoverIntegration$'

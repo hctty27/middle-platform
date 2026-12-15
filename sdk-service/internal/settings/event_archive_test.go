@@ -48,3 +48,37 @@ func TestValidateEventArchiveRejectsUnsafeSettings(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateEventArchiveClusterURLs(t *testing.T) {
+	cases := []struct {
+		name string
+		url  string
+		ok   bool
+	}{
+		{"single", "nats://user:pass@nats1:4222", true},
+		{"three seeds", "nats://user:pass@nats1:4222,nats://user:pass@nats2:4222,nats://user:pass@nats3:4222", true},
+		{"tls seeds", "tls://nats1:4222,tls://nats2:4222", true},
+		{"escaped comma in credential", "nats://user:p%2Cass@nats1:4222,nats://user:p%2Cass@nats2:4222", true},
+		{"empty seed", "nats://nats1:4222,,nats://nats2:4222", false},
+		{"trailing comma", "nats://nats1:4222,", false},
+		{"leading comma", ",nats://nats1:4222", false},
+		{"invalid second scheme", "nats://nats1:4222,http://nats2:4222", false},
+		{"missing second host", "nats://nats1:4222,nats://", false},
+		{"space in list", "nats://nats1:4222, nats://nats2:4222", false},
+		{"path", "nats://nats1:4222,nats://nats2:4222/path", false},
+		{"query", "nats://nats1:4222,nats://nats2:4222?x=y", false},
+		{"fragment", "nats://nats1:4222,nats://nats2:4222#x", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := validArchiveConfig()
+			cfg.Enabled = true
+			cfg.Replicas = 3
+			cfg.URL = tc.url
+			err := ValidateArchiveConfig(cfg)
+			if (err == nil) != tc.ok {
+				t.Fatalf("validation error = %v, want valid = %v", err, tc.ok)
+			}
+		})
+	}
+}

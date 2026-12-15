@@ -107,3 +107,44 @@ func TestArchiveRejectsInvalidAndOversizedRecords(t *testing.T) {
 		t.Fatalf("oversized record error = %v", err)
 	}
 }
+
+func TestEnsureStreamUsesConfiguredReplicas(t *testing.T) {
+	cfg := archiveTestConfig()
+	cfg.Replicas = 3
+	js := &fakeJetStream{streamErr: nats.ErrStreamNotFound}
+	p := &Publisher{js: js}
+	if err := p.ensureStream(context.Background(), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if js.added == nil || js.added.Replicas != 3 {
+		t.Fatalf("expected R3 stream: %+v", js.added)
+	}
+	// Existing streams must never be silently changed to a different replica count.
+	js.streamErr = nil
+	js.streamInfo = &nats.StreamInfo{Config: *js.added}
+	if err := p.ensureStream(context.Background(), cfg); err != nil {
+		t.Fatalf("existing R3 stream rejected: %v", err)
+	}
+	cfg.Replicas = 1
+	if err := p.ensureStream(context.Background(), cfg); err == nil {
+		t.Fatal("R3 stream accepted with R1 configuration")
+	}
+	if js.streamInfo.Config.Replicas != 3 {
+		t.Fatal("existing R3 stream was modified")
+	}
+}
+
+func TestValidateArchiveConsumerReplicaCompatibility(t *testing.T) {
+	cfg := archiveTestConfig()
+	cfg.Replicas = 3
+	for _, replicas := range []int{0, 1, 3, 5} {
+		ci := &nats.ConsumerInfo{Config: nats.ConsumerConfig{
+			AckPolicy: nats.AckExplicitPolicy, MaxDeliver: -1,
+			FilterSubject: cfg.Subject, AckWait: time.Minute, Replicas: replicas,
+		}}
+		err := validateArchiveConsumer(ci, cfg)
+		if (err == nil) != (replicas == 0 || replicas == 3) {
+			t.Fatalf("consumer replicas %d: %v", replicas, err)
+		}
+	}
+}
