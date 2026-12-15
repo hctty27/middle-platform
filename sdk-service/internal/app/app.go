@@ -120,8 +120,14 @@ func Run(configPath string) error {
 	if err != nil { return fmt.Errorf("初始化事件配置失败（请先执行 V0028）: %w", err) }
 	var archiver service.EventArchiver
 	if cfg.EventArchive.Enabled {
-		// The optional archive must not become a startup/readiness dependency.
-		archivePublisher := eventarchive.NewAsync(cfg.EventArchive)
+		// An enabled archive is a startup dependency, not a runtime HTTP dependency.
+		archiveCtx, finishArchive := context.WithTimeout(stopCtx, 15*time.Second)
+		archivePublisher, err := eventarchive.NewAsync(archiveCtx, cfg.EventArchive)
+		finishArchive()
+		if err != nil {
+			return fmt.Errorf("事件归档初始化失败，SDK Service 无法启动: %w", err)
+		}
+		slog.Info("事件归档初始化成功", "stream", cfg.EventArchive.Stream, "subject", cfg.EventArchive.Subject, "replicas", cfg.EventArchive.Replicas)
 		defer func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()

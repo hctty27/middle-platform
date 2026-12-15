@@ -3,11 +3,16 @@ package eventarchive
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"hitall.com/middle-platform/sdk-service/internal/service"
+	"hitall.com/middle-platform/sdk-service/internal/settings"
 )
 
 type testArchiveSink struct {
@@ -72,7 +77,7 @@ func TestAsyncRetryKeepsIDAndOwnsRequestBuffer(t *testing.T) {
 	if a.published.Load()!=1||a.failed.Load()!=0{t.Fatal("record not confirmed")}
 	if err:=a.Archive(context.Background(),testRecord());!errors.Is(err,ErrQueueClosed){t.Fatalf("closed queue: %v",err)}
 }
-func TestAsyncConnectionFailureRetriesWithoutStartupDependency(t *testing.T) {
+func TestAsyncRuntimeConnectionFailureRetries(t *testing.T) {
 	var calls int
 	a:=newAsync(1,1,time.Millisecond,func(context.Context)(archiveSink,error){
 		calls++
@@ -97,4 +102,69 @@ func TestAsyncShutdownDeadlineCancelsBlockedPublisher(t *testing.T) {
 	defer cancel()
 	a.Shutdown(ctx)
 	select{case <-a.done:case <-time.After(time.Second):t.Fatal("shutdown did not cancel publisher")}
+}
+
+func TestEnabledArchiveRejectsStartupFailure(t *testing.T) {
+	calls := 0
+	a, err := startAsync(context.Background(), 1, 1, time.Millisecond,
+		func(context.Context) (archiveSink, error) {
+			calls++
+			return nil, safeArchiveError("connect", nats.ErrAuthorization)
+		}, func(context.Context) (archiveSink, error) {
+			t.Error("runtime connection attempted despite failed startup")
+			return nil, ErrQueueClosed
+		})
+	if a != nil || !errors.Is(err, nats.ErrAuthorization) || calls != 1 {
+		t.Fatalf("startup must fail synchronously: publisher=%v error=%v calls=%d", a, err, calls)
+	}
+}
+
+func TestDisabledArchiveDoesNotConnect(t *testing.T) {
+	cfg := settings.EventArchive{Enabled:false, URL:"nats://127.0.0.1:1"}
+	a, err := NewAsync(context.Background(), cfg)
+	if err != nil || a != nil { t.Fatalf("disabled archive: %v %v", a, err) }
+}
+
+func TestStartupConnectionIsReused(t *testing.T) {
+	sent := 0
+	initial := &testArchiveSink{send:func(context.Context, service.EventArchiveRecord) error {
+		sent++
+		return nil
+	}}
+	a, err := startAsync(context.Background(), 1, 1, time.Millisecond,
+		func(context.Context) (archiveSink, error) { return initial, nil },
+		func(context.Context) (archiveSink, error) {
+			t.Error("startup connection should be reused")
+			return nil, ErrQueueClosed
+		})
+	if err != nil { t.Fatal(err) }
+	if err := a.Archive(context.Background(), testRecord()); err != nil { t.Fatal(err) }
+	stopAsync(t, a)
+	if sent != 1 || a.published.Load() != 1 { t.Fatal("initial connection did not publish") }
+}
+
+func TestArchiveFailureLogsDoNotExposeSecrets(t *testing.T) {
+	raw := fmt.Errorf("nats://user:secret-password@host:4222: %w", nats.ErrAuthorization)
+	err := safeArchiveError("connect", raw)
+	if !errors.Is(err, nats.ErrAuthorization) { t.Fatal("error cause lost") }
+	for _, msg := range []string{err.Error(), safeFailureDescription(err), safeFailureDescription(raw)} {
+		if strings.Contains(msg,"secret-password") || strings.Contains(msg,"nats://") ||
+			!strings.Contains(msg,"authorization") { t.Fatalf("unsafe or unhelpful error: %s",msg) }
+	}
+}
+
+func TestEnabledArchiveUnreachableBrokerFailsStartup(t *testing.T) {
+	// Reserve a port without serving the NATS handshake. The client must time
+	// out rather than let an enabled archive accept work.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil { t.Fatal(err) }
+	defer ln.Close()
+	cfg := archiveTestConfig()
+	cfg.URL = "nats://" + ln.Addr().String()
+	cfg.ConnectTimeout = "100ms"
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	a, err := NewAsync(ctx, cfg)
+	if a != nil { stopAsync(t,a) }
+	if err == nil || a != nil { t.Fatal("unresponsive broker allowed startup") }
 }

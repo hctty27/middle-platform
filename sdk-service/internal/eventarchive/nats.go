@@ -20,6 +20,9 @@ const maxArchiveMessageBytes = 256 * 1024
 var (
 	ErrInvalidRecord = errors.New("事件归档记录不合法")
 	ErrRecordTooLarge = errors.New("事件归档记录超过 256 KiB")
+	errStreamPolicy = errors.New("stream storage or retention policy mismatch")
+	errStreamSubject = errors.New("stream subject mismatch")
+	errStreamCapacity = errors.New("stream capacity or replica count mismatch")
 )
 
 type jetStream interface {
@@ -33,6 +36,45 @@ type Publisher struct {
 	js             jetStream
 	subject        string
 	publishTimeout time.Duration
+}
+
+// archiveFailure never prints the raw broker error: it may contain credentials,
+// a full URL or server-controlled text. Unwrap preserves error matching.
+type archiveFailure struct {
+	stage string
+	reason string
+	cause error
+}
+func (e *archiveFailure) Error() string { return e.stage + ": " + e.reason }
+func (e *archiveFailure) Unwrap() error { return e.cause }
+
+func safeArchiveError(stage string, err error) error {
+	if err == nil { return nil }
+	reason := "operation failed"
+	switch {
+	case errors.Is(err, nats.ErrAuthorization): reason = "NATS authorization violation"
+	case errors.Is(err, nats.ErrPermissionViolation): reason = "NATS permissions violation"
+	case errors.Is(err, nats.ErrNoServers): reason = "no available NATS servers (check network and authentication)"
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, nats.ErrTimeout): reason = "timeout"
+	case errors.Is(err, context.Canceled): reason = "canceled"
+	case errors.Is(err, nats.ErrNoResponders): reason = "no JetStream responders"
+	case errors.Is(err, nats.ErrJetStreamNotEnabled), errors.Is(err, nats.ErrJetStreamNotEnabledForAccount): reason = "JetStream not enabled"
+	case errors.Is(err, errStreamPolicy): reason = "stream storage or retention policy mismatch"
+	case errors.Is(err, errStreamSubject): reason = "stream subject mismatch"
+	case errors.Is(err, errStreamCapacity): reason = "stream capacity or replica count mismatch"
+	case errors.Is(err, ErrRecordTooLarge): reason = "archive record too large"
+	case errors.Is(err, ErrInvalidRecord): reason = "invalid archive record"
+	default:
+		var apiErr *nats.APIError
+		if errors.As(err, &apiErr) { reason = fmt.Sprintf("JetStream API error (code=%d, error_code=%d)", apiErr.Code, apiErr.ErrorCode) }
+	}
+	return &archiveFailure{stage:stage, reason:reason, cause:err}
+}
+
+func safeFailureDescription(err error) string {
+	var failure *archiveFailure
+	if errors.As(err, &failure) { return failure.Error() }
+	return safeArchiveError("archive", err).Error()
 }
 
 func New(ctx context.Context, cfg settings.EventArchive) (*Publisher, error) {
@@ -53,17 +95,17 @@ func newPublisher(ctx context.Context,cfg settings.EventArchive,name string, ext
 	}
 	conn, err := nats.Connect(cfg.URL,append(opts,extra...)...)
 	if err != nil {
-		return nil, fmt.Errorf("连接 NATS 失败: %w", err)
+		return nil, safeArchiveError("connect", err)
 	}
 	js, err := conn.JetStream()
 	if err != nil {
 		conn.Close()
-		return nil, fmt.Errorf("初始化 JetStream 客户端失败: %w", err)
+		return nil, safeArchiveError("jetstream", err)
 	}
 	publisher := &Publisher{conn: conn, js: js, subject: cfg.Subject, publishTimeout: publishTimeout}
 	if err := publisher.ensureStream(ctx, cfg); err != nil {
 		conn.Close()
-		return nil, err
+		return nil, safeArchiveError("stream", err)
 	}
 	return publisher, nil
 }
@@ -107,7 +149,7 @@ func (p *Publisher) ensureStream(ctx context.Context, cfg settings.EventArchive)
 func validateStream(info *nats.StreamInfo, cfg settings.EventArchive) error {
 	if info == nil || info.Config.Storage != nats.FileStorage ||
 		info.Config.Retention != nats.WorkQueuePolicy || info.Config.Discard != nats.DiscardNew || info.Config.MaxAge != 0 {
-		return errors.New("现有 JetStream 归档 Stream 必须使用 file storage、workqueue retention、discard new 且不自动过期")
+		return errStreamPolicy
 	}
 	matched := false
 	for _, subject := range info.Config.Subjects {
@@ -117,10 +159,10 @@ func validateStream(info *nats.StreamInfo, cfg settings.EventArchive) error {
 		}
 	}
 	if !matched {
-		return fmt.Errorf("现有 JetStream Stream %s 未绑定 subject %s", cfg.Stream, cfg.Subject)
+		return errStreamSubject
 	}
 	if info.Config.MaxBytes != cfg.MaxBytes || info.Config.MaxMsgs != cfg.MaxMessages || info.Config.Replicas != cfg.Replicas {
-		return errors.New("现有 JetStream 归档 Stream 的容量或副本数与配置不一致")
+		return errStreamCapacity
 	}
 	return nil
 }
@@ -159,7 +201,7 @@ func (p *Publisher) Archive(ctx context.Context, record service.EventArchiveReco
 	publishCtx, cancel := context.WithTimeout(ctx, p.publishTimeout)
 	defer cancel()
 	if _, err := p.js.PublishMsg(msg, nats.Context(publishCtx)); err != nil {
-		return fmt.Errorf("JetStream 归档发布失败: %w", err)
+		return safeArchiveError("publish", err)
 	}
 	return nil
 }

@@ -72,6 +72,29 @@ func TestArchiveR3FailoverIntegration(t *testing.T) {
 		return true
 	}
 	awaitArchive(t, 15*time.Second, "three current replicas", allCurrent)
+
+	// The SDK initializer must fail before accepting events if auth or the
+	// existing stream configuration is wrong. It must not mutate the stream.
+	bad := cfg
+	bad.URL = strings.ReplaceAll(cfg.URL, "ci-only", "wrong-ci-password")
+	check, finish := context.WithTimeout(ctx, 10*time.Second)
+	a, startupErr := NewAsync(check, bad)
+	finish()
+	if a != nil { stopAsync(t, a) }
+	if startupErr == nil || a != nil { t.Fatal("invalid credentials permitted startup") }
+	bad = cfg
+	bad.Replicas = 1
+	check, finish = context.WithTimeout(ctx, 10*time.Second)
+	a, startupErr = NewAsync(check, bad)
+	finish()
+	if a != nil { stopAsync(t, a) }
+	if startupErr == nil || a != nil { t.Fatal("replica mismatch permitted startup") }
+	check, finish = context.WithTimeout(ctx, 10*time.Second)
+	a, startupErr = NewAsync(check, cfg)
+	finish()
+	if startupErr != nil { t.Fatal(startupErr) }
+	stopAsync(t, a)
+
 	ci, err := js.AddConsumer(cfg.Stream, &nats.ConsumerConfig{
 		Durable: durable, AckPolicy: nats.AckExplicitPolicy,
 		DeliverPolicy: nats.DeliverAllPolicy, FilterSubject: cfg.Subject,
@@ -102,6 +125,12 @@ func TestArchiveR3FailoverIntegration(t *testing.T) {
 			p.conn.ConnectedUrl() != initialURL &&
 			p.Archive(ctx, record) == nil
 	})
+	// A healthy majority is sufficient to start a new SDK with one seed down.
+	check, finish = context.WithTimeout(ctx, 10*time.Second)
+	a, startupErr = NewAsync(check, cfg)
+	finish()
+	if startupErr != nil { t.Fatalf("startup with healthy majority: %v", startupErr) }
+	stopAsync(t, a)
 	sub, err := js.PullSubscribe(cfg.Subject, durable, nats.Bind(cfg.Stream, durable))
 	if err != nil {
 		t.Fatal(err)

@@ -106,7 +106,8 @@ func TestArchiveJetStreamMySQLIntegration(t *testing.T) {
 
 	// The real SDK-side asynchronous publisher must survive HTTP cancellation
 	// and deliver the original event through JetStream into config_center.
-	async := NewAsync(cfg)
+	async, err := NewAsync(ctx, cfg)
+	if err != nil { t.Fatal(err) }
 	asyncRecord := service.EventArchiveRecord{
 		ID: "55555555555555555555555555555555", ChannelAppID: 42,
 		EventType: "role_login", Env: "prod", Data: json.RawMessage(`{"event":"role_login","ext":{"role_id":"async-ci"}}`),

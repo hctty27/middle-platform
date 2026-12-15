@@ -29,8 +29,8 @@ type archiveSink interface {
 	Close()
 }
 
-// AsyncPublisher owns a bounded in-memory queue. Only its fixed background
-// workers perform network operations, including initial connection and retries.
+// AsyncPublisher owns a bounded in-memory queue. Startup verifies the broker before admission;
+// only its fixed background workers publish or reconnect during normal operation.
 type AsyncPublisher struct {
 	mu sync.RWMutex
 	closed bool
@@ -43,29 +43,59 @@ type AsyncPublisher struct {
 	rejected atomic.Uint64
 }
 
-func NewAsync(cfg settings.EventArchive) *AsyncPublisher {
+// NewAsync verifies the archive dependency synchronously before the SDK starts.
+// One worker owns the already validated connection; the other workers connect on demand.
+func NewAsync(ctx context.Context, cfg settings.EventArchive) (*AsyncPublisher, error) {
+	if !cfg.Enabled {
+		return nil, nil
+	}
 	connectTimeout, _ := time.ParseDuration(cfg.ConnectTimeout)
 	publishTimeout, _ := time.ParseDuration(cfg.PublishTimeout)
-	return newAsync(asyncQueueCapacity, asyncPublishers, time.Second, func(ctx context.Context) (archiveSink, error) {
-		initCtx, cancel := context.WithTimeout(ctx, connectTimeout+publishTimeout)
-		defer cancel()
-		p, err := New(initCtx, cfg)
+	startupConnect := func(ctx context.Context) (archiveSink, error) {
+		p, err := New(ctx, cfg)
 		if err != nil { return nil, err }
 		if p == nil { return nil, ErrQueueClosed }
 		return p, nil
-	})
+	}
+	connect := func(ctx context.Context) (archiveSink, error) {
+		initCtx, cancel := context.WithTimeout(ctx, connectTimeout+publishTimeout)
+		defer cancel()
+		return startupConnect(initCtx)
+	}
+	return startAsync(ctx, asyncQueueCapacity, asyncPublishers, time.Second, startupConnect, connect)
+}
+
+func startAsync(ctx context.Context, capacity, workers int, delay time.Duration, startupConnect, connect func(context.Context) (archiveSink, error)) (*AsyncPublisher, error) {
+	if err := ctx.Err(); err != nil { return nil, safeArchiveError("connect", err) }
+	initial, err := startupConnect(ctx)
+	if err != nil {
+		if initial != nil { initial.Close() }
+		return nil, err
+	}
+	if initial == nil { return nil, safeArchiveError("connect", ErrQueueClosed) }
+	if err := ctx.Err(); err != nil {
+		initial.Close()
+		return nil, safeArchiveError("connect", err)
+	}
+	return newAsyncWithInitial(capacity, workers, delay, connect, initial), nil
 }
 
 func newAsync(capacity, workers int, retryDelay time.Duration, connect func(context.Context) (archiveSink, error)) *AsyncPublisher {
+	return newAsyncWithInitial(capacity, workers, retryDelay, connect, nil)
+}
+
+func newAsyncWithInitial(capacity, workers int, retryDelay time.Duration, connect func(context.Context) (archiveSink, error), initial archiveSink) *AsyncPublisher {
 	ctx, cancel := context.WithCancel(context.Background())
 	a := &AsyncPublisher{queue: make(chan service.EventArchiveRecord, capacity), cancel: cancel, done: make(chan struct{})}
 	var wg sync.WaitGroup
 	wg.Add(workers)
 	for i := 0; i < workers; i++ {
-		go func() {
+		var sink archiveSink
+		if i == 0 { sink = initial }
+		go func(sink archiveSink) {
 			defer wg.Done()
-			a.run(ctx, retryDelay, connect)
-		}()
+			a.run(ctx, retryDelay, connect, sink)
+		}(sink)
 	}
 	go func() {
 		wg.Wait()
@@ -99,8 +129,7 @@ func (a *AsyncPublisher) Archive(_ context.Context, record service.EventArchiveR
 	}
 }
 
-func (a *AsyncPublisher) run(ctx context.Context, retryDelay time.Duration, connect func(context.Context) (archiveSink, error)) {
-	var sink archiveSink
+func (a *AsyncPublisher) run(ctx context.Context, retryDelay time.Duration, connect func(context.Context) (archiveSink, error), sink archiveSink) {
 	defer func() { if sink != nil { sink.Close() } }()
 	for {
 		if ctx.Err() != nil { return }
@@ -109,26 +138,27 @@ func (a *AsyncPublisher) run(ctx context.Context, retryDelay time.Duration, conn
 			return
 		case record, ok := <-a.queue:
 			if !ok { return }
-			if a.publish(ctx, record, retryDelay, connect, &sink) {
+			if err := a.publish(ctx, record, retryDelay, connect, &sink); err == nil {
 				a.published.Add(1)
 			} else {
 				n := a.failed.Add(1)
 				if n == 1 || n&(n-1) == 0 {
-					slog.Warn("事件归档后台发布失败", "failed_total", n, "queue_depth", len(a.queue))
+					slog.Warn("事件归档后台发布失败", "failed_total", n, "queue_depth", len(a.queue), "error", safeFailureDescription(err))
 				}
 			}
 		}
 	}
 }
 
-func (a *AsyncPublisher) publish(ctx context.Context, record service.EventArchiveRecord, delay time.Duration, connect func(context.Context) (archiveSink, error), sink *archiveSink) bool {
+func (a *AsyncPublisher) publish(ctx context.Context, record service.EventArchiveRecord, delay time.Duration, connect func(context.Context) (archiveSink, error), sink *archiveSink) error {
 	if record.ID == "" {
 		id, err := newRecordID()
-		if err != nil { return false }
+		if err != nil { return safeArchiveError("record", err) }
 		record.ID = id
 	}
+	var lastErr error
 	for attempt := 0; attempt < asyncAttempts; attempt++ {
-		if ctx.Err() != nil { return false }
+		if err := ctx.Err(); err != nil { return safeArchiveError("publish", err) }
 		var err error
 		if *sink == nil {
 			*sink, err = connect(ctx)
@@ -138,9 +168,10 @@ func (a *AsyncPublisher) publish(ctx context.Context, record service.EventArchiv
 		}
 		if err == nil {
 			err = (*sink).Archive(ctx, record)
-			if err == nil { return true }
-			if errors.Is(err, ErrInvalidRecord) || errors.Is(err, ErrRecordTooLarge) { return false }
+			if err == nil { return nil }
+			if errors.Is(err, ErrInvalidRecord) || errors.Is(err, ErrRecordTooLarge) { return safeArchiveError("record", err) }
 		}
+		lastErr = err
 		// A failed connection or publish may indicate a replaced stream or closed
 		// connection. Reinitialize on the next attempt and keep the same record ID.
 		if *sink != nil {
@@ -152,12 +183,12 @@ func (a *AsyncPublisher) publish(ctx context.Context, record service.EventArchiv
 			select {
 			case <-ctx.Done():
 				timer.Stop()
-				return false
+				return safeArchiveError("publish", ctx.Err())
 			case <-timer.C:
 			}
 		}
 	}
-	return false
+	return lastErr
 }
 
 // Shutdown closes admission and drains for as long as the supplied deadline
