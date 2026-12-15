@@ -14,13 +14,13 @@ SDK 管理端按渠道包设置 eventArchive（测试/正式共享保存策略�
 
 ## Stream 与失败语义
 
-所有 sdk-service 与 Worker 使用相同 eventArchive 配置。默认关闭；启用服务端全局 NATS 连接后再启用各渠道包。默认 WorkQueue + File + DiscardNew，MaxBytes 5 GiB，MaxMessages 1000 万，MaxAge 0s（不自动过期），单条上限 256 KiB；生产建议三个副本。容量满时拒绝发布，不删除旧的未消费事件。旧版 Limits Stream 不兼容，若已经启用，先保留并迁移其消息，不可直接删除。后台连接时校验 Stream 配置；NATS 不可用不阻止 sdk-service 启动或 Ready。
+所有 sdk-service 与 Worker 使用相同 eventArchive 配置。默认关闭；启用服务端全局 NATS 连接后再启用各渠道包。默认 WorkQueue + File + DiscardNew，MaxBytes 5 GiB，MaxMessages 1000 万，MaxAge 0s（不自动过期），单条上限 256 KiB；生产建议三个副本。容量满时拒绝发布，不删除旧的未消费事件。旧版 Limits Stream 不兼容，若已经启用，先保留并迁移其消息，不可直接删除。启用归档时，sdk-service 在启动 HTTP 服务前必须完成 NATS 认证和 JetStream 主 Stream 创建或配置校验；失败则返回错误并退出，交由 Supervisor 重试。关闭归档时不连接 NATS。运行期间 NATS 故障仍采用异步重试，不主动退出或改变 HTTP Ready。
 
 Worker 使用共享 durable pull consumer，50 条一批，MySQL 单条多行 INSERT 提交后 ACK；主键防止同一个消息的重投重复入库，不保证游戏重复 HTTP 请求的业务级去重。数据库失败延迟 5 秒重投，10 次后转独立 DLQ；只有 DLQ 持久化确认后才 ACK 原消息。死信队列不自动过期，满时保留原消息继续重试，需监控容量、积压及死信。
 
 ## SDK Service 异步发布
 
-每实例使用有界内存队列（1024 条，单条原始数据最多 64 KiB）和 4 个固定后台发布协程，每个协程按需建立 NATS 连接。满队列立即拒绝新任务，不阻塞游戏请求；累计拒绝、最终发布失败及关闭未确认数量通过采样告警/关闭汇总记录，不打印事件数据或连接密钥。后台每条最多尝试 3 次（重试间隔 1 秒、2 秒），同一条任务重试复用相同 id/Nats-Msg-Id。HTTP 请求取消不取消归档；服务停止接收请求后最多再等待 5 秒排空内存队列。未收到 PubAck 的数据在进程崩溃、队列满、持续故障或关闭超时情况下可能丢失；不提供本地磁盘缓冲或零丢失承诺。已获 PubAck 的消息仍使用原 JetStream 持久化、Worker 幂等入库和 DLQ 机制。
+每实例使用有界内存队列（1024 条，单条原始数据最多 64 KiB）和 4 个固定后台发布协程，启动时验证的连接交给一个发布协程复用，其余协程按需建立 NATS 连接。满队列立即拒绝新任务，不阻塞游戏请求；累计拒绝、最终发布失败及关闭未确认数量通过采样告警/关闭汇总记录，不打印事件数据或连接密钥。后台每条最多尝试 3 次（重试间隔 1 秒、2 秒），同一条任务重试复用相同 id/Nats-Msg-Id。HTTP 请求取消不取消归档；服务停止接收请求后最多再等待 5 秒排空内存队列。未收到 PubAck 的数据在进程崩溃、队列满、持续故障或关闭超时情况下可能丢失；不提供本地磁盘缓冲或零丢失承诺。已获 PubAck 的消息仍使用原 JetStream 持久化、Worker 幂等入库和 DLQ 机制。
 
 ## 数据库
 
@@ -75,10 +75,14 @@ eventArchive:
 1. 验证三个新节点健康、同一集群、磁盘有余量。旧 SDK 与旧 Worker 保持运行、旧 URL 和 replicas=1 不变。
 2. 先构建并发布新版 Worker 二进制（不覆盖线上配置、不重启旧 Worker）。从现有 Worker YAML 复制出 `/data/middle-platform/config/sdk-event-worker-cluster.yaml`；保留原数据库 DSN，设置 enabled=true、eventArchive.enabled=true、healthAddress=127.0.0.1:8233，并配置新集群 URL 与 replicas=3。确认环境变量 SDK_EVENT_ARCHIVE_URL 不会覆盖为旧地址；若使用环境变量注入，两个进程分别设置自己的值。
 3. 从 ops/supervisor/sdk-event-worker.conf.example 复制独立 Supervisor program，名称改为 sdk-event-worker-cluster，command 指向新 YAML，日志路径改为 sdk-event-worker-cluster.log，健康端口不得与旧 Worker 冲突。旧 Worker 使用原配置、原二进制继续消费。执行 supervisorctl reread、supervisorctl update sdk-event-worker-cluster；检查 127.0.0.1:8233/health/ready 返回 HTTP 200，并检查新集群 /jsz 中主 Stream、DLQ 均为 R3、Consumer 继承 R3、各副本已同步。Worker 会自动创建这三项，不需要 NATS CLI。
-4. 保留两个 Worker，逐个摘除 SDK 实例的业务流量，等待在途 HTTP 请求和异步发布队列排空，再以新版 SDK 二进制、上述新 URL、replicas=3 滚动启动。不要混合旧 broker 与新集群的 URL，不进行双写。每次切换确认新实例真实事件落库、主 Stream 序号前进、消费者 ACK 正常、发布失败/拒绝计数无异常；旧实例仍可向旧 broker 写入。SDK Ready 本身不代表归档已连通。若关闭日志 failed/rejected/unconfirmed 非零，停止后续迁移并调查。
+4. 保留两个 Worker，逐个摘除 SDK 实例的业务流量，等待在途 HTTP 请求和异步发布队列排空，再以新版 SDK 二进制、上述新 URL、replicas=3 滚动启动。不要混合旧 broker 与新集群的 URL，不进行双写。每次切换确认新实例真实事件落库、主 Stream 序号前进、消费者 ACK 正常、发布失败/拒绝计数无异常；旧实例仍可向旧 broker 写入。SDK 初次 Ready 前已完成归档初始化；运行期 Ready 不代表归档始终连通，仍需观察实际 PubAck 与落库。若关闭日志 failed/rejected/unconfirmed 非零，停止后续迁移并调查。
 5. 全部 SDK 实例切换后，确认旧连接没有生产者、旧主 Stream messages=0、Consumer num_pending=0 和 num_ack_pending=0，并连续观察旧 last_seq 不再增长；同时检查旧 DLQ。若 DLQ 有数据，应备份并处理，不能因主队列为空而直接丢弃死信。再停止旧 Worker，保留旧 NATS 和数据作为回滚窗口。
 6. 回滚：保持新旧 Worker 都运行，将 SDK 逐个滚动切回旧 URL 与 replicas=1；新集群已确认的消息仍由新 Worker 消费，不能删除任何 Stream。观察结束且两端已确认的消息全部处理后再退役不再使用的 broker。
 
 两个 Worker 可并行写同一张归档表，原有记录 ID 主键保证同一事件重投幂等。主 Stream 和 DLQ 的副本数由 replicas 控制，已有 Stream 副本不匹配时启动/初始化会报错，不会自动降级或删除。Consumer 默认继承 Stream 副本数。整个方案不改变游戏协议、不需要 SQL 迁移，也不要求新增常驻服务：迁移完成可保留新 Worker、下线旧 Worker。
 
 注意：本次保持现有非阻塞旁路语义。1024 条内存队列、最多 3 次发布尝试和 5 秒关闭排空不是持久化 Outbox。未获 PubAck 的事件仍可能在队列满、进程崩溃、重试耗尽或停机超时时丢失；三副本不能解决这个问题。需要严格零丢失时应另行设计持久化接收确认/补偿机制，而不是把 R3 或滚动发布当成零丢失保证。同机三节点只能抵御单进程故障，不能抵御整机/共享磁盘故障。
+
+### SDK 启动依赖与排障
+
+`eventArchive.enabled=true` 时启动阶段使用独立的 15 秒初始化上下文，NATS 各种子连接仍受 `connectTimeout` 限制（连接尝试逐地址进行，不是严格的 15 秒进程总超时）。连接、JetStream API 或主 Stream 创建/配置校验失败则退出；不要求所有种子在线，也不会发送探测业务消息、创建 Consumer 或修改已有 Stream。启动成功输出 `事件归档初始化成功`，含 stream、subject、replicas；启动错误和后台发布失败输出脱敏的阶段、已知错误类别或 JetStream 数字错误码，不记录原始 URL、密码、消息正文或未经审核的服务端错误描述。运行中故障继续走原有有限重试与队列策略。启动校验不是实际 PubAck 探针，不能保证之后每次发布成功。
