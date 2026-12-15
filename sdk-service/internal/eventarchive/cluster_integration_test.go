@@ -1,0 +1,129 @@
+package eventarchive
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nats-io/nats.go"
+	"hitall.com/middle-platform/sdk-service/internal/service"
+	"hitall.com/middle-platform/sdk-service/internal/settings"
+)
+
+// Only runs against disposable, explicitly named CI containers.
+func TestArchiveR3FailoverIntegration(t *testing.T) {
+	if os.Getenv("SDK_ARCHIVE_R3_E2E") != "1" {
+		t.Skip("requires disposable CI NATS cluster")
+	}
+	cfg := archiveTestConfig()
+	cfg.URL = "nats://ci-archive:ci-only@127.0.0.1:14231,nats://ci-archive:ci-only@127.0.0.1:14232,nats://ci-archive:ci-only@127.0.0.1:14233"
+	cfg.Replicas = 3
+	cfg.MaxBytes = 1 << 20
+	cfg.MaxMessages = 1000
+	cfg.PublishTimeout = "2s"
+	if err := settings.ValidateArchiveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	var p *Publisher
+	awaitArchive(t, 35*time.Second, "R3 cluster startup", func() bool {
+		attempt, finish := context.WithTimeout(ctx, 3*time.Second)
+		defer finish()
+		var err error
+		p, err = newPublisher(attempt, cfg, "archive-r3-ci", nats.DontRandomize())
+		return err == nil
+	})
+	defer p.Close()
+	if !strings.HasSuffix(p.conn.ConnectedUrl(), ":14231") {
+		t.Fatal("expected initial connection to first seed")
+	}
+	js, err := p.conn.JetStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+	allCurrent := func() bool {
+		attempt, finish := context.WithTimeout(ctx, time.Second)
+		defer finish()
+		info, err := js.StreamInfo(cfg.Stream, nats.Context(attempt))
+		if err != nil || info.Cluster == nil || info.Cluster.Leader == "" ||
+			info.Config.Replicas != 3 || len(info.Cluster.Replicas) != 2 {
+			return false
+		}
+		for _, peer := range info.Cluster.Replicas {
+			if !peer.Current || peer.Offline {
+				return false
+			}
+		}
+		return true
+	}
+	awaitArchive(t, 15*time.Second, "three current replicas", allCurrent)
+	ci, err := js.AddConsumer(cfg.Stream, &nats.ConsumerConfig{
+		Durable: durable, AckPolicy: nats.AckExplicitPolicy,
+		DeliverPolicy: nats.DeliverAllPolicy, FilterSubject: cfg.Subject,
+		AckWait: 60 * time.Second, MaxDeliver: -1, MaxAckPending: 200,
+	}, nats.Context(ctx))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateArchiveConsumer(ci, cfg); err != nil {
+		t.Fatal(err)
+	}
+	record := service.EventArchiveRecord{
+		ID: "11111111111111111111111111111111", ChannelAppID: 42,
+		EventType: "role_login", Env: "test", Data: json.RawMessage(`{"event":"role_login"}`),
+	}
+	if err := p.Archive(ctx, record); err != nil {
+		t.Fatal(err)
+	}
+
+	// Stop the node to which the publisher is connected, forcing a real reconnect.
+	const node = "sdk-archive-r3-nats1"
+	if out, err := exec.CommandContext(ctx, "docker", "stop", "-t", "2", node).CombinedOutput(); err != nil {
+		t.Fatalf("stop CI node: %v: %s", err, out)
+	}
+	record.ID = "22222222222222222222222222222222"
+	awaitArchive(t, 20*time.Second, "publish after one node stops", func() bool {
+		return p.conn.IsConnected() &&
+			!strings.HasSuffix(p.conn.ConnectedUrl(), ":14231") &&
+			p.Archive(ctx, record) == nil
+	})
+	sub, err := js.PullSubscribe(cfg.Subject, durable, nats.Bind(cfg.Stream, durable))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Unsubscribe()
+	seen := map[string]bool{}
+	for len(seen) < 2 && ctx.Err() == nil {
+		msgs, err := sub.Fetch(2-len(seen), nats.MaxWait(time.Second))
+		if err != nil && len(msgs) == 0 {
+			continue
+		}
+		for _, msg := range msgs {
+			got, err := decodeRecord(msg.Data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			seen[got.ID] = true
+			if err := msg.AckSync(nats.AckWait(2*time.Second)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if !seen["11111111111111111111111111111111"] || !seen[record.ID] {
+		t.Fatal("expected both pre- and post-failover records")
+	}
+	if out, err := exec.CommandContext(ctx, "docker", "start", node).CombinedOutput(); err != nil {
+		t.Fatalf("restart CI node: %v: %s", err, out)
+	}
+	awaitArchive(t, 25*time.Second, "restored third replica", allCurrent)
+	info, err := js.StreamInfo(cfg.Stream, nats.Context(ctx))
+	if err != nil || info.State.Msgs != 0 {
+		t.Fatalf("expected drained stream after ACK: %v", err)
+	}
+}
