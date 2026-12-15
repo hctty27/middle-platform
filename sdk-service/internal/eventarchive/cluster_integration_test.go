@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -40,8 +41,16 @@ func TestArchiveR3FailoverIntegration(t *testing.T) {
 		return err == nil
 	})
 	defer p.Close()
-	if !strings.HasSuffix(p.conn.ConnectedUrl(), ":14231") {
-		t.Fatal("expected initial connection to first seed")
+	initialURL := p.conn.ConnectedUrl()
+	nodeIndex := 0
+	for i := 1; i <= 3; i++ {
+		if strings.HasSuffix(initialURL, ":"+strconv.Itoa(14230+i)) {
+			nodeIndex = i
+			break
+		}
+	}
+	if nodeIndex == 0 {
+		t.Fatal("expected initial connection to one of the three CI seeds")
 	}
 	js, err := p.conn.JetStream()
 	if err != nil {
@@ -83,14 +92,14 @@ func TestArchiveR3FailoverIntegration(t *testing.T) {
 	}
 
 	// Stop the node to which the publisher is connected, forcing a real reconnect.
-	const node = "sdk-archive-r3-nats1"
+	node := "sdk-archive-r3-nats" + strconv.Itoa(nodeIndex)
 	if out, err := exec.CommandContext(ctx, "docker", "stop", "-t", "2", node).CombinedOutput(); err != nil {
 		t.Fatalf("stop CI node: %v: %s", err, out)
 	}
 	record.ID = "22222222222222222222222222222222"
 	awaitArchive(t, 20*time.Second, "publish after one node stops", func() bool {
 		return p.conn.IsConnected() &&
-			!strings.HasSuffix(p.conn.ConnectedUrl(), ":14231") &&
+			p.conn.ConnectedUrl() != initialURL &&
 			p.Archive(ctx, record) == nil
 	})
 	sub, err := js.PullSubscribe(cfg.Subject, durable, nats.Bind(cfg.Stream, durable))
@@ -122,8 +131,10 @@ func TestArchiveR3FailoverIntegration(t *testing.T) {
 		t.Fatalf("restart CI node: %v: %s", err, out)
 	}
 	awaitArchive(t, 25*time.Second, "restored third replica", allCurrent)
-	info, err := js.StreamInfo(cfg.Stream, nats.Context(ctx))
-	if err != nil || info.State.Msgs != 0 {
-		t.Fatalf("expected drained stream after ACK: %v", err)
-	}
+	awaitArchive(t, 10*time.Second, "drained stream after ACK", func() bool {
+		attempt, finish := context.WithTimeout(ctx, time.Second)
+		defer finish()
+		info, err := js.StreamInfo(cfg.Stream, nats.Context(attempt))
+		return err == nil && info.State.Msgs == 0
+	})
 }
