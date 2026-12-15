@@ -77,3 +77,7 @@ go build ./cmd/sdk-service
 ## sdk-event-worker 归档日志
 
 独立 Worker 使用统一 JSON 日志，默认 info，支持 YAML `log.level` 或 `LOG_LEVEL`。启用后每分钟汇总消费、入库、ACK、重试及死信统计；DEBUG 可查看事件元数据和批量写入耗时，不输出原始 data。详见 [事件归档运维说明](../ops/nats-event-archive.md#worker-日志与运行统计)。不改变 SDK Service 请求日志或归档协议。
+
+## SDK Service 事件归档启动检查
+
+`eventArchive.enabled: true` 时必须先完成 NATS 认证、JetStream 主 Stream 初始化及配置校验才能启动 HTTP；失败返回非零退出码。关闭归档时不连接 NATS。运行阶段仍使用非阻塞异步发布与有限重试，不因 NATS 短暂故障退出服务。启动和归档发布失败日志使用脱敏错误类别。详见 [事件归档运维说明](../ops/nats-event-archive.md)。
