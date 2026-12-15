@@ -137,8 +137,7 @@ func runWorkerConfig(ctx context.Context,cfg workerConfig,retryDelay time.Durati
 		if err!=nil {ci,err=js.ConsumerInfo(cfg.EventArchive.Stream,durable,nats.Context(initCtx))}
 	}
 	if err!=nil{return err}
-	if ci.Config.AckPolicy!=nats.AckExplicitPolicy||ci.Config.MaxDeliver!=-1||ci.Config.FilterSubject!=cfg.EventArchive.Subject||
-		ci.Config.DeliverSubject!=""||ci.Config.AckWait<30*time.Second{return errors.New("归档 Consumer 配置不匹配")}
+	if err := validateArchiveConsumer(ci, cfg.EventArchive); err != nil { return err }
 	sub,err:=js.PullSubscribe(cfg.EventArchive.Subject,durable,nats.Bind(cfg.EventArchive.Stream,durable))
 	if err!=nil{return err}
 	defer sub.Unsubscribe()
@@ -157,6 +156,19 @@ func runWorkerConfig(ctx context.Context,cfg workerConfig,retryDelay time.Durati
 			slog.Warn("归档拉取失败","error_type",fmt.Sprintf("%T",err))
 			select{case <-ctx.Done():return nil;case <-time.After(time.Second):}
 		}
+	}
+	return nil
+}
+
+// A durable pull consumer inherits the stream's replica count when Replicas is
+// zero. Reject a lower explicit replica count rather than silently weakening HA.
+func validateArchiveConsumer(ci *nats.ConsumerInfo, cfg settings.EventArchive) error {
+	if ci == nil || ci.Config.AckPolicy != nats.AckExplicitPolicy ||
+		ci.Config.MaxDeliver != -1 || ci.Config.FilterSubject != cfg.Subject ||
+		ci.Config.DeliverSubject != "" || ci.Config.AckWait < 30*time.Second ||
+		(ci.Config.Replicas != 0 && ci.Config.Replicas != cfg.Replicas) ||
+		ci.Config.MemoryStorage {
+		return errors.New("归档 Consumer 配置不匹配")
 	}
 	return nil
 }
