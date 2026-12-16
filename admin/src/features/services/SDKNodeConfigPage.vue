@@ -250,12 +250,11 @@ watch(() => [props.gameId, props.focusNodeId], () => {
 </script>
 
 <template>
-  <main class="channel-page">
-    <div class="page-heading">
+  <main class="mp-page">
+    <div class="mp-page-header">
       <div>
-        <div class="eyebrow">SDK CONFIGURATION</div>
         <h1>SDK 节点配置</h1>
-        <p class="muted">按游戏、大区和区服组定位节点；游戏与大区的 SDK 配置独立保存。</p>
+        <p>按游戏、大区和区服组定位节点；游戏与大区的 SDK 配置独立保存。</p>
       </div>
       <el-button :loading="nodesLoading || configLoading" :disabled="saving || !gameId" @click="refresh">刷新</el-button>
     </div>
@@ -308,7 +307,11 @@ watch(() => [props.gameId, props.focusNodeId], () => {
           <div class="sdk-config-detail-heading">
             <div>
               <h2>{{ currentNode.name }}</h2>
-              <p class="muted">{{ labels[currentNode.nodeType] }} · ID {{ currentNode.id }} · Code {{ currentNode.code }}</p>
+              <div class="node-meta">
+                <span>{{ labels[currentNode.nodeType] }}</span>
+                <span class="mp-code">ID {{ currentNode.id }}</span>
+                <span class="mp-code">{{ currentNode.code }}</span>
+              </div>
             </div>
             <el-tag :type="currentNode.status === 1 ? 'success' : 'info'" effect="plain">
               {{ currentNode.status === 1 ? '启用' : '停用' }}
@@ -319,8 +322,8 @@ watch(() => [props.gameId, props.focusNodeId], () => {
                     type="info" :closable="false" show-icon />
           <el-form v-else label-position="top" class="admin-config-form" autocomplete="off" v-loading="configLoading">
             <ConfigSchemaEditor v-model="rawConfig" :node-type="currentNode.nodeType" scope="sdk" />
-            <el-tag v-if="rawConfig !== savedConfig" type="warning" effect="plain">有未保存的修改</el-tag>
             <div class="sdk-config-actions">
+              <el-tag v-if="rawConfig !== savedConfig" type="warning" effect="plain">有未保存的修改</el-tag>
               <el-button type="primary" :loading="saving" :disabled="configLoading || nodesLoading" @click="save">保存 SDK 配置</el-button>
             </div>
           </el-form>
@@ -341,24 +344,26 @@ watch(() => [props.gameId, props.focusNodeId], () => {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  max-height: calc(100vh - 215px);
+  max-height: calc(100vh - 175px);
   min-height: 360px;
-  padding: 18px 14px;
-  border: 1px solid #e7ecf4;
-  border-radius: 12px;
-  background: #fff;
+  padding: 16px 14px;
+  border: 1px solid var(--mp-border);
+  border-radius: 10px;
+  background: var(--mp-surface);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
 }
 .sdk-config-tree-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 .sdk-config-tree-scroll {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  margin-top: 14px;
+  margin-top: 12px;
+  scrollbar-width: thin;
 }
 .sdk-config-node-label {
   display: flex;
@@ -376,14 +381,14 @@ watch(() => [props.gameId, props.focusNodeId], () => {
   white-space: nowrap;
   font-size: 13px;
 }
-.sdk-config-tree :deep(.el-tree-node__content) { height: 38px; border-radius: 6px; }
+.sdk-config-tree :deep(.el-tree-node__content) { height: 36px; border-radius: 6px; }
 .sdk-config-tree :deep(.el-tag) { flex-shrink: 0; }
 .sdk-config-tree-tip {
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid #edf1f6;
-  font-size: 12px;
-  color: #8492a5;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--mp-border-subtle);
+  font-size: 11px;
+  color: var(--mp-ink-muted);
 }
 .sdk-config-search-result {
   display: flex;
@@ -392,32 +397,40 @@ watch(() => [props.gameId, props.focusNodeId], () => {
   width: 100%;
   margin: 5px 0;
   padding: 10px;
-  border: 1px solid #e7ecf4;
-  border-radius: 8px;
-  background: #fff;
+  border: 1px solid var(--mp-border-subtle);
+  border-radius: 7px;
+  background: var(--mp-surface);
   text-align: left;
   cursor: pointer;
-  color: #24334c;
+  color: var(--mp-ink);
+  transition: border-color 0.14s ease, background-color 0.14s ease;
 }
-.sdk-config-search-result:hover { background: #f4f7ff; border-color: #c7d8ff; }
-.sdk-config-search-result small { color: #8795a8; overflow-wrap: anywhere; }
+.sdk-config-search-result:hover { background: var(--mp-primary-soft); border-color: var(--mp-primary-border); }
+.sdk-config-search-result small { color: var(--mp-ink-muted); overflow-wrap: anywhere; }
 .sdk-config-detail { min-height: 380px; }
-.sdk-config-breadcrumb { margin-bottom: 18px; }
-.sdk-config-crumb { padding: 0; border: 0; background: transparent; cursor: pointer; color: #647d9d; }
-.sdk-config-crumb:hover { color: #386df6; }
+.sdk-config-breadcrumb { margin-bottom: 14px; }
+.sdk-config-crumb { padding: 0; border: 0; background: transparent; cursor: pointer; color: var(--mp-ink-muted); font-size: 12px; }
+.sdk-config-crumb:hover { color: var(--mp-primary); }
 .sdk-config-detail-heading {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px;
-  margin-bottom: 22px;
-  padding-bottom: 16px;
-  border-bottom: 1px solid #edf1f6;
+  margin-bottom: 18px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--mp-border-subtle);
 }
-.sdk-config-detail-heading h2 { margin: 0 0 8px; font-size: 20px; }
-.sdk-config-detail-heading p { margin: 0; overflow-wrap: anywhere; }
-.sdk-config-actions { display: flex; justify-content: flex-end; margin-top: 20px; }
+.sdk-config-detail-heading h2 { margin: 0 0 6px; font-size: 18px; font-weight: 650; }
+.sdk-config-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--mp-border-subtle);
+}
 @media (max-width: 900px) {
   .sdk-config-layout { grid-template-columns: minmax(0, 1fr); }
   .sdk-config-tree { max-height: 340px; min-height: 240px; }

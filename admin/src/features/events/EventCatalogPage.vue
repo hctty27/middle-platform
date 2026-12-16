@@ -525,13 +525,13 @@ onMounted(()=>void reload())
 </script>
 
 <template>
- <main class="channel-page">
-  <div class="page-heading">
-   <div><div class="eyebrow">EVENT CATALOG</div><h1>事件管理</h1><p class="muted">全局事件定义、上报平台与字段映射。不受顶部当前游戏选择影响。</p></div>
+ <main class="mp-page">
+  <div class="mp-page-header">
+   <div><h1>事件管理</h1><p>全局事件定义、上报平台与字段映射。不受顶部当前游戏选择影响。</p></div>
    <div class="panel-actions"><el-tag v-if="dirty" type="warning">未发布</el-tag><el-button :disabled="busy" @click="reload">重新加载</el-button><el-button type="primary" :loading="busy" :disabled="!dirty" @click="publish">发布配置</el-button></div>
   </div>
-  <el-alert title="修改先保存在页面草稿中。可在事件预览中查看游戏请求和平台转换结果；不会真实发送平台请求。" type="info" :closable="false" show-icon />
-  <section class="channel-detail-panel" v-loading="busy">
+  <el-alert title="修改先保存在页面草稿中。可在事件预览中查看游戏请求和平台转换结果；不会真实发送平台请求。" type="info" :closable="false" show-icon style="margin-bottom: 14px" />
+  <section class="mp-surface mp-surface--padded" v-loading="busy">
    <el-empty v-if="!draft" description="未加载事件目录，请重新加载" />
    <template v-else>
     <el-tabs v-model="tab">
@@ -548,20 +548,20 @@ onMounted(()=>void reload())
     </div>
     <el-table v-if="tab==='definitions'" :data="definitions" stripe>
      <el-table-column prop="name" label="名称" min-width="125"/>
-     <el-table-column prop="code" label="事件编码" min-width="180"/>
-     <el-table-column prop="scope" label="类型" width="95"/>
+     <el-table-column label="事件编码" min-width="180"><template #default="{row}"><span class="mp-code">{{row.code}}</span></template></el-table-column>
+     <el-table-column label="类型" width="95"><template #default="{row}"><el-tag size="small" effect="plain">{{row.scope==='server'?'区服':'游戏'}}</el-tag></template></el-table-column>
      <el-table-column prop="validationMode" label="校验模式" min-width="130"/>
      <el-table-column label="启用" width="85"><template #default="{row}"><el-switch v-model="row.enabled"/></template></el-table-column>
      <el-table-column label="默认保存" width="100"><template #default="{row}"><el-switch v-model="row.defaultArchive"/></template></el-table-column>
      <el-table-column label="操作" width="130"><template #default="{row}"><el-button link type="primary" @click="openDefinition(row)">编辑</el-button><el-button link type="danger" :disabled="builtIn(row)" @click="removeDefinition(row)">删除</el-button></template></el-table-column>
     </el-table>
     <el-table v-if="tab==='platforms'" :data="platforms" stripe>
-     <el-table-column prop="name" label="平台名称" min-width="130"/><el-table-column prop="code" label="平台编码" min-width="160"/><el-table-column prop="protocol" label="协议" min-width="180"/>
+     <el-table-column prop="name" label="平台名称" min-width="130"/><el-table-column label="平台编码" min-width="160"><template #default="{row}"><span class="mp-code">{{row.code}}</span></template></el-table-column><el-table-column label="协议" min-width="180"><template #default="{row}"><span class="mp-mono">{{row.protocol}}</span></template></el-table-column>
      <el-table-column label="启用" width="85"><template #default="{row}"><el-switch v-model="row.enabled"/></template></el-table-column>
      <el-table-column label="操作" width="130"><template #default="{row}"><el-button link type="primary" @click="openPlatform(row)">编辑</el-button><el-button link type="danger" :disabled="builtInPlatform(row)" @click="removePlatform(row)">删除</el-button></template></el-table-column>
     </el-table>
     <el-table v-if="tab==='mappings'" :data="mappings" stripe>
-     <el-table-column prop="scope" label="类型" width="85"/><el-table-column prop="eventCode" label="游戏事件" min-width="170"/><el-table-column prop="platformCode" label="平台" min-width="110"/><el-table-column prop="platformEvent" label="平台事件" min-width="170"/><el-table-column prop="version" label="版本" width="75"/>
+     <el-table-column label="类型" width="85"><template #default="{row}"><el-tag size="small" effect="plain">{{row.scope==='server'?'区服':'游戏'}}</el-tag></template></el-table-column><el-table-column label="游戏事件" min-width="170"><template #default="{row}"><span class="mp-code">{{row.eventCode}}</span></template></el-table-column><el-table-column prop="platformCode" label="平台" min-width="110"/><el-table-column label="平台事件" min-width="170"><template #default="{row}"><span class="mp-code">{{row.platformEvent}}</span></template></el-table-column><el-table-column prop="version" label="版本" width="75"/>
      <el-table-column label="启用" width="85"><template #default="{row}"><el-switch v-model="row.enabled"/></template></el-table-column>
      <el-table-column label="操作" width="130"><template #default="{row}"><el-button link type="primary" @click="openMapping(row)">编辑</el-button><el-button link type="danger" @click="removeMapping(row)">删除</el-button></template></el-table-column>
     </el-table>
@@ -648,9 +648,9 @@ onMounted(()=>void reload())
 .event-preview{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin-bottom:16px}
 .event-preview-pane{min-width:0}
 .event-preview-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;min-height:34px}
-.event-preview-heading h3{margin:0;font-size:16px}
-.preview-subtitle{display:block;margin-top:4px;color:var(--el-text-color-secondary);font-size:12px}
-.event-preview-pane :deep(.el-textarea__inner){min-height:420px!important;height:420px;resize:none;padding:14px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:13px;line-height:1.65}
-:deep(textarea){font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+.event-preview-heading h3{margin:0;font-size:15px;font-weight:600}
+.preview-subtitle{display:block;margin-top:3px;color:var(--mp-ink-muted);font-size:12px}
+.event-preview-pane :deep(.el-textarea__inner){min-height:420px!important;height:420px;resize:none;padding:14px;font-family:var(--mp-font-mono);font-size:12.5px;line-height:1.65;background:var(--mp-surface-subtle)}
+:deep(textarea){font-family:var(--mp-font-mono)}
 @media(max-width:900px){.event-preview{grid-template-columns:1fr}.event-preview-pane :deep(.el-textarea__inner){height:340px;min-height:340px!important}}
 </style>

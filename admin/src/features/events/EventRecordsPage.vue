@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus'
 import { sdkAdminApi, apiErrorMessage } from '../../api/http'
 
 const props = defineProps<{ gameId: number | null }>()
+const emit = defineEmits<{ navigate: [page: 'chat_monitor'] }>()
 
 interface ChannelApp {
   id: number
@@ -93,8 +94,8 @@ function beijingDateTime(value: Date): string {
 }
 
 function defaultDateRange(): [string, string] {
-  const end = new Date()
-  return [beijingDateTime(new Date(end.getTime() - 24 * 60 * 60 * 1000)), beijingDateTime(end)]
+  const today = beijingDateTime(new Date()).slice(0, 10)
+  return [`${today} 00:00:00`, `${today} 23:59:59`]
 }
 
 function toUTC(value: string): string {
@@ -316,95 +317,114 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="content-panel event-record-page">
-    <div class="event-record-heading">
+  <main class="mp-page event-record-page">
+    <div class="mp-page-header">
       <div>
-        <h2>事件记录</h2>
-        <p class="muted">查询已归档到研发数据库的游戏事件和区服事件。原始数据只读，不提供修改或删除。</p>
+        <h1>事件记录</h1>
+        <p>查询已归档到研发数据库的游戏事件和区服事件。原始数据只读，不提供修改或删除。</p>
       </div>
       <el-button :disabled="!activeFilters" :loading="loading" @click="search">刷新查询</el-button>
     </div>
 
-    <el-form inline class="event-record-filters" @submit.prevent="search">
-      <el-form-item label="渠道应用">
-        <el-select v-model="channelAppId" filterable clearable placeholder="请选择渠道包"
-                   :loading="appsLoading" :disabled="!gameId" style="width: 230px">
-          <el-option v-for="app in apps" :key="app.id" :label="app.name + ' (' + app.code + ')'" :value="app.id" />
-        </el-select>
-      </el-form-item>
-      <el-form-item label="环境">
-        <el-select v-model="env" clearable placeholder="请选择环境" style="width: 120px">
-          <el-option label="正式" value="prod" />
-          <el-option label="测试" value="test" />
-        </el-select>
-      </el-form-item>
-      <el-form-item label="事件类型">
-        <el-select v-model="eventType" filterable clearable placeholder="全部事件"
-                   :loading="definitionsLoading" style="width: 220px">
-          <el-option v-for="item in definitions" :key="item.scope + '/' + item.code"
-                     :label="eventTypeLabel(item.code)" :value="item.code" />
-        </el-select>
-      </el-form-item>
-      <el-form-item label="时间范围">
-        <el-date-picker v-model="dates" type="datetimerange" value-format="YYYY-MM-DD HH:mm:ss"
-                        format="YYYY-MM-DD HH:mm:ss" range-separator="至"
-                        start-placeholder="开始时间" end-placeholder="结束时间"
-                        :default-time="[new Date(2000, 0, 1, 0, 0, 0), new Date(2000, 0, 1, 23, 59, 59)]"
-                        style="width: 380px" />
-      </el-form-item>
-      <el-form-item>
-        <el-button type="primary" native-type="submit" :loading="loading"
-                   :disabled="!gameId || appsLoading">查询</el-button>
-        <el-button @click="reset">重置</el-button>
-      </el-form-item>
-    </el-form>
+    <section class="mp-surface mp-surface--padded">
+      <el-form inline class="mp-filter-bar event-record-filters" @submit.prevent="search">
+        <el-form-item label="渠道应用">
+          <el-select v-model="channelAppId" filterable clearable placeholder="请选择渠道包"
+                     :loading="appsLoading" :disabled="!gameId" style="width: 230px">
+            <el-option v-for="app in apps" :key="app.id" :label="app.name + ' (' + app.code + ')'" :value="app.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="环境">
+          <el-select v-model="env" clearable placeholder="请选择环境" style="width: 120px">
+            <el-option label="正式" value="prod" />
+            <el-option label="测试" value="test" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="事件类型">
+          <el-select v-model="eventType" filterable clearable placeholder="全部事件"
+                     :loading="definitionsLoading" style="width: 220px">
+            <el-option v-for="item in definitions" :key="item.scope + '/' + item.code"
+                       :label="eventTypeLabel(item.code)" :value="item.code" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="时间范围">
+          <el-date-picker v-model="dates" type="datetimerange" value-format="YYYY-MM-DD HH:mm:ss"
+                          format="YYYY-MM-DD HH:mm:ss" range-separator="至"
+                          start-placeholder="开始时间" end-placeholder="结束时间"
+                          :default-time="[new Date(2000, 0, 1, 0, 0, 0), new Date(2000, 0, 1, 23, 59, 59)]"
+                          style="width: 365px" />
+        </el-form-item>
+        <el-form-item>
+          <el-button type="primary" native-type="submit" :loading="loading"
+                     :disabled="!gameId || appsLoading">查询</el-button>
+          <el-button @click="reset">重置</el-button>
+        </el-form-item>
+      </el-form>
 
-    <div class="event-record-table-heading">
-      <span class="muted">按创建时间倒序 · 默认最近 24 小时 · 每页 50 条</span>
-      <span v-if="activeFilters" class="muted">
-        {{ apps.find(item => item.id === activeFilters?.channelAppId)?.name ?? '渠道应用' }}
-        · {{ activeFilters.env === 'prod' ? '正式' : '测试' }}
-      </span>
-    </div>
-
-    <el-table :data="items" v-loading="loading" row-key="id" stripe>
-      <el-table-column label="创建时间" min-width="180">
-        <template #default="{ row }">{{ displayTime(row.createdAt) }}</template>
-      </el-table-column>
-      <el-table-column prop="channelAppCode" label="渠道包 Code" min-width="150" show-overflow-tooltip />
-      <el-table-column label="事件类型" min-width="190" show-overflow-tooltip>
-        <template #default="{ row }">{{ eventTypeLabel(row.eventType) }}</template>
-      </el-table-column>
-      <el-table-column label="环境" width="90">
-        <template #default="{ row }">
-          <el-tag :type="row.env === 'prod' ? 'success' : 'warning'">{{ row.env === 'prod' ? '正式' : '测试' }}</el-tag>
+      <el-alert
+        v-if="eventType === 'role_chat'"
+        type="info"
+        show-icon
+        :closable="false"
+        style="margin-bottom: 14px"
+      >
+        <template #title>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+            <span>聊天事件（role_chat）新数据已分流至专用聊天表归档，可使用「聊天监控」进行多维度检索、实时盯屏与导出。</span>
+            <el-button link type="primary" @click="emit('navigate', 'chat_monitor')">前往聊天监控</el-button>
+          </div>
         </template>
-      </el-table-column>
-      <el-table-column label="操作" width="90" fixed="right">
-        <template #default="{ row }">
-          <el-button link type="primary" @click="openDetail(row)">查看 JSON</el-button>
-        </template>
-      </el-table-column>
-    </el-table>
+      </el-alert>
 
-    <el-empty v-if="!loading && activeFilters && !items.length" description="当前筛选条件下没有事件记录" :image-size="90" />
-    <el-empty v-if="!loading && !activeFilters && !items.length" description="选择渠道应用、环境和时间范围后查询" :image-size="90" />
+      <div class="event-record-table-heading">
+        <span class="muted">按创建时间倒序 · 默认当天 · 每页 50 条</span>
+        <span v-if="activeFilters" class="muted">
+          {{ apps.find(item => item.id === activeFilters?.channelAppId)?.name ?? '渠道应用' }}
+          · {{ activeFilters.env === 'prod' ? '正式' : '测试' }}
+        </span>
+      </div>
 
-    <div class="event-record-pagination">
-      <el-button :disabled="cursors.length <= 1 || loading" @click="previous">上一页</el-button>
-      <span>第 {{ cursors.length }} 页</span>
-      <el-button :disabled="!nextCursor || loading" @click="next">下一页</el-button>
-    </div>
+      <el-table :data="items" v-loading="loading" row-key="id" stripe>
+        <el-table-column label="创建时间" min-width="180">
+          <template #default="{ row }"><span class="mp-mono">{{ displayTime(row.createdAt) }}</span></template>
+        </el-table-column>
+        <el-table-column label="渠道包 Code" min-width="160" show-overflow-tooltip>
+          <template #default="{ row }"><span class="mp-code">{{ row.channelAppCode }}</span></template>
+        </el-table-column>
+        <el-table-column label="事件类型" min-width="190" show-overflow-tooltip>
+          <template #default="{ row }">{{ eventTypeLabel(row.eventType) }}</template>
+        </el-table-column>
+        <el-table-column label="环境" width="90">
+          <template #default="{ row }">
+            <el-tag :type="row.env === 'prod' ? 'success' : 'warning'">{{ row.env === 'prod' ? '正式' : '测试' }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="96" fixed="right">
+          <template #default="{ row }">
+            <el-button link type="primary" @click="openDetail(row)">查看 JSON</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <el-empty v-if="!loading && activeFilters && !items.length" description="当前筛选条件下没有事件记录" :image-size="90" />
+      <el-empty v-if="!loading && !activeFilters && !items.length" description="选择渠道应用、环境和时间范围后查询" :image-size="90" />
+
+      <div class="mp-pagination">
+        <el-button :disabled="cursors.length <= 1 || loading" @click="previous">上一页</el-button>
+        <span>第 {{ cursors.length }} 页</span>
+        <el-button :disabled="!nextCursor || loading" @click="next">下一页</el-button>
+      </div>
+    </section>
 
     <el-drawer v-model="drawer" title="事件记录详情" size="min(760px, 100%)" @close="closeDetail">
       <div v-loading="detailLoading" class="event-record-detail">
         <template v-if="detail">
           <el-descriptions border :column="1">
-            <el-descriptions-item label="记录 ID">{{ detail.id }}</el-descriptions-item>
-            <el-descriptions-item label="渠道应用">{{ detail.channelAppName }} ({{ detail.channelAppCode }})</el-descriptions-item>
+            <el-descriptions-item label="记录 ID"><span class="mp-mono">{{ detail.id }}</span></el-descriptions-item>
+            <el-descriptions-item label="渠道应用">{{ detail.channelAppName }} (<span class="mp-mono">{{ detail.channelAppCode }}</span>)</el-descriptions-item>
             <el-descriptions-item label="事件类型">{{ eventTypeLabel(detail.eventType) }}</el-descriptions-item>
             <el-descriptions-item label="环境">{{ detail.env === 'prod' ? '正式' : '测试' }}</el-descriptions-item>
-            <el-descriptions-item label="创建时间">{{ displayTime(detail.createdAt) }}</el-descriptions-item>
+            <el-descriptions-item label="创建时间"><span class="mp-mono">{{ displayTime(detail.createdAt) }}</span></el-descriptions-item>
           </el-descriptions>
           <div class="event-record-json-heading">
             <strong>原始游戏请求 JSON</strong>
@@ -418,8 +438,6 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.event-record-page { min-height: calc(100vh - 112px); }
-.event-record-heading,
 .event-record-table-heading,
 .event-record-json-heading {
   display: flex;
@@ -427,16 +445,22 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 14px;
 }
-.event-record-heading { margin-bottom: 18px; }
-.event-record-heading h2 { margin: 0 0 6px; }
-.event-record-heading p { margin: 0; }
-.event-record-filters { padding: 16px 14px 2px; border: 1px solid #e8edf5; border-radius: 9px; background: #fbfcfe; }
-.event-record-table-heading { margin: 18px 0 10px; }
-.event-record-pagination { display: flex; align-items: center; justify-content: flex-end; gap: 14px; padding-top: 16px; }
-.event-record-pagination span { color: #738198; font-size: 13px; }
+.event-record-table-heading { margin: 4px 0 10px; }
 .event-record-detail { min-height: 160px; }
 .event-record-json-heading { margin: 20px 0 10px; }
-.event-record-json { max-height: 60vh; overflow: auto; margin: 0; padding: 16px; border: 1px solid #e5ebf3; border-radius: 8px; background: #f7f9fc; color: #25344a; font: 12px/1.7 "JetBrains Mono", Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.event-record-json {
+  max-height: 60vh;
+  overflow: auto;
+  margin: 0;
+  padding: 16px;
+  border: 1px solid var(--mp-border);
+  border-radius: 8px;
+  background: var(--mp-surface-subtle);
+  color: var(--mp-ink);
+  font: 12px/1.7 var(--mp-font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 @media (max-width: 900px) {
   .event-record-filters { display: flex; flex-direction: column; align-items: stretch; }
   .event-record-filters :deep(.el-form-item) { margin-right: 0; }

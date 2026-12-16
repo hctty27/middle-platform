@@ -174,10 +174,12 @@ watch(() => props.gameId, () => { active.value = null; appSearch.value = ''; voi
 </script>
 
 <template>
-  <main class="channel-page">
-    <div class="page-heading">
-      <div><div class="eyebrow">CHANNEL APPLICATIONS</div><h1>渠道应用</h1>
-        <p class="muted">一个 AppID 统一管理正式服、测试服；外部 review 请求共用测试服绑定，两个环境共用一份 JSON 配置。</p></div>
+  <main class="mp-page">
+    <div class="mp-page-header">
+      <div>
+        <h1>渠道应用</h1>
+        <p>一个 AppID 统一管理正式服、测试服；外部 review 请求共用测试服绑定，两个环境共用一份 JSON 配置。</p>
+      </div>
       <el-button type="primary" :disabled="!gameId" :loading="loadingDefaults" @click="openEditor()">+ 新增渠道应用</el-button>
     </div>
     <div class="channel-layout">
@@ -200,9 +202,13 @@ watch(() => props.gameId, () => { active.value = null; appSearch.value = ''; voi
         <el-empty v-if="!active" description="选择左侧渠道应用查看详情" />
         <template v-else>
           <div class="channel-detail-header">
-            <div><div class="eyebrow">CHANNEL DETAILS</div>
+            <div>
               <h2>{{ active.name }} <el-tag :type="active.status ? 'success' : 'info'" size="small">{{ active.status ? '已启用' : '已停用' }}</el-tag></h2>
-              <p class="muted">Code: {{ active.code }} · ID {{ active.id }}</p></div>
+              <p class="node-meta">
+                <span class="mp-code">{{ active.code }}</span>
+                <span class="mp-code">ID {{ active.id }}</span>
+              </p>
+            </div>
             <div class="panel-actions">
               <el-button @click="openEditor(active)">编辑应用</el-button>
               <el-button type="danger" plain @click="deleteApp(active)">删除</el-button>

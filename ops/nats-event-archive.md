@@ -24,16 +24,17 @@ Worker 使用共享 durable pull consumer，50 条一批，MySQL 单条多行 IN
 
 ## 数据库
 
-归档表位于权威库 config_center，Worker 使用独立 DSN 和连接池（最多 5 个连接，空闲最多 2 个），不在 SDK 请求线程中直接写 MySQL。归档数据不进入配置同步快照。建议为 Worker 使用独立数据库账号，仅授予 sdk_event_archive 表所需的 SELECT、INSERT、UPDATE 权限。共用 MySQL 实例仍共享 CPU、磁盘 I/O、redo/binlog 与备份资源，应监控写入延迟、磁盘容量和配置接口延迟。没有自动清理机制。
+归档表位于权威库 config_center（通用事件写入 `sdk_event_archive`，聊天事件 `role_chat` 分流直写专用表 `sdk_chat_message`，不双写 `sdk_event_archive`），Worker 使用独立 DSN 和连接池（最多 5 个连接，空闲最多 2 个），不在 SDK 请求线程中直接写 MySQL。归档数据不进入配置同步快照。建议为 Worker 使用独立数据库账号，仅授予 `sdk_event_archive` 和 `sdk_chat_message` 表所需的 SELECT、INSERT、UPDATE 权限。共用 MySQL 实例仍共享 CPU、磁盘 I/O、redo/binlog 与备份资源，应监控写入延迟、磁盘容量和配置接口延迟。没有自动清理机制。
 
 ## 部署
 
 1. 部署启用 JetStream 的 NATS，配置持久磁盘、认证、内网访问及 TLS。
-2. 存量权威库 config_center 备份后手工执行 db/incremental/V0031__create_sdk_event_archive.sql；新库的 db/full/config_center.sql 已包含归档表，不需要重复执行。不要在只读 config_access 库执行。
-3. 单独构建 Worker：publish/package.ps1 -Service sdk-event-worker。包中包含 Worker 二进制及 sql/incremental/V0031__create_sdk_event_archive.sql，不自动执行。默认 all 仍保持现有四后端拓扑，Worker 独立发布避免首次部署破坏现有滚动发布。
-4. 首次安装使用 deploy-local.sh --service sdk-event-worker --skip-restart（同时传入归档文件绝对路径），复制 sdk-service/configs/event-worker.yaml 至 /data/middle-platform/config/sdk-event-worker.yaml，填写 NATS 地址及指向可写 config_center 的 DSN（推荐 SDK_EVENT_ARCHIVE_URL 与 SDK_EVENT_WORKER_DSN 环境变量注入）。
-5. 人工应用 ops/supervisor/sdk-event-worker.conf.example，执行 supervisorctl reread/update 启动。健康端口 127.0.0.1:8232；禁用时 Ready 表示正常禁用。启用 Worker 后检查 Ready、数据库入库和 NATS 积压，再打开渠道包开关。
-6. 后续单独滚动发布可选择 sdk-event-worker。不加入 Nginx upstream。
+2. 存量权威库 config_center 备份后手工执行 `db/incremental/V0031__create_sdk_event_archive.sql` 与 `db/incremental/V0037__create_sdk_chat_message.sql`；新库的 `db/full/config_center.sql` 已包含两张归档表，不需要重复执行。不要在只读 config_access 库执行。
+3. 单独构建 Worker：`publish/package.ps1 -Service sdk-event-worker`。包中包含 Worker 二进制及 `V0031`、`V0037`、`V0038` SQL，不自动执行。默认 all 仍保持现有四后端拓扑，Worker 独立发布避免首次部署破坏现有滚动发布。
+4. 存量环境启用聊天专表切换顺序：先执行 `V0037__create_sdk_chat_message.sql` 建表（并确认 Worker 账号已授权 `sdk_chat_message` 的 SELECT/INSERT/UPDATE），再升级并重启新版 `sdk-event-worker`（新产生的 `role_chat` 仅写入 `sdk_chat_message`），最后执行 `V0038__migrate_role_chat_from_event_archive.sql` 幂等迁移历史聊天数据；核对迁移无遗漏后，可按 `V0038` 注释中的分批 `DELETE ... LIMIT 5000` 手工清理 `sdk_event_archive` 中的旧 `role_chat` 行。
+5. 首次安装使用 deploy-local.sh --service sdk-event-worker --skip-restart（同时传入归档文件绝对路径），复制 sdk-service/configs/event-worker.yaml 至 /data/middle-platform/config/sdk-event-worker.yaml，填写 NATS 地址及指向可写 config_center 的 DSN（推荐 SDK_EVENT_ARCHIVE_URL 与 SDK_EVENT_WORKER_DSN 环境变量注入）。
+6. 人工应用 ops/supervisor/sdk-event-worker.conf.example，执行 supervisorctl reread/update 启动。健康端口 127.0.0.1:8232；禁用时 Ready 表示正常禁用。启用 Worker 后检查 Ready、数据库入库和 NATS 积压，再打开渠道包开关。
+7. 后续单独滚动发布可选择 sdk-event-worker。不加入 Nginx upstream。
 
 所有真实地址、账号、密钥由部署者提供，不提交至仓库。当前没有执行真实基础设施部署。
 

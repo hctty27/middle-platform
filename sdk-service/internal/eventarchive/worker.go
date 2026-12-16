@@ -91,6 +91,9 @@ func runWorkerConfig(ctx context.Context,cfg workerConfig,retryDelay time.Durati
 		rows,err:=db.QueryContext(start,"SELECT id,channel_app_id,event_type,env,data FROM sdk_event_archive LIMIT 0")
 		if err!=nil{return fmt.Errorf("请先执行事件归档建表 SQL: %w",err)}
 		rows.Close()
+		chatRows,err:=db.QueryContext(start,"SELECT id,channel_app_id,env,event_time_ms,chat_type,content,raw_data FROM sdk_chat_message LIMIT 0")
+		if err!=nil{return fmt.Errorf("请先执行聊天消息归档建表 SQL: %w",err)}
+		chatRows.Close()
 		slog.Info("事件归档 MySQL 连接及表检查成功","database",parsed.DBName)
 		p,err=newPublisher(start,cfg.EventArchive,"middle-platform-sdk-event-worker",
 			nats.DisconnectErrHandler(func(_ *nats.Conn,err error){ if err!=nil && ctx.Err()==nil {slog.Warn("事件归档 NATS 连接断开","error_type",fmt.Sprintf("%T",err))} }),
@@ -203,17 +206,39 @@ func processBatch(ctx context.Context,db *sql.DB,js nats.JetStreamContext,msgs [
 	if len(counters)>0 && counters[0]!=nil {stats=counters[0]}
 	stats.received.Add(uint64(len(msgs)))
 	stats.batches.Add(1)
-	entries:=make([]archiveBatchEntry,0,len(msgs))
+	archiveEntries:=make([]archiveBatchEntry,0,len(msgs))
+	chatEntries:=make([]chatBatchEntry,0,len(msgs))
 	for _,msg:=range msgs {
 		r,err:=decodeRecord(msg.Data)
 		if err!=nil {stats.invalid.Add(1);deadLetter(ctx,js,msg,"invalid_message",retryDelay,stats);continue}
 		slog.Debug("事件归档收到消息","id",r.ID,"channel_app_id",r.ChannelAppID,"event_type",r.EventType,"env",r.Env)
-		entries=append(entries,archiveBatchEntry{msg,r})
+		if r.EventType==chatEventType {
+			chatRow,chatErr:=parseChatMessage(r)
+			if chatErr!=nil {stats.invalid.Add(1);deadLetter(ctx,js,msg,"invalid_chat_message",retryDelay,stats);continue}
+			chatEntries=append(chatEntries,chatBatchEntry{msg:msg,row:chatRow})
+			continue
+		}
+		archiveEntries=append(archiveEntries,archiveBatchEntry{msg,r})
 	}
-	if len(entries)==0{return}
+	if len(archiveEntries)>0 {
+		persistBatch(ctx,db,js,archiveEntries,batchSQL,
+			func(e archiveBatchEntry)*nats.Msg{return e.msg},
+			func(e archiveBatchEntry){ackArchived(e,stats)},
+			retryDelay,stats)
+	}
+	if len(chatEntries)>0 {
+		persistBatch(ctx,db,js,chatEntries,chatBatchSQL,
+			func(e chatBatchEntry)*nats.Msg{return e.msg},
+			func(e chatBatchEntry){ackMessage(e.msg,e.row.ID,e.row.ChannelAppID,chatEventType,e.row.Env,stats)},
+			retryDelay,stats)
+	}
+}
+
+func persistBatch[T any](ctx context.Context,db *sql.DB,js nats.JetStreamContext,entries []T,buildSQL func([]T)(string,[]any),getMsg func(T)*nats.Msg,ackEntry func(T),retryDelay time.Duration,stats *archiveStats) {
+	if len(entries)==0 {return}
 	writeCtx,cancel:=context.WithTimeout(ctx,10*time.Second)
 	defer cancel()
-	query,args:=batchSQL(entries)
+	query,args:=buildSQL(entries)
 	started:=time.Now()
 	_,err:=db.ExecContext(writeCtx,query,args...)
 	if err!=nil {
@@ -223,25 +248,25 @@ func processBatch(ctx context.Context,db *sql.DB,js nats.JetStreamContext,msgs [
 		// MySQL cannot store. If the database is reachable, isolate records so one
 		// poison payload cannot force otherwise valid events into the DLQ.
 		if pingErr:=db.PingContext(writeCtx); pingErr!=nil {
-			for _,e:=range entries { stats.failed.Add(1);retryDatabaseWrite(ctx,js,e.msg,retryDelay,stats) }
+			for _,e:=range entries { stats.failed.Add(1);retryDatabaseWrite(ctx,js,getMsg(e),retryDelay,stats) }
 			return
 		}
 		for _,e:=range entries {
-			singleQuery,singleArgs:=batchSQL([]archiveBatchEntry{e})
+			singleQuery,singleArgs:=buildSQL([]T{e})
 			if _,singleErr:=db.ExecContext(writeCtx,singleQuery,singleArgs...); singleErr==nil {
 				stats.persisted.Add(1)
-				ackArchived(e,stats)
+				ackEntry(e)
 				continue
 			}
 			stats.failed.Add(1)
-			retryDatabaseWrite(ctx,js,e.msg,retryDelay,stats)
+			retryDatabaseWrite(ctx,js,getMsg(e),retryDelay,stats)
 		}
 		return
 	}
 	// InnoDB commits the single multi-row statement before acknowledging any message.
 	stats.persisted.Add(uint64(len(entries)))
 	slog.Debug("事件归档批量写入成功","count",len(entries),"duration_ms",time.Since(started).Milliseconds())
-	for _,e:=range entries {ackArchived(e,stats)}
+	for _,e:=range entries {ackEntry(e)}
 }
 
 // Only log numeric driver codes; MySQL messages may contain raw event data.
@@ -252,13 +277,18 @@ func mysqlErrorCode(err error) uint16 {
 }
 
 func ackArchived(e archiveBatchEntry,stats *archiveStats) {
-	if err:=e.msg.AckSync(nats.AckWait(2*time.Second));err!=nil {
+	ackMessage(e.msg,e.record.ID,e.record.ChannelAppID,e.record.EventType,e.record.Env,stats)
+}
+
+func ackMessage(msg *nats.Msg,id string,channelAppID int64,eventType,env string,stats *archiveStats) {
+	if msg==nil {return}
+	if err:=msg.AckSync(nats.AckWait(2*time.Second));err!=nil {
 		stats.ackFailed.Add(1)
-		slog.Warn("归档 ACK 失败，允许幂等重投","id",e.record.ID,"error_type",fmt.Sprintf("%T",err))
+		slog.Warn("归档 ACK 失败，允许幂等重投","id",id,"error_type",fmt.Sprintf("%T",err))
 		return
 	}
 	stats.acked.Add(1)
-	slog.Debug("事件归档 ACK 成功","id",e.record.ID,"channel_app_id",e.record.ChannelAppID,"event_type",e.record.EventType,"env",e.record.Env)
+	slog.Debug("事件归档 ACK 成功","id",id,"channel_app_id",channelAppID,"event_type",eventType,"env",env)
 }
 
 func databaseRetryExhausted(delivered uint64) bool {

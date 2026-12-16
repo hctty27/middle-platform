@@ -8,7 +8,7 @@ import { regionEnvLabels } from '../nodes/types'
 import type { NodeSummary, RegionEnvType } from '../nodes/types'
 
 const props = defineProps<{ gameId: number | null }>()
-const emit = defineEmits<{ navigate: [page: 'nodes' | 'channel_apps'] }>()
+const emit = defineEmits<{ navigate: [page: 'nodes' | 'channel_apps' | 'chat_monitor' | 'orders'] }>()
 const regions = ref<NodeSummary[]>([])
 const total = ref(0)
 const busy = ref(false)
@@ -41,19 +41,37 @@ watch(() => props.gameId, () => void load(), { immediate: true })
 </script>
 
 <template>
-  <main class="dashboard-page">
-    <div class="page-heading">
-      <div><div class="eyebrow">WORKSPACE OVERVIEW</div><h1>游戏配置概览</h1>
-        <p class="muted">从当前游戏进入大区、区服组和渠道应用管理，减少重复切换。</p></div>
+  <main class="mp-page">
+    <div class="mp-page-header">
+      <div>
+        <h1>游戏配置概览</h1>
+        <p>从当前游戏进入大区、区服组和渠道应用管理，减少重复切换。</p>
+      </div>
       <el-button type="primary" @click="focusNodeId = null; focusNodeRequest++; emit('navigate', 'nodes')">进入配置管理</el-button>
     </div>
-    <div class="metric-grid">
-      <div class="metric-card"><span>大区总数</span><strong>{{ total }}</strong><small>当前游戏</small></div>
-      <div class="metric-card"><span>正式服大区</span><strong>{{ regions.filter(x => x.envType === 'prod').length }}</strong><small>Production</small></div>
-      <div class="metric-card"><span>测试服大区</span><strong>{{ regions.filter(x => x.envType === 'test').length }}</strong><small>Test</small></div>
+    <div class="mp-kpi-grid mp-kpi-grid--3">
+      <div class="mp-kpi-card mp-kpi-card--primary">
+        <span>大区总数</span>
+        <strong>{{ total }}</strong>
+        <small>当前游戏全部大区</small>
+      </div>
+      <div class="mp-kpi-card mp-kpi-card--success">
+        <span>正式服大区</span>
+        <strong>{{ regions.filter(x => x.envType === 'prod').length }}</strong>
+        <small>正式环境节点</small>
+      </div>
+      <div class="mp-kpi-card mp-kpi-card--warning">
+        <span>测试服大区</span>
+        <strong>{{ regions.filter(x => x.envType === 'test').length }}</strong>
+        <small>测试及提审环境节点</small>
+      </div>
     </div>
     <section class="overview-panel" v-loading="busy">
-      <div class="section-heading"><div><h2>大区列表</h2><p class="muted">快速定位当前游戏下的不同环境</p></div>
+      <div class="section-heading">
+        <div>
+          <h2>大区列表</h2>
+          <p class="muted">快速定位当前游戏下的不同环境</p>
+        </div>
         <el-select v-model="filter" clearable placeholder="全部环境" style="width: 160px">
           <el-option v-for="(label, key) in regionEnvLabels" :key="key" :label="label" :value="key" />
         </el-select>
@@ -62,16 +80,37 @@ watch(() => props.gameId, () => void load(), { immediate: true })
       <el-empty v-else-if="!busy && !visible.length" description="暂无匹配的大区" />
       <div v-else class="region-grid">
         <button v-for="region in visible" :key="region.id" class="region-tile" @click="enterRegion(region.id)">
-          <div class="region-tile-top"><strong>{{ region.name }}</strong>
+          <div class="region-tile-top">
+            <strong>{{ region.name }}</strong>
             <el-tag size="small" :type="region.envType === 'prod' ? 'success' : region.envType === 'test' ? 'warning' : 'primary'">
-              {{ region.envType ? regionEnvLabels[region.envType] : '未分类' }}</el-tag></div>
-          <span>Code: {{ region.code }}</span><span>查看区服组 →</span>
+              {{ region.envType ? regionEnvLabels[region.envType] : '未分类' }}
+            </el-tag>
+          </div>
+          <div><span class="mp-code">{{ region.code }}</span></div>
+          <div class="region-tile-footer">
+            <span>大区节点 #{{ region.id }}</span>
+            <span>进入区服组</span>
+          </div>
         </button>
       </div>
     </section>
     <div class="quick-links">
-      <button @click="focusNodeId = null; focusNodeRequest++; emit('navigate', 'nodes')"><strong>配置管理</strong><span>游戏 / 大区 / 区服组 →</span></button>
-      <button @click="emit('navigate', 'channel_apps')"><strong>渠道应用</strong><span>公共配置 / 区服组绑定 →</span></button>
+      <button @click="focusNodeId = null; focusNodeRequest++; emit('navigate', 'nodes')">
+        <strong>配置管理</strong>
+        <span>游戏、大区与区服组层级维护</span>
+      </button>
+      <button @click="emit('navigate', 'channel_apps')">
+        <strong>渠道应用</strong>
+        <span>渠道参数、环境绑定与服务开关</span>
+      </button>
+      <button @click="emit('navigate', 'chat_monitor')">
+        <strong>聊天监控</strong>
+        <span>玩家发言实时盯屏、溯源与导出</span>
+      </button>
+      <button @click="emit('navigate', 'orders')">
+        <strong>订单管理</strong>
+        <span>支付订单状态、统计与人工发货</span>
+      </button>
     </div>
   </main>
 </template>

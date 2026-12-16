@@ -469,10 +469,9 @@ watch(() => roleControl.value.type, type => {
 </script>
 
 <template>
-  <main class="platform-simulator-page">
-    <header class="simulator-heading">
+  <main class="mp-page mp-page-narrow">
+    <header class="mp-page-header">
       <div>
-        <div class="simulator-eyebrow">PLATFORM API TESTING</div>
         <h1>发行平台模拟</h1>
         <p>模拟发行平台调用中台接口，自动读取渠道密钥、生成签名并查看真实响应。</p>
       </div>
@@ -488,7 +487,7 @@ watch(() => roleControl.value.type, type => {
       class="simulator-alert"
     />
 
-    <section class="simulator-panel">
+    <section class="mp-surface mp-surface--padded simulator-panel">
       <el-form label-position="top" autocomplete="off" class="simulator-common-form">
         <div class="simulator-common-fields">
         <el-form-item label="渠道应用" required>
@@ -525,8 +524,8 @@ watch(() => roleControl.value.type, type => {
       </el-form>
 
       <div class="simulator-endpoints">
-        <span>SDK Service：{{ sdkServiceBaseUrl }}</span>
-        <span>SDK Core：{{ sdkCoreBaseUrl }}</span>
+        <span class="mp-code">SDK Service: {{ sdkServiceBaseUrl }}</span>
+        <span class="mp-code">SDK Core: {{ sdkCoreBaseUrl }}</span>
       </div>
 
       <el-alert
@@ -660,7 +659,7 @@ watch(() => roleControl.value.type, type => {
       </div>
     </section>
 
-    <section v-if="currentResult" class="simulator-panel simulator-result">
+    <section v-if="currentResult" class="mp-surface mp-surface--padded simulator-panel simulator-result">
       <div class="simulator-result-heading">
         <h3>请求结果</h3>
         <div class="simulator-result-tags">
@@ -700,33 +699,36 @@ watch(() => roleControl.value.type, type => {
 </template>
 
 <style scoped>
-.platform-simulator-page { max-width: 1120px; margin: 0 auto; padding: 24px; }
-.simulator-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; margin-bottom: 16px; }
-.simulator-heading h1 { font-size: 23px; margin: 3px 0 9px; }
-.simulator-heading p { color: #8190a5; font-size: 13px; margin: 0; line-height: 1.6; }
-.simulator-eyebrow { font-size: 10px; font-weight: 700; letter-spacing: 1.8px; color: #7186a3; }
-.simulator-panel { background: white; border: 1px solid #e5ebf3; border-radius: 12px; padding: 22px; margin-bottom: 16px; box-shadow: 0 2px 12px rgba(30,50,80,.03); }
+.simulator-panel { margin-bottom: 14px; }
 .simulator-common-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: end; }
 .simulator-common-fields :deep(.el-form-item) { margin-bottom: 10px; }
 .simulator-common-form { margin-bottom: 0; }
-.simulator-endpoints { display: flex; gap: 18px; flex-wrap: wrap; margin: 2px 0 14px; color: #8996a9; font-size: 12px; }
+.simulator-endpoints { display: flex; gap: 10px; flex-wrap: wrap; margin: 2px 0 14px; }
 .simulator-alert { margin: 12px 0; }
 .simulator-tabs :deep(.el-tabs__content) { padding-top: 12px; }
 .simulator-form { max-width: 900px; }
 .simulator-form :deep(.el-form-item) { margin-bottom: 15px; }
 .simulator-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; }
-.simulator-help { display: block; color: #8996a9; font-size: 12px; line-height: 1.7; }
+.simulator-help { display: block; color: var(--mp-ink-muted); font-size: 12px; line-height: 1.7; }
 .simulator-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 16px; }
 .simulator-result-heading, .simulator-result-tags { display: flex; align-items: center; gap: 10px; justify-content: space-between; flex-wrap: wrap; }
-.simulator-result-heading h3 { font-size: 16px; margin: 0; }
-.simulator-result-tags { justify-content: flex-end; color: #8793a6; font-size: 12px; }
+.simulator-result-heading h3 { font-size: 15px; font-weight: 600; margin: 0; }
+.simulator-result-tags { justify-content: flex-end; color: var(--mp-ink-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .simulator-result-label { display: flex; align-items: center; justify-content: space-between; margin-top: 14px; }
-.simulator-result h4 { font-size: 12px; margin: 0 0 6px; color: #43506a; }
-.simulator-result pre { padding: 12px; border: 1px solid #ebeff6; background: #f7f9fc; border-radius: 7px; overflow-wrap: anywhere; white-space: pre-wrap; font-size: 12px; line-height: 1.6; }
-.simulator-request-url { overflow-wrap: anywhere; color: #667791; font-size: 12px; }
+.simulator-result h4 { font-size: 12px; margin: 0 0 6px; color: var(--mp-ink-secondary); }
+.simulator-result pre {
+  padding: 12px;
+  border: 1px solid var(--mp-border);
+  background: var(--mp-surface-subtle);
+  border-radius: 7px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font-family: var(--mp-font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.simulator-request-url { font-family: var(--mp-font-mono); overflow-wrap: anywhere; color: var(--mp-ink-secondary); font-size: 12px; }
 @media (max-width: 760px) {
-  .platform-simulator-page { padding: 12px; }
-  .simulator-panel { padding: 14px; }
   .simulator-common-fields, .simulator-fields { grid-template-columns: 1fr; }
 }
 </style>

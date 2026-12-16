@@ -144,11 +144,11 @@ onMounted(() => void loadSubscribers())
 </script>
 
 <template>
-  <main class="content-panel">
-    <div class="panel-title">
+  <main class="mp-page">
+    <div class="mp-page-header">
       <div>
-        <h2>接入平台与同步状态</h2>
-        <p class="muted">每个接入方使用独立密钥，统一认证 Webhook 通知、配置拉取和本地只读查询。</p>
+        <h1>接入平台与同步状态</h1>
+        <p>每个接入方使用独立密钥，统一认证 Webhook 通知、配置拉取和本地只读查询。</p>
       </div>
       <div class="panel-actions">
         <el-button @click="loadSubscribers">刷新</el-button>
@@ -156,43 +156,61 @@ onMounted(() => void loadSubscribers())
       </div>
     </div>
 
-    <el-table v-loading="loadingSubscribers" :data="subscribers" stripe>
-      <el-table-column prop="code" label="接入方" min-width="130" />
-      <el-table-column prop="callbackUrl" label="回调 URL" min-width="240" show-overflow-tooltip />
-      <el-table-column prop="acknowledgedRevision" label="已确认版本" width="110" />
-      <el-table-column prop="failures" label="连续失败" width="90" />
-      <el-table-column label="状态" width="95">
-        <template #default="{ row }">
-          <el-tag :type="!row.enabled ? 'info' : row.failures ? 'danger' : 'success'">
-            {{ !row.enabled ? '已停用' : row.failures ? '异常' : '正常' }}
-          </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column prop="lastError" label="最近错误" min-width="150" show-overflow-tooltip />
-      <el-table-column label="操作" width="190" fixed="right">
-        <template #default="{ row }">
-          <el-button link type="primary" size="small" @click="openEditSubscriber(row)">编辑</el-button>
-          <el-button
-            link
-            :type="row.enabled ? 'warning' : 'success'"
-            size="small"
-            :loading="togglingSubscriberId === row.id"
-            @click="toggleSubscriber(row)"
-          >
-            {{ row.enabled ? '停用' : '启用' }}
-          </el-button>
-          <el-button
-            link
-            type="danger"
-            size="small"
-            :loading="deletingSubscriberId === row.id"
-            @click="removeSubscriber(row)"
-          >
-            删除
-          </el-button>
-        </template>
-      </el-table-column>
-    </el-table>
+    <section class="mp-surface mp-surface--padded">
+      <el-table v-loading="loadingSubscribers" :data="subscribers" stripe>
+        <el-table-column label="接入方" min-width="140">
+          <template #default="{ row }">
+            <span class="mp-code">{{ row.code }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="回调 URL" min-width="240" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span class="mp-mono">{{ row.callbackUrl }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="已确认版本" width="115">
+          <template #default="{ row }">
+            <span class="mp-mono">{{ row.acknowledgedRevision }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="连续失败" width="90">
+          <template #default="{ row }">
+            <span class="mp-mono">{{ row.failures }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="95">
+          <template #default="{ row }">
+            <el-tag :type="!row.enabled ? 'info' : row.failures ? 'danger' : 'success'">
+              {{ !row.enabled ? '已停用' : row.failures ? '异常' : '正常' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="lastError" label="最近错误" min-width="150" show-overflow-tooltip />
+        <el-table-column label="操作" width="190" fixed="right">
+          <template #default="{ row }">
+            <el-button link type="primary" size="small" @click="openEditSubscriber(row)">编辑</el-button>
+            <el-button
+              link
+              :type="row.enabled ? 'warning' : 'success'"
+              size="small"
+              :loading="togglingSubscriberId === row.id"
+              @click="toggleSubscriber(row)"
+            >
+              {{ row.enabled ? '停用' : '启用' }}
+            </el-button>
+            <el-button
+              link
+              type="danger"
+              size="small"
+              :loading="deletingSubscriberId === row.id"
+              @click="removeSubscriber(row)"
+            >
+              删除
+            </el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </section>
 
     <el-dialog v-model="showSubscriber" title="新增接入平台" width="530px">
       <el-form label-position="top" class="admin-config-form" autocomplete="off">

@@ -112,7 +112,7 @@ watch(() => [props.gameId, focusNodeRequest.value], async ([gameId]) => {
             <el-tag v-if="match.node.nodeType === 'region'" size="small" :type="envTagType(match.node.envType)">{{ envLabel(match.node.envType) }}</el-tag>
           </span>
           <small>{{ match.path.map(item => item.name).join(' / ') }}</small>
-          <small>Code: {{ match.node.code }}</small>
+          <small class="mp-mono">Code: {{ match.node.code }}</small>
         </button>
       </div>
       <div v-show="!searchWord.trim()" ref="treeScrollRef" class="tree-scroll">
@@ -159,7 +159,11 @@ watch(() => [props.gameId, focusNodeRequest.value], async ([gameId]) => {
               <el-tag v-if="selected.nodeType === 'game' && selected.marketType" type="info">{{ gameMarketLabels[selected.marketType] }}</el-tag>
               <el-tag v-if="selected.nodeType === 'region'" :type="envTagType(selected.envType)">{{ envLabel(selected.envType) }}</el-tag>
             </div>
-            <div class="node-meta">{{ labels[selected.nodeType] }} · ID {{ selected.id }} · Code {{ selected.code }}</div>
+            <div class="node-meta">
+              <span>{{ labels[selected.nodeType] }}</span>
+              <span class="mp-code">ID {{ selected.id }}</span>
+              <span class="mp-code">{{ selected.code }}</span>
+            </div>
           </div>
           <div class="panel-actions">
             <el-button @click="openEditor(selected)">查看 / 编辑</el-button>
@@ -194,7 +198,11 @@ watch(() => [props.gameId, focusNodeRequest.value], async ([gameId]) => {
             <el-table v-loading="childrenLoading" :data="children" stripe height="100%"
                       empty-text="暂无子项" @row-click="openChild">
               <el-table-column prop="name" label="名称" min-width="180" show-overflow-tooltip />
-              <el-table-column prop="code" label="Code" min-width="145" show-overflow-tooltip />
+              <el-table-column prop="code" label="Code" min-width="145" show-overflow-tooltip>
+                <template #default="{ row }">
+                  <span class="mp-mono">{{ row.code }}</span>
+                </template>
+              </el-table-column>
               <el-table-column v-if="selected.nodeType === 'game'" label="大区类型" width="110">
                 <template #default="{ row }">
                   <el-tag size="small" :type="envTagType(row.envType)">{{ envLabel(row.envType) }}</el-tag>
