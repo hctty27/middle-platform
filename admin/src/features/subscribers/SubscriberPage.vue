@@ -156,8 +156,8 @@ onMounted(() => void loadSubscribers())
       </div>
     </div>
 
-    <section class="mp-surface mp-surface--padded">
-      <el-table v-loading="loadingSubscribers" :data="subscribers" stripe>
+    <section class="mp-surface mp-surface--padded mp-table-panel">
+      <el-table height="100%" v-loading="loadingSubscribers" :data="subscribers" stripe>
         <el-table-column label="接入方" min-width="140">
           <template #default="{ row }">
             <span class="mp-code">{{ row.code }}</span>

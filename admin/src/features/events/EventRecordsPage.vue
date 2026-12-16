@@ -326,7 +326,7 @@ onBeforeUnmount(() => {
       <el-button :disabled="!activeFilters" :loading="loading" @click="search">刷新查询</el-button>
     </div>
 
-    <section class="mp-surface mp-surface--padded">
+    <section class="mp-surface mp-surface--padded mp-table-panel">
       <el-form inline class="mp-filter-bar event-record-filters" @submit.prevent="search">
         <el-form-item label="渠道应用">
           <el-select v-model="channelAppId" filterable clearable placeholder="请选择渠道包"
@@ -384,7 +384,7 @@ onBeforeUnmount(() => {
         </span>
       </div>
 
-      <el-table :data="items" v-loading="loading" row-key="id" stripe>
+      <el-table height="100%" :data="items" v-loading="loading" row-key="id" stripe>
         <el-table-column label="创建时间" min-width="180">
           <template #default="{ row }"><span class="mp-mono">{{ displayTime(row.createdAt) }}</span></template>
         </el-table-column>
@@ -404,10 +404,10 @@ onBeforeUnmount(() => {
             <el-button link type="primary" @click="openDetail(row)">查看 JSON</el-button>
           </template>
         </el-table-column>
+        <template #empty>
+          <span v-if="!loading">{{ activeFilters ? '当前筛选条件下没有事件记录' : '选择渠道应用、环境和时间范围后查询' }}</span>
+        </template>
       </el-table>
-
-      <el-empty v-if="!loading && activeFilters && !items.length" description="当前筛选条件下没有事件记录" :image-size="90" />
-      <el-empty v-if="!loading && !activeFilters && !items.length" description="选择渠道应用、环境和时间范围后查询" :image-size="90" />
 
       <div class="mp-pagination">
         <el-button :disabled="cursors.length <= 1 || loading" @click="previous">上一页</el-button>

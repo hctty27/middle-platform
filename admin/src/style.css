@@ -345,6 +345,14 @@ button { font: inherit; }
   flex: 1;
 }
 
+.main:has(> .page-content > .chat-monitor-page) {
+  height: 100dvh;
+}
+
+.page-content:has(> .chat-monitor-page) {
+  overflow: auto;
+}
+
 /* ==========================================================================
    Unified Page Primitives
    ========================================================================== */
@@ -529,15 +537,49 @@ button { font: inherit; }
    Config Workspace (Three-tier Tree + Node Editor)
    ========================================================================== */
 
-.workspace-shell {
-  min-height: calc(100vh - 56px);
+@media (min-width: 851px) {
+  .mp-table-panel {
+    display: flex;
+    flex-direction: column;
+    flex: 1 0 auto;
+    min-width: 0;
+  }
+
+  .mp-table-panel > .el-table,
+  .mp-table-panel > .mp-panel-scroll {
+    flex: 1 0 140px;
+    min-height: 0;
+  }
+
+  .mp-panel-scroll {
+    overflow: auto;
+  }
+
+  .panel-workspace {
+    height: 100dvh;
+  }
+
+  .panel-workspace > .page-content {
+    overflow: auto;
+  }
+
+  .workspace-shell,
+  .panel-workspace > .page-content > .mp-page {
+    height: 100%;
+    min-height: 420px;
+  }
+
+  .panel-workspace > .page-content > .mp-page {
+    display: flex;
+    flex-direction: column;
+  }
 }
 
 .workspace {
   display: grid;
   grid-template-columns: minmax(256px, 296px) minmax(0, 1fr);
   gap: 16px;
-  height: calc(100vh - 56px);
+  height: 100%;
   padding: 18px 24px;
   overflow: hidden;
 }
@@ -925,7 +967,8 @@ button { font: inherit; }
   display: grid;
   grid-template-columns: 276px minmax(0, 1fr);
   gap: 16px;
-  min-height: calc(100vh - 180px);
+  flex: 1;
+  min-height: 0;
 }
 
 .channel-list-panel {
@@ -940,7 +983,7 @@ button { font: inherit; }
   flex-direction: column;
   gap: 6px;
   margin-top: 12px;
-  max-height: calc(100vh - 280px);
+  min-height: 0;
   overflow-y: auto;
   scrollbar-width: thin;
 }
@@ -1012,6 +1055,8 @@ button { font: inherit; }
 
 .channel-detail-panel {
   min-width: 0;
+  min-height: 0;
+  overflow: auto;
   padding: 20px 22px;
 }
 
@@ -1359,7 +1404,7 @@ button { font: inherit; }
 }
 
 @media (max-width: 850px) {
-  .workspace { height: auto; min-height: calc(100vh - 56px); grid-template-columns: 1fr; overflow: visible; }
+  .workspace { height: auto; grid-template-columns: 1fr; overflow: visible; }
   .tree-panel { min-height: 230px; height: 300px; }
   .editor-panel { min-height: 460px; overflow: visible; }
   .children-table { min-height: 280px; height: 400px; }

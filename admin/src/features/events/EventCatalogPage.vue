@@ -531,7 +531,7 @@ onMounted(()=>void reload())
    <div class="panel-actions"><el-tag v-if="dirty" type="warning">未发布</el-tag><el-button :disabled="busy" @click="reload">重新加载</el-button><el-button type="primary" :loading="busy" :disabled="!dirty" @click="publish">发布配置</el-button></div>
   </div>
   <el-alert title="修改先保存在页面草稿中。可在事件预览中查看游戏请求和平台转换结果；不会真实发送平台请求。" type="info" :closable="false" show-icon style="margin-bottom: 14px" />
-  <section class="mp-surface mp-surface--padded" v-loading="busy">
+  <section class="mp-surface mp-surface--padded mp-table-panel" v-loading="busy">
    <el-empty v-if="!draft" description="未加载事件目录，请重新加载" />
    <template v-else>
     <el-tabs v-model="tab">
@@ -546,7 +546,7 @@ onMounted(()=>void reload())
      <el-button v-if="tab==='platforms'" type="primary" plain @click="openPlatform()">新增平台</el-button>
      <el-button v-if="tab==='mappings'" type="primary" plain @click="openMapping()">新增映射</el-button>
     </div>
-    <el-table v-if="tab==='definitions'" :data="definitions" stripe>
+    <el-table height="100%" v-if="tab==='definitions'" :data="definitions" stripe>
      <el-table-column prop="name" label="名称" min-width="125"/>
      <el-table-column label="事件编码" min-width="180"><template #default="{row}"><span class="mp-code">{{row.code}}</span></template></el-table-column>
      <el-table-column label="类型" width="95"><template #default="{row}"><el-tag size="small" effect="plain">{{row.scope==='server'?'区服':'游戏'}}</el-tag></template></el-table-column>
@@ -555,17 +555,17 @@ onMounted(()=>void reload())
      <el-table-column label="默认保存" width="100"><template #default="{row}"><el-switch v-model="row.defaultArchive"/></template></el-table-column>
      <el-table-column label="操作" width="130"><template #default="{row}"><el-button link type="primary" @click="openDefinition(row)">编辑</el-button><el-button link type="danger" :disabled="builtIn(row)" @click="removeDefinition(row)">删除</el-button></template></el-table-column>
     </el-table>
-    <el-table v-if="tab==='platforms'" :data="platforms" stripe>
+    <el-table height="100%" v-if="tab==='platforms'" :data="platforms" stripe>
      <el-table-column prop="name" label="平台名称" min-width="130"/><el-table-column label="平台编码" min-width="160"><template #default="{row}"><span class="mp-code">{{row.code}}</span></template></el-table-column><el-table-column label="协议" min-width="180"><template #default="{row}"><span class="mp-mono">{{row.protocol}}</span></template></el-table-column>
      <el-table-column label="启用" width="85"><template #default="{row}"><el-switch v-model="row.enabled"/></template></el-table-column>
      <el-table-column label="操作" width="130"><template #default="{row}"><el-button link type="primary" @click="openPlatform(row)">编辑</el-button><el-button link type="danger" :disabled="builtInPlatform(row)" @click="removePlatform(row)">删除</el-button></template></el-table-column>
     </el-table>
-    <el-table v-if="tab==='mappings'" :data="mappings" stripe>
+    <el-table height="100%" v-if="tab==='mappings'" :data="mappings" stripe>
      <el-table-column label="类型" width="85"><template #default="{row}"><el-tag size="small" effect="plain">{{row.scope==='server'?'区服':'游戏'}}</el-tag></template></el-table-column><el-table-column label="游戏事件" min-width="170"><template #default="{row}"><span class="mp-code">{{row.eventCode}}</span></template></el-table-column><el-table-column prop="platformCode" label="平台" min-width="110"/><el-table-column label="平台事件" min-width="170"><template #default="{row}"><span class="mp-code">{{row.platformEvent}}</span></template></el-table-column><el-table-column prop="version" label="版本" width="75"/>
      <el-table-column label="启用" width="85"><template #default="{row}"><el-switch v-model="row.enabled"/></template></el-table-column>
      <el-table-column label="操作" width="130"><template #default="{row}"><el-button link type="primary" @click="openMapping(row)">编辑</el-button><el-button link type="danger" @click="removeMapping(row)">删除</el-button></template></el-table-column>
     </el-table>
-    <div v-if="tab==='preview'">
+    <div v-if="tab==='preview'" class="mp-panel-scroll">
      <div class="event-tools">
       <div class="preview-select">
        <span>事件类型</span>

@@ -1112,7 +1112,7 @@ onBeforeUnmount(() => {
               row-key="id"
               stripe
               highlight-current-row
-              max-height="600"
+              height="100%"
               @row-click="(row: ChatRecord) => { selectedRecord = row }"
             >
               <el-table-column label="发言时间" width="168">
@@ -1241,6 +1241,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .chat-monitor-page {
+  height: 100%;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -1464,6 +1465,8 @@ onBeforeUnmount(() => {
   color: #b91c1c;
 }
 .workspace-body {
+  flex: 1;
+  min-height: 240px;
   display: flex;
   align-items: stretch;
   gap: 14px;
@@ -1510,9 +1513,17 @@ onBeforeUnmount(() => {
 .empty-wrap {
   padding: 40px 16px;
 }
+.stream-wrap,
+.table-wrap,
+.empty-wrap {
+  flex: 1;
+  min-height: 0;
+}
+.empty-wrap {
+  overflow: auto;
+}
 .stream-wrap {
   position: relative;
-  min-height: 360px;
 }
 .pending-pill {
   position: absolute;
@@ -1531,8 +1542,7 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 .stream-scroll {
-  max-height: calc(100vh - 320px);
-  min-height: 360px;
+  height: 100%;
   overflow-y: auto;
   padding: 6px 0;
 }

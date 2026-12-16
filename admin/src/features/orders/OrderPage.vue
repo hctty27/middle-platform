@@ -286,7 +286,7 @@ onBeforeUnmount(() => { ++listSeq; ++statSeq; ++detailSeq; listController?.abort
       </div>
     </div>
 
-    <section class="mp-surface mp-surface--padded">
+    <section class="mp-surface mp-surface--padded mp-table-panel">
       <el-form inline class="mp-filter-bar" @submit.prevent="search">
         <el-form-item label="环境">
           <el-select v-model="env" style="width: 110px">
@@ -321,7 +321,7 @@ onBeforeUnmount(() => { ++listSeq; ++statSeq; ++detailSeq; listController?.abort
         </el-form-item>
       </el-form>
       <p class="order-hint">日期未选时查询全部历史订单；选择日期后按所选范围查询，不限制跨度。统计按已查询的游戏、环境和 AppID 显示，不受订单号、状态及创建日期影响；刷新时可能读到 60 秒内的缓存。</p>
-      <el-table :data="items" v-loading="loading" row-key="id" stripe>
+      <el-table height="100%" :data="items" v-loading="loading" row-key="id" stripe>
         <el-table-column label="游戏订单号" min-width="155" show-overflow-tooltip>
           <template #default="{ row }"><span class="mp-mono">{{ row.gameOrderId }}</span></template>
         </el-table-column>
@@ -395,6 +395,13 @@ onBeforeUnmount(() => { ++listSeq; ++statSeq; ++detailSeq; listController?.abort
 .order-stat strong { font-size: 20px; font-weight: 700; color: var(--mp-ink); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 @media (max-width: 1320px) {
   .order-stats { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+}
+@media (min-width: 851px) and (max-width: 1320px) and (max-height: 820px) {
+  .order-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-bottom: 8px; }
+  .order-stat { padding: 6px 8px; gap: 2px; }
+  .order-stat strong { font-size: 16px; }
+  .mp-table-panel { padding: 12px; }
+  .mp-filter-bar, .order-hint { margin-bottom: 8px; }
 }
 .order-stat.is-warning { border-color: #fcd34d; background: #fffbeb; }
 .order-stat.is-warning strong { color: #b45309; }

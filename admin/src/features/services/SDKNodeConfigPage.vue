@@ -338,14 +338,14 @@ watch(() => [props.gameId, props.focusNodeId], () => {
   display: grid;
   grid-template-columns: minmax(260px, 300px) minmax(0, 1fr);
   gap: 16px;
-  align-items: start;
+  flex: 1;
+  min-height: 0;
 }
 .sdk-config-tree {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  max-height: calc(100vh - 175px);
-  min-height: 360px;
+  min-height: 0;
   padding: 16px 14px;
   border: 1px solid var(--mp-border);
   border-radius: 10px;
@@ -407,7 +407,6 @@ watch(() => [props.gameId, props.focusNodeId], () => {
 }
 .sdk-config-search-result:hover { background: var(--mp-primary-soft); border-color: var(--mp-primary-border); }
 .sdk-config-search-result small { color: var(--mp-ink-muted); overflow-wrap: anywhere; }
-.sdk-config-detail { min-height: 380px; }
 .sdk-config-breadcrumb { margin-bottom: 14px; }
 .sdk-config-crumb { padding: 0; border: 0; background: transparent; cursor: pointer; color: var(--mp-ink-muted); font-size: 12px; }
 .sdk-config-crumb:hover { color: var(--mp-primary); }
@@ -432,7 +431,8 @@ watch(() => [props.gameId, props.focusNodeId], () => {
   border-top: 1px solid var(--mp-border-subtle);
 }
 @media (max-width: 900px) {
-  .sdk-config-layout { grid-template-columns: minmax(0, 1fr); }
+  .sdk-config-layout { grid-template-columns: minmax(0, 1fr); flex: none; }
+  .sdk-config-detail { min-height: 380px; }
   .sdk-config-tree { max-height: 340px; min-height: 240px; }
 }
 </style>

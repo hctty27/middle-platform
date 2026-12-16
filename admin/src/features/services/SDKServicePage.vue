@@ -55,8 +55,8 @@ onMounted(() => void load())
       </div>
       <el-button @click="load">刷新</el-button>
     </div>
-    <section class="mp-surface mp-surface--padded">
-      <el-table v-loading="loading" :data="items" stripe>
+    <section class="mp-surface mp-surface--padded mp-table-panel">
+      <el-table height="100%" v-loading="loading" :data="items" stripe>
         <el-table-column prop="name" label="服务名称" min-width="140" />
         <el-table-column label="服务编码" min-width="180">
           <template #default="{ row }">

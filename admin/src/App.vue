@@ -22,6 +22,9 @@ import PlatformSimulatorPage from './features/platform/PlatformSimulatorPage.vue
 
 type Page = 'overview' | 'nodes' | 'channel_apps' | 'sdk_node_config' | 'sdk_services' | 'event_catalog' | 'event_records' | 'chat_monitor' | 'orders' | 'subscribers' | 'platform_simulator' | 'about'
 const pageSet: Page[] = ['overview', 'nodes', 'channel_apps', 'sdk_node_config', 'sdk_services', 'event_catalog', 'event_records', 'chat_monitor', 'orders', 'subscribers', 'platform_simulator', 'about']
+const panelPages: Page[] = [
+  'nodes', 'channel_apps', 'sdk_node_config', 'sdk_services', 'event_catalog', 'event_records', 'orders', 'subscribers'
+]
 const navigation = ref<Page>('overview')
 const sdkFocusNodeId = ref<number | null>(null)
 const sidebarCollapsed = ref(false)
@@ -195,7 +198,7 @@ onUnmounted(() => {
         <small v-if="!sidebarCollapsed">配置中心 · V2</small>
       </div>
     </aside>
-    <div class="main">
+    <div class="main" :class="{ 'panel-workspace': panelPages.includes(navigation) }">
       <header class="topbar">
         <div class="topbar-heading">
           <div class="topbar-breadcrumb">研发中台 / <span>{{ currentSection }}</span></div>
