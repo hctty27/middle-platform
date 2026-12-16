@@ -399,7 +399,7 @@ CREATE TABLE sdk_chat_message (
 
 -- 新建渠道包默认保存事件
 UPDATE sdk_event_definition SET default_archive=1
-WHERE event_scope='game' AND event_code IN ('role_create','role_login','role_offline');
+WHERE event_scope='game' AND event_code IN ('role_create','role_login','role_offline','role_chat');
 
 -- V0034: 方舟区服在线事件；先停止事件目录写入，保留已存在的自定义配置。
 -- 依赖 V0030（Schema 校验）与 V0032（default_archive）。
