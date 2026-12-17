@@ -4,6 +4,13 @@ database:
   maxOpenConns: 10
   maxIdleConns: 5
 
+# 环境变量可覆盖 YAML；ClickHouse 示例：clickhouse://user:password@host:19000/sdk_analytics
+archive:
+  storage: mysql
+  clickhouseDSN: ""
+  chatSyncEpoch: ""
+  backfillNotice: ""  # 公开显示在事件和聊天页面，不要填写凭据
+
 adminAuth:
   secret: ""
 

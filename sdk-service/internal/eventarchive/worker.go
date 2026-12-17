@@ -23,6 +23,10 @@ import (
 )
 
 type workerConfig struct {
+	Storage string `yaml:"storage"`
+	ClickHouseDSN string `yaml:"clickhouseDSN"`
+	CutoverSequence uint64 `yaml:"cutoverSequence"`
+	Manifest string `yaml:"manifest"`
 	Enabled bool `yaml:"enabled"`
 	HealthAddress string `yaml:"healthAddress"`
 	DatabaseDSN string `yaml:"databaseDSN"`
@@ -51,7 +55,7 @@ func runWorker(ctx context.Context, path string, retryDelay time.Duration) error
 }
 
 func loadWorkerConfig(path string) (workerConfig,error) {
-	cfg:=workerConfig{Log:logging.Default(),HealthAddress:"127.0.0.1:8232", EventArchive:settings.EventArchive{
+	cfg:=workerConfig{Storage:"mysql",Log:logging.Default(),HealthAddress:"127.0.0.1:8232", EventArchive:settings.EventArchive{
 		Stream:"SDK_EVENT_ARCHIVE",Subject:"sdk.event.archive",MaxAge:"0s",MaxBytes:5*1024*1024*1024,
 		MaxMessages:10_000_000,Replicas:1,ConnectTimeout:"2s",PublishTimeout:"500ms",
 	}}
@@ -60,7 +64,15 @@ func loadWorkerConfig(path string) (workerConfig,error) {
 	if err:=cfg.Log.ApplyEnv();err!=nil{return cfg,err}
 	bootstrap.OverrideString("SDK_EVENT_ARCHIVE_URL",&cfg.EventArchive.URL)
 	bootstrap.OverrideString("SDK_EVENT_WORKER_DSN",&cfg.DatabaseDSN)
+	bootstrap.OverrideString("SDK_EVENT_WORKER_STORAGE",&cfg.Storage)
+	bootstrap.OverrideString("SDK_EVENT_WORKER_CLICKHOUSE_DSN",&cfg.ClickHouseDSN)
+	bootstrap.OverrideString("SDK_EVENT_WORKER_MANIFEST",&cfg.Manifest)
+	if cfg.Storage!="mysql" && cfg.Storage!="clickhouse" {return cfg,errors.New("storage 必须为 mysql 或 clickhouse")}
 	if cfg.Enabled {
+		if cfg.Storage=="clickhouse" {
+			if strings.TrimSpace(cfg.ClickHouseDSN)=="" {return cfg,errors.New("必须配置 clickhouseDSN 或 SDK_EVENT_WORKER_CLICKHOUSE_DSN")}
+			if cfg.CutoverSequence>0 && strings.TrimSpace(cfg.DatabaseDSN)=="" {return cfg,errors.New("切换期必须配置冻结源库 databaseDSN 或 SDK_EVENT_WORKER_DSN")}
+		}
 		cfg.EventArchive.Enabled=true
 		if err:=settings.ValidateArchiveConfig(cfg.EventArchive);err!=nil{return cfg,err}
 	}
@@ -78,23 +90,32 @@ func runWorkerConfig(ctx context.Context,cfg workerConfig,retryDelay time.Durati
 	mux.HandleFunc("/health/live",func(w http.ResponseWriter,_ *http.Request){w.WriteHeader(200)})
 	var ready atomic.Bool
 	var db *sql.DB
+	var writer *chWorker
 	var p *Publisher
 	if cfg.Enabled {
-		parsed,err:=bootstrap.ParseMySQLUTC(cfg.DatabaseDSN)
-		if err!=nil || parsed.DBName=="" {return errors.New("必须配置包含数据库名称的事件归档 DSN（生产使用 config_center）")}
-		db,err=bootstrap.OpenMySQL(bootstrap.MySQLConfig{DSN:cfg.DatabaseDSN,MaxOpenConns:5,MaxIdleConns:2,ConnMaxLifetime:"5m"})
-		if err!=nil{return err}
-		defer db.Close()
 		start,cancel:=context.WithTimeout(ctx,15*time.Second)
 		defer cancel()
-		if err:=db.PingContext(start);err!=nil{return fmt.Errorf("事件归档数据库连接失败: %w",err)}
-		rows,err:=db.QueryContext(start,"SELECT id,channel_app_id,event_type,env,data FROM sdk_event_archive LIMIT 0")
-		if err!=nil{return fmt.Errorf("请先执行事件归档建表 SQL: %w",err)}
-		rows.Close()
-		chatRows,err:=db.QueryContext(start,"SELECT id,channel_app_id,env,event_time_ms,chat_type,content,raw_data FROM sdk_chat_message LIMIT 0")
-		if err!=nil{return fmt.Errorf("请先执行聊天消息归档建表 SQL: %w",err)}
-		chatRows.Close()
-		slog.Info("事件归档 MySQL 连接及表检查成功","database",parsed.DBName)
+		if cfg.Storage=="clickhouse" {
+			writer,err=openCHWriter(start,cfg.ClickHouseDSN,cfg.DatabaseDSN,cfg.Manifest,cfg.CutoverSequence)
+			if err!=nil{return err}
+			defer writer.close()
+			db=writer.db
+			slog.Info("事件归档 ClickHouse 连接及表检查成功","cutover_sequence",cfg.CutoverSequence,"manifest_enabled",cfg.Manifest!="")
+		} else {
+			parsed,err:=bootstrap.ParseMySQLUTC(cfg.DatabaseDSN)
+			if err!=nil || parsed.DBName=="" {return errors.New("必须配置包含数据库名称的事件归档 DSN（生产使用 config_center）")}
+			db,err=bootstrap.OpenMySQL(bootstrap.MySQLConfig{DSN:cfg.DatabaseDSN,MaxOpenConns:5,MaxIdleConns:2,ConnMaxLifetime:"5m"})
+			if err!=nil{return err}
+			defer db.Close()
+			if err:=db.PingContext(start);err!=nil{return fmt.Errorf("事件归档数据库连接失败: %w",err)}
+			rows,err:=db.QueryContext(start,"SELECT id,channel_app_id,event_type,env,data FROM sdk_event_archive LIMIT 0")
+			if err!=nil{return fmt.Errorf("请先执行事件归档建表 SQL: %w",err)}
+			rows.Close()
+			chatRows,err:=db.QueryContext(start,"SELECT id,channel_app_id,env,event_time_ms,chat_type,content,raw_data FROM sdk_chat_message LIMIT 0")
+			if err!=nil{return fmt.Errorf("请先执行聊天消息归档建表 SQL: %w",err)}
+			chatRows.Close()
+			slog.Info("事件归档 MySQL 连接及表检查成功","database",parsed.DBName)
+		}
 		p,err=newPublisher(start,cfg.EventArchive,"middle-platform-sdk-event-worker",
 			nats.DisconnectErrHandler(func(_ *nats.Conn,err error){ if err!=nil && ctx.Err()==nil {slog.Warn("事件归档 NATS 连接断开","error_type",fmt.Sprintf("%T",err))} }),
 			nats.ReconnectHandler(func(_ *nats.Conn){slog.Info("事件归档 NATS 重连成功")}),
@@ -106,7 +127,7 @@ func runWorkerConfig(ctx context.Context,cfg workerConfig,retryDelay time.Durati
 	mux.HandleFunc("/health/ready",func(w http.ResponseWriter,r *http.Request){
 		if cfg.Enabled {
 			check,cancel:=context.WithTimeout(r.Context(),time.Second);defer cancel()
-			if !ready.Load() || !p.conn.IsConnected() || db.PingContext(check)!=nil {w.WriteHeader(503);return}
+			if !ready.Load() || !p.conn.IsConnected() || db.PingContext(check)!=nil || (writer!=nil && writer.source!=nil && writer.source.PingContext(check)!=nil) {w.WriteHeader(503);return}
 		}
 		w.WriteHeader(200)
 	})
@@ -119,6 +140,11 @@ func runWorkerConfig(ctx context.Context,cfg workerConfig,retryDelay time.Durati
 	if err!=nil{return err}
 	initCtx,cancel:=context.WithTimeout(ctx,10*time.Second)
 	defer cancel()
+	if writer!=nil && writer.boundary>0 {
+		mainStream,err:=js.StreamInfo(cfg.EventArchive.Stream,nats.Context(initCtx))
+		if err!=nil {return err}
+		if writer.boundary>mainStream.State.LastSeq {return errors.New("cutoverSequence 超过主 Stream 末序号，请检查冻结点与集群")}
+	}
 	dlq:=&nats.StreamConfig{Name:deadLetterStream,Subjects:[]string{deadLetterSubject},Storage:nats.FileStorage,
 		Retention:nats.LimitsPolicy,Discard:nats.DiscardNew,MaxBytes:cfg.EventArchive.MaxBytes,
 		MaxMsgs:cfg.EventArchive.MaxMessages,MaxMsgSize:maxArchiveMessageBytes,Replicas:cfg.EventArchive.Replicas,
@@ -134,6 +160,7 @@ func runWorkerConfig(ctx context.Context,cfg workerConfig,retryDelay time.Durati
 		len(info.Config.Subjects)!=1||info.Config.Subjects[0]!=deadLetterSubject{return errors.New("DLQ Stream 配置不匹配")}
 	consumer:=&nats.ConsumerConfig{Durable:durable,AckPolicy:nats.AckExplicitPolicy,DeliverPolicy:nats.DeliverAllPolicy,
 		FilterSubject:cfg.EventArchive.Subject,AckWait:60*time.Second,MaxDeliver:-1,MaxAckPending:batchSize*4}
+	if writer!=nil{consumer.AckWait=120*time.Second;consumer.MaxAckPending=20000}
 	ci,err:=js.ConsumerInfo(cfg.EventArchive.Stream,durable,nats.Context(initCtx))
 	if errors.Is(err,nats.ErrConsumerNotFound){
 		ci,err=js.AddConsumer(cfg.EventArchive.Stream,consumer,nats.Context(initCtx))
@@ -144,12 +171,17 @@ func runWorkerConfig(ctx context.Context,cfg workerConfig,retryDelay time.Durati
 	sub,err:=js.PullSubscribe(cfg.EventArchive.Subject,durable,nats.Bind(cfg.EventArchive.Stream,durable))
 	if err!=nil{return err}
 	defer sub.Unsubscribe()
-	slog.Info("事件归档消费者初始化成功","stream",cfg.EventArchive.Stream,"consumer",durable,"batch_size",batchSize)
+	slog.Info("事件归档消费者初始化成功","stream",cfg.EventArchive.Stream,"consumer",durable,"storage",cfg.Storage,"max_ack_pending",ci.Config.MaxAckPending,"ack_wait",ci.Config.AckWait)
 	ready.Store(true)
 	defer ready.Store(false)
 	stats:=&archiveStats{}
 	stopStats:=startArchiveStats(stats,time.Minute)
 	defer stopStats()
+	if writer!=nil {
+		err:=writer.run(ctx,sub,js,stats,&ready,done,retryDelay,ci.Config.MaxAckPending)
+		if ctx.Err()!=nil && errors.Is(err,context.Canceled){return nil}
+		return err
+	}
 	for ctx.Err()==nil {
 		select{case err:=<-done:return err;default:}
 		msgs,err:=sub.Fetch(batchSize,nats.MaxWait(500*time.Millisecond))
@@ -317,6 +349,9 @@ func deadLetter(ctx context.Context,js nats.JetStreamContext,msg *nats.Msg,reaso
 	dlq.Header=nats.Header{}
 	dlq.Header.Set("Nats-Msg-Id",fmt.Sprintf("%s-%d",meta.Stream,meta.Sequence.Stream))
 	dlq.Header.Set("Archive-Failure",reason)
+	originalTime:=msg.Header.Get("Archive-Original-Time")
+	if originalTime=="" {originalTime=meta.Timestamp.UTC().Format(time.RFC3339Nano)}
+	dlq.Header.Set("Archive-Original-Time",originalTime)
 	publishCtx,cancel:=context.WithTimeout(ctx,2*time.Second)
 	defer cancel()
 	if _,err:=js.PublishMsg(dlq,nats.Context(publishCtx));err!=nil {

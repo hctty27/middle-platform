@@ -1,5 +1,7 @@
 # NATS JetStream 事件归档
 
+下文的落库、批量和数据库重试参数适用于默认 MySQL 模式。选择 ClickHouse 时请按 [ClickHouse 归档联调与切换](clickhouse-event-archive.md) 配置 Worker、后台和历史迁移。两种模式共享原 durable，不能同时启动竞争消费。
+
 ## 渠道包配置
 
 SDK 管理端按渠道包设置 eventArchive（测试/正式共享保存策略，记录 env 区分环境）：

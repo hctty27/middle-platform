@@ -3,6 +3,7 @@ package app
 
 import (
  "context"
+ "database/sql"
  "errors"
  "fmt"
  "log/slog"
@@ -15,6 +16,7 @@ import (
  "hitall.com/middle-platform/sdk-admin/internal/api"
  "hitall.com/middle-platform/sdk-admin/internal/settings"
  "hitall.com/middle-platform/shared/bootstrap"
+ "hitall.com/middle-platform/shared/charchive"
  "hitall.com/middle-platform/shared/logging"
 )
 
@@ -33,11 +35,18 @@ func Run(configPath string) error {
  initCtx, cancel := context.WithTimeout(stopCtx, 10*time.Second)
  defer cancel()
  if err := db.PingContext(initCtx); err != nil { return fmt.Errorf("连接配置中心数据库失败: %w", err) }
+ var archive *sql.DB
+ if cfg.Archive.Storage == "clickhouse" {
+  archive, err = charchive.OpenClickHouse(cfg.Archive.ClickHouseDSN)
+  if err != nil { return errors.New("初始化 ClickHouse 连接失败，请检查 SDK_ADMIN_CLICKHOUSE_DSN") }
+  defer archive.Close()
+  if err := archive.PingContext(initCtx); err != nil { return errors.New("连接 ClickHouse 失败，请检查地址、凭据及数据库权限") }
+ }
  health := bootstrap.NewHealthState()
  health.SetReady(true)
  server := &http.Server{
   Addr: cfg.Server.Address,
-  Handler: logging.HTTP(cfg.Log, health.Middleware(api.Router(db, cfg.AdminAuth.Secret))),
+  Handler: logging.HTTP(cfg.Log, health.Middleware(api.RouterWithArchive(db, cfg.AdminAuth.Secret, archive, cfg.Archive.ChatSyncEpoch, cfg.Archive.BackfillNotice))),
   ReadHeaderTimeout: 5*time.Second, ReadTimeout: 10*time.Second,
   WriteTimeout: 15*time.Second, IdleTimeout: 60*time.Second,
  }

@@ -26,19 +26,24 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 
 // Router 对全部管理业务路由强制 HMAC 验签；健康检查无需管理签名。
 func Router(db *sql.DB, secret string) http.Handler {
+ return RouterWithArchive(db, secret, nil, "", "")
+}
+
+// RouterWithArchive keeps configuration and authorization in MySQL even when archive reads move.
+func RouterWithArchive(db *sql.DB, secret string, archive *sql.DB, chatSyncEpoch, notice string) http.Handler {
  mux := http.NewServeMux()
  registerAdminRoutes(mux, db)
  registerEventAdminRoutes(mux, db)
  registerAdminOrderRoutes(mux, db)
- registerEventRecordRoutes(mux, db)
- registerChatRecordRoutes(mux, db)
+ registerEventRecordRoutes(mux, db, archive, notice)
+ registerChatRecordRoutes(mux, db, archive, chatSyncEpoch, notice)
  mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, _ *http.Request) {
   writeJSON(w, 200, map[string]string{"status":"UP"})
  })
  mux.HandleFunc("GET /health/ready", func(w http.ResponseWriter, r *http.Request) {
   ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
   defer cancel()
-  if db == nil || db.PingContext(ctx) != nil {
+  if db == nil || db.PingContext(ctx) != nil || (archive != nil && archive.PingContext(ctx) != nil) {
    writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status":"DOWN"}); return
   }
   writeJSON(w, 200, map[string]string{"status":"UP"})

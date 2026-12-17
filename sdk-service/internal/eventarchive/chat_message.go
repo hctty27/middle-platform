@@ -199,21 +199,25 @@ func chatBatchSQL(entries []chatBatchEntry) (string, []any) {
 	args := make([]any, 0, len(entries)*columnCount)
 	const placeholder = "(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
 	for i, e := range entries {
-		r := e.row
 		values[i] = placeholder
-		args = append(args,
-			r.ID, r.ChannelAppID, r.Env, r.EventTimeMS, r.ChatType, r.Content, r.MessageID,
-			r.SenderOpenID, r.SenderRoleID, r.SenderRoleName, r.SenderServerID, r.SenderServerNum,
-			r.SenderServerName, r.SenderRoleLevel, r.SenderVipLevel, r.SenderRechargeCent, r.SenderIP,
-			r.RecipientOpenID, r.RecipientRoleID, r.RecipientRoleName, r.RecipientServerID, r.RecipientServerName,
-			r.FamilyID, r.FamilyName, []byte(r.RawData),
-		)
+		args = appendChatValues(args, e.row)
 	}
-	return "INSERT INTO sdk_chat_message " +
-		"(id,channel_app_id,env,event_time_ms,chat_type,content,message_id," +
-		"sender_open_id,sender_role_id,sender_role_name,sender_server_id,sender_server_num," +
-		"sender_server_name,sender_role_level,sender_vip_level,sender_recharge_cent,sender_ip," +
-		"recipient_open_id,recipient_role_id,recipient_role_name,recipient_server_id,recipient_server_name," +
-		"family_id,family_name,raw_data) VALUES " +
-		strings.Join(values, ",") + " ON DUPLICATE KEY UPDATE id=id", args
+	return chatInsertPrefix + strings.Join(values, ",") + " ON DUPLICATE KEY UPDATE id=id", args
 }
+
+func appendChatValues(args []any, r chatMessageRow) []any {
+	return append(args,
+		r.ID, r.ChannelAppID, r.Env, r.EventTimeMS, r.ChatType, r.Content, r.MessageID,
+		r.SenderOpenID, r.SenderRoleID, r.SenderRoleName, r.SenderServerID, r.SenderServerNum,
+		r.SenderServerName, r.SenderRoleLevel, r.SenderVipLevel, r.SenderRechargeCent, r.SenderIP,
+		r.RecipientOpenID, r.RecipientRoleID, r.RecipientRoleName, r.RecipientServerID, r.RecipientServerName,
+		r.FamilyID, r.FamilyName, []byte(r.RawData),
+	)
+}
+
+const chatInsertPrefix = "INSERT INTO sdk_chat_message " +
+	"(id,channel_app_id,env,event_time_ms,chat_type,content,message_id," +
+	"sender_open_id,sender_role_id,sender_role_name,sender_server_id,sender_server_num," +
+	"sender_server_name,sender_role_level,sender_vip_level,sender_recharge_cent,sender_ip," +
+	"recipient_open_id,recipient_role_id,recipient_role_name,recipient_server_id,recipient_server_name," +
+	"family_id,family_name,raw_data) VALUES "

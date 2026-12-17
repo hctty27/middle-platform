@@ -107,7 +107,7 @@ func TestChatRecordCSVHelpersAndRoutes(t *testing.T) {
 	}
 
 	mux := http.NewServeMux()
-	registerChatRecordRoutes(mux, nil)
+	registerChatRecordRoutes(mux, nil, nil, "", "")
 
 	listRes := httptest.NewRecorder()
 	mux.ServeHTTP(listRes, httptest.NewRequest(http.MethodGet, "/api/sdk/admin/chat-records", nil))

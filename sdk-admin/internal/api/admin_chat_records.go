@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/csv"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -50,6 +49,9 @@ type chatRecordFilter struct {
 	AfterTime        time.Time
 	AfterID          string
 	HasAfterCursor   bool
+	ReplayTime       time.Time
+	ReplayID         string
+	SyncEpoch        string
 }
 
 type chatRecordRow struct {
@@ -88,13 +90,16 @@ type chatRecordDetail struct {
 }
 
 type adminChatRecords struct {
+	syncEpoch  string
+	notice     string
+	archive    *sql.DB
 	db         *sql.DB
 	queryGate  chan struct{}
 	exportGate chan struct{}
 }
 
-func registerChatRecordRoutes(mux *http.ServeMux, db *sql.DB) {
-	a := &adminChatRecords{
+func registerChatRecordRoutes(mux *http.ServeMux, db, archive *sql.DB, syncEpoch, notice string) {
+	a := &adminChatRecords{syncEpoch: syncEpoch, archive: archive, notice: notice,
 		db:         db,
 		queryGate:  make(chan struct{}, 6),
 		exportGate: make(chan struct{}, 1),
@@ -341,7 +346,20 @@ func chatRecordListFilter(r *http.Request, forExport bool) (chatRecordFilter, st
 	startText := strings.TrimSpace(q.Get("startTime"))
 	endText := strings.TrimSpace(q.Get("endTime"))
 	if afterCursor != "" {
-		afterTime, afterID, validAfter := parseChatAfterCursor(afterCursor)
+		var hasEpoch bool
+		afterCursor, filter.SyncEpoch, hasEpoch = strings.Cut(afterCursor, "~")
+		if hasEpoch && (filter.SyncEpoch == "" || len(filter.SyncEpoch) > 20) {
+			return chatRecordFilter{}, "增量游标格式不合法"
+		}
+		watermark, progress, hasProgress := strings.Cut(afterCursor, ".")
+		if hasProgress {
+			var valid bool
+			filter.ReplayTime, filter.ReplayID, valid = parseChatAfterCursor(progress)
+			if !valid {
+				return chatRecordFilter{}, "增量游标格式不合法"
+			}
+		}
+		afterTime, afterID, validAfter := parseChatAfterCursor(watermark)
 		if !validAfter {
 			return chatRecordFilter{}, "增量游标格式不合法"
 		}
@@ -393,8 +411,24 @@ func appendInPlaceholders(count int) string {
 }
 
 func buildChatWhereClause(filter chatRecordFilter) (string, []any) {
+	return chatWhere(filter, false)
+}
+
+func chatWhere(filter chatRecordFilter, clickhouse bool) (string, []any) {
 	where := "WHERE a.game_id=? AND m.env=?"
 	args := []any{filter.GameID, filter.Env}
+	if clickhouse {
+		where = "WHERE m.env=?"
+		args = args[1:]
+	}
+	contains := func(column, text string) string {
+		if clickhouse {
+			args = append(args, text)
+			return "positionCaseInsensitiveUTF8(" + column + ",?)>0"
+		}
+		args = append(args, escapeChatLike(text))
+		return column + " LIKE ? ESCAPE '|'"
+	}
 
 	if len(filter.ChannelAppIDs) > 0 {
 		where += " AND m.channel_app_id IN (" + appendInPlaceholders(len(filter.ChannelAppIDs)) + ")"
@@ -402,7 +436,10 @@ func buildChatWhereClause(filter chatRecordFilter) (string, []any) {
 			args = append(args, id)
 		}
 	}
-	if filter.HasTimeRange {
+	if filter.HasTimeRange && clickhouse {
+		where += " AND m.event_time>=fromUnixTimestamp64Milli(toInt64(?)) AND m.event_time<fromUnixTimestamp64Milli(toInt64(?))"
+		args = append(args, filter.StartTime.UnixMilli(), filter.EndTime.UnixMilli())
+	} else if filter.HasTimeRange {
 		where += " AND m.event_time_ms>=? AND m.event_time_ms<?"
 		args = append(args, filter.StartTime.UnixMilli(), filter.EndTime.UnixMilli())
 	}
@@ -434,14 +471,11 @@ func buildChatWhereClause(filter chatRecordFilter) (string, []any) {
 		}
 	}
 	if filter.RoleName != "" {
-		pattern := escapeChatLike(filter.RoleName)
+		match := contains("m.sender_role_name", filter.RoleName)
 		if filter.IncludeRecipient {
-			where += " AND (m.sender_role_name LIKE ? ESCAPE '|' OR m.recipient_role_name LIKE ? ESCAPE '|')"
-			args = append(args, pattern, pattern)
-		} else {
-			where += " AND m.sender_role_name LIKE ? ESCAPE '|'"
-			args = append(args, pattern)
+			match = "(" + match + " OR " + contains("m.recipient_role_name", filter.RoleName) + ")"
 		}
+		where += " AND " + match
 	}
 	if filter.IP != "" {
 		where += " AND m.sender_ip=?"
@@ -460,19 +494,20 @@ func buildChatWhereClause(filter chatRecordFilter) (string, []any) {
 		args = append(args, *filter.ServerIDMax)
 	}
 	if filter.Keyword != "" {
-		where += " AND m.content LIKE ? ESCAPE '|'"
-		args = append(args, escapeChatLike(filter.Keyword))
+		where += " AND " + contains("m.content", filter.Keyword)
 	}
 	return where, args
 }
 
-const chatSelectColumns = "m.id,m.channel_app_id,a.code,a.name,m.env,m.event_time_ms,m.chat_type,m.content,m.message_id," +
+const chatSelectColumns = "m.id,m.channel_app_id,a.code,a.name,m.env,m.event_time_ms," + chatPayloadColumns
+
+const chatPayloadColumns = "m.chat_type,m.content,m.message_id," +
 	"m.sender_open_id,m.sender_role_id,m.sender_role_name,m.sender_server_id,m.sender_server_num," +
 	"m.sender_server_name,m.sender_role_level,m.sender_vip_level,m.sender_recharge_cent,m.sender_ip," +
 	"m.recipient_open_id,m.recipient_role_id,m.recipient_role_name,m.recipient_server_id,m.recipient_server_name," +
 	"m.family_id,m.family_name,m.created_at"
 
-func scanChatRow(scanner interface{ Scan(...any) error }, extra ...any) (chatRecordRow, error) {
+func scanChatRow(apps map[int64]archiveApp, scanner interface{ Scan(...any) error }, extra ...any) (chatRecordRow, error) {
 	var item chatRecordRow
 	var messageID, senderIP, recOpen, recRole, recName, recSrvID, recSrvName, famID, famName sql.NullString
 	var serverNum, rechargeCent sql.NullInt64
@@ -485,9 +520,20 @@ func scanChatRow(scanner interface{ Scan(...any) error }, extra ...any) (chatRec
 		&recOpen, &recRole, &recName, &recSrvID, &recSrvName,
 		&famID, &famName, &item.CreatedAt,
 	}
+	if apps != nil {
+		dest = append(dest[:2], dest[4:]...)
+	}
 	dest = append(dest, extra...)
 	if err := scanner.Scan(dest...); err != nil {
 		return chatRecordRow{}, err
+	}
+	if apps != nil {
+		app, ok := apps[item.ChannelAppID]
+		if !ok {
+			return chatRecordRow{}, fmt.Errorf("unexpected archive channel app")
+		}
+		item.ChannelAppCode, item.ChannelAppName = app.code, app.name
+		item.CreatedAt = item.CreatedAt.UTC()
 	}
 	item.MessageID = nullStringPtr(messageID)
 	item.SenderServerNum = nullInt64Ptr(serverNum)
@@ -524,6 +570,109 @@ func chatRecordDBError(w http.ResponseWriter, r *http.Request, err error) {
 	chatRecordAdminError(w, http.StatusServiceUnavailable, "聊天监控查询服务暂时不可用")
 }
 
+const chatReplayWindow = 10 * time.Second
+
+func (a *adminChatRecords) query(ctx context.Context, f chatRecordFilter, id string, limit int) ([]chatRecordRow, []byte, error) {
+	db := a.db
+	var apps map[int64]archiveApp
+	columns := chatSelectColumns
+	from := " FROM sdk_chat_message m JOIN sdk_channel_app a ON a.id=m.channel_app_id "
+	historyTime := "m.event_time_ms"
+	clickhouse := a.archive != nil
+	if clickhouse {
+		var err error
+		apps, err = archiveApps(ctx, a.db, f.GameID, f.ChannelAppIDs)
+		if err != nil || len(apps) == 0 {
+			return []chatRecordRow{}, nil, err
+		}
+		f.ChannelAppIDs = make([]int64, 0, len(apps))
+		for appID := range apps {
+			f.ChannelAppIDs = append(f.ChannelAppIDs, appID)
+		}
+		db = a.archive
+		historyTime = "m.event_time"
+		columns = "m.id,m.channel_app_id,m.env,toUnixTimestamp64Milli(m.event_time)," + chatPayloadColumns
+		from = " FROM sdk_chat_message AS m FINAL "
+	}
+	where, args := chatWhere(f, clickhouse)
+	switch {
+	case id != "":
+		columns += ",m.raw_data"
+		where += " AND m.id=?"
+		args = append(args, id)
+	case f.HasAfterCursor:
+		if !clickhouse {
+			where += " AND (m.created_at>? OR (m.created_at=? AND m.id>?))"
+			args = append(args, f.AfterTime, f.AfterTime, f.AfterID)
+		} else if f.ReplayID != "" {
+			where += " AND (m.created_at,m.id)>(fromUnixTimestamp64Milli(toInt64(?)),?)"
+			args = append(args, f.ReplayTime.UnixMilli(), f.ReplayID)
+		} else {
+			where += " AND m.created_at>=fromUnixTimestamp64Milli(toInt64(?))"
+			args = append(args, f.AfterTime.Add(-chatReplayWindow).UnixMilli())
+		}
+		where += " ORDER BY m.created_at ASC,m.id ASC"
+	default:
+		if f.HasCursor {
+			if clickhouse {
+				where += " AND (m.event_time,m.id)<(fromUnixTimestamp64Milli(toInt64(?)),?)"
+				args = append(args, f.CursorTimeMS, f.CursorID)
+			} else {
+				where += " AND (m.event_time_ms<? OR (m.event_time_ms=? AND m.id<?))"
+				args = append(args, f.CursorTimeMS, f.CursorTimeMS, f.CursorID)
+			}
+		}
+		where += " ORDER BY " + historyTime + " DESC,m.id DESC"
+	}
+	rows, err := db.QueryContext(ctx, "SELECT "+columns+from+where+" LIMIT ?", append(args, limit)...)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	items := make([]chatRecordRow, 0, min(limit, 256))
+	var raw []byte
+	var extra []any
+	if id != "" {
+		extra = []any{&raw}
+	}
+	for rows.Next() {
+		item, err := scanChatRow(apps, rows, extra...)
+		if err != nil {
+			return nil, nil, err
+		}
+		items = append(items, item)
+	}
+	return items, raw, rows.Err()
+}
+
+// A replay can span multiple pages. Keep its scan position separate from the
+// high watermark so dense milliseconds never restart on the same first page.
+// The monitor also merges by ID across polls, including previously seen rows.
+func chatRefreshPage(f chatRecordFilter, rows []chatRecordRow) ([]chatRecordRow, string) {
+	high, id := f.AfterTime, f.AfterID
+	more := len(rows) > f.Limit
+	if more {
+		rows = rows[:f.Limit]
+	}
+	seen := make(map[string]bool, len(rows))
+	items := make([]chatRecordRow, 0, len(rows))
+	for _, item := range rows {
+		if item.CreatedAt.After(high) || (item.CreatedAt.Equal(high) && item.ID > id) {
+			high, id = item.CreatedAt, item.ID
+		}
+		if !seen[item.ID] {
+			items = append(items, item)
+			seen[item.ID] = true
+		}
+	}
+	next := encodeChatAfterCursor(high, id)
+	if more {
+		last := rows[len(rows)-1]
+		next += "." + encodeChatAfterCursor(last.CreatedAt, last.ID)
+	}
+	return items, next
+}
+
 func (a *adminChatRecords) list(w http.ResponseWriter, r *http.Request) {
 	filter, errMsg := chatRecordListFilter(r, false)
 	if errMsg != "" {
@@ -531,77 +680,27 @@ func (a *adminChatRecords) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	where, args := buildChatWhereClause(filter)
-	if filter.HasAfterCursor {
-		where += " AND (m.created_at>? OR (m.created_at=? AND m.id>?))"
-		args = append(args, filter.AfterTime, filter.AfterTime, filter.AfterID)
-		query := "SELECT " + chatSelectColumns + " FROM sdk_chat_message m JOIN sdk_channel_app a ON a.id=m.channel_app_id " +
-			where + " ORDER BY m.created_at ASC,m.id ASC LIMIT ?"
-		args = append(args, filter.Limit)
-
-		rows, err := a.db.QueryContext(r.Context(), query, args...)
-		if err != nil {
-			chatRecordDBError(w, r, err)
-			return
-		}
-		defer rows.Close()
-
-		items := make([]chatRecordRow, 0, filter.Limit)
-		for rows.Next() {
-			item, scanErr := scanChatRow(rows)
-			if scanErr != nil {
-				chatRecordDBError(w, r, scanErr)
-				return
-			}
-			items = append(items, item)
-		}
-		if err := rows.Err(); err != nil {
-			chatRecordDBError(w, r, err)
-			return
-		}
-
-		nextAfterCursor := r.URL.Query().Get("afterCursor")
-		if len(items) > 0 {
-			last := items[len(items)-1]
-			nextAfterCursor = encodeChatAfterCursor(last.CreatedAt, last.ID)
-		}
-		writeJSON(w, http.StatusOK, response{
-			Code:    0,
-			Message: "success",
-			Data: map[string]any{
-				"items":       items,
-				"afterCursor": nextAfterCursor,
-			},
-		})
+	// Operators bump the shared epoch after a backfill or replication gap
+	// beyond the replay window. Reject stale polls until history is reloaded.
+	if filter.HasAfterCursor && filter.SyncEpoch != a.syncEpoch {
+		chatRecordAdminError(w, http.StatusConflict, "聊天归档已更新，请重新查询受影响的时间范围")
 		return
 	}
-
-	if filter.HasCursor {
-		where += " AND (m.event_time_ms<? OR (m.event_time_ms=? AND m.id<?))"
-		args = append(args, filter.CursorTimeMS, filter.CursorTimeMS, filter.CursorID)
+	limit := filter.Limit + 1
+	if filter.HasAfterCursor && a.archive == nil {
+		limit = filter.Limit
 	}
-	query := "SELECT " + chatSelectColumns + " FROM sdk_chat_message m JOIN sdk_channel_app a ON a.id=m.channel_app_id " +
-		where + " ORDER BY m.event_time_ms DESC,m.id DESC LIMIT ?"
-	args = append(args, filter.Limit+1)
-
-	rows, err := a.db.QueryContext(r.Context(), query, args...)
+	items, _, err := a.query(r.Context(), filter, "", limit)
 	if err != nil {
 		chatRecordDBError(w, r, err)
 		return
 	}
-	defer rows.Close()
-
-	items := make([]chatRecordRow, 0, filter.Limit+1)
-	for rows.Next() {
-		item, scanErr := scanChatRow(rows)
-		if scanErr != nil {
-			chatRecordDBError(w, r, scanErr)
-			return
+	if filter.HasAfterCursor {
+		items, next := chatRefreshPage(filter, items)
+		if a.syncEpoch != "" {
+			next += "~" + a.syncEpoch
 		}
-		items = append(items, item)
-	}
-	if err := rows.Err(); err != nil {
-		chatRecordDBError(w, r, err)
+		writeJSON(w, http.StatusOK, response{Code: 0, Message: "success", Data: map[string]any{"items": items, "afterCursor": next}})
 		return
 	}
 
@@ -625,16 +724,19 @@ func (a *adminChatRecords) list(w http.ResponseWriter, r *http.Request) {
 		} else {
 			syncCursor = encodeChatAfterCursor(time.Now().UTC(), "00000000000000000000000000000000")
 		}
+		if a.syncEpoch != "" {
+			syncCursor += "~" + a.syncEpoch
+		}
 	}
 
 	writeJSON(w, http.StatusOK, response{
 		Code:    0,
 		Message: "success",
-		Data: map[string]any{
+		Data: withArchiveNotice(a.archive, a.notice, map[string]any{
 			"items":      items,
 			"nextCursor": nextCursor,
 			"syncCursor": syncCursor,
-		},
+		}),
 	})
 }
 
@@ -647,21 +749,16 @@ func (a *adminChatRecords) detail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var raw []byte
-	row, err := scanChatRow(a.db.QueryRowContext(r.Context(),
-		"SELECT "+chatSelectColumns+",m.raw_data FROM sdk_chat_message m "+
-			"JOIN sdk_channel_app a ON a.id=m.channel_app_id "+
-			"WHERE a.game_id=? AND m.env=? AND m.id=?",
-		gameID, env, id,
-	), &raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		chatRecordAdminError(w, http.StatusNotFound, "聊天记录不存在")
-		return
-	}
+	items, raw, err := a.query(r.Context(), chatRecordFilter{GameID: gameID, Env: env}, id, 1)
 	if err != nil {
 		chatRecordDBError(w, r, err)
 		return
 	}
+	if len(items) == 0 {
+		chatRecordAdminError(w, http.StatusNotFound, "聊天记录不存在")
+		return
+	}
+	row := items[0]
 	detail := chatRecordDetail{
 		chatRecordRow: row,
 		RawData:       append(json.RawMessage(nil), raw...),
@@ -746,28 +843,8 @@ func (a *adminChatRecords) export(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	where, args := buildChatWhereClause(filter)
-	query := "SELECT " + chatSelectColumns + " FROM sdk_chat_message m JOIN sdk_channel_app a ON a.id=m.channel_app_id " +
-		where + " ORDER BY m.event_time_ms DESC,m.id DESC LIMIT ?"
-	args = append(args, chatRecordExportLimit)
-
-	rows, err := a.db.QueryContext(r.Context(), query, args...)
+	items, _, err := a.query(r.Context(), filter, "", chatRecordExportLimit)
 	if err != nil {
-		chatRecordDBError(w, r, err)
-		return
-	}
-	defer rows.Close()
-
-	items := make([]chatRecordRow, 0, 256)
-	for rows.Next() {
-		item, scanErr := scanChatRow(rows)
-		if scanErr != nil {
-			chatRecordDBError(w, r, scanErr)
-			return
-		}
-		items = append(items, item)
-	}
-	if err := rows.Err(); err != nil {
 		chatRecordDBError(w, r, err)
 		return
 	}

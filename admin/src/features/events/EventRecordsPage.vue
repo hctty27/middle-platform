@@ -59,6 +59,7 @@ const definitionsLoading = ref(false)
 const activeFilters = ref<ActiveFilters | null>(null)
 const items = ref<EventRecord[]>([])
 const nextCursor = ref('')
+const archiveNotice = ref('')
 const cursors = ref<string[]>([''])
 const loading = ref(false)
 
@@ -210,6 +211,7 @@ async function loadList(cursor = ''): Promise<boolean> {
       signal: controller.signal
     })
     if (sequence !== listSequence || filters.gameId !== props.gameId) return false
+    archiveNotice.value = data.data.archiveNotice ?? ''
     items.value = data.data.items
     nextCursor.value = data.data.nextCursor
     return true
@@ -318,6 +320,7 @@ onBeforeUnmount(() => {
 
 <template>
   <main class="mp-page event-record-page">
+    <el-alert v-if="archiveNotice" type="warning" :closable="false" :title="archiveNotice" show-icon />
     <div class="mp-page-header">
       <div>
         <h1>事件记录</h1>

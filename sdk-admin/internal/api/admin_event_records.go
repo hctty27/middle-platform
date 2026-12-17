@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -44,12 +43,14 @@ type eventRecordDetail struct {
 }
 
 type adminEventRecords struct {
-	db   *sql.DB
-	gate chan struct{}
+	notice  string
+	archive *sql.DB
+	db      *sql.DB
+	gate    chan struct{}
 }
 
-func registerEventRecordRoutes(mux *http.ServeMux, db *sql.DB) {
-	a := &adminEventRecords{db: db, gate: make(chan struct{}, 2)}
+func registerEventRecordRoutes(mux *http.ServeMux, db, archive *sql.DB, notice string) {
+	a := &adminEventRecords{archive: archive, notice: notice, db: db, gate: make(chan struct{}, 2)}
 	mux.HandleFunc("GET /api/sdk/admin/event-records", a.limit(a.list))
 	mux.HandleFunc("GET /api/sdk/admin/event-records/{id}", a.limit(a.detail))
 }
@@ -179,43 +180,11 @@ func (a *adminEventRecords) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	query := "SELECT e.id,e.channel_app_id,a.code,a.name,e.event_type,e.env,e.created_at " +
-		"FROM sdk_event_archive e JOIN sdk_channel_app a ON a.id=e.channel_app_id " +
-		"WHERE a.game_id=? AND e.channel_app_id=? AND e.env=? AND e.created_at>=? AND e.created_at<?"
-	args := []any{filter.GameID, filter.ChannelAppID, filter.Env, filter.StartTime, filter.EndTime}
-	if filter.EventType != "" {
-		query += " AND e.event_type=?"
-		args = append(args, filter.EventType)
-	}
-	if filter.HasCursor {
-		query += " AND (e.created_at<? OR (e.created_at=? AND e.id<?))"
-		args = append(args, filter.CursorTime, filter.CursorTime, filter.CursorID)
-	}
-	query += " ORDER BY e.created_at DESC,e.id DESC LIMIT ?"
-	args = append(args, eventRecordPageSize+1)
-
-	rows, err := a.db.QueryContext(r.Context(), query, args...)
+	items, _, err := a.query(r.Context(), filter, "")
 	if err != nil {
 		eventRecordDBError(w, r, err)
 		return
 	}
-	defer rows.Close()
-
-	items := make([]eventRecordRow, 0, eventRecordPageSize+1)
-	for rows.Next() {
-		var item eventRecordRow
-		if err := rows.Scan(&item.ID, &item.ChannelAppID, &item.ChannelAppCode, &item.ChannelAppName,
-			&item.EventType, &item.Env, &item.CreatedAt); err != nil {
-			eventRecordDBError(w, r, err)
-			return
-		}
-		items = append(items, item)
-	}
-	if err := rows.Err(); err != nil {
-		eventRecordDBError(w, r, err)
-		return
-	}
-
 	nextCursor := ""
 	if len(items) > eventRecordPageSize {
 		items = items[:eventRecordPageSize]
@@ -224,7 +193,7 @@ func (a *adminEventRecords) list(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, response{
 		Code: 0, Message: "success",
-		Data: map[string]any{"items": items, "nextCursor": nextCursor},
+		Data: withArchiveNotice(a.archive, a.notice, map[string]any{"items": items, "nextCursor": nextCursor}),
 	})
 }
 
@@ -235,23 +204,83 @@ func (a *adminEventRecords) detail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var item eventRecordDetail
-	var raw []byte
-	err := a.db.QueryRowContext(r.Context(),
-		"SELECT e.id,e.channel_app_id,a.code,a.name,e.event_type,e.env,e.created_at,e.data "+
-			"FROM sdk_event_archive e JOIN sdk_channel_app a ON a.id=e.channel_app_id "+
-			"WHERE a.game_id=? AND e.channel_app_id=? AND e.env=? AND e.id=?",
-		gameID, channelAppID, env, r.PathValue("id"),
-	).Scan(&item.ID, &item.ChannelAppID, &item.ChannelAppCode, &item.ChannelAppName,
-		&item.EventType, &item.Env, &item.CreatedAt, &raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		eventRecordAdminError(w, http.StatusNotFound, "事件记录不存在")
-		return
-	}
+	items, raw, err := a.query(r.Context(), eventRecordFilter{GameID: gameID, ChannelAppID: channelAppID, Env: env}, strings.ToLower(r.PathValue("id")))
 	if err != nil {
 		eventRecordDBError(w, r, err)
 		return
 	}
+	if len(items) == 0 {
+		eventRecordAdminError(w, http.StatusNotFound, "事件记录不存在")
+		return
+	}
+	item := eventRecordDetail{eventRecordRow: items[0]}
 	item.Data = append(json.RawMessage(nil), raw...)
 	writeJSON(w, http.StatusOK, response{Code: 0, Message: "success", Data: item})
+}
+
+func (a *adminEventRecords) query(ctx context.Context, f eventRecordFilter, id string) ([]eventRecordRow, []byte, error) {
+	db := a.db
+	columns := "e.id,e.channel_app_id,a.code,a.name,e.event_type,e.env,e.created_at"
+	from := " FROM sdk_event_archive e JOIN sdk_channel_app a ON a.id=e.channel_app_id WHERE a.game_id=? AND e.channel_app_id=? AND e.env=?"
+	args := []any{f.GameID, f.ChannelAppID, f.Env}
+	var app archiveApp
+	if a.archive != nil {
+		apps, err := archiveApps(ctx, a.db, f.GameID, []int64{f.ChannelAppID})
+		if err != nil || len(apps) == 0 {
+			return []eventRecordRow{}, nil, err
+		}
+		app = apps[f.ChannelAppID]
+		db = a.archive
+		columns = "e.id,e.channel_app_id,e.event_type,e.env,e.created_at"
+		from = " FROM sdk_event_archive AS e FINAL WHERE e.channel_app_id=? AND e.env=?"
+		args = args[1:]
+	}
+	if id != "" {
+		columns += ",e.data"
+		from += " AND e.id=? LIMIT 1"
+		args = append(args, id)
+	} else {
+		timestamp := "?"
+		var start, end, cursor any = f.StartTime, f.EndTime, f.CursorTime
+		if a.archive != nil {
+			timestamp = "fromUnixTimestamp64Milli(toInt64(?))"
+			start, end, cursor = ceilMillis(f.StartTime), ceilMillis(f.EndTime), f.CursorTime.UnixMilli()
+		}
+		from += " AND e.created_at>=" + timestamp + " AND e.created_at<" + timestamp
+		args = append(args, start, end)
+		if f.EventType != "" {
+			from += " AND e.event_type=?"
+			args = append(args, f.EventType)
+		}
+		if f.HasCursor {
+			from += " AND (e.created_at<" + timestamp + " OR (e.created_at=" + timestamp + " AND e.id<?))"
+			args = append(args, cursor, cursor, f.CursorID)
+		}
+		from += " ORDER BY e.created_at DESC,e.id DESC LIMIT ?"
+		args = append(args, eventRecordPageSize+1)
+	}
+	rows, err := db.QueryContext(ctx, "SELECT "+columns+from, args...)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	items := make([]eventRecordRow, 0, eventRecordPageSize+1)
+	var raw []byte
+	for rows.Next() {
+		item := eventRecordRow{ChannelAppCode: app.code, ChannelAppName: app.name}
+		dest := []any{&item.ID, &item.ChannelAppID}
+		if a.archive == nil {
+			dest = append(dest, &item.ChannelAppCode, &item.ChannelAppName)
+		}
+		dest = append(dest, &item.EventType, &item.Env, &item.CreatedAt)
+		if id != "" {
+			dest = append(dest, &raw)
+		}
+		if err := rows.Scan(dest...); err != nil {
+			return nil, nil, err
+		}
+		item.CreatedAt = item.CreatedAt.UTC()
+		items = append(items, item)
+	}
+	return items, raw, rows.Err()
 }

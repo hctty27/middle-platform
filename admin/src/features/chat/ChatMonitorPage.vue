@@ -82,6 +82,7 @@ const form = reactive({
 const activeQuery = ref<ActiveQueryParams | null>(null)
 const items = ref<ChatRecord[]>([])
 const nextCursor = ref('')
+const archiveNotice = ref('')
 const cursors = ref<string[]>([''])
 const loading = ref(false)
 const exporting = ref(false)
@@ -386,12 +387,13 @@ async function loadHistoryPage(cursor = '', startLiveAfter = false): Promise<boo
   loading.value = true
   try {
     const { data } = await sdkAdminApi.get<{
-      data: { items: ChatRecord[]; nextCursor: string; syncCursor?: string }
+      data: { items: ChatRecord[]; nextCursor: string; syncCursor?: string; archiveNotice?: string }
     }>('/admin/chat-records', {
       params: { ...query, ...(cursor ? { cursor } : {}) },
       signal: controller.signal
     })
     if (sequence !== listSequence || query.gameId !== props.gameId) return false
+    archiveNotice.value = data.data.archiveNotice ?? ''
     items.value = data.data.items
     nextCursor.value = data.data.nextCursor
     pendingLiveItems.value = []
@@ -708,6 +710,7 @@ onBeforeUnmount(() => {
 
 <template>
   <main class="chat-monitor-page">
+    <el-alert v-if="archiveNotice" type="warning" :closable="false" :title="archiveNotice" show-icon />
     <!-- Top Command Bar -->
     <section class="command-bar">
       <div class="command-left">

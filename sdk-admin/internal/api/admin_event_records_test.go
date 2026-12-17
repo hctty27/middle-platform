@@ -77,7 +77,7 @@ func TestEventRecordCursorValidation(t *testing.T) {
 
 func TestEventRecordRoutesRejectInvalidScope(t *testing.T) {
 	mux := http.NewServeMux()
-	registerEventRecordRoutes(mux, nil)
+	registerEventRecordRoutes(mux, nil, nil, "")
 
 	list := httptest.NewRecorder()
 	mux.ServeHTTP(list, httptest.NewRequest(http.MethodGet, "/api/sdk/admin/event-records", nil))

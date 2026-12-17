@@ -3,7 +3,15 @@ enabled: false
 healthAddress: 127.0.0.1:8232
 log:
   level: info
-# 指向可写 config_center，建议通过 SDK_EVENT_WORKER_DSN 注入。
+# SDK_EVENT_WORKER_STORAGE 可覆盖；仅显式指定 clickhouse 才切换。见 ops/clickhouse-event-archive.md。
+storage: mysql
+# 示例：clickhouse://user:password@host:19000/sdk_analytics；SDK_EVENT_WORKER_CLICKHOUSE_DSN 可覆盖。
+clickhouseDSN: ""
+# 旧 Worker 停写后记录的原 Stream 序号上界；0 表示不核对旧库。
+cutoverSequence: 0
+# 可选，省略或留空不生成清单。严格核验或回退前需从切换开始配置每实例独立路径；SDK_EVENT_WORKER_MANIFEST 可覆盖。
+manifest: ""
+# SDK_EVENT_WORKER_DSN：MySQL 模式使用可写 config_center；切换期使用冻结源只读账号。
 databaseDSN: ""
 eventArchive:
   enabled: false
