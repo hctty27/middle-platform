@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import axios from 'axios'
 import { apiErrorMessage, sdkAdminApi } from '../../api/http'
+import { setPivot, takePivot } from '../archivePivot'
 import ChatInspector from './ChatInspector.vue'
 import {
   beijingInputToUTC,
@@ -24,7 +25,7 @@ import {
 } from './types'
 
 const props = defineProps<{ gameId: number | null }>()
-const emit = defineEmits<{ navigate: [page: 'channel_apps'] }>()
+const emit = defineEmits<{ navigate: [page: 'channel_apps' | 'event_records'] }>()
 
 const WATCHWORDS_STORAGE_KEY = 'mp_chat_watchwords_v1'
 const LIVE_MAX_ROWS = 500
@@ -100,6 +101,16 @@ const userScrolledDown = ref(false)
 const selectedRecord = ref<ChatRecord | null>(null)
 const isNarrowViewport = ref(typeof window !== 'undefined' ? window.innerWidth < 1200 : false)
 const watchwords = ref<string[]>(loadWatchwords())
+const onlyHits = ref(false)
+const hitItems = computed(() => items.value.filter(row => hasWatchwordHit(row.content, watchwords.value)))
+const visibleItems = computed(() => onlyHits.value ? hitItems.value : items.value)
+const noHits = computed(() => onlyHits.value && items.value.length > 0 && !hitItems.value.length)
+const contextAnchor = ref<ChatRecord | null>(null)
+const contextRows = ref<ChatRecord[]>([])
+const contextError = ref('')
+const contextList = ref<HTMLElement | null>(null)
+let contextController: AbortController | undefined
+
 const newWatchword = ref('')
 const suggestedWatchwords = ['拉人', '微信', 'QQ', '折扣', '退游', '代充']
 
@@ -233,6 +244,7 @@ function addWatchword(word?: string) {
 
 function removeWatchword(word: string) {
   watchwords.value = watchwords.value.filter(w => w !== word)
+  if (!watchwords.value.length) onlyHits.value = false
   saveWatchwords()
 }
 
@@ -372,6 +384,7 @@ async function loadApps() {
 }
 
 async function loadHistoryPage(cursor = '', startLiveAfter = false): Promise<boolean> {
+  selectedRecord.value = null
   listController?.abort()
   const sequence = ++listSequence
   const query = activeQuery.value
@@ -522,6 +535,7 @@ function search() {
 }
 
 function resetFilters() {
+  onlyHits.value = false
   liveEnabled.value = false
   stopLivePolling()
   form.channelAppIds = []
@@ -644,13 +658,44 @@ function pivotByIp(ip: string) {
   search()
 }
 
-function pivotByPeer(roleId: string, peerRoleId: string) {
-  form.roleId = roleId
-  form.peerRoleId = peerRoleId
-  form.chatTypes = ['private']
-  showAdvanced.value = true
-  search()
+function showEvents(row: ChatRecord) {
+  if (!props.gameId) return
+  setPivot({ target: 'event_records', gameId: props.gameId, channelAppId: row.channelAppId,
+    env: row.env, roleId: row.senderRoleId, serverId: row.senderServerId, at: row.eventTimeMs })
+  emit('navigate', 'event_records')
 }
+
+function closeContext() {
+  contextController?.abort()
+  if (contextAnchor.value && liveEnabled.value) scheduleNextLivePoll(0)
+  contextAnchor.value = null
+}
+
+async function showContext(row: ChatRecord) {
+  if (!props.gameId) return
+  stopLivePolling()
+  contextAnchor.value = row
+  contextRows.value = []
+  contextError.value = ''
+  contextController?.abort()
+  const controller = new AbortController()
+  contextController = controller
+  try {
+    const { data } = await sdkAdminApi.get<{ data: { items: ChatRecord[] } }>(
+      `/admin/chat-records/${encodeURIComponent(row.id)}/context`, {
+        params: { gameId: props.gameId, env: row.env, channelAppId: row.channelAppId, eventTimeMs: row.eventTimeMs },
+        signal: controller.signal
+      })
+    if (!controller.signal.aborted) contextRows.value = data.data.items
+  } catch (error) {
+    if (!controller.signal.aborted) contextError.value = apiErrorMessage(error, '查询上下文失败')
+  }
+}
+
+watch(contextList, list => {
+  const anchor = list?.querySelector<HTMLElement>('.selected')
+  if (list && anchor) list.scrollTop = anchor.offsetTop - list.clientHeight / 3
+})
 
 function pivotByServer(serverId: string) {
   form.serverId = serverId
@@ -660,8 +705,8 @@ function pivotByServer(serverId: string) {
 
 function shouldShowDateSeparator(index: number): boolean {
   if (index === 0) return false
-  const prev = items.value[index - 1]
-  const curr = items.value[index]
+  const prev = visibleItems.value[index - 1]
+  const curr = visibleItems.value[index]
   return formatBeijingDateOnly(prev.eventTimeMs) !== formatBeijingDateOnly(curr.eventTimeMs)
 }
 
@@ -670,7 +715,7 @@ function onResize() {
 }
 
 watch(() => form.env, () => {
-  if (props.gameId) void startFreshSearch(liveEnabled.value)
+  if (props.gameId && form.env !== activeQuery.value?.env) void startFreshSearch(liveEnabled.value)
 })
 
 watch(liveIntervalSec, () => {
@@ -679,6 +724,7 @@ watch(liveIntervalSec, () => {
 
 watch(() => props.gameId, newGameId => {
   liveEnabled.value = false
+  closeContext()
   stopLivePolling()
   listController?.abort()
   selectedRecord.value = null
@@ -688,8 +734,18 @@ watch(() => props.gameId, newGameId => {
   batchDivider.value = null
   nextCursor.value = ''
   cursors.value = ['']
+  form.channelAppIds = []
   void loadApps()
   if (newGameId) {
+    const pivot = takePivot('chat_monitor', newGameId)
+    if (pivot) {
+      form.env = pivot.env
+      form.channelAppIds = [pivot.channelAppId]
+      form.roleId = pivot.roleId
+      form.serverId = pivot.serverId
+      form.quickPreset = null
+      form.dates = [`${formatBeijingDateOnly(pivot.at)} 00:00:00`, `${formatBeijingDateOnly(pivot.at + 86400000)} 00:00:00`]
+    }
     if (form.quickPreset !== null) form.dates = resolveQuickRange(form.quickPreset)
     void startFreshSearch(false)
   }
@@ -700,6 +756,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  contextController?.abort()
   ++appSequence
   ++listSequence
   stopLivePolling()
@@ -968,6 +1025,9 @@ onBeforeUnmount(() => {
             </span>
           </div>
           <div class="feed-actions">
+            <el-checkbox v-if="watchwords.length" v-model="onlyHits" title="仅筛选已加载的消息，不影响导出">
+              仅看命中（{{ liveEnabled ? '实时列表' : '当前页' }} {{ hitItems.length }}/{{ items.length }}）
+            </el-checkbox>
             <div class="view-toggle">
               <button
                 type="button"
@@ -1003,12 +1063,12 @@ onBeforeUnmount(() => {
 
             <div ref="streamContainer" class="stream-scroll" @scroll="onStreamScroll">
               <el-empty
-                v-if="!loading && !items.length"
-                description="当前条件下暂无聊天记录，可尝试放宽时间范围或检查渠道包 role_chat 归档开关"
+                v-if="!loading && !visibleItems.length"
+                :description="noHits ? '已加载的消息未命中关注词，可关闭仅看命中或翻页' : '当前条件下暂无聊天记录，可尝试放宽时间范围或检查渠道包 role_chat 归档开关'"
                 :image-size="88"
               />
 
-              <template v-for="(row, idx) in items" :key="row.id">
+              <template v-for="(row, idx) in visibleItems" :key="row.id">
                 <div v-if="shouldShowDateSeparator(idx)" class="date-separator">
                   <span>{{ formatBeijingDateOnly(row.eventTimeMs) }}</span>
                 </div>
@@ -1063,8 +1123,9 @@ onBeforeUnmount(() => {
                       <button
                         type="button"
                         class="peer-link"
-                        title="点击查看双人私聊上下文"
-                        @click.stop="row.recipientRoleId && pivotByPeer(row.senderRoleId, row.recipientRoleId)"
+                        title="查看私聊上下文"
+                        :disabled="!row.recipientRoleId?.trim() || !row.recipientServerId?.trim() || !row.senderServerId.trim() || !row.senderRoleId.trim()"
+                        @click.stop="showContext(row)"
                       >
                         [{{ row.recipientServerName || row.recipientServerId }}] {{ row.recipientRoleName }}
                       </button>
@@ -1087,7 +1148,7 @@ onBeforeUnmount(() => {
 
                   <div class="chat-row-body">
                     <template
-                      v-for="(seg, sIdx) in splitHighlightedSegments(row.content, form.keyword, watchwords)"
+                      v-for="(seg, sIdx) in splitHighlightedSegments(row.content, activeQuery?.keyword ?? '', watchwords)"
                       :key="sIdx"
                     >
                       <mark v-if="seg.kind === 'watchword'" class="hl-watch">{{ seg.text }}</mark>
@@ -1111,7 +1172,8 @@ onBeforeUnmount(() => {
         <template v-else>
           <div class="table-wrap" v-loading="loading">
             <el-table
-              :data="items"
+              :data="visibleItems"
+              :empty-text="noHits ? '已加载的消息未命中关注词，可关闭仅看命中或翻页' : '暂无聊天记录'"
               row-key="id"
               stripe
               highlight-current-row
@@ -1170,7 +1232,7 @@ onBeforeUnmount(() => {
                 <template #default="{ row }">
                   <div class="table-content">
                     <template
-                      v-for="(seg, sIdx) in splitHighlightedSegments(row.content, form.keyword, watchwords)"
+                      v-for="(seg, sIdx) in splitHighlightedSegments(row.content, activeQuery?.keyword ?? '', watchwords)"
                       :key="sIdx"
                     >
                       <mark v-if="seg.kind === 'watchword'" class="hl-watch">{{ seg.text }}</mark>
@@ -1209,12 +1271,13 @@ onBeforeUnmount(() => {
         v-if="selectedRecord && !isNarrowViewport"
         :game-id="gameId"
         :record="selectedRecord"
-        :keyword="form.keyword"
+        :keyword="activeQuery?.keyword ?? ''"
         :watchwords="watchwords"
         @close="selectedRecord = null"
         @pivot-role="pivotByRole"
         @pivot-ip="pivotByIp"
-        @pivot-peer="pivotByPeer"
+        @context="showContext"
+        @events="showEvents"
         @pivot-server="pivotByServer"
       />
     </section>
@@ -1229,15 +1292,45 @@ onBeforeUnmount(() => {
         v-if="selectedRecord"
         :game-id="gameId"
         :record="selectedRecord"
-        :keyword="form.keyword"
+        :keyword="activeQuery?.keyword ?? ''"
         :watchwords="watchwords"
         drawer-mode
         @close="selectedRecord = null"
         @pivot-role="pivotByRole"
         @pivot-ip="pivotByIp"
-        @pivot-peer="pivotByPeer"
+        @context="showContext"
+        @events="showEvents"
         @pivot-server="pivotByServer"
       />
+    </el-drawer>
+    <el-drawer :model-value="!!contextAnchor" title="聊天上下文" size="min(560px, 100%)" @close="closeContext">
+      <div v-if="contextAnchor" class="context-panel">
+        <div class="status-title">
+          {{ contextAnchor.channelAppName }} · {{ contextAnchor.senderServerName || contextAnchor.senderServerId }} · {{ getChatTypeMeta(contextAnchor.chatType).label }}
+          {{ contextAnchor.familyName || contextAnchor.familyId }}
+        </div>
+        <div class="status-sub">前后 7 天内各最多 20 条，按发言时间正序{{ liveEnabled ? '，关闭后恢复实时监控' : '' }}</div>
+        <el-alert v-if="contextError" :title="contextError" type="error" :closable="false" />
+        <div v-else-if="contextRows.length" ref="contextList" class="context-list">
+          <article v-for="row in contextRows" :key="row.id" class="chat-row" :class="{ selected: row.id === contextAnchor.id }">
+            <div class="chat-row-meta">
+              <strong v-if="row.id === contextAnchor.id" class="anchor-label">原消息</strong>
+              <span class="time-stamp">{{ formatBeijingDateTime(row.eventTimeMs) }}</span>
+              <strong>{{ row.senderRoleName }} [{{ row.senderRoleId }}]</strong>
+              <span v-if="row.chatType === 'private'">→ {{ row.recipientRoleName || row.recipientRoleId }}</span>
+            </div>
+            <div class="chat-row-body">
+              <template v-for="(seg, i) in splitHighlightedSegments(row.content, activeQuery?.keyword ?? '', watchwords)" :key="i">
+                <mark v-if="seg.kind === 'watchword'" class="hl-watch">{{ seg.text }}</mark>
+                <mark v-else-if="seg.kind === 'keyword'" class="hl-key">{{ seg.text }}</mark>
+                <template v-else>{{ seg.text }}</template>
+              </template>
+            </div>
+          </article>
+          <p v-if="contextRows.length === 1" class="status-sub">该会话在此范围内没有其他消息。</p>
+        </div>
+        <span v-else>正在加载上下文…</span>
+      </div>
     </el-drawer>
   </main>
 </template>
@@ -1508,7 +1601,22 @@ onBeforeUnmount(() => {
   color: #7a8aa1;
   font-variant-numeric: tabular-nums;
 }
+.context-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 100%;
+  overflow-wrap: anywhere;
+}
+.context-list {
+  position: relative;
+  overflow-y: auto;
+  border-top: 1px solid var(--mp-border);
+}
+.context-list .chat-row { cursor: text; }
+.anchor-label { color: #1d4ed8; }
 .feed-actions {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: 8px;

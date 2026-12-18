@@ -45,13 +45,14 @@ func TestArchiveRoutes(t *testing.T) {
 	const event = "?gameId=1&env=test&channelAppId=22"
 	const chat = "?gameId=1&env=test"
 	now := time.Date(2026, 2, 1, 0, 0, 0, 0, beijingLocation)
-	eventRow := []driver.Value{id, int64(22), "login", "test", now}
+	eventRow := []driver.Value{id, int64(22), "login", "test", now, "open", "role", "name", "1", "server", int64(3), nil, now}
 	chatRow := []driver.Value{id, int64(22), "test", now.UnixMilli(), "private", "你好", nil, "open", "role", "name", "1", nil, "server", int64(3), int64(4), int64(0), "ip", nil, nil, "", nil, nil, nil, nil, now}
 	for _, tc := range []struct {
 		path, fragment, want string
 		row                  []driver.Value
 	}{
 		{"event-records" + event + dates + "&eventType=login&cursor=" + encodeEventRecordCursor(now, id), "ORDER BY e.created_at DESC,e.id DESC", `"channelAppName":"app"`, eventRow},
+		{"event-records" + event + dates + "&timeField=event&pageSize=20&eventType=login,role_login&roleId=role&serverId=1&roleName=name&cursor=" + encodeEventRecordCursor(now, id), "ORDER BY e.event_time DESC,e.id DESC", `"roleId":"role"`, eventRow},
 		{"event-records/" + id + event, "e.id=?", raw, append(eventRow, raw)},
 		{"chat-records" + chat + dates + "&channelAppIds=22,23&keyword=你好&cursor=" + encodeChatHistoryCursor(now.UnixMilli(), id), "ORDER BY m.event_time DESC,m.id DESC", `"recipientRoleName":""`, chatRow},
 		{"chat-records/" + id + chat, "m.id=?", raw, append(chatRow, raw)},

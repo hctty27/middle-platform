@@ -16,25 +16,36 @@ import (
 const eventRecordPageSize = 50
 
 type eventRecordFilter struct {
-	GameID       int64
-	ChannelAppID int64
-	Env          string
-	EventType    string
-	StartTime    time.Time
-	EndTime      time.Time
-	CursorTime   time.Time
-	CursorID     string
-	HasCursor    bool
+	GameID                                                   int64
+	ChannelAppID                                             int64
+	Env                                                      string
+	EventTypes                                               []string
+	ByEvent                                                  bool
+	PageSize                                                 int
+	OpenID, RoleID, RoleName, ServerID, ServerName, RecordID string
+	StartTime                                                time.Time
+	EndTime                                                  time.Time
+	CursorTime                                               time.Time
+	CursorID                                                 string
+	HasCursor                                                bool
 }
 
 type eventRecordRow struct {
-	ID             string    `json:"id"`
-	ChannelAppID   int64     `json:"channelAppId"`
-	ChannelAppCode string    `json:"channelAppCode"`
-	ChannelAppName string    `json:"channelAppName"`
-	EventType      string    `json:"eventType"`
-	Env            string    `json:"env"`
-	CreatedAt      time.Time `json:"createdAt"`
+	ID             string     `json:"id"`
+	ChannelAppID   int64      `json:"channelAppId"`
+	ChannelAppCode string     `json:"channelAppCode"`
+	ChannelAppName string     `json:"channelAppName"`
+	EventType      string     `json:"eventType"`
+	Env            string     `json:"env"`
+	OpenID         string     `json:"openId"`
+	RoleID         string     `json:"roleId"`
+	RoleName       string     `json:"roleName"`
+	ServerID       string     `json:"serverId"`
+	ServerName     string     `json:"serverName"`
+	RoleLevel      *int32     `json:"roleLevel"`
+	VIPLevel       *int32     `json:"vipLevel"`
+	EventTime      *time.Time `json:"eventTime"`
+	CreatedAt      time.Time  `json:"createdAt"`
 }
 
 type eventRecordDetail struct {
@@ -132,18 +143,46 @@ func eventRecordListFilter(r *http.Request) (eventRecordFilter, bool) {
 		return eventRecordFilter{}, false
 	}
 
-	eventType := q.Get("eventType")
-	if eventType != "" && !eventCodePattern.MatchString(eventType) {
+	var types []string
+	if value := q.Get("eventType"); value != "" {
+		types = strings.Split(value, ",")
+		if len(types) > 50 {
+			return eventRecordFilter{}, false
+		}
+		for _, code := range types {
+			if !eventCodePattern.MatchString(code) {
+				return eventRecordFilter{}, false
+			}
+		}
+	}
+	size := eventRecordPageSize
+	if value := q.Get("pageSize"); value != "" {
+		size, err = strconv.Atoi(value)
+		if err != nil || (size != 20 && size != 50 && size != 100 && size != 200) {
+			return eventRecordFilter{}, false
+		}
+	}
+	switch q.Get("timeField") {
+	case "", "event", "created":
+	default:
 		return eventRecordFilter{}, false
 	}
-
+	for _, key := range []string{"openId", "roleId", "roleName", "serverId", "serverName"} {
+		if len(q.Get(key)) > 512 {
+			return eventRecordFilter{}, false
+		}
+	}
+	if v := q.Get("recordId"); v != "" && !validEventRecordID(v) {
+		return eventRecordFilter{}, false
+	}
 	filter := eventRecordFilter{
 		GameID:       gameID,
 		ChannelAppID: channelAppID,
 		Env:          env,
-		EventType:    eventType,
-		StartTime:    start.UTC(),
-		EndTime:      end.UTC(),
+		EventTypes:   types, ByEvent: q.Get("timeField") == "event", PageSize: size,
+		OpenID: q.Get("openId"), RoleID: q.Get("roleId"), RoleName: q.Get("roleName"), ServerID: q.Get("serverId"), ServerName: q.Get("serverName"), RecordID: strings.ToLower(q.Get("recordId")),
+		StartTime: start.UTC(),
+		EndTime:   end.UTC(),
 	}
 	if cursor := q.Get("cursor"); cursor != "" {
 		cursorTime, cursorID, ok := parseEventRecordCursor(cursor)
@@ -186,10 +225,14 @@ func (a *adminEventRecords) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	nextCursor := ""
-	if len(items) > eventRecordPageSize {
-		items = items[:eventRecordPageSize]
+	if len(items) > filter.PageSize {
+		items = items[:filter.PageSize]
 		last := items[len(items)-1]
-		nextCursor = encodeEventRecordCursor(last.CreatedAt, last.ID)
+		at := last.CreatedAt
+		if filter.ByEvent && last.EventTime != nil {
+			at = *last.EventTime
+		}
+		nextCursor = encodeEventRecordCursor(at, last.ID)
 	}
 	writeJSON(w, http.StatusOK, response{
 		Code: 0, Message: "success",
@@ -235,6 +278,20 @@ func (a *adminEventRecords) query(ctx context.Context, f eventRecordFilter, id s
 		from = " FROM sdk_event_archive AS e FINAL WHERE e.channel_app_id=? AND e.env=?"
 		args = args[1:]
 	}
+	fields := []string{"e.open_id", "e.role_id", "e.role_name", "e.server_id", "e.server_name", "e.role_level", "e.vip_level"}
+	eventClock := "e.event_time"
+	if a.archive == nil {
+		for i, key := range []string{"open_id", "role_id", "role_name", "original_server_id", "original_server_name", "role_level", "vip_level"} {
+			expr := "JSON_UNQUOTE(JSON_EXTRACT(e.data,'$.ext.role." + key + "'))"
+			if i < 5 {
+				fields[i] = "COALESCE(NULLIF(" + expr + ",'null'),'')"
+			} else {
+				fields[i] = "CASE WHEN " + expr + " REGEXP '^[0-9]{1,9}$' THEN CAST(" + expr + " AS SIGNED) END"
+			}
+		}
+		eventClock = "CASE WHEN JSON_UNQUOTE(JSON_EXTRACT(e.data,'$.event_time_ms')) REGEXP '^[0-9]{13,14}$' THEN CAST(JSON_UNQUOTE(JSON_EXTRACT(e.data,'$.event_time_ms')) AS SIGNED) END"
+	}
+	columns += "," + strings.Join(fields, ",") + "," + eventClock
 	if id != "" {
 		columns += ",e.data"
 		from += " AND e.id=? LIMIT 1"
@@ -246,25 +303,53 @@ func (a *adminEventRecords) query(ctx context.Context, f eventRecordFilter, id s
 			timestamp = "fromUnixTimestamp64Milli(toInt64(?))"
 			start, end, cursor = ceilMillis(f.StartTime), ceilMillis(f.EndTime), f.CursorTime.UnixMilli()
 		}
-		from += " AND e.created_at>=" + timestamp + " AND e.created_at<" + timestamp
+		clock := "e.created_at"
+		if f.ByEvent {
+			clock = eventClock
+			if a.archive == nil {
+				start, end, cursor = ceilMillis(f.StartTime), ceilMillis(f.EndTime), f.CursorTime.UnixMilli()
+			}
+		}
+		from += " AND " + clock + ">=" + timestamp + " AND " + clock + "<" + timestamp
 		args = append(args, start, end)
-		if f.EventType != "" {
-			from += " AND e.event_type=?"
-			args = append(args, f.EventType)
+		if len(f.EventTypes) > 0 {
+			from += " AND e.event_type IN (?" + strings.Repeat(",?", len(f.EventTypes)-1) + ")"
+			for _, code := range f.EventTypes {
+				args = append(args, code)
+			}
+		}
+		for i, value := range []string{f.OpenID, f.RoleID, f.RoleName, f.ServerID, f.ServerName} {
+			if value == "" {
+				continue
+			}
+			if i == 2 || i == 4 {
+				if a.archive != nil {
+					from += " AND positionCaseInsensitiveUTF8(" + fields[i] + ",?)>0"
+				} else {
+					from += " AND LOCATE(LOWER(?),LOWER(" + fields[i] + "))>0"
+				}
+			} else {
+				from += " AND " + fields[i] + "=?"
+			}
+			args = append(args, value)
+		}
+		if f.RecordID != "" {
+			from += " AND e.id=?"
+			args = append(args, f.RecordID)
 		}
 		if f.HasCursor {
-			from += " AND (e.created_at<" + timestamp + " OR (e.created_at=" + timestamp + " AND e.id<?))"
+			from += " AND (" + clock + "<" + timestamp + " OR (" + clock + "=" + timestamp + " AND e.id<?))"
 			args = append(args, cursor, cursor, f.CursorID)
 		}
-		from += " ORDER BY e.created_at DESC,e.id DESC LIMIT ?"
-		args = append(args, eventRecordPageSize+1)
+		from += " ORDER BY " + clock + " DESC,e.id DESC LIMIT ?"
+		args = append(args, f.PageSize+1)
 	}
 	rows, err := db.QueryContext(ctx, "SELECT "+columns+from, args...)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer rows.Close()
-	items := make([]eventRecordRow, 0, eventRecordPageSize+1)
+	items := make([]eventRecordRow, 0, f.PageSize+1)
 	var raw []byte
 	for rows.Next() {
 		item := eventRecordRow{ChannelAppCode: app.code, ChannelAppName: app.name}
@@ -272,12 +357,26 @@ func (a *adminEventRecords) query(ctx context.Context, f eventRecordFilter, id s
 		if a.archive == nil {
 			dest = append(dest, &item.ChannelAppCode, &item.ChannelAppName)
 		}
-		dest = append(dest, &item.EventType, &item.Env, &item.CreatedAt)
+		dest = append(dest, &item.EventType, &item.Env, &item.CreatedAt, &item.OpenID, &item.RoleID, &item.RoleName, &item.ServerID, &item.ServerName, &item.RoleLevel, &item.VIPLevel)
+		var ms sql.NullInt64
+		var at time.Time
+		if a.archive == nil {
+			dest = append(dest, &ms)
+		} else {
+			dest = append(dest, &at)
+		}
 		if id != "" {
 			dest = append(dest, &raw)
 		}
 		if err := rows.Scan(dest...); err != nil {
 			return nil, nil, err
+		}
+		if ms.Valid {
+			at = time.UnixMilli(ms.Int64)
+		}
+		if !at.IsZero() {
+			at = at.UTC()
+			item.EventTime = &at
 		}
 		item.CreatedAt = item.CreatedAt.UTC()
 		items = append(items, item)

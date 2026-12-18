@@ -25,6 +25,8 @@ const (
 )
 
 type chatRecordFilter struct {
+	Anchor           *chatRecordRow
+	Newer            bool
 	GameID           int64
 	ChannelAppIDs    []int64
 	Env              string
@@ -106,6 +108,7 @@ func registerChatRecordRoutes(mux *http.ServeMux, db, archive *sql.DB, syncEpoch
 	}
 	mux.HandleFunc("GET /api/sdk/admin/chat-records", a.limit(a.queryGate, 5*time.Second, "聊天监控查询繁忙，请稍后重试", a.list))
 	mux.HandleFunc("GET /api/sdk/admin/chat-records/export", a.limit(a.exportGate, 20*time.Second, "聊天记录导出繁忙，请稍后重试", a.export))
+	mux.HandleFunc("GET /api/sdk/admin/chat-records/{id}/context", a.limit(a.queryGate, 5*time.Second, "聊天监控查询繁忙，请稍后重试", a.messageContext))
 	mux.HandleFunc("GET /api/sdk/admin/chat-records/{id}", a.limit(a.queryGate, 5*time.Second, "聊天监控查询繁忙，请稍后重试", a.detail))
 }
 
@@ -496,6 +499,11 @@ func chatWhere(filter chatRecordFilter, clickhouse bool) (string, []any) {
 	if filter.Keyword != "" {
 		where += " AND " + contains("m.content", filter.Keyword)
 	}
+	if filter.Anchor != nil {
+		scope, values := chatContextScope(*filter.Anchor, clickhouse)
+		where += " AND " + scope
+		args = append(args, values...)
+	}
 	return where, args
 }
 
@@ -596,6 +604,15 @@ func (a *adminChatRecords) query(ctx context.Context, f chatRecordFilter, id str
 	}
 	where, args := chatWhere(f, clickhouse)
 	switch {
+	case f.Newer:
+		if clickhouse {
+			where += " AND (m.event_time,m.id)>(fromUnixTimestamp64Milli(toInt64(?)),?)"
+			args = append(args, f.CursorTimeMS, f.CursorID)
+		} else {
+			where += " AND (m.event_time_ms>? OR (m.event_time_ms=? AND m.id>?))"
+			args = append(args, f.CursorTimeMS, f.CursorTimeMS, f.CursorID)
+		}
+		where += " ORDER BY " + historyTime + " ASC,m.id ASC"
 	case id != "":
 		columns += ",m.raw_data"
 		where += " AND m.id=?"

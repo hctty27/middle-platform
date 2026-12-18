@@ -23,9 +23,21 @@ const emit = defineEmits<{
   close: []
   pivotRole: [roleId: string, includeRecipient: boolean]
   pivotIp: [ip: string]
-  pivotPeer: [roleId: string, peerRoleId: string]
+  context: [row: ChatRecord]
+  events: [row: ChatRecord]
   pivotServer: [serverId: string]
 }>()
+
+const contextReason = computed(() => {
+  const row = props.record
+  if (!row?.senderServerId.trim() || !row.channelAppId || !row.eventTimeMs) return '缺少区服、渠道或时间信息'
+  if (row.chatType === 'local') return ''
+  if (row.chatType === 'family') return row.familyId?.trim() ? '' : '缺少帮派 ID'
+  if (row.chatType === 'private') {
+    return row.senderRoleId.trim() && row.recipientRoleId?.trim() && row.recipientServerId?.trim() ? '' : '私聊双方的角色或区服 ID 不完整'
+  }
+  return '无法确定跨服会话范围'
+})
 
 const showRawJson = ref(false)
 const rawLoading = ref(false)
@@ -112,6 +124,11 @@ async function toggleRawJson() {
           <span>渠道包：{{ record.channelAppName }} ({{ record.channelAppCode }})</span>
           <span>入库：{{ formatBeijingDateTime(record.createdAt) }}</span>
         </div>
+        <div class="pivot-actions">
+          <el-button size="small" type="primary" plain :disabled="!!contextReason" @click="emit('context', record)">查看上下文</el-button>
+          <el-button size="small" :disabled="!record.senderRoleId.trim() || !record.senderServerId.trim() || !record.channelAppId || !record.eventTimeMs" @click="emit('events', record)">查看发言人事件</el-button>
+        </div>
+        <div v-if="contextReason" class="inspector-submeta">{{ contextReason }}，无法查看上下文。</div>
       </section>
 
       <section class="inspector-card">
@@ -190,13 +207,6 @@ async function toggleRawJson() {
             size="small"
             @click="emit('pivotIp', record.senderIp)"
           >查同 IP 发言</el-button>
-          <el-button
-            v-if="record.chatType === 'private' && record.recipientRoleId"
-            size="small"
-            type="primary"
-            plain
-            @click="emit('pivotPeer', record.senderRoleId, record.recipientRoleId)"
-          >查双人私聊上下文</el-button>
           <el-button size="small" @click="emit('pivotServer', record.senderServerId)">只看该区服</el-button>
         </div>
       </section>
