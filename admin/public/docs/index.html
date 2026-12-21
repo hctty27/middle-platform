@@ -303,7 +303,7 @@ Content-Type: text/plain
 </tbody></table></div>
 <h3>唯一请求协议</h3>
 <p>Body 顶层必须且只能包含 <code>event</code>、<code>event_time_ms</code>、<code>ext</code>。<code>event_time_ms</code> 是正 int64 Unix 毫秒，表示事件实际发生时间。旧事件名、旧 event/ext 结构、旧主时间字段、旧 family.id/name 和字符串 active_value 均不再兼容；请求不符合新协议返回 HTTP 400。所有事件必须在中台登记、启用并配置目标平台映射。未登记事件不透传。</p>
-<p>标准事件名：<code>role_login</code>、<code>role_create</code>、<code>role_offline</code>、<code>role_create_effective</code>、<code>role_active</code>、<code>role_chat</code>。新增自定义事件也必须携带 <code>event_time_ms</code>，并先在事件管理中登记 Schema 和平台映射。</p>
+<p>标准事件名：<code>role_login</code>、<code>role_create</code>、<code>role_offline</code>、<code>role_create_effective</code>、<code>role_active</code>、<code>role_level_up</code>、<code>role_chat</code>。新增自定义事件也必须携带 <code>event_time_ms</code>，并先在事件管理中登记 Schema 和平台映射。</p>
 <h3>角色事件</h3>
 <p>五类角色事件的 <code>ext.role</code> 使用统一字段：必填非空字符串 <code>open_id</code>、<code>role_id</code>、<code>role_name</code>、<code>original_server_id</code>、<code>original_server_name</code>；可选字段包括 <code>role_level</code>、<code>vip_level</code>、<code>profession_id</code>、<code>profession_name</code>、<code>reincarnation_level</code>、<code>recharge_total_cent</code>（单位分）、<code>ip</code>。可选字段无真实值时省略，不传 null。<code>family</code> 使用 <code>family_id</code>、<code>family_name</code>。</p>
 <div class="table-wrap"><table><thead><tr><th>event</th><th>ext 字段</th><th>规则</th></tr></thead><tbody>
@@ -312,6 +312,7 @@ Content-Type: text/plain
 <tr><td><code>role_offline</code></td><td><code>role</code>、<code>login_at_ms</code>、<code>family</code></td><td>role 和 login_at_ms 必填；login_at_ms 是本次登录时间，不得晚于顶层 event_time_ms</td></tr>
 <tr><td><code>role_create_effective</code></td><td><code>role</code>、<code>effective_value</code></td><td>role 必填；effective_value 可选非负整数，省略默认 1，显式 0 保留</td></tr>
 <tr><td><code>role_active</code></td><td><code>role</code>、<code>active_value</code>、<code>family</code></td><td>role、非负整数 active_value 必填；family 可选</td></tr>
+<tr><td><code>role_level_up</code></td><td><code>role</code>、<code>previous_level</code></td><td>role 必填且其中的 role_level 必填（非负整数）；previous_level 可选（非负整数，升级前等级）。默认仅归档不转发渠道（V0040）</td></tr>
 </tbody></table></div>
 <h3>聊天事件</h3>
 <p>聊天统一使用 <code>event: "role_chat"</code>。<code>ext</code> 必填 <code>chat_type</code>、<code>content</code>、<code>sender</code>。chat_type 支持 family、private、local、cross_server；private 必须传 recipient，不得传 family；family 必须传 family（family_id、family_name），不得传 recipient；local/cross_server 两者都不得传。sender 必填角色身份字段及非负整数 role_level、vip_level。message_id 可选，不用于中台自动去重。</p>

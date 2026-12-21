@@ -18,6 +18,7 @@
 |下线|role_offline|顶层 event_time_ms|
 |有效创角|role_create_effective|顶层 event_time_ms|
 |活跃|role_active|顶层 event_time_ms|
+|角色升级|role_level_up|顶层 event_time_ms|
 |聊天|role_chat|顶层 event_time_ms|
 |开服|server_open|顶层 event_time_ms|
 |在线|server_online|顶层 event_time_ms|
@@ -36,7 +37,7 @@ role、sender、recipient 共用下列字段：
 |original_server_id|非空 string|必填，创角区服，合服不变|
 |original_server_name|非空 string|必填|
 |current_server_id/current_server_name|string|可选，当前区服|
-|role_level/vip_level|非负 int64|聊天 sender 必填，其余可选|
+|role_level/vip_level|非负 int64|聊天 sender 的 role_level/vip_level 及角色升级 role 的 role_level 必填，其余可选|
 |profession_id/profession_name|string|可选|
 |reincarnation_level|非负 int64|可选|
 |recharge_total_cent|非负 int64|可选，累计充值金额（分）|
@@ -78,6 +79,12 @@ role 必填；effective_value 为非负 int64，可省略（默认 1，显式 0 
 ```
 role、active_value 必填；active_value 为非负 int64，不接受字符串；family 可选。不要传 effective_value。
 
+### 角色升级
+```json
+{"event":"role_level_up","event_time_ms":1793700000123,"ext":{"role":{"open_id":"u1","role_id":"r1","role_name":"角色甲","original_server_id":"s1","original_server_name":"一区","role_level":20},"previous_level":19}}
+```
+role 必填且其中的 role_level 必填（非负 int64，表示升级后等级）；previous_level 可选（非负 int64，表示升级前等级，无值时省略，不传 null）。不包含 family、combat_power、currency_balance、role_created_at_ms。默认开启中台归档（V0040），暂不转发渠道平台；后续如需转发可通过管理后台补充平台映射。
+
 ### 聊天
 ```json
 {"event":"role_chat","event_time_ms":1793700000123,"ext":{"chat_type":"private","content":"你好","sender":{"open_id":"u1","role_id":"r1","role_name":"角色甲","original_server_id":"s1","original_server_name":"一区","role_level":80,"vip_level":5},"recipient":{"open_id":"u2","role_id":"r2","role_name":"角色乙","original_server_id":"s1","original_server_name":"一区"}}}
@@ -111,6 +118,7 @@ chat_type、content、sender 必填；private 必传 recipient，不传 family�
 
 ```java
 sdk.reportEvent(appId, "role_login", loginAtMs, ext);
+sdk.reportEvent(appId, SdkEvent.roleLevelUp(role, previousLevel, levelUpAtMs));
 Map<String, Object> result = sdk.reportServerEvent(
     gameCode, regionCode, serverGroupCode, "server_open", openAtMs, ext);
 // onlineExt 包含 server_id、server_name、online_count 及可选终端人数
@@ -123,7 +131,7 @@ Java SDK 只保留带 long eventTimeMs 的新方法；不再提供旧重载。ex
 
 角色/聊天成功 HTTP 200、{"code":0,"message":"success","data":true}。参数错误 400、验签失败 401、渠道关闭 403、未找到 404、配置不支持 422、平台失败 502、超时 504。区服成功 HTTP 200，data 为 env、total、success、failed、skipped、results；存在失败时 HTTP 502 并保留逐包结果。重复上报可能重复投递；超时不代表未送达。
 
-游戏已切换新协议。部署中台前先执行 V0028、V0029 数据库脚本，再部署服务端；已升级至 V0033 的库执行 V0034 后可上报区服在线，无需新增接口或修改 SDK；先在测试环境验证八类默认事件及平台实际接收，再发布生产。平台 event/ext、字段类型、单位、业务默认值和签名不变。完整机器可读定义见 game-server.openapi.json。
+游戏已切换新协议。部署中台前先执行 V0028、V0029 数据库脚本，再部署服务端；已升级至 V0033 的库执行 V0034 后可上报区服在线，无需新增接口或修改 SDK；执行 V0040 后可上报角色升级（`role_level_up`，默认仅归档不转发渠道，并自动为存量渠道包补齐归档配置）；先在测试环境验证九类默认事件及平台实际接收，再发布生产。平台 event/ext、字段类型、单位、业务默认值和签名不变。完整机器可读定义见 game-server.openapi.json。
 
 
 > V0030：本文件字段列表为初始默认定义。中台管理后台「事件管理 → 事件定义」的已发布 Schema 为运行时校验依据。标准事件与自定义事件共用 Schema 校验器，修改字段前应与游戏开发方确认，平台映射独立维护。

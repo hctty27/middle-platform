@@ -61,6 +61,40 @@ func TestClickHouseConversion(t *testing.T) {
 		}
 	}
 }
+func TestRoleLevelUpClickHouseProjection(t *testing.T) {
+	now := time.UnixMilli(1793700000999)
+	r := service.EventArchiveRecord{
+		ID:           "3234567890abcdef1234567890abcdef",
+		ChannelAppID: 71,
+		Env:          "prod",
+		EventType:    "role_level_up",
+		Data:         json.RawMessage(`{"event":"role_level_up","event_time_ms":1793700000123,"ext":{"role":{"open_id":"u1","role_id":"r1","role_name":"角色甲","original_server_id":"1001","original_server_name":"一区","role_level":25,"vip_level":4},"previous_level":24}}`),
+	}
+	row, err := toCHRow(r, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.chat {
+		t.Fatal("role_level_up must go to sdk_event_archive")
+	}
+	names := strings.Split(chColumns(false), ",")
+	m := map[string]any{}
+	for i, col := range names {
+		m[col] = row.values[i]
+	}
+	if m["event_type"] != "role_level_up" ||
+		m["open_id"] != "u1" ||
+		m["role_id"] != "r1" ||
+		m["role_name"] != "角色甲" ||
+		m["server_id"] != "1001" ||
+		m["server_name"] != "一区" ||
+		m["role_level"] != int32(25) ||
+		m["vip_level"] != int32(4) ||
+		m["data"] != string(r.Data) {
+		t.Fatalf("unexpected role_level_up projection: %+v", m)
+	}
+}
+
 func TestCHInvalidTimestamp(t *testing.T) {
 	r := chSample(false)
 	for _, raw := range []string{`{}`, `{"event_time_ms":1793700000}`, `{"event_time_ms":1793700000123456}`, `{"event_time_ms":"invalid"}`} {

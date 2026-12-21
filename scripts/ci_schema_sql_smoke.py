@@ -465,18 +465,29 @@ CREATE DATABASE manual_seconds_access CHARACTER SET utf8mb4 COLLATE utf8mb4_0900
     mysql(database="manual_event_upgrade", script=online_migration)
     mysql(database="manual_event_upgrade", script=online_migration)
     mysql(database="manual_fresh", script=online_migration)
+    level_up_migration = source("db/incremental/V0040__role_level_up_event.sql")
+    mysql(database="manual_event_upgrade", script=level_up_migration)
+    mysql(database="manual_event_upgrade", script=level_up_migration)
+    mysql(database="manual_fresh", script=level_up_migration)
     for database in ("manual_fresh", "manual_event_upgrade"):
         assert_sql(f"""SELECT COUNT(*) FROM {database}.sdk_event_definition
           WHERE event_scope='server' AND event_code='server_online' AND default_archive=0
           AND JSON_LENGTH(ext_schema,'$.required')=3
           AND JSON_CONTAINS(JSON_EXTRACT(ext_schema,'$.required'),JSON_QUOTE('online_count'))=1
           AND JSON_CONTAINS_PATH(ext_schema,'one','$.properties.profession_id','$.properties.profession_name')=0""", "1")
+        assert_sql(f"""SELECT COUNT(*) FROM {database}.sdk_event_definition
+          WHERE event_scope='game' AND event_code='role_level_up' AND default_archive=1
+          AND JSON_LENGTH(ext_schema,'$.required')=1
+          AND JSON_CONTAINS(JSON_EXTRACT(ext_schema,'$.required'),JSON_QUOTE('role'))=1
+          AND JSON_CONTAINS(JSON_EXTRACT(ext_schema,'$.properties.role.required'),JSON_QUOTE('role_level'))=1
+          AND JSON_CONTAINS_PATH(ext_schema,'one','$.properties.previous_level')=1
+          AND JSON_CONTAINS_PATH(ext_schema,'one','$.properties.family','$.properties.combat_power')=0""", "1")
         assert_sql(f"""SELECT COUNT(*) FROM information_schema.columns
           WHERE table_schema='{database}' AND table_name IN
           ('sdk_event_definition','sdk_event_platform','sdk_platform_event_mapping')
           AND column_name IN ('created_at','updated_at') AND data_type='datetime'
           AND datetime_precision=0""", "6")
-        assert_sql(f"SELECT COUNT(*) FROM {database}.sdk_event_definition WHERE enabled=1 AND validation_mode='schema'", "8")
+        assert_sql(f"SELECT COUNT(*) FROM {database}.sdk_event_definition WHERE enabled=1 AND validation_mode='schema'", "9")
         assert_sql(f"SELECT COUNT(*) FROM {database}.sdk_event_platform WHERE enabled=1 AND protocol_code='legacy_openapi_v1'", "2")
         assert_sql(f"SELECT COUNT(*) FROM {database}.sdk_platform_event_mapping WHERE enabled=1 AND version=2", "8")
         assert_sql(f"""SELECT CONCAT(p.code,':',d.event_scope,':',d.event_code,':',m.platform_event)
@@ -498,10 +509,12 @@ CREATE DATABASE manual_seconds_access CHARACTER SET utf8mb4 COLLATE utf8mb4_0900
     if catalog_rows("manual_fresh") != catalog_rows("manual_event_upgrade"):
         raise AssertionError("V0028 全量与增量事件配置不一致")
     assert_sql("""SELECT JSON_UNQUOTE(JSON_EXTRACT(a.config,'$.eventReportChannel')),
+      JSON_UNQUOTE(JSON_EXTRACT(a.config,'$.eventArchive.enabled')),
+      JSON_CONTAINS(JSON_EXTRACT(a.config,'$.eventArchive.eventTypes'),JSON_QUOTE('role_level_up')),
       ch.enabled,JSON_UNQUOTE(JSON_EXTRACT(ch.config,'$.keep'))
       FROM manual_event_upgrade.sdk_channel_app a
       JOIN manual_event_upgrade.sdk_service_channel ch ON ch.channel_app_id=a.id
-      WHERE a.id=602""", "fangzhou\t1\ttrue")
+      WHERE a.id=602""", "fangzhou\ttrue\t1\t1\ttrue")
     mysql(database="manual_event_upgrade", script="""INSERT INTO sdk_platform_event_mapping
       (platform_id,definition_id,platform_event,mapping_config)
       SELECT platform_id,definition_id,'duplicate',JSON_ARRAY() FROM sdk_platform_event_mapping LIMIT 1;""", ok=False)

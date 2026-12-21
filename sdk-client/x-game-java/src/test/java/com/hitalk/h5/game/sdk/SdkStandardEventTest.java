@@ -65,6 +65,20 @@ public class SdkStandardEventTest {
         assertEquals(1793700000500L, offline.getExt().get("login_at_ms"));
         assertEquals(1793700000900L, offline.getEventTimeMs());
 
+        SdkEvent levelUpMinimal = SdkEvent.roleLevelUp(detailed, 1793700000950L);
+        assertEquals("role_level_up", levelUpMinimal.getName());
+        assertFalse(levelUpMinimal.isChatTraffic());
+        assertEquals(1793700000950L, levelUpMinimal.getEventTimeMs());
+        assertFalse(levelUpMinimal.getExt().containsKey("previous_level"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> levelUpRole = (Map<String, Object>) levelUpMinimal.getExt().get("role");
+        assertEquals(12, levelUpRole.get("role_level"));
+
+        SdkEvent levelUpWithPrev = SdkEvent.roleLevelUp(detailed, 11, 1793700000960L);
+        assertEquals("role_level_up", levelUpWithPrev.getName());
+        assertFalse(levelUpWithPrev.isChatTraffic());
+        assertEquals(11, levelUpWithPrev.getExt().get("previous_level"));
+
         SdkEvent localChat = SdkEvent.localChat(detailed, "hello", 1793700001000L);
         assertEquals("role_chat", localChat.getName());
         assertTrue(localChat.isChatTraffic());
@@ -131,6 +145,27 @@ public class SdkStandardEventTest {
         try {
             SdkEvent.roleOffline(sampleRole(), 2000L, 1999L, null);
             fail("expected offline before login rejection");
+        } catch (IllegalArgumentException expected) {
+        }
+        try {
+            SdkEvent.roleLevelUp(null, 1000L);
+            fail("expected null role rejection");
+        } catch (IllegalArgumentException expected) {
+        }
+        SdkRole roleWithoutLevel = SdkRole.builder("open-1", "1001", "玩家一", "2", "二区").build();
+        try {
+            SdkEvent.roleLevelUp(roleWithoutLevel, 1000L);
+            fail("expected missing role_level rejection");
+        } catch (IllegalArgumentException expected) {
+        }
+        try {
+            SdkEvent.roleLevelUp(sampleRole(), -1, 1000L);
+            fail("expected negative previous_level rejection");
+        } catch (IllegalArgumentException expected) {
+        }
+        try {
+            SdkEvent.roleLevelUp(sampleRole(), 1, 0L);
+            fail("expected non-positive levelUpAtMs rejection");
         } catch (IllegalArgumentException expected) {
         }
         try {
@@ -201,10 +236,11 @@ public class SdkStandardEventTest {
             SdkRole role = sampleRole();
             client.reportEvent("app001", SdkEvent.roleCreateEffective(role, 1L, 1793700000123L));
             client.reportEvent("app001", SdkEvent.roleActive(role, 80L, 1793700000456L, SdkFamily.ofNullable(9, "星辰")));
+            client.reportEvent("app001", SdkEvent.roleLevelUp(role, 11, 1793700000600L));
             Map<String, Object> serverResp = client.reportServerEvent("xl", "cn", "s1",
                     SdkEvent.serverOpen(1, "一区", false, 1793700000789L));
 
-            assertEquals(2, eventBodies.size());
+            assertEquals(3, eventBodies.size());
             Map<?, ?> first = SdkJson.parseMap(eventBodies.get(0));
             assertEquals("role_create_effective", first.get("event"));
             assertTrue(((Map<?, ?>) first.get("ext")).get("effective_value") instanceof Number);
@@ -212,6 +248,11 @@ public class SdkStandardEventTest {
             Map<?, ?> second = SdkJson.parseMap(eventBodies.get(1));
             assertEquals("role_active", second.get("event"));
             assertTrue(((Map<?, ?>) second.get("ext")).get("active_value") instanceof Number);
+
+            Map<?, ?> third = SdkJson.parseMap(eventBodies.get(2));
+            assertEquals("role_level_up", third.get("event"));
+            assertEquals(11, ((Number) ((Map<?, ?>) third.get("ext")).get("previous_level")).intValue());
+            assertEquals(12, ((Number) ((Map<?, ?>) ((Map<?, ?>) third.get("ext")).get("role")).get("role_level")).intValue());
 
             assertEquals(1, serverBodies.size());
             assertEquals(1, ((Number) serverResp.get("success")).intValue());

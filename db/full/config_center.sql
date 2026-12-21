@@ -416,3 +416,12 @@ JOIN sdk_event_definition d ON d.event_scope='server' AND d.event_code='server_o
 LEFT JOIN sdk_platform_event_mapping m ON m.platform_id=p.id AND m.definition_id=d.id
 WHERE p.code='fangzhou' AND m.id IS NULL;
 COMMIT;
+
+-- V0040: 新增角色升级事件（role_level_up），默认仅归档不转发渠道。
+-- 依赖 V0030（Schema 校验）与 V0032（default_archive）。
+START TRANSACTION;
+INSERT INTO sdk_event_definition
+ (event_scope,event_code,event_name,aliases,validation_mode,ext_schema,enabled,default_archive)
+VALUES ('game','role_level_up','角色升级','[]','schema','{"type":"object","additionalProperties":false,"properties":{"role":{"type":"object","additionalProperties":false,"properties":{"open_id":{"type":"string","x-non-blank":true},"role_id":{"type":"string","x-non-blank":true},"role_name":{"type":"string","x-non-blank":true},"original_server_id":{"type":"string","x-non-blank":true},"original_server_name":{"type":"string","x-non-blank":true},"role_level":{"type":"integer","minimum":0},"vip_level":{"type":"integer","minimum":0},"profession_id":{"type":"string"},"profession_name":{"type":"string"},"reincarnation_level":{"type":"integer","minimum":0},"recharge_total_cent":{"type":"integer","minimum":0},"ip":{"type":"string"},"current_server_id":{"type":"string"},"current_server_name":{"type":"string"}},"required":["open_id","role_id","role_name","original_server_id","original_server_name","role_level"]},"previous_level":{"type":"integer","minimum":0}},"required":["role"]}',1,1)
+ON DUPLICATE KEY UPDATE id=id;
+COMMIT;

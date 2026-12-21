@@ -1061,7 +1061,7 @@
             "minLength": 1,
             "maxLength": 128,
             "x-maxBytes": 128,
-            "pattern": "^(?!(chat|login|offline|efficient_create_role|role_create|role_active|role_login|role_offline|role_create_effective|role_chat)$).+",
+            "pattern": "^(?!(chat|login|offline|efficient_create_role|role_create|role_active|role_login|role_offline|role_create_effective|role_level_up|role_chat)$).+",
             "description": "普通自定义事件名，非空，最多 128 UTF-8 字节，首尾不能有空白；已登记标准事件名不可重复定义。"
           },
           "ext": {
@@ -2219,6 +2219,54 @@
                   },
                   "family": {
                     "$ref": "#/components/schemas/StandardFamily"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "event",
+              "event_time_ms",
+              "ext"
+            ],
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "role_level_up"
+              },
+              "event_time_ms": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1,
+                "description": "事件实际发生时间，Unix 毫秒；不同于签名头的秒。"
+              },
+              "ext": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "role"
+                ],
+                "properties": {
+                  "role": {
+                    "allOf": [
+                      {
+                        "$ref": "#/components/schemas/StandardRole"
+                      },
+                      {
+                        "required": [
+                          "role_level"
+                        ]
+                      }
+                    ]
+                  },
+                  "previous_level": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 0,
+                    "description": "升级前等级，可选非负整数；无值时省略，不传 null。"
                   }
                 }
               }

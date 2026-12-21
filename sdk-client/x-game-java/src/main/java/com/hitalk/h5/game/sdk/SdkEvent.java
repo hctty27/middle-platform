@@ -99,6 +99,25 @@ public final class SdkEvent {
         return new SdkEvent("role_offline", offlineAtMs, ext, false);
     }
 
+    public static SdkEvent roleLevelUp(SdkRole role, long levelUpAtMs) {
+        return roleLevelUp(role, null, levelUpAtMs);
+    }
+
+    public static SdkEvent roleLevelUp(SdkRole role, Integer previousLevel, long levelUpAtMs) {
+        if (role == null
+                || role.getRoleLevel() == null
+                || levelUpAtMs <= 0
+                || (previousLevel != null && previousLevel < 0)) {
+            throw new IllegalArgumentException("事件参数不合法");
+        }
+        Map<String, Object> ext = new LinkedHashMap<>();
+        ext.put("role", role.toMap());
+        if (previousLevel != null) {
+            ext.put("previous_level", previousLevel);
+        }
+        return new SdkEvent("role_level_up", levelUpAtMs, ext, false);
+    }
+
     public static SdkEvent localChat(SdkRole sender, String content, long sentAtMs) {
         requireChatSender(sender, content, sentAtMs);
         Map<String, Object> ext = chatFields("local", content, sender);
