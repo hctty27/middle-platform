@@ -46,6 +46,7 @@ const date = ref(shanghaiDateString(0))
 const compareType = ref<RealtimeCompareType>('yesterday')
 const autoRefresh = ref(false)
 const hourlyMetric = ref<'new_reg' | 'revenue' | 'paying_users'>('new_reg')
+const chartTab = ref<'ccu' | 'hourly'>('ccu')
 
 const filtersLoading = ref(false)
 const loading = ref(false)
@@ -124,12 +125,12 @@ const ccuChartOption = computed<ECOption | null>(() => {
     },
     legend: {
       top: 0,
-      right: 8,
-      itemWidth: 16,
+      left: 'center',
+      itemWidth: 14,
       itemHeight: 8,
-      textStyle: { color: '#475569', fontSize: 12 }
+      textStyle: { color: '#475569', fontSize: 11.5 }
     },
-    grid: { left: 48, right: 18, top: 34, bottom: 28 },
+    grid: { left: 14, right: 16, top: 34, bottom: 10, containLabel: true },
     xAxis: {
       type: 'category',
       boundaryGap: false,
@@ -203,10 +204,12 @@ const hourlyChartOption = computed<ECOption | null>(() => {
     tooltip: { trigger: 'axis' },
     legend: {
       top: 0,
-      right: 8,
-      textStyle: { color: '#475569', fontSize: 12 }
+      left: 'center',
+      itemWidth: 14,
+      itemHeight: 8,
+      textStyle: { color: '#475569', fontSize: 11.5 }
     },
-    grid: { left: 48, right: 16, top: 34, bottom: 26 },
+    grid: { left: 14, right: 16, top: 34, bottom: 10, containLabel: true },
     xAxis: {
       type: 'category',
       data: labels,
@@ -240,13 +243,14 @@ async function loadFilters(targetGameId: number | null, targetEnv: string) {
     envs.value = res.envs?.length ? res.envs : envs.value
     channelApps.value = res.channel_apps ?? []
     servers.value = res.servers ?? []
-    if (!gameId.value && games.value.length > 0) {
-      const preferred = targetGameId && games.value.some(g => g.id === targetGameId)
-        ? targetGameId
-        : props.hostGameId && games.value.some(g => g.id === props.hostGameId)
-          ? props.hostGameId
-          : games.value[0].id
-      gameId.value = preferred
+    if (!gameId.value) {
+      if (targetGameId) {
+        gameId.value = targetGameId
+      } else if (props.hostGameId) {
+        gameId.value = props.hostGameId
+      } else if (games.value.length > 0) {
+        gameId.value = games.value[0].id
+      }
     }
   } catch (error) {
     if (seq === filterSeq) {
@@ -306,7 +310,7 @@ function syncAutoRefresh() {
 }
 
 watch(() => props.hostGameId, next => {
-  if (next && games.value.some(g => g.id === next) && next !== gameId.value) {
+  if (next && next !== gameId.value) {
     handleGameChange(next)
   }
 })
@@ -330,10 +334,13 @@ let mountedReady = false
 
 onMounted(async () => {
   await loadFilters(props.hostGameId ?? null, env.value)
+  if (props.hostGameId && gameId.value !== props.hostGameId) {
+    gameId.value = props.hostGameId
+    await loadFilters(gameId.value, env.value)
+  } else if (gameId.value && props.hostGameId !== gameId.value) {
+    await loadFilters(gameId.value, env.value)
+  }
   if (gameId.value) {
-    if (props.hostGameId !== gameId.value) {
-      await loadFilters(gameId.value, env.value)
-    }
     await loadData()
   }
   mountedReady = true
@@ -348,19 +355,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <main class="oa-root">
-    <header class="oa-header">
-      <div>
-        <h1>实时监控</h1>
-        <p>5 分钟级在线脉搏、分时注册与充值走势、活跃区服排行（Asia/Shanghai）。</p>
-      </div>
-      <div class="oa-header-meta">
-        <span class="oa-live-dot" :class="{ 'oa-live-dot--pulse': isToday && autoRefresh }" />
-        <span v-if="overview?.latest_online_slot">最新在线槽位：{{ overview.latest_online_slot }}</span>
-        <span v-if="overview?.as_of">统计截至：{{ overview.as_of }}</span>
-      </div>
-    </header>
-
+  <main class="oa-root oa-root--viewport">
     <AnalyticsFilterBar
       :games="games"
       :envs="envs"
@@ -381,14 +376,20 @@ onBeforeUnmount(() => {
       @update:date="val => date = val"
       @refresh="loadData"
     >
-      <template #extra>
-        <el-select v-model="compareType" style="width: 118px">
-          <el-option value="yesterday" label="对比昨日" />
-          <el-option value="7d_ago" label="对比 7 日前" />
-          <el-option value="none" label="不对比" />
-        </el-select>
+      <template #actions>
+        <div class="oa-seg-tabs oa-seg-tabs--xs" role="tablist" aria-label="对比周期">
+          <button class="oa-seg-btn" :class="{ 'is-active': compareType === 'yesterday' }" @click="compareType = 'yesterday'">昨日</button>
+          <button class="oa-seg-btn" :class="{ 'is-active': compareType === '7d_ago' }" @click="compareType = '7d_ago'">上周同期</button>
+          <button class="oa-seg-btn" :class="{ 'is-active': compareType === 'none' }" @click="compareType = 'none'">不对比</button>
+        </div>
+        <span class="oa-live-pill">
+          <span class="oa-live-dot" :class="{ 'oa-live-dot--pulse': isToday && autoRefresh }" />
+          <span>{{ overview?.latest_online_slot ? `槽位 ${overview.latest_online_slot.slice(11, 16)}` : '等待快照' }}</span>
+          <span v-if="overview?.as_of">· 截至 {{ overview.as_of.slice(11, 16) }}</span>
+        </span>
         <el-switch
           v-model="autoRefresh"
+          size="small"
           :disabled="!isToday"
           inline-prompt
           active-text="60s"
@@ -401,179 +402,153 @@ onBeforeUnmount(() => {
       {{ overview.channel_filter_note }}
     </div>
 
-    <section class="oa-hero" v-loading="loading && !overview">
-      <div class="oa-ccu-station">
-        <div>
-          <div class="oa-ccu-head">
-            <MetricLabel metric-key="ccu" label="当前同时在线 (CCU)" />
-            <span class="oa-delta" :class="`oa-delta--${ccuDelta.tone}`">
-              {{ compareLabel }} {{ ccuDelta.text }}
-            </span>
+    <section class="oa-kpi-strip" v-loading="loading && !overview">
+      <div class="oa-kpi-cell">
+        <div class="oa-kpi-top">
+          <MetricLabel metric-key="ccu" label="当前在线 (CCU)" />
+          <span class="oa-delta" :class="`oa-delta--${ccuDelta.tone}`">{{ ccuDelta.text }}</span>
+        </div>
+        <div class="oa-kpi-val oa-kpi-val--primary">{{ formatInt(overview?.today.ccu) }}</div>
+        <div class="oa-kpi-sub">
+          <span>PCU {{ formatInt(overview?.today.pcu) }}</span>
+          <span>· ACU {{ formatInt(overview?.today.acu) }}</span>
+        </div>
+        <div v-if="osSegments.length" class="oa-os-mini" :title="osSegments.map(s => `${s.label} ${s.pct}%`).join(' / ')">
+          <div
+            v-for="seg in osSegments"
+            :key="seg.key"
+            class="oa-os-seg"
+            :style="{ width: `${seg.pct}%`, background: seg.color }"
+          />
+        </div>
+      </div>
+
+      <div class="oa-kpi-cell">
+        <div class="oa-kpi-top">
+          <MetricLabel metric-key="revenue_cent" label="当日充值金额" />
+          <span class="oa-delta" :class="`oa-delta--${revDelta.tone}`">{{ revDelta.text }}</span>
+        </div>
+        <div class="oa-kpi-val oa-kpi-val--revenue">¥{{ formatYuanFromCent(overview?.today.revenue_cent) }}</div>
+        <div class="oa-kpi-sub">
+          <span>{{ formatInt(overview?.today.paid_orders) }} 单</span>
+          <span>· {{ compareLabel }} ¥{{ formatYuanFromCent(overview?.compare.revenue_cent) }}</span>
+        </div>
+      </div>
+
+      <div class="oa-kpi-cell">
+        <div class="oa-kpi-top">
+          <MetricLabel metric-key="new_reg" label="当日新增注册" />
+          <span class="oa-delta" :class="`oa-delta--${regDelta.tone}`">{{ regDelta.text }}</span>
+        </div>
+        <div class="oa-kpi-val">{{ formatInt(overview?.today.new_reg) }}</div>
+        <div class="oa-kpi-sub">
+          <span>有效创角 {{ formatInt(overview?.today.effective_create) }}</span>
+          <span>· {{ compareLabel }} {{ formatInt(overview?.compare.new_reg) }}</span>
+        </div>
+      </div>
+
+      <div class="oa-kpi-cell">
+        <div class="oa-kpi-top">
+          <MetricLabel metric-key="dau" label="当日活跃 (DAU)" />
+          <span class="oa-delta" :class="`oa-delta--${dauDelta.tone}`">{{ dauDelta.text }}</span>
+        </div>
+        <div class="oa-kpi-val">{{ formatInt(overview?.today.dau) }}</div>
+        <div class="oa-kpi-sub">
+          <span>{{ overview?.compare_date ? '对比日全天' : '昨日全天' }} {{ formatInt(overview?.compare.dau) }}</span>
+          <span>· 人均 {{ (overview?.today.avg_online_minutes ?? 0).toFixed(1) }}m</span>
+        </div>
+      </div>
+
+      <div class="oa-kpi-cell">
+        <div class="oa-kpi-top">
+          <MetricLabel metric-key="paying_users" label="当日付费账号" />
+          <span class="oa-delta" :class="`oa-delta--${payDelta.tone}`">{{ payDelta.text }}</span>
+        </div>
+        <div class="oa-kpi-val">{{ formatInt(overview?.today.paying_users) }}</div>
+        <div class="oa-kpi-sub">
+          <span>付费率 {{ formatPercent(overview?.today.pay_rate) }}</span>
+          <span>· ARPPU ¥{{ (overview?.today.arppu ?? 0).toFixed(2) }}</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="oa-stage-grid oa-stage-grid--62-38">
+      <div class="oa-fill-card">
+        <div class="oa-compact-head">
+          <div class="oa-seg-tabs oa-seg-tabs--xs" role="tablist" aria-label="实时曲线切换">
+            <button class="oa-seg-btn" :class="{ 'is-active': chartTab === 'ccu' }" @click="chartTab = 'ccu'">5 分钟在线 CCU</button>
+            <button class="oa-seg-btn" :class="{ 'is-active': chartTab === 'hourly' }" @click="chartTab = 'hourly'">24 小时分时趋势</button>
           </div>
-          <div class="oa-ccu-value-row">
-            <strong class="oa-ccu-value">{{ formatInt(overview?.today.ccu) }}</strong>
-            <span style="font-size: 12px; color: var(--oa-ink-muted)" class="oa-num">
-              对比值 {{ formatInt(overview?.compare.ccu) }}
-            </span>
+          <div v-if="chartTab === 'hourly'" class="oa-seg-tabs oa-seg-tabs--xs" role="tablist" aria-label="分时指标">
+            <button class="oa-seg-btn" :class="{ 'is-active': hourlyMetric === 'new_reg' }" @click="hourlyMetric = 'new_reg'">新增注册</button>
+            <button class="oa-seg-btn" :class="{ 'is-active': hourlyMetric === 'revenue' }" @click="hourlyMetric = 'revenue'">充值金额</button>
+            <button class="oa-seg-btn" :class="{ 'is-active': hourlyMetric === 'paying_users' }" @click="hourlyMetric = 'paying_users'">付费账号</button>
           </div>
+          <span v-else class="oa-compact-sub">今日未到达时段留空断裂</span>
         </div>
 
-        <div class="oa-ccu-substats">
-          <div class="oa-ccu-substat">
-            <MetricLabel metric-key="pcu" label="今日最高 (PCU)" />
-            <strong>{{ formatInt(overview?.today.pcu) }}</strong>
-          </div>
-          <div class="oa-ccu-substat">
-            <MetricLabel metric-key="acu" label="今日平均 (ACU)" />
-            <strong>{{ formatInt(overview?.today.acu) }}</strong>
-          </div>
+        <div style="flex: 1 1 0; min-height: 0">
+          <AnalyticsChart
+            v-if="chartTab === 'ccu'"
+            key="ccu"
+            :option="ccuChartOption"
+            height="100%"
+            :loading="loading"
+            :empty="ccuChartEmpty"
+            empty-text="所选日期暂无 5 分钟在线快照数据"
+          />
+          <AnalyticsChart
+            v-else
+            key="hourly"
+            :option="hourlyChartOption"
+            height="100%"
+            :loading="loading"
+            :empty="hourlyChartEmpty"
+            empty-text="所选日期暂无分时业务数据"
+          />
         </div>
 
-        <div class="oa-os-bar-wrap">
-          <div v-if="osSegments.length" class="oa-os-bar">
-            <div
-              v-for="seg in osSegments"
-              :key="seg.key"
-              class="oa-os-seg"
-              :style="{ width: `${seg.pct}%`, background: seg.color }"
-              :title="`${seg.label}: ${formatInt(seg.value)} (${seg.pct}%)`"
-            />
-          </div>
-          <div v-else class="oa-os-bar" />
-          <div v-if="osSegments.length" class="oa-os-legend">
+        <div v-if="chartTab === 'ccu' && osSegments.length" class="oa-inline-foot">
+          <div class="oa-os-legend" style="margin-top: 0">
             <span v-for="seg in osSegments" :key="seg.key" class="oa-os-legend-item">
               <i class="oa-os-swatch" :style="{ background: seg.color }" />
               {{ seg.label }} {{ formatInt(seg.value) }} ({{ seg.pct }}%)
             </span>
           </div>
-          <div v-else class="oa-os-legend" style="color: var(--oa-ink-muted)">
-            暂无分端在线快照
-          </div>
         </div>
       </div>
 
-      <div class="oa-pulse-grid">
-        <div class="oa-pulse-cell">
-          <div class="oa-pulse-top">
-            <MetricLabel metric-key="revenue_cent" label="当日充值金额 (元)" />
-            <span class="oa-delta" :class="`oa-delta--${revDelta.tone}`">{{ revDelta.text }}</span>
-          </div>
-          <div class="oa-pulse-num oa-pulse-num--revenue">
-            ¥{{ formatYuanFromCent(overview?.today.revenue_cent) }}
-          </div>
-          <div class="oa-pulse-foot oa-num">
-            <span>{{ formatInt(overview?.today.paid_orders) }} 笔成功订单</span>
-            <span>{{ compareLabel }} ¥{{ formatYuanFromCent(overview?.compare.revenue_cent) }}</span>
-          </div>
+      <div class="oa-fill-card">
+        <div class="oa-compact-head">
+          <h2>活跃区服榜 (Top 15)</h2>
+          <span class="oa-compact-sub">按当前 CCU / 峰值 / 充值排序</span>
         </div>
-
-        <div class="oa-pulse-cell">
-          <div class="oa-pulse-top">
-            <MetricLabel metric-key="new_reg" label="当日新增注册" />
-            <span class="oa-delta" :class="`oa-delta--${regDelta.tone}`">{{ regDelta.text }}</span>
-          </div>
-          <div class="oa-pulse-num">{{ formatInt(overview?.today.new_reg) }}</div>
-          <div class="oa-pulse-foot oa-num">
-            <span>有效创角 {{ formatInt(overview?.today.effective_create) }}</span>
-            <span>{{ compareLabel }} {{ formatInt(overview?.compare.new_reg) }}</span>
-          </div>
+        <div class="oa-table-fill">
+          <el-table
+            :data="overview?.top_servers ?? []"
+            size="small"
+            stripe
+            height="100%"
+            empty-text="暂无活跃区服数据"
+          >
+            <el-table-column prop="server_name" label="区服" min-width="116" show-overflow-tooltip />
+            <el-table-column label="在线" align="right" width="70">
+              <template #default="{ row }">
+                <span class="oa-num">{{ formatInt(row.ccu) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="峰值" align="right" width="66">
+              <template #default="{ row }">
+                <span class="oa-num">{{ formatInt(row.pcu) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="当日充值(元)" align="right" width="102">
+              <template #default="{ row }">
+                <span class="oa-num">¥{{ formatYuanFromCent(row.revenue_cent) }}</span>
+              </template>
+            </el-table-column>
+          </el-table>
         </div>
-
-        <div class="oa-pulse-cell">
-          <div class="oa-pulse-top">
-            <MetricLabel metric-key="dau" label="当日活跃账号 (DAU)" />
-            <span class="oa-delta" :class="`oa-delta--${dauDelta.tone}`">{{ dauDelta.text }}</span>
-          </div>
-          <div class="oa-pulse-num">{{ formatInt(overview?.today.dau) }}</div>
-          <div class="oa-pulse-foot oa-num">
-            <span>对比昨日全天 {{ formatInt(overview?.compare.dau) }}</span>
-            <span>人均 {{ (overview?.today.avg_online_minutes ?? 0).toFixed(1) }}m</span>
-          </div>
-        </div>
-
-        <div class="oa-pulse-cell">
-          <div class="oa-pulse-top">
-            <MetricLabel metric-key="paying_users" label="当日付费账号" />
-            <span class="oa-delta" :class="`oa-delta--${payDelta.tone}`">{{ payDelta.text }}</span>
-          </div>
-          <div class="oa-pulse-num">{{ formatInt(overview?.today.paying_users) }}</div>
-          <div class="oa-pulse-foot oa-num">
-            <span>实时付费率 {{ formatPercent(overview?.today.pay_rate) }}</span>
-            <span>ARPPU ¥{{ (overview?.today.arppu ?? 0).toFixed(2) }}</span>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section class="oa-surface oa-surface--padded">
-      <div class="oa-panel-head">
-        <div>
-          <h2>5 分钟在线人数 (CCU) 走势</h2>
-          <p class="oa-panel-sub">今日未到达时段保持留空断裂，避免曲线尾部误掉零。</p>
-        </div>
-      </div>
-      <AnalyticsChart
-        :option="ccuChartOption"
-        height="310px"
-        :loading="loading"
-        :empty="ccuChartEmpty"
-        empty-text="所选日期暂无 5 分钟在线快照数据"
-      />
-    </section>
-
-    <section class="oa-split-62-38">
-      <div class="oa-surface oa-surface--padded">
-        <div class="oa-panel-head">
-          <div>
-            <h2>24 小时分时趋势</h2>
-            <p class="oa-panel-sub">按小时对比新增注册、实付金额与付费账号。</p>
-          </div>
-          <el-radio-group v-model="hourlyMetric" size="small">
-            <el-radio-button value="new_reg">新增注册</el-radio-button>
-            <el-radio-button value="revenue">充值金额</el-radio-button>
-            <el-radio-button value="paying_users">付费账号</el-radio-button>
-          </el-radio-group>
-        </div>
-        <AnalyticsChart
-          :option="hourlyChartOption"
-          height="280px"
-          :loading="loading"
-          :empty="hourlyChartEmpty"
-          empty-text="所选日期暂无分时业务数据"
-        />
-      </div>
-
-      <div class="oa-surface oa-surface--padded">
-        <div class="oa-panel-head">
-          <div>
-            <h2>活跃区服榜 (Top 15)</h2>
-            <p class="oa-panel-sub">按当前 CCU、当日峰值 PCU 与充值排序。</p>
-          </div>
-        </div>
-        <el-table
-          :data="overview?.top_servers ?? []"
-          size="small"
-          stripe
-          max-height="280"
-          empty-text="暂无活跃区服数据"
-        >
-          <el-table-column prop="server_name" label="区服" min-width="120" show-overflow-tooltip />
-          <el-table-column label="当前在线" align="right" width="84">
-            <template #default="{ row }">
-              <span class="oa-num">{{ formatInt(row.ccu) }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="峰值" align="right" width="76">
-            <template #default="{ row }">
-              <span class="oa-num">{{ formatInt(row.pcu) }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="当日充值(元)" align="right" width="108">
-            <template #default="{ row }">
-              <span class="oa-num">¥{{ formatYuanFromCent(row.revenue_cent) }}</span>
-            </template>
-          </el-table-column>
-        </el-table>
       </div>
     </section>
   </main>

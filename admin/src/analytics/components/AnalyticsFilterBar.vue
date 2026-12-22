@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useHostManagedGame } from '../composables/useAnalyticsContext'
 import type {
   ChannelAppOption,
   EnvOption,
@@ -8,7 +9,7 @@ import type {
 } from '../types/analytics'
 import { shanghaiDateString, shanghaiMonthStartString } from '../utils/format'
 
-const props = withDefaults(defineProps<{
+withDefaults(defineProps<{
   games: GameOption[]
   envs: EnvOption[]
   channelApps: ChannelAppOption[]
@@ -17,12 +18,13 @@ const props = withDefaults(defineProps<{
   env: string
   channelAppIds: number[]
   serverIds: string[]
-  mode: 'single-date' | 'date-range'
+  mode?: 'single-date' | 'date-range' | 'none'
   date?: string
   dateRange?: [string, string]
   loading?: boolean
   filtersLoading?: boolean
 }>(), {
+  mode: 'date-range',
   date: '',
   dateRange: () => ['', ''],
   loading: false,
@@ -38,6 +40,8 @@ const emit = defineEmits<{
   'update:dateRange': [value: [string, string]]
   refresh: []
 }>()
+
+const hostManagedGame = useHostManagedGame()
 
 const rangeShortcuts = computed(() => [
   {
@@ -62,10 +66,12 @@ const rangeShortcuts = computed(() => [
 <template>
   <div class="oa-filter-bar">
     <el-select
+      v-if="!hostManagedGame"
+      size="small"
       :model-value="gameId"
       filterable
       placeholder="选择游戏"
-      style="width: 170px"
+      style="width: 146px"
       :loading="filtersLoading"
       @update:model-value="(val: number | null | undefined) => emit('update:gameId', val ?? null)"
     >
@@ -78,9 +84,10 @@ const rangeShortcuts = computed(() => [
     </el-select>
 
     <el-select
+      size="small"
       :model-value="env"
       placeholder="全部环境"
-      style="width: 132px"
+      style="width: 116px"
       @update:model-value="(val: string | null | undefined) => emit('update:env', val ?? '')"
     >
       <el-option
@@ -92,6 +99,7 @@ const rangeShortcuts = computed(() => [
     </el-select>
 
     <el-select
+      size="small"
       :model-value="channelAppIds"
       multiple
       collapse-tags
@@ -99,7 +107,7 @@ const rangeShortcuts = computed(() => [
       clearable
       filterable
       placeholder="全部渠道包"
-      style="width: 185px"
+      style="width: 148px"
       @update:model-value="(val: number[] | null | undefined) => emit('update:channelAppIds', val ?? [])"
     >
       <el-option
@@ -111,6 +119,7 @@ const rangeShortcuts = computed(() => [
     </el-select>
 
     <el-select
+      size="small"
       :model-value="serverIds"
       multiple
       collapse-tags
@@ -118,7 +127,7 @@ const rangeShortcuts = computed(() => [
       clearable
       filterable
       placeholder="全部区服"
-      style="width: 185px"
+      style="width: 148px"
       @update:model-value="(val: string[] | null | undefined) => emit('update:serverIds', val ?? [])"
     >
       <el-option
@@ -131,17 +140,20 @@ const rangeShortcuts = computed(() => [
 
     <el-date-picker
       v-if="mode === 'single-date'"
+      size="small"
       :model-value="date"
       type="date"
       value-format="YYYY-MM-DD"
       :clearable="false"
       placeholder="选择日期"
-      style="width: 142px"
+      style="width: 128px"
       @update:model-value="(val: string | number | Date | null | undefined) => emit('update:date', String(val || shanghaiDateString(0)))"
     />
 
     <el-date-picker
-      v-else
+      v-else-if="mode === 'date-range'"
+      class="oa-date-range"
+      size="small"
       :model-value="dateRange"
       type="daterange"
       value-format="YYYY-MM-DD"
@@ -150,7 +162,7 @@ const rangeShortcuts = computed(() => [
       end-placeholder="结束日期"
       :clearable="false"
       :shortcuts="rangeShortcuts"
-      style="width: 248px"
+      style="width: 224px"
       @update:model-value="(val: unknown) => { if (Array.isArray(val) && val.length === 2) emit('update:dateRange', [String(val[0]), String(val[1])]) }"
     />
 
@@ -158,6 +170,8 @@ const rangeShortcuts = computed(() => [
 
     <div class="oa-filter-spacer" />
 
-    <el-button type="primary" plain :loading="loading" @click="emit('refresh')">刷新</el-button>
+    <slot name="actions" />
+
+    <el-button size="small" type="primary" plain :loading="loading" @click="emit('refresh')">刷新</el-button>
   </div>
 </template>

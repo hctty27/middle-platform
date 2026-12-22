@@ -2,14 +2,29 @@ import axios, { type AxiosInstance } from 'axios'
 import type { AnalyticsHostAdapter } from '../types/adapter'
 import type {
   AnalyticsApiResponse,
+  BehaviorScope,
+  ChannelRevenuePayload,
+  CohortType,
   CommonQueryFilter,
+  ExportDownloadResult,
+  ExportReportType,
   FilterOptionsPayload,
+  IngestStatusPayload,
+  LevelDistributionPayload,
+  LTVCohortPayload,
   MetricCatalogPayload,
+  MonthlyRevenuePayload,
+  OnlineDurationPayload,
   OverviewDailyPayload,
   OverviewSummaryPayload,
+  PayTierMode,
+  PayTiersPayload,
+  ProfessionStatsPayload,
   RealtimeCompareType,
+  RetentionCohortPayload,
   RealtimeOverviewPayload,
-  RealtimeTrendPayload
+  RealtimeTrendPayload,
+  StageFunnelPayload
 } from '../types/analytics'
 
 const encoder = new TextEncoder()
@@ -60,6 +75,50 @@ export interface AnalyticsApiClient {
   getRealtimeTrend: (filter: CommonQueryFilter & { date: string; compare: RealtimeCompareType }) => Promise<RealtimeTrendPayload>
   getOverviewSummary: (filter: CommonQueryFilter & { start_date: string; end_date: string }) => Promise<OverviewSummaryPayload>
   getOverviewDaily: (filter: CommonQueryFilter & { start_date: string; end_date: string }) => Promise<OverviewDailyPayload>
+  getRetentionCohort: (filter: CommonQueryFilter & { start_date: string; end_date: string; cohort_type: CohortType }) => Promise<RetentionCohortPayload>
+  getLtvCohort: (filter: CommonQueryFilter & { start_date: string; end_date: string; cohort_type: CohortType }) => Promise<LTVCohortPayload>
+  getChannelRevenue: (filter: CommonQueryFilter & { start_date: string; end_date: string }) => Promise<ChannelRevenuePayload>
+  getPayTiers: (filter: CommonQueryFilter & { start_date: string; end_date: string; mode: PayTierMode }) => Promise<PayTiersPayload>
+  getMonthlyRevenue: (filter: CommonQueryFilter & { months?: number; start_month?: string; end_month?: string }) => Promise<MonthlyRevenuePayload>
+  getOnlineDuration: (filter: CommonQueryFilter & { start_date: string; end_date: string }) => Promise<OnlineDurationPayload>
+  getLevelDistribution: (filter: CommonQueryFilter & {
+    start_date: string
+    end_date: string
+    scope: BehaviorScope
+    churn_days: number
+    bucket_size: number
+    page: number
+    page_size: number
+  }) => Promise<LevelDistributionPayload>
+  getStageFunnel: (filter: CommonQueryFilter & {
+    start_date: string
+    end_date: string
+    scope: BehaviorScope
+    churn_days: number
+    search?: string
+    page: number
+    page_size: number
+  }) => Promise<StageFunnelPayload>
+  getProfessionStats: (filter: CommonQueryFilter & {
+    start_date: string
+    end_date: string
+    scope: BehaviorScope
+    churn_days: number
+  }) => Promise<ProfessionStatsPayload>
+  getIngestStatus: () => Promise<IngestStatusPayload>
+  downloadExportCSV: (filter: CommonQueryFilter & {
+    report: ExportReportType
+    start_date?: string
+    end_date?: string
+    cohort_type?: CohortType
+    months?: number
+    start_month?: string
+    end_month?: string
+    scope?: BehaviorScope
+    churn_days?: number
+    bucket_size?: number
+    search?: string
+  }) => Promise<ExportDownloadResult>
 }
 
 export function createAnalyticsApi(adapter: AnalyticsHostAdapter): AnalyticsApiClient {
@@ -130,7 +189,101 @@ export function createAnalyticsApi(adapter: AnalyticsHostAdapter): AnalyticsApiC
     })),
     getOverviewDaily: filter => unwrap(client.get('/v1/overview/daily', {
       params: { ...buildFilterParams(filter), start_date: filter.start_date, end_date: filter.end_date }
-    }))
+    })),
+    getRetentionCohort: filter => unwrap(client.get('/v1/retention/cohort', {
+      params: { ...buildFilterParams(filter), start_date: filter.start_date, end_date: filter.end_date, cohort_type: filter.cohort_type }
+    })),
+    getLtvCohort: filter => unwrap(client.get('/v1/ltv/cohort', {
+      params: { ...buildFilterParams(filter), start_date: filter.start_date, end_date: filter.end_date, cohort_type: filter.cohort_type }
+    })),
+    getChannelRevenue: filter => unwrap(client.get('/v1/revenue/channels', {
+      params: { ...buildFilterParams(filter), start_date: filter.start_date, end_date: filter.end_date }
+    })),
+    getPayTiers: filter => unwrap(client.get('/v1/revenue/tiers', {
+      params: { ...buildFilterParams(filter), start_date: filter.start_date, end_date: filter.end_date, mode: filter.mode }
+    })),
+    getMonthlyRevenue: filter => {
+      const params: Record<string, string | number> = { ...buildFilterParams(filter) }
+      if (filter.months) params.months = filter.months
+      if (filter.start_month) params.start_month = filter.start_month
+      if (filter.end_month) params.end_month = filter.end_month
+      return unwrap(client.get('/v1/revenue/monthly', { params }))
+    },
+    getOnlineDuration: filter => unwrap(client.get('/v1/behavior/online-duration', {
+      params: { ...buildFilterParams(filter), start_date: filter.start_date, end_date: filter.end_date }
+    })),
+    getLevelDistribution: filter => unwrap(client.get('/v1/behavior/levels', {
+      params: {
+        ...buildFilterParams(filter),
+        start_date: filter.start_date,
+        end_date: filter.end_date,
+        scope: filter.scope,
+        churn_days: filter.churn_days,
+        bucket_size: filter.bucket_size,
+        page: filter.page,
+        page_size: filter.page_size
+      }
+    })),
+    getStageFunnel: filter => {
+      const params: Record<string, string | number> = {
+        ...buildFilterParams(filter),
+        start_date: filter.start_date,
+        end_date: filter.end_date,
+        scope: filter.scope,
+        churn_days: filter.churn_days,
+        page: filter.page,
+        page_size: filter.page_size
+      }
+      if (filter.search && filter.search.trim()) params.search = filter.search.trim()
+      return unwrap(client.get('/v1/behavior/stages', { params }))
+    },
+    getProfessionStats: filter => unwrap(client.get('/v1/behavior/professions', {
+      params: {
+        ...buildFilterParams(filter),
+        start_date: filter.start_date,
+        end_date: filter.end_date,
+        scope: filter.scope,
+        churn_days: filter.churn_days
+      }
+    })),
+    getIngestStatus: () => unwrap(client.get('/v1/ingest/status')),
+    downloadExportCSV: async filter => {
+      const params: Record<string, string | number> = {
+        ...buildFilterParams(filter),
+        report: filter.report
+      }
+      if (filter.start_date) params.start_date = filter.start_date
+      if (filter.end_date) params.end_date = filter.end_date
+      if (filter.cohort_type) params.cohort_type = filter.cohort_type
+      if (filter.months) params.months = filter.months
+      if (filter.start_month) params.start_month = filter.start_month
+      if (filter.end_month) params.end_month = filter.end_month
+      if (filter.scope) params.scope = filter.scope
+      if (filter.churn_days) params.churn_days = filter.churn_days
+      if (filter.bucket_size) params.bucket_size = filter.bucket_size
+      if (filter.search && filter.search.trim()) params.search = filter.search.trim()
+      const res = await client.get<Blob>('/v1/export/csv', {
+        params,
+        responseType: 'blob',
+        timeout: 60000
+      })
+      const contentType = String(res.headers['content-type'] || '')
+      if (contentType.includes('application/json')) {
+        const text = await res.data.text()
+        try {
+          const parsed = JSON.parse(text) as { message?: string }
+          throw new Error(parsed.message || '导出报表失败')
+        } catch (err) {
+          if (err instanceof Error && err.message !== 'Unexpected token') throw err
+          throw new Error('导出报表失败')
+        }
+      }
+      const disposition = String(res.headers['content-disposition'] || '')
+      const match = disposition.match(/filename="?([^";]+)"?/i)
+      const filename = match?.[1] || `${filter.report}.csv`
+      const rowCount = Number(res.headers['x-export-row-count'] || 0)
+      return { blob: res.data, filename, rowCount: Number.isFinite(rowCount) ? rowCount : 0 }
+    }
   }
 }
 

@@ -238,5 +238,409 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 		writeOK(w, data)
 	})
 
+	// 留存分群矩阵（精确分子/分母 + 加权汇总）
+	mux.HandleFunc("GET /api/analytics/v1/retention/cohort", func(w http.ResponseWriter, r *http.Request) {
+		if !requireQuery(w) {
+			return
+		}
+		q := r.URL.Query()
+		f, err := query.ParseFilter(q, true)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		if err := query.CheckGameAccess(principalFrom(r), f.GameID); err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		startDate, endDate, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 14, time.Now().In(ch.ShanghaiLoc))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		cohortType, err := query.ParseCohortType(q.Get("cohort_type"))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		data, err := status.Query.GetRetentionCohort(r.Context(), f, startDate, endDate, cohortType)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		writeOK(w, data)
+	})
+
+	// 累计 LTV 分群矩阵
+	mux.HandleFunc("GET /api/analytics/v1/ltv/cohort", func(w http.ResponseWriter, r *http.Request) {
+		if !requireQuery(w) {
+			return
+		}
+		q := r.URL.Query()
+		f, err := query.ParseFilter(q, true)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		if err := query.CheckGameAccess(principalFrom(r), f.GameID); err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		startDate, endDate, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 14, time.Now().In(ch.ShanghaiLoc))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		cohortType, err := query.ParseCohortType(q.Get("cohort_type"))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		data, err := status.Query.GetLTVCohort(r.Context(), f, startDate, endDate, cohortType)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		writeOK(w, data)
+	})
+
+	// 渠道营收对比
+	mux.HandleFunc("GET /api/analytics/v1/revenue/channels", func(w http.ResponseWriter, r *http.Request) {
+		if !requireQuery(w) {
+			return
+		}
+		q := r.URL.Query()
+		f, err := query.ParseFilter(q, true)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		if err := query.CheckGameAccess(principalFrom(r), f.GameID); err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		startDate, endDate, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 14, time.Now().In(ch.ShanghaiLoc))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		data, err := status.Query.GetChannelRevenue(r.Context(), f, startDate, endDate)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		writeOK(w, data)
+	})
+
+	// 付费档位分布（order / user）
+	mux.HandleFunc("GET /api/analytics/v1/revenue/tiers", func(w http.ResponseWriter, r *http.Request) {
+		if !requireQuery(w) {
+			return
+		}
+		q := r.URL.Query()
+		f, err := query.ParseFilter(q, true)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		if err := query.CheckGameAccess(principalFrom(r), f.GameID); err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		startDate, endDate, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 14, time.Now().In(ch.ShanghaiLoc))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		mode, err := query.ParseTierMode(q.Get("mode"))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		data, err := status.Query.GetPayTiers(r.Context(), f, startDate, endDate, mode)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		writeOK(w, data)
+	})
+
+	// 月度渠道营收报表
+	mux.HandleFunc("GET /api/analytics/v1/revenue/monthly", func(w http.ResponseWriter, r *http.Request) {
+		if !requireQuery(w) {
+			return
+		}
+		q := r.URL.Query()
+		f, err := query.ParseFilter(q, true)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		if err := query.CheckGameAccess(principalFrom(r), f.GameID); err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		startMonth, endMonth, startDate, endDate, monthList, err := query.ParseMonthRange(
+			q.Get("start_month"), q.Get("end_month"), q.Get("months"), time.Now().In(ch.ShanghaiLoc),
+		)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		data, err := status.Query.GetMonthlyRevenue(r.Context(), f, startMonth, endMonth, startDate, endDate, monthList)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		writeOK(w, data)
+	})
+
+	// 行为与流失：在线时长分桶分布与趋势
+	mux.HandleFunc("GET /api/analytics/v1/behavior/online-duration", func(w http.ResponseWriter, r *http.Request) {
+		if !requireQuery(w) {
+			return
+		}
+		q := r.URL.Query()
+		f, err := query.ParseFilter(q, true)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		if err := query.CheckGameAccess(principalFrom(r), f.GameID); err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		startDate, endDate, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 14, time.Now().In(ch.ShanghaiLoc))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		data, err := status.Query.GetOnlineDuration(r.Context(), f, startDate, endDate)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		writeOK(w, data)
+	})
+
+	// 行为与流失：等级分布与流失（分页）
+	mux.HandleFunc("GET /api/analytics/v1/behavior/levels", func(w http.ResponseWriter, r *http.Request) {
+		if !requireQuery(w) {
+			return
+		}
+		q := r.URL.Query()
+		f, err := query.ParseFilter(q, true)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		if err := query.CheckGameAccess(principalFrom(r), f.GameID); err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		startDate, endDate, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 30, time.Now().In(ch.ShanghaiLoc))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		scope, err := query.ParseBehaviorScope(q.Get("scope"))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		churnDays, err := query.ParseChurnDays(q.Get("churn_days"))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		bucketSize, err := query.ParseLevelBucketSize(q.Get("bucket_size"))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		page, pageSize, err := query.ParsePagination(q.Get("page"), q.Get("page_size"), 20, 200)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		data, err := status.Query.GetLevelDistribution(r.Context(), f, startDate, endDate, scope, churnDays, bucketSize, page, pageSize)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		writeOK(w, data)
+	})
+
+	// 行为与流失：关卡推进漏斗与卡点（搜索 + 分页）
+	mux.HandleFunc("GET /api/analytics/v1/behavior/stages", func(w http.ResponseWriter, r *http.Request) {
+		if !requireQuery(w) {
+			return
+		}
+		q := r.URL.Query()
+		f, err := query.ParseFilter(q, true)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		if err := query.CheckGameAccess(principalFrom(r), f.GameID); err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		startDate, endDate, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 30, time.Now().In(ch.ShanghaiLoc))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		scope, err := query.ParseBehaviorScope(q.Get("scope"))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		churnDays, err := query.ParseChurnDays(q.Get("churn_days"))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		page, pageSize, err := query.ParsePagination(q.Get("page"), q.Get("page_size"), 20, 200)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		data, err := status.Query.GetStageFunnel(r.Context(), f, startDate, endDate, scope, churnDays, q.Get("search"), page, pageSize)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		writeOK(w, data)
+	})
+
+	// 行为与流失：职业分布与付费表现
+	mux.HandleFunc("GET /api/analytics/v1/behavior/professions", func(w http.ResponseWriter, r *http.Request) {
+		if !requireQuery(w) {
+			return
+		}
+		q := r.URL.Query()
+		f, err := query.ParseFilter(q, true)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		if err := query.CheckGameAccess(principalFrom(r), f.GameID); err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		startDate, endDate, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 30, time.Now().In(ch.ShanghaiLoc))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		scope, err := query.ParseBehaviorScope(q.Get("scope"))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		churnDays, err := query.ParseChurnDays(q.Get("churn_days"))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		data, err := status.Query.GetProfessionStats(r.Context(), f, startDate, endDate, scope, churnDays)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		writeOK(w, data)
+	})
+
+	// 服务端全量报表 CSV 导出（UTF-8 BOM，复用单一查询口径）
+	mux.HandleFunc("GET /api/analytics/v1/export/csv", func(w http.ResponseWriter, r *http.Request) {
+		if !requireQuery(w) {
+			return
+		}
+		q := r.URL.Query()
+		report, err := query.ParseExportReport(q.Get("report"))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		f, err := query.ParseFilter(q, true)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		if err := query.CheckGameAccess(principalFrom(r), f.GameID); err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		now := time.Now().In(ch.ShanghaiLoc)
+		ep := query.ExportParams{
+			Report: report,
+			Search: q.Get("search"),
+		}
+		switch report {
+		case query.ReportMonthlyRevenue:
+			sm, em, sd, ed, ml, err := query.ParseMonthRange(q.Get("start_month"), q.Get("end_month"), q.Get("months"), now)
+			if err != nil {
+				writeErr(w, r, err)
+				return
+			}
+			ep.StartMonth, ep.EndMonth, ep.StartDate, ep.EndDate, ep.MonthList = sm, em, sd, ed, ml
+		case query.ReportRetentionCohort, query.ReportLTVCohort:
+			sd, ed, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 14, now)
+			if err != nil {
+				writeErr(w, r, err)
+				return
+			}
+			ct, err := query.ParseCohortType(q.Get("cohort_type"))
+			if err != nil {
+				writeErr(w, r, err)
+				return
+			}
+			ep.StartDate, ep.EndDate, ep.CohortType = sd, ed, ct
+		case query.ReportBehaviorLevels, query.ReportBehaviorStages, query.ReportBehaviorProfessions:
+			sd, ed, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 30, now)
+			if err != nil {
+				writeErr(w, r, err)
+				return
+			}
+			scope, err := query.ParseBehaviorScope(q.Get("scope"))
+			if err != nil {
+				writeErr(w, r, err)
+				return
+			}
+			churnDays, err := query.ParseChurnDays(q.Get("churn_days"))
+			if err != nil {
+				writeErr(w, r, err)
+				return
+			}
+			bucketSize, err := query.ParseLevelBucketSize(q.Get("bucket_size"))
+			if err != nil {
+				writeErr(w, r, err)
+				return
+			}
+			ep.StartDate, ep.EndDate, ep.Scope, ep.ChurnDays, ep.BucketSize = sd, ed, scope, churnDays, bucketSize
+		default:
+			sd, ed, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 14, now)
+			if err != nil {
+				writeErr(w, r, err)
+				return
+			}
+			ep.StartDate, ep.EndDate = sd, ed
+		}
+		spec, err := status.Query.BuildExportCSV(r.Context(), f, ep)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		w.Header().Set("Content-Disposition", `attachment; filename="`+spec.Filename+`"`)
+		w.Header().Set("X-Export-Row-Count", strconv.Itoa(len(spec.Rows)))
+		w.Header().Set("Access-Control-Expose-Headers", "Content-Disposition, X-Export-Row-Count")
+		w.WriteHeader(http.StatusOK)
+		if err := query.WriteCSV(w, spec); err != nil {
+			slog.Error("写出导出 CSV 失败", "report", report, "error", err)
+		}
+	})
+
 	return authenticator.Middleware(mux, []string{"/api/analytics/v1"})
 }

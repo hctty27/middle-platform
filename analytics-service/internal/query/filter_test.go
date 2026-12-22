@@ -13,8 +13,8 @@ import (
 
 func TestMetricCatalogCompleteness(t *testing.T) {
 	catalog := MetricCatalog()
-	if len(catalog) != 20 {
-		t.Fatalf("len(MetricCatalog()) = %d, want 20", len(catalog))
+	if len(catalog) != 40 {
+		t.Fatalf("len(MetricCatalog()) = %d, want 40", len(catalog))
 	}
 	seen := map[string]bool{}
 	for _, m := range catalog {

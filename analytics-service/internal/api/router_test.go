@@ -100,7 +100,7 @@ func TestMetaMetricsAndValidationEndpoints(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode metrics failed: %v", err)
 	}
-	if len(body.Data.Metrics) != 20 || body.Data.Timezone != "Asia/Shanghai" {
+	if len(body.Data.Metrics) != 40 || body.Data.Timezone != "Asia/Shanghai" {
 		t.Fatalf("unexpected metrics payload: count=%d tz=%s", len(body.Data.Metrics), body.Data.Timezone)
 	}
 
@@ -126,5 +126,107 @@ func TestMetaMetricsAndValidationEndpoints(t *testing.T) {
 	hRBAC.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/analytics/v1/overview/daily?game_id=99", nil))
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("RBAC status = %d, want 403 (body=%s)", rec.Code, rec.Body.String())
+	}
+}
+
+func TestPhase3RoutesValidationAndAuth(t *testing.T) {
+	secret := "0123456789abcdef0123456789abcdef"
+	h := Router(auth.NewHMAC(secret), StatusProvider{
+		AuthMode: "hmac",
+		Query:    query.NewService(nil, nil),
+	})
+
+	routes := []string{
+		"/api/analytics/v1/retention/cohort?game_id=1",
+		"/api/analytics/v1/ltv/cohort?game_id=1",
+		"/api/analytics/v1/revenue/channels?game_id=1",
+		"/api/analytics/v1/revenue/tiers?game_id=1",
+		"/api/analytics/v1/revenue/monthly?game_id=1",
+	}
+	for _, u := range routes {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, u, nil))
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("unsigned %s status = %d, want 401", u, rec.Code)
+		}
+	}
+
+	badURLs := []string{
+		"/api/analytics/v1/retention/cohort?game_id=1&cohort_type=invalid",
+		"/api/analytics/v1/ltv/cohort?game_id=1&cohort_type=bad",
+		"/api/analytics/v1/revenue/channels",
+		"/api/analytics/v1/revenue/tiers?game_id=1&mode=vip",
+		"/api/analytics/v1/revenue/monthly?game_id=1&months=99",
+		"/api/analytics/v1/revenue/monthly?game_id=1&start_month=2026-12&end_month=2026-01",
+	}
+	for i, u := range badURLs {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, signReq(t, secret, u, fmt.Sprintf("00000000000000b%d", i)))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s status = %d, want 400 (body=%s)", u, rec.Code, rec.Body.String())
+		}
+	}
+
+	hNil := Router(auth.NewHMAC(secret), StatusProvider{AuthMode: "hmac"})
+	for i, u := range routes {
+		rec := httptest.NewRecorder()
+		hNil.ServeHTTP(rec, signReq(t, secret, u, fmt.Sprintf("00000000000000c%d", i)))
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("nil query %s status = %d, want 503", u, rec.Code)
+		}
+	}
+}
+
+func TestPhase4RoutesValidationAndAuth(t *testing.T) {
+	secret := "0123456789abcdef0123456789abcdef"
+	h := Router(auth.NewHMAC(secret), StatusProvider{
+		AuthMode: "hmac",
+		Query:    query.NewService(nil, nil),
+	})
+
+	routes := []string{
+		"/api/analytics/v1/behavior/online-duration?game_id=1",
+		"/api/analytics/v1/behavior/levels?game_id=1",
+		"/api/analytics/v1/behavior/stages?game_id=1",
+		"/api/analytics/v1/behavior/professions?game_id=1",
+		"/api/analytics/v1/export/csv?report=overview_daily&game_id=1",
+	}
+	for _, u := range routes {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, u, nil))
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("unsigned %s status = %d, want 401", u, rec.Code)
+		}
+	}
+
+	badURLs := []string{
+		"/api/analytics/v1/behavior/online-duration",
+		"/api/analytics/v1/behavior/levels?game_id=1&scope=invalid",
+		"/api/analytics/v1/behavior/levels?game_id=1&churn_days=0",
+		"/api/analytics/v1/behavior/levels?game_id=1&bucket_size=7",
+		"/api/analytics/v1/behavior/levels?game_id=1&page=0",
+		"/api/analytics/v1/behavior/stages?game_id=1&page_size=500",
+		"/api/analytics/v1/behavior/professions?game_id=1&churn_days=999",
+		"/api/analytics/v1/export/csv?game_id=1",
+		"/api/analytics/v1/export/csv?report=unknown&game_id=1",
+		"/api/analytics/v1/export/csv?report=behavior_levels&game_id=1&bucket_size=3",
+		"/api/analytics/v1/export/csv?report=retention_cohort&game_id=1&cohort_type=nope",
+		"/api/analytics/v1/export/csv?report=monthly_revenue&game_id=1&months=99",
+	}
+	for i, u := range badURLs {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, signReq(t, secret, u, fmt.Sprintf("00000000000000d%x", i)))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s status = %d, want 400 (body=%s)", u, rec.Code, rec.Body.String())
+		}
+	}
+
+	hNil := Router(auth.NewHMAC(secret), StatusProvider{AuthMode: "hmac"})
+	for i, u := range routes {
+		rec := httptest.NewRecorder()
+		hNil.ServeHTTP(rec, signReq(t, secret, u, fmt.Sprintf("00000000000000e%x", i)))
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("nil query %s status = %d, want 503", u, rec.Code)
+		}
 	}
 }

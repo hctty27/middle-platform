@@ -37,7 +37,12 @@ async function renderOption() {
   }
   const instance = await ensureChart()
   if (!instance) return
-  instance.setOption(props.option, { notMerge: true, lazyUpdate: true })
+  const raw = props.option
+  const option: ECOption =
+    raw.tooltip && !Array.isArray(raw.tooltip) && raw.tooltip.appendTo === undefined
+      ? { ...raw, tooltip: { ...raw.tooltip, appendTo: 'body' } }
+      : raw
+  instance.setOption(option, { notMerge: true, lazyUpdate: true })
 }
 
 watch(() => [props.option, props.empty] as const, () => {

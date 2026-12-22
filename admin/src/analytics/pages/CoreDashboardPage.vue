@@ -49,6 +49,7 @@ const dateRange = ref<[string, string]>([shanghaiDateString(-13), shanghaiDateSt
 
 const revenueAxisMetric = ref<'pay_rate' | 'arppu' | 'arpu' | 'new_reg_pay_rate'>('pay_rate')
 const columnGroup = ref<'core' | 'scale' | 'revenue' | 'all'>('core')
+const viewMode = ref<'table' | 'split' | 'chart'>('table')
 
 const filtersLoading = ref(false)
 const loading = ref(false)
@@ -116,8 +117,8 @@ const scaleChartOption = computed<ECOption | null>(() => {
   if (!rows.value.length) return null
   return {
     tooltip: { trigger: 'axis' },
-    legend: { top: 0, right: 8, textStyle: { color: '#475569', fontSize: 12 } },
-    grid: { left: 48, right: 20, top: 34, bottom: 28 },
+    legend: { top: 0, left: 'center', itemWidth: 14, itemHeight: 8, textStyle: { color: '#475569', fontSize: 11.5 } },
+    grid: { left: 14, right: 16, top: 34, bottom: 10, containLabel: true },
     xAxis: {
       type: 'category',
       data: rows.value.map(r => r.stat_date.slice(5)),
@@ -175,8 +176,8 @@ const revenueChartOption = computed<ECOption | null>(() => {
   const active = metricMeta[revenueAxisMetric.value]
   return {
     tooltip: { trigger: 'axis' },
-    legend: { top: 0, right: 8, textStyle: { color: '#475569', fontSize: 12 } },
-    grid: { left: 54, right: 54, top: 34, bottom: 28 },
+    legend: { type: 'scroll', top: 0, left: 'center', itemWidth: 14, itemHeight: 8, itemGap: 14, textStyle: { color: '#475569', fontSize: 11.5 } },
+    grid: { left: 16, right: 16, top: 46, bottom: 10, containLabel: true },
     xAxis: {
       type: 'category',
       data: rows.value.map(r => r.stat_date.slice(5)),
@@ -187,14 +188,16 @@ const revenueChartOption = computed<ECOption | null>(() => {
       {
         type: 'value',
         name: '元',
-        nameTextStyle: { color: '#64748b', fontSize: 11 },
+        nameGap: 10,
+        nameTextStyle: { color: '#64748b', fontSize: 11, align: 'left' },
         splitLine: { lineStyle: { color: '#eef2f6' } },
         axisLabel: { color: '#64748b', fontSize: 11 }
       },
       {
         type: 'value',
         name: active.unit,
-        nameTextStyle: { color: '#64748b', fontSize: 11 },
+        nameGap: 10,
+        nameTextStyle: { color: '#64748b', fontSize: 11, align: 'right' },
         splitLine: { show: false },
         axisLabel: { color: '#64748b', fontSize: 11 }
       }
@@ -293,13 +296,14 @@ async function loadFilters(targetGameId: number | null, targetEnv: string) {
     envs.value = res.envs?.length ? res.envs : envs.value
     channelApps.value = res.channel_apps ?? []
     servers.value = res.servers ?? []
-    if (!gameId.value && games.value.length > 0) {
-      const preferred = targetGameId && games.value.some(g => g.id === targetGameId)
-        ? targetGameId
-        : props.hostGameId && games.value.some(g => g.id === props.hostGameId)
-          ? props.hostGameId
-          : games.value[0].id
-      gameId.value = preferred
+    if (!gameId.value) {
+      if (targetGameId) {
+        gameId.value = targetGameId
+      } else if (props.hostGameId) {
+        gameId.value = props.hostGameId
+      } else if (games.value.length > 0) {
+        gameId.value = games.value[0].id
+      }
     }
   } catch (error) {
     if (seq === filterSeq) {
@@ -346,7 +350,7 @@ function handleGameChange(nextId: number | null) {
 }
 
 watch(() => props.hostGameId, next => {
-  if (next && games.value.some(g => g.id === next) && next !== gameId.value) {
+  if (next && next !== gameId.value) {
     handleGameChange(next)
   }
 })
@@ -368,10 +372,13 @@ let mountedReady = false
 
 onMounted(async () => {
   await loadFilters(props.hostGameId ?? null, env.value)
+  if (props.hostGameId && gameId.value !== props.hostGameId) {
+    gameId.value = props.hostGameId
+    await loadFilters(gameId.value, env.value)
+  } else if (gameId.value && props.hostGameId !== gameId.value) {
+    await loadFilters(gameId.value, env.value)
+  }
   if (gameId.value) {
-    if (props.hostGameId !== gameId.value) {
-      await loadFilters(gameId.value, env.value)
-    }
     await loadData()
   }
   mountedReady = true
@@ -379,18 +386,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <main class="oa-root">
-    <header class="oa-header">
-      <div>
-        <h1>核心大盘</h1>
-        <p>周期汇总环比、规模与营收趋势对比，以及带精确去重合计行的日报明细。</p>
-      </div>
-      <div class="oa-header-meta" v-if="summaryData">
-        <span>当前周期：{{ summaryData.start_date }} 至 {{ summaryData.end_date }}</span>
-        <span>环比周期：{{ summaryData.prev_start_date }} 至 {{ summaryData.prev_end_date }}</span>
-      </div>
-    </header>
-
+  <main class="oa-root oa-root--viewport">
     <AnalyticsFilterBar
       :games="games"
       :envs="envs"
@@ -410,118 +406,125 @@ onMounted(async () => {
       @update:server-ids="val => serverIds = val"
       @update:date-range="val => dateRange = val"
       @refresh="loadData"
-    />
+    >
+      <template #actions>
+        <div class="oa-seg-tabs oa-seg-tabs--xs" role="tablist" aria-label="视图模式">
+          <button class="oa-seg-btn" :class="{ 'is-active': viewMode === 'table' }" @click="viewMode = 'table'">明细表</button>
+          <button class="oa-seg-btn" :class="{ 'is-active': viewMode === 'split' }" @click="viewMode = 'split'">分屏</button>
+          <button class="oa-seg-btn" :class="{ 'is-active': viewMode === 'chart' }" @click="viewMode = 'chart'">趋势图</button>
+        </div>
+        <el-button size="small" @click="handleExportCSV">导出 CSV</el-button>
+      </template>
+    </AnalyticsFilterBar>
 
     <div v-if="dailyData?.channel_filter_note || summaryData?.channel_filter_note" class="oa-note-banner">
       {{ dailyData?.channel_filter_note || summaryData?.channel_filter_note }}
     </div>
 
-    <section class="oa-ledger" v-loading="loading && !summaryData">
-      <div v-for="item in ledgerItems" :key="item.key" class="oa-ledger-item">
-        <div class="oa-ledger-label">
+    <section class="oa-kpi-strip" v-loading="loading && !summaryData">
+      <div v-for="item in ledgerItems" :key="item.key" class="oa-kpi-cell">
+        <div class="oa-kpi-top">
           <MetricLabel :metric-key="item.key" :label="item.label" />
+          <span class="oa-delta" :class="`oa-delta--${item.delta.tone}`">{{ item.delta.text }}</span>
         </div>
-        <div class="oa-ledger-value" :class="{ 'oa-ledger-value--revenue': item.revenue }">
+        <div class="oa-kpi-val" :class="{ 'oa-kpi-val--revenue': item.revenue }">
           {{ item.value }}
         </div>
-        <div class="oa-ledger-foot">
-          <span class="oa-delta" :class="`oa-delta--${item.delta.tone}`">{{ item.delta.text }}</span>
-          <span class="oa-num">{{ item.sub }}</span>
-        </div>
+        <div class="oa-kpi-sub oa-num">{{ item.sub }}</div>
       </div>
     </section>
 
-    <section class="oa-dual-charts">
-      <div class="oa-surface oa-surface--padded">
-        <div class="oa-panel-head">
-          <div>
-            <h2>用户规模趋势</h2>
-            <p class="oa-panel-sub">活跃账号 (DAU)、新增注册与滚服创角日走势。</p>
-          </div>
-        </div>
-        <AnalyticsChart
-          :option="scaleChartOption"
-          height="280px"
-          :loading="loading"
-          :empty="scaleChartEmpty"
-          empty-text="所选区间暂无活跃或创角数据"
-        />
-      </div>
-
-      <div class="oa-surface oa-surface--padded">
-        <div class="oa-panel-head">
-          <div>
-            <h2>营收与变现趋势</h2>
-            <p class="oa-panel-sub">实付金额柱状对比右轴变现效率指标。</p>
-          </div>
-          <el-select v-model="revenueAxisMetric" size="small" style="width: 120px">
-            <el-option value="pay_rate" label="活跃付费率" />
-            <el-option value="arppu" label="ARPPU" />
-            <el-option value="arpu" label="ARPU" />
-            <el-option value="new_reg_pay_rate" label="新增付费率" />
-          </el-select>
-        </div>
-        <AnalyticsChart
-          :option="revenueChartOption"
-          height="280px"
-          :loading="loading"
-          :empty="revenueChartEmpty"
-          empty-text="所选区间暂无成功支付订单"
-        />
-      </div>
-    </section>
-
-    <section class="oa-surface oa-table-wrap">
-      <div class="oa-panel-head">
-        <div>
-          <h2>每日明细表</h2>
-          <p class="oa-panel-sub">悬停列头「?」查看精确计算口径；支持按分组精简列宽或导出 CSV。</p>
-        </div>
-        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
-          <el-radio-group v-model="columnGroup" size="small">
-            <el-radio-button value="core">核心总览</el-radio-button>
-            <el-radio-button value="scale">规模与滚服</el-radio-button>
-            <el-radio-button value="revenue">营收与付费</el-radio-button>
-            <el-radio-button value="all">全部指标</el-radio-button>
-          </el-radio-group>
-          <el-button size="small" @click="handleExportCSV">导出 CSV</el-button>
-        </div>
-      </div>
-
-      <el-table
-        :data="rows"
-        v-loading="loading"
-        size="small"
-        border
-        stripe
-        show-summary
-        :summary-method="summaryMethod"
-        empty-text="暂无日报数据"
+    <section class="oa-stage">
+      <div
+        v-if="viewMode !== 'table'"
+        :class="viewMode === 'split' ? 'oa-split-chart-slot--dual' : 'oa-full-dual-charts'"
       >
-        <el-table-column prop="stat_date" label="日期" fixed="left" width="124">
-          <template #default="{ row }">
-            <span class="oa-num" style="font-weight: 550">{{ row.stat_date }}</span>
-          </template>
-        </el-table-column>
+        <div class="oa-fill-card">
+          <div class="oa-compact-head">
+            <h2>用户规模趋势</h2>
+            <span class="oa-compact-sub">DAU / 新增注册 / 滚服创角</span>
+          </div>
+          <div style="flex: 1 1 0; min-height: 0">
+            <AnalyticsChart
+              :option="scaleChartOption"
+              height="100%"
+              :loading="loading"
+              :empty="scaleChartEmpty"
+              empty-text="所选区间暂无活跃或创角数据"
+            />
+          </div>
+        </div>
 
-        <el-table-column
-          v-for="col in visibleColumns"
-          :key="col.prop"
-          :prop="col.prop"
-          :min-width="col.width"
-          align="right"
-        >
-          <template #header>
-            <MetricLabel :metric-key="col.metricKey" :label="col.label" />
-          </template>
-          <template #default="{ row }">
-            <span class="oa-num">{{ col.format(row) }}</span>
-          </template>
-        </el-table-column>
-      </el-table>
+        <div class="oa-fill-card">
+          <div class="oa-compact-head">
+            <h2>营收与变现趋势</h2>
+            <el-select v-model="revenueAxisMetric" size="small" style="width: 112px">
+              <el-option value="pay_rate" label="活跃付费率" />
+              <el-option value="arppu" label="ARPPU" />
+              <el-option value="arpu" label="ARPU" />
+              <el-option value="new_reg_pay_rate" label="新增付费率" />
+            </el-select>
+          </div>
+          <div style="flex: 1 1 0; min-height: 0">
+            <AnalyticsChart
+              :option="revenueChartOption"
+              height="100%"
+              :loading="loading"
+              :empty="revenueChartEmpty"
+              empty-text="所选区间暂无成功支付订单"
+            />
+          </div>
+        </div>
+      </div>
 
-      <div class="oa-table-note">
-        汇总行中 DAU / 付费账号 / 新增角色为所选周期精确去重值，比率按周期总额重算。
+      <div v-if="viewMode !== 'chart'" class="oa-fill-card" style="flex: 1 1 0">
+        <div class="oa-compact-head">
+          <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+            <h2>每日明细表</h2>
+            <span class="oa-compact-sub">汇总行按周期精确去重重算；悬停列头「?」查看口径</span>
+          </div>
+          <div class="oa-seg-tabs oa-seg-tabs--xs" role="tablist" aria-label="列分组">
+            <button class="oa-seg-btn" :class="{ 'is-active': columnGroup === 'core' }" @click="columnGroup = 'core'">核心总览</button>
+            <button class="oa-seg-btn" :class="{ 'is-active': columnGroup === 'scale' }" @click="columnGroup = 'scale'">规模与滚服</button>
+            <button class="oa-seg-btn" :class="{ 'is-active': columnGroup === 'revenue' }" @click="columnGroup = 'revenue'">营收与付费</button>
+            <button class="oa-seg-btn" :class="{ 'is-active': columnGroup === 'all' }" @click="columnGroup = 'all'">全部指标</button>
+          </div>
+        </div>
+
+        <div class="oa-table-fill">
+          <el-table
+            :data="rows"
+            v-loading="loading"
+            size="small"
+            border
+            stripe
+            height="100%"
+            show-summary
+            :summary-method="summaryMethod"
+            empty-text="暂无日报数据"
+          >
+            <el-table-column prop="stat_date" label="日期" fixed="left" width="112">
+              <template #default="{ row }">
+                <span class="oa-num" style="font-weight: 550">{{ row.stat_date }}</span>
+              </template>
+            </el-table-column>
+
+            <el-table-column
+              v-for="col in visibleColumns"
+              :key="col.prop"
+              :prop="col.prop"
+              :min-width="col.width"
+              align="right"
+            >
+              <template #header>
+                <MetricLabel :metric-key="col.metricKey" :label="col.label" />
+              </template>
+              <template #default="{ row }">
+                <span class="oa-num">{{ col.format(row) }}</span>
+              </template>
+            </el-table-column>
+          </el-table>
+        </div>
       </div>
     </section>
   </main>
