@@ -41,20 +41,30 @@ func TestOrderStoreLifecycle(t *testing.T) {
 	if _, err = db.ExecContext(ctx, string(schema)); err != nil {
 		t.Fatal(err)
 	}
-	migration, err := os.ReadFile(filepath.Join("..", "..", "..", "db", "incremental", "V0025__config_center_order_identity.sql"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = db.ExecContext(ctx, string(migration)); err != nil {
-		t.Fatal(err)
+	for _, mig := range []string{
+		"V0025__config_center_order_identity.sql",
+		"V0041__game_order_identity_expand.sql",
+		"V0043__game_order_identity_drop_legacy.sql",
+	} {
+		migration, err := os.ReadFile(filepath.Join("..", "..", "..", "db", "incremental", mig))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = db.ExecContext(ctx, string(migration)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if _, err = db.ExecContext(ctx, "ALTER TABLE game_order ADD COLUMN paid_amount BIGINT UNSIGNED DEFAULT NULL"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = db.ExecContext(ctx, "ALTER TABLE game_order DROP CHECK chk_order_notify, ADD CONSTRAINT chk_order_notify CHECK (notify_status IN (0,1,2,3,4))"); err != nil { t.Fatal(err) }
 	repo := NewOrderStore(db)
-	userID, areaID, openID := int64(2147483647), int64(2), "openid"
-	source := model.Order{AppID: "app1", GameID: 1, Env: "test", GameOrderID: "g1", Amount: 600, Attach: "", UserID: &userID, AreaID: &areaID, OpenID: &openID, GameNotifyURL: "https://game.example.com/notify"}
+	roleID, origServerID, currServerID, openID := "role-2147483647", "s1", "s2", "openid"
+	source := model.Order{
+		AppID: "app1", GameID: 1, Env: "test", GameOrderID: "g1", Amount: 600, Attach: "",
+		RoleID: &roleID, OriginalServerID: &origServerID, CurrentServerID: &currServerID, OpenID: &openID,
+		GameNotifyURL: "https://game.example.com/notify",
+	}
 	if err = repo.Register(ctx, source); err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +94,7 @@ func TestOrderStoreLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !found.SameIdentity(source.UserID, source.AreaID, source.OpenID) {
+	if !found.SameIdentity(source.RoleID, source.OriginalServerID, source.CurrentServerID, source.OpenID) {
 		t.Fatal("identity not persisted")
 	}
 	withoutOpenID := source

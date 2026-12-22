@@ -32,13 +32,13 @@ SdkClient sdk = new SdkClient(config);
 
 ```java
 sdk.registerOrder(appId, gameOrderId, amount, attach,
-        new SdkClient.OrderIdentity(userId, areaId, openId));
+        new SdkClient.OrderIdentity(openId, roleId, originalServerId, currentServerId));
 String notifyUrl = sdk.paymentNotifyUrl(appId);
 ```
 
 - `amount` 单位为分（`1 <= amount <= 9007199254740991`），`attach` 不可为 `null`（UTF-8 编码不超过 4096 字节）。
 - 旧版四参数重载 `registerOrder(appId, gameOrderId, amount, attach)` 仍可使用，不发送身份字段；同一订单重试时须保持首次登记的身份字段不变。
-- 带 `OrderIdentity` 重载将 `userId` 和 `areaId` 作为 JSON 整数发送；`openId` 为 `null`、空或仅空白时省略，否则原样发送。
+- 新规范 `OrderIdentity(openId, roleId, originalServerId)` / `OrderIdentity(openId, roleId, originalServerId, currentServerId)` 发送字符串 `open_id`、`role_id`、`original_server_id` 及可选 `current_server_id`（均非空、无首尾空白、无控制字符）。旧构造器 `OrderIdentity(int userId, int areaId, String openId)` 已标 `@Deprecated` 仅用于兼容老游戏服。
 - 仅当服务端返回 HTTP 200、`code == 0` 且 `data.game_order_id` 一致、`data.registration_status == "REGISTERED"` 时正常返回，否则抛出 `SdkException`。
 
 ### 2. 普通事件上报、区服事件上报与订阅消息
@@ -51,6 +51,7 @@ Map<String, Object> raw = sdk.post("/api/service/custom/test", appId, payload);
 
 - `reportEvent(appId, event, eventTimeMs, ext)` 和 `reportServerEvent(gameCode, regionCode, serverGroupCode, event, eventTimeMs, ext)` 是唯一事件上报方法，必须传入顶层 Unix 毫秒时间。旧重载已删除。完整字段及事件名参见 [游戏事件迁移文档](../../admin/public/docs/game-event-migration.md)。
 - 角色升级使用 `SdkEvent.roleLevelUp(role, levelUpAtMs)` 或 `SdkEvent.roleLevelUp(role, previousLevel, levelUpAtMs)` 上报 `role_level_up`：`role` 必须已设置非负 `role_level`（升级后等级），`previousLevel` 可选（非负，升级前等级）；中台需执行 `V0040`，默认仅归档不转发渠道。
+- 关卡通过使用 `SdkEvent.roleStagePass(role, stageId, passAtMs)` 或 `SdkEvent.roleStagePass(role, stageId, stageName, previousStageId, passAtMs)` 上报 `role_stage_pass`：`role` 与非空 `stageId` 必填，`stageName`、`previousStageId` 可选（非 `null` 时不得为空白）；中台需执行 `V0042`，默认仅归档不转发渠道。
 - `reportEvent` 调用 `POST /api/service/events/{env}`，要求序列化后的请求体不超过 **64 KiB**；仅 HTTP 200 且 `{code: 0, data: true}` 时正常返回。
 - `reportServerEvent` 调用固定路径 `POST /api/service/events/server`，传入 `gameCode`、`regionCode`、`serverGroupCode`、`event` 和 `ext`；环境由中台从大区节点确定，不在 URL 或请求体中传环境。返回值为 `data` 中的逐渠道包分发结果（`total`、`success`、`failed`、`skipped`、`results`）。请求体上限同为 **64 KiB**；中台默认支持 `server_open`（玩心）和 `server_online`（方舟，需 V0034），标准协议 `ext` 必须包含 `server_id`、`server_name`，顶层 `event_time_ms` 为 Unix 毫秒；不接受 `ext.open_at_ms`；`server_open_type` 可选，整数 `1` 表示自动开服，`2` 表示手动开服；不传时中台默认补 `2` 并发送给玩心。对于 `server_online`，`ext` 必填 `server_id`、`server_name`、`online_count`；可选 `ios_online_count`、`android_online_count`、`pc_online_count`、`h5_online_count`、`other_online_count`，均为非负整数；省略则不转发，不传职业字段。SDK 将 `ext` 原样序列化并参与游戏级签名，不需要为该字段修改 SDK 方法签名。
 - `sendSubscribe` 调用 `POST /api/service/subscribe/{env}`（使用更长的读取超时 Profile），同样要求 HTTP 200 且 `{code: 0, data: true}`。

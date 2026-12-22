@@ -47,12 +47,18 @@ func TestConcurrentNotifyClaims(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	migration, err := os.ReadFile(filepath.Join("..", "..", "..", "db", "incremental", "V0025__config_center_order_identity.sql"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = first.ExecContext(ctx, string(migration)); err != nil {
-		t.Fatal(err)
+	for _, mig := range []string{
+		"V0025__config_center_order_identity.sql",
+		"V0041__game_order_identity_expand.sql",
+		"V0043__game_order_identity_drop_legacy.sql",
+	} {
+		migration, err := os.ReadFile(filepath.Join("..", "..", "..", "db", "incremental", mig))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = first.ExecContext(ctx, string(migration)); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	if _, err = first.ExecContext(ctx, "ALTER TABLE game_order ADD COLUMN paid_amount BIGINT UNSIGNED DEFAULT NULL"); err != nil {
@@ -61,8 +67,12 @@ func TestConcurrentNotifyClaims(t *testing.T) {
 	if _, err = first.ExecContext(ctx, "ALTER TABLE game_order DROP CHECK chk_order_notify, ADD CONSTRAINT chk_order_notify CHECK (notify_status IN (0,1,2,3,4))"); err != nil { t.Fatal(err) }
 	stores := []*OrderStore{NewOrderStore(first), NewOrderStore(second)}
 	// Concurrent inserts exercise the unique-key duplicate path on both stores.
-	userID, areaID, openID := int64(1), int64(2), "openid"
-	base := model.Order{AppID: "race", GameID: 1, Env: "prod", GameOrderID: "same", Amount: 10, UserID: &userID, AreaID: &areaID, OpenID: &openID, GameNotifyURL: "https://game.example.com/notify"}
+	roleID, origServerID, currServerID, openID := "role-1", "s1", "s2", "openid"
+	base := model.Order{
+		AppID: "race", GameID: 1, Env: "prod", GameOrderID: "same", Amount: 10,
+		RoleID: &roleID, OriginalServerID: &origServerID, CurrentServerID: &currServerID, OpenID: &openID,
+		GameNotifyURL: "https://game.example.com/notify",
+	}
 	start := make(chan struct{})
 	results := make(chan error, 16)
 	for i := 0; i < 16; i++ {

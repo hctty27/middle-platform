@@ -118,6 +118,31 @@ public final class SdkEvent {
         return new SdkEvent("role_level_up", levelUpAtMs, ext, false);
     }
 
+    public static SdkEvent roleStagePass(SdkRole role, String stageId, long passAtMs) {
+        return roleStagePass(role, stageId, null, null, passAtMs);
+    }
+
+    public static SdkEvent roleStagePass(SdkRole role, String stageId, String stageName,
+                                         String previousStageId, long passAtMs) {
+        if (role == null
+                || passAtMs <= 0
+                || stageId == null || stageId.trim().isEmpty()
+                || (stageName != null && stageName.trim().isEmpty())
+                || (previousStageId != null && previousStageId.trim().isEmpty())) {
+            throw new IllegalArgumentException("事件参数不合法");
+        }
+        Map<String, Object> ext = new LinkedHashMap<>();
+        ext.put("role", role.toMap());
+        ext.put("stage_id", stageId);
+        if (stageName != null) {
+            ext.put("stage_name", stageName);
+        }
+        if (previousStageId != null) {
+            ext.put("previous_stage_id", previousStageId);
+        }
+        return new SdkEvent("role_stage_pass", passAtMs, ext, false);
+    }
+
     public static SdkEvent localChat(SdkRole sender, String content, long sentAtMs) {
         requireChatSender(sender, content, sentAtMs);
         Map<String, Object> ext = chatFields("local", content, sender);

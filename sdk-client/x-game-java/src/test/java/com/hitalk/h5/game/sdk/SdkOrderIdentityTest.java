@@ -22,8 +22,8 @@ public class SdkOrderIdentityTest {
             InputStream in = exchange.getRequestBody();
             byte[] buffer = new byte[1024];
             for (int n; (n = in.read(buffer)) != -1;) out.write(buffer, 0, n);
-            received.set(SdkJson.parseMap(new String(out.toByteArray(), StandardCharsets.UTF_8)));
-            byte[] response = "{\"code\":0,\"data\":{\"game_order_id\":\"G100\",\"registration_status\":\"REGISTERED\"}}".getBytes(StandardCharsets.UTF_8);
+            Map<String, Object> body = SdkJson.parseMap(new String(out.toByteArray(), StandardCharsets.UTF_8)); received.set(body);
+            byte[] response = ("{\"code\":0,\"data\":{\"game_order_id\":\"" + body.get("game_order_id") + "\",\"registration_status\":\"REGISTERED\"}}").getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(200, response.length);
             exchange.getResponseBody().write(response);
             exchange.close();
@@ -48,6 +48,35 @@ public class SdkOrderIdentityTest {
             }
             client.registerOrder("110006", "G100", 600, attach, new SdkClient.OrderIdentity(123, 42, "open-id"));
             assertEquals("open-id", received.get().get("open_id"));
+
+            client.registerOrder("110006", "G101", 600, attach, new SdkClient.OrderIdentity("open-1", "role-1", "s1"));
+            assertEquals("open-1", received.get().get("open_id"));
+            assertEquals("role-1", received.get().get("role_id"));
+            assertEquals("s1", received.get().get("original_server_id"));
+            assertFalse(received.get().containsKey("current_server_id"));
+            assertFalse(received.get().containsKey("user_id"));
+            assertFalse(received.get().containsKey("area_id"));
+
+            client.registerOrder("110006", "G102", 600, attach, new SdkClient.OrderIdentity("open-1", "role-1", "s1", "s2"));
+            assertEquals("open-1", received.get().get("open_id"));
+            assertEquals("role-1", received.get().get("role_id"));
+            assertEquals("s1", received.get().get("original_server_id"));
+            assertEquals("s2", received.get().get("current_server_id"));
+
+            for (String[] bad : new String[][]{
+                    {"", "r1", "s1", null},
+                    {" o1", "r1", "s1", null},
+                    {"o1", " ", "s1", null},
+                    {"o1", "r1", null, null},
+                    {"o1", "r1", "s1", ""},
+                    {"o1", "r1", "s1", "s2\n"}
+            }) {
+                try {
+                    new SdkClient.OrderIdentity(bad[0], bad[1], bad[2], bad[3]);
+                    fail("expected IllegalArgumentException for canonical identity");
+                } catch (IllegalArgumentException expected) {
+                }
+            }
         } finally {
             server.stop(0);
         }

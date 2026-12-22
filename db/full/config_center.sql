@@ -119,8 +119,9 @@ CREATE TABLE game_order (
     amount BIGINT UNSIGNED NOT NULL COMMENT '下单金额，人民币分',
     paid_amount BIGINT UNSIGNED DEFAULT NULL COMMENT '实际支付金额，人民币分',
     attach TEXT NOT NULL COMMENT '原始透传字符串',
-    user_id INT DEFAULT NULL COMMENT '用户 ID',
-    area_id INT DEFAULT NULL COMMENT '下单渠道区服 ID',
+    role_id VARCHAR(128) COLLATE utf8mb4_bin DEFAULT NULL COMMENT '角色 ID',
+    original_server_id VARCHAR(128) COLLATE utf8mb4_bin DEFAULT NULL COMMENT '创角原始区服 ID（合服不变）',
+    current_server_id VARCHAR(128) COLLATE utf8mb4_bin DEFAULT NULL COMMENT '下单时当前区服 ID',
     open_id TEXT DEFAULT NULL COMMENT '用户开放标识',
     game_notify_url VARCHAR(2048) NOT NULL COMMENT '大区 payNotifyUrl 快照',
     platform_order_no VARCHAR(128) COLLATE utf8mb4_bin DEFAULT NULL COMMENT '平台订单号',
@@ -423,5 +424,14 @@ START TRANSACTION;
 INSERT INTO sdk_event_definition
  (event_scope,event_code,event_name,aliases,validation_mode,ext_schema,enabled,default_archive)
 VALUES ('game','role_level_up','角色升级','[]','schema','{"type":"object","additionalProperties":false,"properties":{"role":{"type":"object","additionalProperties":false,"properties":{"open_id":{"type":"string","x-non-blank":true},"role_id":{"type":"string","x-non-blank":true},"role_name":{"type":"string","x-non-blank":true},"original_server_id":{"type":"string","x-non-blank":true},"original_server_name":{"type":"string","x-non-blank":true},"role_level":{"type":"integer","minimum":0},"vip_level":{"type":"integer","minimum":0},"profession_id":{"type":"string"},"profession_name":{"type":"string"},"reincarnation_level":{"type":"integer","minimum":0},"recharge_total_cent":{"type":"integer","minimum":0},"ip":{"type":"string"},"current_server_id":{"type":"string"},"current_server_name":{"type":"string"}},"required":["open_id","role_id","role_name","original_server_id","original_server_name","role_level"]},"previous_level":{"type":"integer","minimum":0}},"required":["role"]}',1,1)
+ON DUPLICATE KEY UPDATE id=id;
+COMMIT;
+
+-- V0042: 新增角色关卡通过事件（role_stage_pass），默认仅归档不转发渠道。
+-- 依赖 V0030（Schema 校验）与 V0032（default_archive）。
+START TRANSACTION;
+INSERT INTO sdk_event_definition
+ (event_scope,event_code,event_name,aliases,validation_mode,ext_schema,enabled,default_archive)
+VALUES ('game','role_stage_pass','角色关卡通过','[]','schema','{"type":"object","additionalProperties":false,"properties":{"role":{"type":"object","additionalProperties":false,"properties":{"open_id":{"type":"string","x-non-blank":true},"role_id":{"type":"string","x-non-blank":true},"role_name":{"type":"string","x-non-blank":true},"original_server_id":{"type":"string","x-non-blank":true},"original_server_name":{"type":"string","x-non-blank":true},"role_level":{"type":"integer","minimum":0},"vip_level":{"type":"integer","minimum":0},"profession_id":{"type":"string"},"profession_name":{"type":"string"},"reincarnation_level":{"type":"integer","minimum":0},"recharge_total_cent":{"type":"integer","minimum":0},"ip":{"type":"string"},"current_server_id":{"type":"string"},"current_server_name":{"type":"string"}},"required":["open_id","role_id","role_name","original_server_id","original_server_name"]},"stage_id":{"type":"string","x-non-blank":true},"stage_name":{"type":"string","x-non-blank":true},"previous_stage_id":{"type":"string","x-non-blank":true}},"required":["role","stage_id"]}',1,1)
 ON DUPLICATE KEY UPDATE id=id;
 COMMIT;

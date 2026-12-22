@@ -17,11 +17,18 @@ import (
 
 func TestDecodeOptionalIdentity(t *testing.T) {
 	required := []string{"game_order_id", "amount", "attach"}
+	optional := []string{"role_id", "original_server_id", "current_server_id", "open_id", "user_id", "area_id"}
 	cases := []struct {
 		suffix string
 		valid  bool
 	}{
-		{"", true}, {`,"user_id":1,"area_id":2147483647`, true},
+		{"", true},
+		{`,"role_id":"r1","original_server_id":"s1","open_id":"u1"`, true},
+		{`,"role_id":"r1","original_server_id":"s1","current_server_id":"s2","open_id":"u1"`, true},
+		{`,"role_id":null`, false},
+		{`,"original_server_id":1`, false},
+		{`,"current_server_id":2`, false},
+		{`,"user_id":1,"area_id":2147483647`, true},
 		{`,"user_id":1,"area_id":2,"open_id":""`, true},
 		{`,"user_id":null`, false}, {`,"open_id":null`, false},
 		{`,"user_id":"1"`, false}, {`,"area_id":1.0`, false},
@@ -31,7 +38,7 @@ func TestDecodeOptionalIdentity(t *testing.T) {
 	for _, tc := range cases {
 		raw := `{"game_order_id":"1","amount":2,"attach":""` + tc.suffix + `}`
 		var req model.RegisterOrder
-		err := decodeOrderJSON([]byte(raw), required, &req, "user_id", "area_id", "open_id")
+		err := decodeOrderJSON([]byte(raw), required, &req, optional...)
 		if (err == nil) != tc.valid {
 			t.Errorf("%s: %v", raw, err)
 		}

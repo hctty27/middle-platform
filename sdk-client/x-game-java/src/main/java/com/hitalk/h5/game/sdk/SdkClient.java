@@ -104,19 +104,67 @@ public final class SdkClient {
      * @throws IOException 请求失败或登记结果未确认
      */
     public void registerOrder(String appId, String orderId, long amount, String attach) throws IOException {
-        registerOrderInternal(appId, orderId, amount, attach, null, null, null);
+        registerOrderInternal(appId, orderId, amount, attach, null);
     }
 
-    /** 订单所属游戏用户和区服；OpenID 可为空。 */
+    /** 订单身份信息；新规范使用 openId、roleId、originalServerId 及可选 currentServerId。 */
     public static final class OrderIdentity {
-        private final int userId;
-        private final int areaId;
+        private final boolean canonical;
         private final String openId;
+        private final String roleId;
+        private final String originalServerId;
+        private final String currentServerId;
+        private final Integer userId;
+        private final Integer areaId;
 
+        /** 新规范构造器（currentServerId 可选）。 */
+        public OrderIdentity(String openId, String roleId, String originalServerId) {
+            this(openId, roleId, originalServerId, null);
+        }
+
+        /** 新规范构造器；openId、roleId、originalServerId 必填，currentServerId 可选。 */
+        public OrderIdentity(String openId, String roleId, String originalServerId, String currentServerId) {
+            requireIdentityString(openId, 256);
+            requireIdentityString(roleId, 128);
+            requireIdentityString(originalServerId, 128);
+            if (currentServerId != null) {
+                requireIdentityString(currentServerId, 128);
+            }
+            this.canonical = true;
+            this.openId = openId;
+            this.roleId = roleId;
+            this.originalServerId = originalServerId;
+            this.currentServerId = currentServerId;
+            this.userId = null;
+            this.areaId = null;
+        }
+
+        /** @deprecated 仅兼容旧游戏服，请改用 {@link #OrderIdentity(String, String, String, String)}。 */
+        @Deprecated
         public OrderIdentity(int userId, int areaId, String openId) {
+            this.canonical = false;
             this.userId = userId;
             this.areaId = areaId;
             this.openId = openId;
+            this.roleId = null;
+            this.originalServerId = null;
+            this.currentServerId = null;
+        }
+
+        private static void requireIdentityString(String value, int maxBytes) {
+            if (value == null || value.isEmpty() || !value.equals(value.trim())) {
+                throw new IllegalArgumentException("订单身份不合法");
+            }
+            byte[] bytes = value.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            if (bytes.length > maxBytes) {
+                throw new IllegalArgumentException("订单身份不合法");
+            }
+            for (int i = 0; i < value.length(); i++) {
+                char c = value.charAt(i);
+                if (Character.isISOControl(c)) {
+                    throw new IllegalArgumentException("订单身份不合法");
+                }
+            }
         }
     }
 
@@ -126,11 +174,11 @@ public final class SdkClient {
         if (identity == null) {
             throw new IllegalArgumentException("订单身份不合法");
         }
-        registerOrderInternal(appId, orderId, amount, attach, identity.userId, identity.areaId, identity.openId);
+        registerOrderInternal(appId, orderId, amount, attach, identity);
     }
 
     private void registerOrderInternal(String appId, String orderId, long amount, String attach,
-                                       Integer userId, Integer areaId, String openId) throws IOException {
+                                       OrderIdentity identity) throws IOException {
         SdkValidation.requireOrderParams(orderId, amount, attach);
         String validAppId = SdkValidation.requireAppId(appId);
 
@@ -138,11 +186,20 @@ public final class SdkClient {
         body.put("game_order_id", orderId);
         body.put("amount", amount);
         body.put("attach", attach);
-        if (userId != null) {
-            body.put("user_id", userId);
-            body.put("area_id", areaId);
-            if (openId != null && !openId.trim().isEmpty()) {
-                body.put("open_id", openId);
+        if (identity != null) {
+            if (identity.canonical) {
+                body.put("open_id", identity.openId);
+                body.put("role_id", identity.roleId);
+                body.put("original_server_id", identity.originalServerId);
+                if (identity.currentServerId != null) {
+                    body.put("current_server_id", identity.currentServerId);
+                }
+            } else {
+                body.put("user_id", identity.userId);
+                body.put("area_id", identity.areaId);
+                if (identity.openId != null && !identity.openId.trim().isEmpty()) {
+                    body.put("open_id", identity.openId);
+                }
             }
         }
 

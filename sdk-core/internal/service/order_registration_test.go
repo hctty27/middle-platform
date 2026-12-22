@@ -131,48 +131,103 @@ func TestRegisterIdentityValidationAndIdempotency(t *testing.T) {
 	id := func(n int64) *int64 { return &n }
 	str := func(s string) *string { return &s }
 	cases := []struct {
-		name       string
-		user, area *int64
-		open       *string
-		valid      bool
+		name                             string
+		role, origSrv, currSrv, open     *string
+		user, area                       *int64
+		wantRole, wantOrig, wantCurr     *string
+		valid                            bool
 	}{
-		{"absent", nil, nil, nil, true}, {"pair", id(1), id(2147483647), nil, true},
-		{"empty open", id(1), id(2), str(""), false}, {"open without pair", nil, nil, str("x"), false},
-		{"user only", id(1), nil, nil, false}, {"area only", nil, id(1), nil, false},
-		{"zero", id(0), id(1), nil, false}, {"negative", id(1), id(-1), nil, false},
-		{"overflow", id(2147483648), id(1), nil, false},
-		{"space", id(1), id(1), str(" a"), false}, {"control", id(1), id(1), str("a\nb"), false},
-		{"256 bytes", id(1), id(1), str(strings.Repeat("é", 128)), true},
-		{"too long", id(1), id(1), str(strings.Repeat("é", 129)), false},
+		{"absent", nil, nil, nil, nil, nil, nil, nil, nil, nil, true},
+		{"canonical without current", str("r1"), str("s1"), nil, str("u1"), nil, nil, str("r1"), str("s1"), nil, true},
+		{"canonical with current", str("r1"), str("s1"), str("s2"), str("u1"), nil, nil, str("r1"), str("s1"), str("s2"), true},
+		{"canonical 128 bytes", str(strings.Repeat("é", 64)), str(strings.Repeat("a", 128)), str(strings.Repeat("b", 128)), str(strings.Repeat("é", 128)), nil, nil, str(strings.Repeat("é", 64)), str(strings.Repeat("a", 128)), str(strings.Repeat("b", 128)), true},
+		{"canonical role too long", str(strings.Repeat("a", 129)), str("s1"), nil, str("u1"), nil, nil, nil, nil, nil, false},
+		{"canonical orig too long", str("r1"), str(strings.Repeat("a", 129)), nil, str("u1"), nil, nil, nil, nil, nil, false},
+		{"canonical current too long", str("r1"), str("s1"), str(strings.Repeat("a", 129)), str("u1"), nil, nil, nil, nil, nil, false},
+		{"canonical missing open", str("r1"), str("s1"), nil, nil, nil, nil, nil, nil, nil, false},
+		{"canonical missing orig", str("r1"), nil, nil, str("u1"), nil, nil, nil, nil, nil, false},
+		{"canonical missing role", nil, str("s1"), nil, str("u1"), nil, nil, nil, nil, nil, false},
+		{"canonical current only", nil, nil, str("s2"), nil, nil, nil, nil, nil, nil, false},
+		{"canonical space", str(" r1"), str("s1"), nil, str("u1"), nil, nil, nil, nil, nil, false},
+		{"canonical control", str("r1"), str("s1\n"), nil, str("u1"), nil, nil, nil, nil, nil, false},
+		{"canonical empty current", str("r1"), str("s1"), str(""), str("u1"), nil, nil, nil, nil, nil, false},
+		{"mixed canonical and legacy", str("r1"), str("s1"), nil, str("u1"), id(1), id(2), nil, nil, nil, false},
+		{"mixed current and legacy", nil, nil, str("s2"), str("u1"), id(1), id(2), nil, nil, nil, false},
+		{"legacy pair", nil, nil, nil, nil, id(1), id(2147483647), str("1"), nil, str("2147483647"), true},
+		{"legacy with open", nil, nil, nil, str("u1"), id(1), id(2), str("1"), nil, str("2"), true},
+		{"empty open", nil, nil, nil, str(""), id(1), id(2), nil, nil, nil, false},
+		{"open without pair", nil, nil, nil, str("x"), nil, nil, nil, nil, nil, false},
+		{"user only", nil, nil, nil, nil, id(1), nil, nil, nil, nil, false},
+		{"area only", nil, nil, nil, nil, nil, id(1), nil, nil, nil, false},
+		{"zero", nil, nil, nil, nil, id(0), id(1), nil, nil, nil, false},
+		{"negative", nil, nil, nil, nil, id(1), id(-1), nil, nil, nil, false},
+		{"overflow", nil, nil, nil, nil, id(2147483648), id(1), nil, nil, nil, false},
+		{"space", nil, nil, nil, str(" a"), id(1), id(1), nil, nil, nil, false},
+		{"control", nil, nil, nil, str("a\nb"), id(1), id(1), nil, nil, nil, false},
+		{"256 bytes", nil, nil, nil, str(strings.Repeat("é", 128)), id(1), id(1), str("1"), nil, str("1"), true},
+		{"too long", nil, nil, nil, str(strings.Repeat("é", 129)), id(1), id(1), nil, nil, nil, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, _, orders, _, verified, req := prepareRegistrationTest(t, nil)
+			req.RoleID, req.OriginalServerID, req.CurrentServerID = tc.role, tc.origSrv, tc.currSrv
 			req.UserID, req.AreaID, req.OpenID = tc.user, tc.area, tc.open
 			err := svc.Register(context.Background(), "prod", registrationTestAppID, req, verified)
 			if tc.valid {
-				if err != nil || !orders.registered.SameIdentity(tc.user, tc.area, tc.open) {
-					t.Fatalf("registration: %v", err)
+				if err != nil || !orders.registered.SameIdentity(tc.wantRole, tc.wantOrig, tc.wantCurr, tc.open) {
+					t.Fatalf("registration: %v got=%+v", err, orders.registered)
 				}
 			} else if !errors.Is(err, ErrInvalidOrder) || orders.findCalls != 0 {
 				t.Fatalf("invalid identity accepted: %v", err)
 			}
 		})
 	}
-	base := model.Order{AppID: registrationTestAppID, GameID: 42, Env: "prod", GameOrderID: "order-001", Amount: 600, Attach: "purchase", UserID: id(1), AreaID: id(2), OpenID: str("original")}
+	base := model.Order{
+		AppID: registrationTestAppID, GameID: 42, Env: "prod", GameOrderID: "order-001", Amount: 600, Attach: "purchase",
+		RoleID: str("1"), OriginalServerID: nil, CurrentServerID: str("2"), OpenID: str("original"),
+	}
 	for _, tc := range []struct {
-		name       string
-		user, area *int64
-		open       *string
-		match      bool
+		name                         string
+		role, origSrv, currSrv, open *string
+		user, area                   *int64
+		match                        bool
 	}{
-		{"equal", id(1), id(2), str("original"), true}, {"missing pair", nil, nil, nil, false},
-		{"user changed", id(2), id(2), str("original"), false}, {"area changed", id(1), id(3), str("original"), false},
-		{"open absent", id(1), id(2), nil, false}, {"open changed", id(1), id(2), str("x"), false},
+		{"legacy equal", nil, nil, nil, str("original"), id(1), id(2), true},
+		{"missing pair", nil, nil, nil, nil, nil, nil, false},
+		{"user changed", nil, nil, nil, str("original"), id(2), id(2), false},
+		{"area changed", nil, nil, nil, str("original"), id(1), id(3), false},
+		{"open absent", nil, nil, nil, nil, id(1), id(2), false},
+		{"open changed", nil, nil, nil, str("x"), id(1), id(2), false},
+		{"canonical differs by orig server", str("1"), str("s1"), str("2"), str("original"), nil, nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, _, _, _, verified, req := prepareRegistrationTest(t, &base)
+			req.RoleID, req.OriginalServerID, req.CurrentServerID = tc.role, tc.origSrv, tc.currSrv
 			req.UserID, req.AreaID, req.OpenID = tc.user, tc.area, tc.open
+			err := svc.Register(context.Background(), "prod", registrationTestAppID, req, verified)
+			if tc.match && err != nil || !tc.match && !errors.Is(err, model.ErrOrderConflict) {
+				t.Fatalf("unexpected result: %v", err)
+			}
+		})
+	}
+	canonicalBase := model.Order{
+		AppID: registrationTestAppID, GameID: 42, Env: "prod", GameOrderID: "order-001", Amount: 600, Attach: "purchase",
+		RoleID: str("r1"), OriginalServerID: str("s1"), CurrentServerID: str("s2"), OpenID: str("u1"),
+	}
+	for _, tc := range []struct {
+		name                         string
+		role, origSrv, currSrv, open *string
+		match                        bool
+	}{
+		{"canonical equal", str("r1"), str("s1"), str("s2"), str("u1"), true},
+		{"canonical current changed", str("r1"), str("s1"), str("s3"), str("u1"), false},
+		{"canonical current omitted", str("r1"), str("s1"), nil, str("u1"), false},
+		{"canonical orig changed", str("r1"), str("s9"), str("s2"), str("u1"), false},
+		{"canonical role changed", str("r2"), str("s1"), str("s2"), str("u1"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _, _, _, verified, req := prepareRegistrationTest(t, &canonicalBase)
+			req.RoleID, req.OriginalServerID, req.CurrentServerID, req.OpenID = tc.role, tc.origSrv, tc.currSrv, tc.open
 			err := svc.Register(context.Background(), "prod", registrationTestAppID, req, verified)
 			if tc.match && err != nil || !tc.match && !errors.Is(err, model.ErrOrderConflict) {
 				t.Fatalf("unexpected result: %v", err)

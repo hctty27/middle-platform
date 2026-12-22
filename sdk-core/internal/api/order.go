@@ -167,7 +167,7 @@ func registerOrderRoutes(mux *http.ServeMux, svc OrderAPI, options RouterOptions
 			return
 		}
 		var req model.RegisterOrder
-		if err = decodeOrderJSON(raw, []string{"game_order_id", "amount", "attach"}, &req, "user_id", "area_id", "open_id"); err != nil {
+		if err = decodeOrderJSON(raw, []string{"game_order_id", "amount", "attach"}, &req, "role_id", "original_server_id", "current_server_id", "open_id", "user_id", "area_id"); err != nil {
 			logInvalidOrderRequest(r, env, appid, orderDecodeFailureReason(err))
 			orderError(w, err)
 			return

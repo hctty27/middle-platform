@@ -2,6 +2,7 @@ package model
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -20,54 +21,106 @@ var (
 
 // RegisterOrder 是游戏服提交的订单登记内容，金额单位为分。
 type RegisterOrder struct {
-	GameOrderID string  `json:"game_order_id"`
-	Amount      int64   `json:"amount"`
-	Attach      string  `json:"attach"`
-	UserID      *int64  `json:"user_id"`
-	AreaID      *int64  `json:"area_id"`
-	OpenID      *string `json:"open_id"`
+	GameOrderID      string  `json:"game_order_id"`
+	Amount           int64   `json:"amount"`
+	Attach           string  `json:"attach"`
+	RoleID           *string `json:"role_id"`
+	OriginalServerID *string `json:"original_server_id"`
+	CurrentServerID  *string `json:"current_server_id"`
+	OpenID           *string `json:"open_id"`
+	// 过渡期兼容旧游戏服：映射为 role_id 与 current_server_id，禁止与新字段混传。
+	UserID *int64 `json:"user_id"`
+	AreaID *int64 `json:"area_id"`
 }
 
-// ValidIdentity requires both positive signed-32-bit IDs or neither. OpenID
-// can only be supplied together with the pair and must be nonempty.
+func validIdentityString(value *string, maxBytes int) bool {
+	if value == nil {
+		return false
+	}
+	s := *value
+	return len(s) > 0 && len(s) <= maxBytes && utf8.ValidString(s) &&
+		strings.TrimSpace(s) == s && strings.IndexFunc(s, unicode.IsControl) < 0
+}
+
+// ValidIdentity validates three mutually exclusive forms:
+//  1. Absent: all six identity fields are nil (legacy 4-arg caller).
+//  2. Canonical: open_id, role_id, original_server_id are valid non-empty strings,
+//     optional current_server_id if present is a valid non-empty string, and user_id/area_id are nil.
+//  3. Legacy: user_id and area_id are both positive signed-32-bit integers,
+//     optional open_id if present is a valid non-empty string, and role_id/original_server_id/current_server_id are nil.
 func (r RegisterOrder) ValidIdentity() bool {
-	if (r.UserID == nil) != (r.AreaID == nil) || (r.OpenID != nil && r.UserID == nil) {
+	hasCanonical := r.RoleID != nil || r.OriginalServerID != nil || r.CurrentServerID != nil
+	hasLegacy := r.UserID != nil || r.AreaID != nil
+	if hasCanonical && hasLegacy {
 		return false
 	}
-	if r.OpenID != nil && (len(*r.OpenID) == 0 || len(*r.OpenID) > 256 || !utf8.ValidString(*r.OpenID) || strings.TrimSpace(*r.OpenID) != *r.OpenID || strings.IndexFunc(*r.OpenID, unicode.IsControl) >= 0) {
+	if !hasCanonical && !hasLegacy {
+		return r.OpenID == nil
+	}
+	if hasCanonical {
+		if !validIdentityString(r.OpenID, 256) ||
+			!validIdentityString(r.RoleID, 128) ||
+			!validIdentityString(r.OriginalServerID, 128) {
+			return false
+		}
+		if r.CurrentServerID != nil && !validIdentityString(r.CurrentServerID, 128) {
+			return false
+		}
+		return true
+	}
+	// Legacy form.
+	if (r.UserID == nil) != (r.AreaID == nil) {
 		return false
 	}
-	return r.UserID == nil || (*r.UserID > 0 && *r.UserID <= 2147483647 && *r.AreaID > 0 && *r.AreaID <= 2147483647)
+	if r.OpenID != nil && !validIdentityString(r.OpenID, 256) {
+		return false
+	}
+	return *r.UserID > 0 && *r.UserID <= 2147483647 && *r.AreaID > 0 && *r.AreaID <= 2147483647
+}
+
+// NormalizedIdentity returns the canonical string identity tuple to persist.
+// Legacy user_id/area_id are converted to role_id/current_server_id with nil original_server_id.
+func (r RegisterOrder) NormalizedIdentity() (roleID, originalServerID, currentServerID, openID *string) {
+	if r.UserID != nil && r.AreaID != nil {
+		role := strconv.FormatInt(*r.UserID, 10)
+		server := strconv.FormatInt(*r.AreaID, 10)
+		return &role, nil, &server, r.OpenID
+	}
+	return r.RoleID, r.OriginalServerID, r.CurrentServerID, r.OpenID
 }
 
 func equalOptional[T comparable](a, b *T) bool {
 	return a == nil && b == nil || a != nil && b != nil && *a == *b
 }
 
-// SameIdentity compares both presence and value.
-func (o Order) SameIdentity(userID, areaID *int64, openID *string) bool {
-	return equalOptional(o.UserID, userID) && equalOptional(o.AreaID, areaID) && equalOptional(o.OpenID, openID)
+// SameIdentity compares both presence and value for all canonical identity fields.
+func (o Order) SameIdentity(roleID, originalServerID, currentServerID, openID *string) bool {
+	return equalOptional(o.RoleID, roleID) &&
+		equalOptional(o.OriginalServerID, originalServerID) &&
+		equalOptional(o.CurrentServerID, currentServerID) &&
+		equalOptional(o.OpenID, openID)
 }
 
 // Order 是 game_order 表的订单快照，支付与通知状态独立保存。
 type Order struct {
-	ID              int64
-	AppID           string
-	GameID          int64
-	Env             string
-	GameOrderID     string
-	Amount          int64
-	Attach          string
-	UserID          *int64
-	AreaID          *int64
-	OpenID          *string
-	GameNotifyURL   string
-	PlatformOrderNo string
-	PaidAt          time.Time
-	PaymentStatus   uint8
-	NotifyStatus    uint8
-	NotifyAttempts  int
-	NextNotifyAt    time.Time
+	ID               int64
+	AppID            string
+	GameID           int64
+	Env              string
+	GameOrderID      string
+	Amount           int64
+	Attach           string
+	RoleID           *string
+	OriginalServerID *string
+	CurrentServerID  *string
+	OpenID           *string
+	GameNotifyURL    string
+	PlatformOrderNo  string
+	PaidAt           time.Time
+	PaymentStatus    uint8
+	NotifyStatus     uint8
+	NotifyAttempts   int
+	NextNotifyAt     time.Time
 }
 
 // NotifyCandidate 仅用于调度预览，不表示已取得订单租约。

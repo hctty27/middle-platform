@@ -817,14 +817,14 @@
             "format": "int64",
             "minimum": 1,
             "maximum": 2147483647,
-            "description": "可选；必须与 area_id 同时提供。用户 ID，正整数，范围 1–2147483647。"
+            "description": "兼容过渡字段（Deprecated）；旧游戏服用户/角色 ID，必须与 area_id 同时提供且不得与 role_id/original_server_id/current_server_id 混传，范围 1–2147483647。"
           },
           "area_id": {
             "type": "integer",
             "format": "int64",
             "minimum": 1,
             "maximum": 2147483647,
-            "description": "可选；必须与 user_id 同时提供。下单渠道区服 ID，正整数，范围 1–2147483647。"
+            "description": "兼容过渡字段（Deprecated）；旧游戏服下单渠道区服 ID，必须与 user_id 同时提供且不得与 role_id/original_server_id/current_server_id 混传，范围 1–2147483647。"
           },
           "open_id": {
             "type": "string",
@@ -832,10 +832,76 @@
             "x-maxBytes": 256,
             "x-noLeadingOrTrailingWhitespace": true,
             "x-rejectControlCharacters": true,
-            "description": "可选；只能与 user_id、area_id 一同提供。必须为非空、有效 UTF-8 字符串，最多 256 UTF-8 字节，不得包含首尾空白或控制字符。"
+            "description": "新规范必填（与 role_id、original_server_id 同传）；兼容旧格式时可选（只能与 user_id、area_id 同传）。非空有效 UTF-8 字符串，最多 256 UTF-8 字节，不得包含首尾空白或控制字符。"
+          },
+          "role_id": {
+            "type": "string",
+            "minLength": 1,
+            "x-maxBytes": 128,
+            "x-noLeadingOrTrailingWhitespace": true,
+            "x-rejectControlCharacters": true,
+            "description": "新规范必填；角色 ID，非空有效 UTF-8 字符串，最多 128 UTF-8 字节，不得包含首尾空白或控制字符。须与 open_id、original_server_id 同时提供，禁止与 user_id/area_id 混传。"
+          },
+          "original_server_id": {
+            "type": "string",
+            "minLength": 1,
+            "x-maxBytes": 128,
+            "x-noLeadingOrTrailingWhitespace": true,
+            "x-rejectControlCharacters": true,
+            "description": "新规范必填；创角原始区服 ID（合服不变），非空有效 UTF-8 字符串，最多 128 UTF-8 字节，不得包含首尾空白或控制字符。须与 open_id、role_id 同时提供，禁止与 user_id/area_id 混传。"
+          },
+          "current_server_id": {
+            "type": "string",
+            "minLength": 1,
+            "x-maxBytes": 128,
+            "x-noLeadingOrTrailingWhitespace": true,
+            "x-rejectControlCharacters": true,
+            "description": "可选；下单时当前区服 ID（合服可变）。若提供则须为非空有效 UTF-8 字符串，最多 128 UTF-8 字节，不得包含首尾空白或控制字符；只能与新规范字段一同提供。"
           }
         },
         "allOf": [
+          {
+            "if": {
+              "anyOf": [
+                {
+                  "required": [
+                    "role_id"
+                  ]
+                },
+                {
+                  "required": [
+                    "original_server_id"
+                  ]
+                },
+                {
+                  "required": [
+                    "current_server_id"
+                  ]
+                }
+              ]
+            },
+            "then": {
+              "required": [
+                "open_id",
+                "role_id",
+                "original_server_id"
+              ],
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "user_id"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "area_id"
+                    ]
+                  }
+                ]
+              }
+            }
+          },
           {
             "if": {
               "required": [
@@ -864,7 +930,12 @@
             "if": {
               "required": [
                 "open_id"
-              ]
+              ],
+              "not": {
+                "required": [
+                  "role_id"
+                ]
+              }
             },
             "then": {
               "required": [
@@ -1061,7 +1132,7 @@
             "minLength": 1,
             "maxLength": 128,
             "x-maxBytes": 128,
-            "pattern": "^(?!(chat|login|offline|efficient_create_role|role_create|role_active|role_login|role_offline|role_create_effective|role_level_up|role_chat)$).+",
+            "pattern": "^(?!(chat|login|offline|efficient_create_role|role_create|role_active|role_login|role_offline|role_create_effective|role_level_up|role_stage_pass|role_chat)$).+",
             "description": "普通自定义事件名，非空，最多 128 UTF-8 字节，首尾不能有空白；已登记标准事件名不可重复定义。"
           },
           "ext": {
@@ -2277,6 +2348,55 @@
             "additionalProperties": false,
             "required": [
               "event",
+              "event_time_ms",
+              "ext"
+            ],
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "role_stage_pass"
+              },
+              "event_time_ms": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 1,
+                "description": "事件实际发生时间，Unix 毫秒；不同于签名头的秒。"
+              },
+              "ext": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "role",
+                  "stage_id"
+                ],
+                "properties": {
+                  "role": {
+                    "$ref": "#/components/schemas/StandardRole"
+                  },
+                  "stage_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "通关/到达的关卡 ID，非空非空白字符串。"
+                  },
+                  "stage_name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "关卡展示名，可选非空非空白字符串；无值时省略，不传 null。"
+                  },
+                  "previous_stage_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "上一关卡 ID，可选非空非空白字符串；无值时省略，不传 null。"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "event",
               "ext",
               "event_time_ms"
             ],
@@ -2431,6 +2551,6 @@
     "订单、用户核验、角色查询、区服查询和封解禁拒绝未知字段及重复字段。",
     "事件 ext 按事件配置或内置旧协议校验；订阅消息 Body 不由中台逐项校验平台字段。",
     "x-maxBytes 表示 UTF-8 字节上限；JSON Schema maxLength 按 Unicode 字符计数。",
-    "订单登记可选 user_id、area_id 必须成对提供，均为 1–2147483647 的正整数；open_id 只能随二者一起提供，且必须为非空、最多 256 UTF-8 字节、无首尾空白及控制字符。缺失时省略，不能传 null；身份字段不进入发货通知。"
+    "订单登记新规范要求 open_id、role_id、original_server_id 同时提供（均为非空 UTF-8 字符串，无首尾空白及控制字符；open_id 最多 256 字节，role_id/original_server_id 最多 128 字节），current_server_id 可选（若提供则同规则）。过渡期仍兼容旧格式 user_id、area_id 成对提供（均为 1–2147483647 的正整数，可选 open_id）或全部省略；禁止新旧字段混传，缺失时省略，不能传 null；身份字段不进入发货通知。"
   ]
 }

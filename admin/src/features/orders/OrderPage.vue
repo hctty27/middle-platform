@@ -19,8 +19,9 @@ interface Order {
   paidAt: string | null
 }
 interface Detail extends Order {
-  userId: number | null
-  areaId: number | null
+  roleId: string | null
+  originalServerId: string | null
+  currentServerId: string | null
   openId: string | null
   attach: string
   lastNotifyAt: string | null
@@ -351,8 +352,9 @@ onBeforeUnmount(() => { ++listSeq; ++statSeq; ++detailSeq; listController?.abort
       <div v-loading="detailLoading">
         <el-descriptions v-if="detail" border :column="1">
           <el-descriptions-item label="游戏订单号"><span class="mp-mono">{{ detail.gameOrderId }}</span></el-descriptions-item>
-          <el-descriptions-item label="用户 ID"><span class="mp-mono">{{ detail.userId ?? '—' }}</span></el-descriptions-item>
-          <el-descriptions-item label="渠道区服 ID"><span class="mp-mono">{{ detail.areaId ?? '—' }}</span></el-descriptions-item>
+          <el-descriptions-item label="角色 ID"><span class="mp-mono">{{ detail.roleId ?? '—' }}</span></el-descriptions-item>
+          <el-descriptions-item label="原始区服 ID"><span class="mp-mono">{{ detail.originalServerId ?? '—' }}</span></el-descriptions-item>
+          <el-descriptions-item label="当前区服 ID"><span class="mp-mono">{{ detail.currentServerId ?? '—' }}</span></el-descriptions-item>
           <el-descriptions-item label="OpenID"><span class="mp-mono">{{ detail.openId ?? '—' }}</span></el-descriptions-item>
           <el-descriptions-item label="平台订单号"><span class="mp-mono">{{ detail.platformOrderNo || '—' }}</span></el-descriptions-item>
           <el-descriptions-item label="渠道 / 环境"><span class="mp-code">{{ detail.appid }}</span> / {{ envLabel[detail.env] }}</el-descriptions-item>

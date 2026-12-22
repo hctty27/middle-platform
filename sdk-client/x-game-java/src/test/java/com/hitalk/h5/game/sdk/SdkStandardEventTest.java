@@ -237,10 +237,11 @@ public class SdkStandardEventTest {
             client.reportEvent("app001", SdkEvent.roleCreateEffective(role, 1L, 1793700000123L));
             client.reportEvent("app001", SdkEvent.roleActive(role, 80L, 1793700000456L, SdkFamily.ofNullable(9, "星辰")));
             client.reportEvent("app001", SdkEvent.roleLevelUp(role, 11, 1793700000600L));
+            client.reportEvent("app001", SdkEvent.roleStagePass(role, "100105", "第一章-第5关", "100104", 1793700000650L));
             Map<String, Object> serverResp = client.reportServerEvent("xl", "cn", "s1",
                     SdkEvent.serverOpen(1, "一区", false, 1793700000789L));
 
-            assertEquals(3, eventBodies.size());
+            assertEquals(4, eventBodies.size());
             Map<?, ?> first = SdkJson.parseMap(eventBodies.get(0));
             assertEquals("role_create_effective", first.get("event"));
             assertTrue(((Map<?, ?>) first.get("ext")).get("effective_value") instanceof Number);
@@ -253,6 +254,30 @@ public class SdkStandardEventTest {
             assertEquals("role_level_up", third.get("event"));
             assertEquals(11, ((Number) ((Map<?, ?>) third.get("ext")).get("previous_level")).intValue());
             assertEquals(12, ((Number) ((Map<?, ?>) ((Map<?, ?>) third.get("ext")).get("role")).get("role_level")).intValue());
+
+            Map<?, ?> fourth = SdkJson.parseMap(eventBodies.get(3));
+            assertEquals("role_stage_pass", fourth.get("event"));
+            Map<?, ?> stageExt = (Map<?, ?>) fourth.get("ext");
+            assertEquals("100105", stageExt.get("stage_id"));
+            assertEquals("第一章-第5关", stageExt.get("stage_name"));
+            assertEquals("100104", stageExt.get("previous_stage_id"));
+
+            SdkEvent minimalStage = SdkEvent.roleStagePass(role, "100106", 1793700000660L);
+            assertEquals("100106", minimalStage.getExt().get("stage_id"));
+            assertFalse(minimalStage.getExt().containsKey("stage_name"));
+            assertFalse(minimalStage.getExt().containsKey("previous_stage_id"));
+            for (String[] bad : new String[][]{
+                    {null, null, null},
+                    {"  ", null, null},
+                    {"100106", " ", null},
+                    {"100106", null, ""}
+            }) {
+                try {
+                    SdkEvent.roleStagePass(role, bad[0], bad[1], bad[2], 1793700000660L);
+                    fail("expected IllegalArgumentException for roleStagePass");
+                } catch (IllegalArgumentException expected) {
+                }
+            }
 
             assertEquals(1, serverBodies.size());
             assertEquals(1, ((Number) serverResp.get("success")).intValue());

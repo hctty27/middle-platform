@@ -252,11 +252,14 @@ Host: api.example.com
 <tr><td><code>game_order_id</code></td><td>string</td><td>是</td><td>匹配 <code>^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$</code>；同一 AppID 下跨环境唯一</td></tr>
 <tr><td><code>amount</code></td><td>integer / int64</td><td>是</td><td>金额，单位分；范围 1–9007199254740991</td></tr>
 <tr><td><code>attach</code></td><td>string</td><td>是</td><td>透传数据，允许空字符串，最大 4096 UTF-8 字节</td></tr>
-<tr><td><code>user_id</code></td><td>integer / int64</td><td>否</td><td>用户 ID；必须与 <code>area_id</code> 同时提供，范围 1–2147483647</td></tr>
-<tr><td><code>area_id</code></td><td>integer / int64</td><td>否</td><td>下单渠道区服 ID；必须与 <code>user_id</code> 同时提供，范围 1–2147483647</td></tr>
-<tr><td><code>open_id</code></td><td>string</td><td>否</td><td>只能与 <code>user_id</code>、<code>area_id</code> 一同提供；非空，最大 256 UTF-8 字节，不得包含首尾空白或控制字符</td></tr>
+<tr><td><code>open_id</code></td><td>string</td><td>新规范必填</td><td>渠道用户 ID；非空，最大 256 UTF-8 字节，不得包含首尾空白或控制字符。兼容旧格式时可选</td></tr>
+<tr><td><code>role_id</code></td><td>string</td><td>新规范必填</td><td>角色 ID；非空，最大 128 UTF-8 字节，不得包含首尾空白或控制字符；须与 <code>open_id</code>、<code>original_server_id</code> 同传</td></tr>
+<tr><td><code>original_server_id</code></td><td>string</td><td>新规范必填</td><td>创角原始区服 ID（合服不变）；非空，最大 128 UTF-8 字节，不得包含首尾空白或控制字符</td></tr>
+<tr><td><code>current_server_id</code></td><td>string</td><td>否</td><td>下单时当前区服 ID（合服可变）；若提供则须非空，最大 128 UTF-8 字节，不得包含首尾空白或控制字符</td></tr>
+<tr><td><code>user_id</code></td><td>integer / int64</td><td>兼容过渡</td><td>旧格式用户/角色 ID；必须与 <code>area_id</code> 同时提供且不得与新字段混传，范围 1–2147483647</td></tr>
+<tr><td><code>area_id</code></td><td>integer / int64</td><td>兼容过渡</td><td>旧格式下单渠道区服 ID；必须与 <code>user_id</code> 同时提供且不得与新字段混传，范围 1–2147483647</td></tr>
 </tbody></table></div>
-<p><code>user_id</code> 与 <code>area_id</code> 必须同时提供或同时省略；<code>open_id</code> 只能在两者都提供时出现，且不能为空。可选字段缺失时省略，不得传 <code>null</code>；这些身份字段仅用于订单详情，不会加入发货通知。</p>
+<p>新规范要求 <code>open_id</code>、<code>role_id</code>、<code>original_server_id</code> 同时提供（<code>current_server_id</code> 可选）；过渡期仍兼容旧格式 <code>user_id</code> + <code>area_id</code>（可选 <code>open_id</code>）或全部省略，禁止新旧字段混传。可选字段缺失时省略，不得传 <code>null</code>；这些身份字段仅用于订单详情与运营分析，不会加入发货通知。</p>
 <p>Body 最大 64 KiB；拒绝查询参数、重复字段、未知字段和 <code>null</code>。签名必须使用实际发送的原始 JSON 字节。</p>
 <h3>请求示例</h3><div class="codebox"><div class="codehead"><span>HTTP</span><button class="copy" type="button" aria-label="复制示例">复制</button></div><pre><code>POST /api/core/orders/test/110006 HTTP/1.1
 Host: api.example.com
@@ -266,13 +269,13 @@ x-timestamp: 1793700000
 x-nonce: 0123456789abcdef
 x-signature: &lt;使用 gameSecret 计算的 HMAC-SHA-256 小写签名&gt;
 
-{"game_order_id":"G100","amount":600,"attach":"roleId=1"}</code></pre></div>
+{"game_order_id":"G100","amount":600,"attach":"roleId=1","open_id":"u1001","role_id":"r1001","original_server_id":"s1","current_server_id":"s1"}</code></pre></div>
 <h3>成功响应</h3><div class="codebox"><div class="codehead"><span>JSON</span><button class="copy" type="button" aria-label="复制示例">复制</button></div><pre><code>{
   "code": 0,
   "message": "success",
   "data": {"game_order_id":"G100","registration_status":"REGISTERED"}
 }</code></pre></div>
-<ul class="points"><li>同一 AppID 下相同参数重复登记为幂等成功；若环境、金额、attach 或可选身份字段（user_id、area_id、open_id）的存在状态或值不一致，返回 HTTP 409。</li><li>平台支付回调由 Core 接收，游戏端不要直接请求平台支付回调路由。</li></ul>
+<ul class="points"><li>同一 AppID 下相同参数重复登记为幂等成功；若环境、金额、attach 或身份字段（规范化后的 role_id、original_server_id、current_server_id、open_id）的存在状态或值不一致，返回 HTTP 409。</li><li>平台支付回调由 Core 接收，游戏端不要直接请求平台支付回调路由。</li></ul>
 <div class="notice warn">不能把 <code>REGISTERED</code> 当成发货依据；只有收到支付成功后的发货通知才能发放道具或货币。</div></section><section id="g-delivery" class="section"><div class="section-title"><h2>接收充值发货通知</h2></div><div class="summary">SDK Core 向游戏的固定通知地址 POST</div><div class="route"><span class="verb post">POST</span><code>{region.config.payNotifyUrl}</code></div>
 <p>支付平台通知 Core 成功且订单允许自动发货或已人工确认后，Core 异步向登记时保存的 <code>payNotifyUrl</code> 发货。此地址由游戏方提供，不是中台固定 API 路径；配置 URL 必须为 HTTP/HTTPS，不得包含查询串或片段，最大 1024 字节。</p>
 <h3>请求 Header</h3><p>包含 <code>Content-Type: application/json</code>、<code>x-app-id</code>、<code>x-timestamp</code>、<code>x-nonce</code>、<code>x-signature</code>。签名使用 <code>gameSecret</code>，时间窗口为前后 5 分钟。</p>
@@ -303,9 +306,9 @@ Content-Type: text/plain
 </tbody></table></div>
 <h3>唯一请求协议</h3>
 <p>Body 顶层必须且只能包含 <code>event</code>、<code>event_time_ms</code>、<code>ext</code>。<code>event_time_ms</code> 是正 int64 Unix 毫秒，表示事件实际发生时间。旧事件名、旧 event/ext 结构、旧主时间字段、旧 family.id/name 和字符串 active_value 均不再兼容；请求不符合新协议返回 HTTP 400。所有事件必须在中台登记并启用；需要转发渠道时配置目标平台映射，仅归档事件需在渠道包开启归档。未登记事件不透传。</p>
-<p>标准事件名：<code>role_login</code>、<code>role_create</code>、<code>role_offline</code>、<code>role_create_effective</code>、<code>role_active</code>、<code>role_level_up</code>、<code>role_chat</code>。新增自定义事件也必须携带 <code>event_time_ms</code>，并先在事件管理中登记 Schema 和平台映射。</p>
+<p>标准事件名：<code>role_login</code>、<code>role_create</code>、<code>role_offline</code>、<code>role_create_effective</code>、<code>role_active</code>、<code>role_level_up</code>、<code>role_stage_pass</code>、<code>role_chat</code>。新增自定义事件也必须携带 <code>event_time_ms</code>，并先在事件管理中登记 Schema 和平台映射。</p>
 <h3>角色事件</h3>
-<p>六类角色事件的 <code>ext.role</code> 使用统一字段：必填非空字符串 <code>open_id</code>、<code>role_id</code>、<code>role_name</code>、<code>original_server_id</code>、<code>original_server_name</code>；可选字段包括 <code>role_level</code>（其中 <code>role_level</code> 在 <code>role_level_up</code> 中必填）、<code>vip_level</code>、<code>profession_id</code>、<code>profession_name</code>、<code>reincarnation_level</code>、<code>recharge_total_cent</code>（单位分）、<code>ip</code>。可选字段无真实值时省略，不传 null。<code>family</code> 使用 <code>family_id</code>、<code>family_name</code>。</p>
+<p>七类角色事件的 <code>ext.role</code> 使用统一字段：必填非空字符串 <code>open_id</code>、<code>role_id</code>、<code>role_name</code>、<code>original_server_id</code>、<code>original_server_name</code>；可选字段包括 <code>role_level</code>（其中 <code>role_level</code> 在 <code>role_level_up</code> 中必填）、<code>vip_level</code>、<code>profession_id</code>、<code>profession_name</code>、<code>reincarnation_level</code>、<code>recharge_total_cent</code>（单位分）、<code>ip</code>。可选字段无真实值时省略，不传 null。<code>family</code> 使用 <code>family_id</code>、<code>family_name</code>。</p>
 <div class="table-wrap"><table><thead><tr><th>event</th><th>ext 字段</th><th>规则</th></tr></thead><tbody>
 <tr><td><code>role_login</code></td><td><code>role</code>、<code>family</code></td><td>role 必填，family 可选</td></tr>
 <tr><td><code>role_create</code></td><td><code>role</code>、<code>os</code>、<code>device_brand</code></td><td>role 必填，其余可选</td></tr>
@@ -313,6 +316,7 @@ Content-Type: text/plain
 <tr><td><code>role_create_effective</code></td><td><code>role</code>、<code>effective_value</code></td><td>role 必填；effective_value 可选非负整数，省略默认 1，显式 0 保留</td></tr>
 <tr><td><code>role_active</code></td><td><code>role</code>、<code>active_value</code>、<code>family</code></td><td>role、非负整数 active_value 必填；family 可选</td></tr>
 <tr><td><code>role_level_up</code></td><td><code>role</code>、<code>previous_level</code></td><td>role 必填且其中的 role_level 必填（非负整数）；previous_level 可选（非负整数，升级前等级）。默认仅归档不转发渠道（V0040）</td></tr>
+<tr><td><code>role_stage_pass</code></td><td><code>role</code>、<code>stage_id</code>、<code>stage_name</code>、<code>previous_stage_id</code></td><td>role 与非空字符串 stage_id 必填；stage_name、previous_stage_id 可选（非空字符串）。默认仅归档不转发渠道（V0042）</td></tr>
 </tbody></table></div>
 <h3>聊天事件</h3>
 <p>聊天统一使用 <code>event: "role_chat"</code>。<code>ext</code> 必填 <code>chat_type</code>、<code>content</code>、<code>sender</code>。chat_type 支持 family、private、local、cross_server；private 必须传 recipient，不得传 family；family 必须传 family（family_id、family_name），不得传 recipient；local/cross_server 两者都不得传。sender 必填角色身份字段及非负整数 role_level、vip_level。message_id 可选，不用于中台自动去重。</p>
@@ -1018,8 +1022,9 @@ Content-Type: application/json
     &quot;createdAt&quot;: &quot;2026-11-17T02:30:00Z&quot;,
     &quot;paidAt&quot;: &quot;2026-11-17T02:35:00Z&quot;,
     &quot;attach&quot;: &quot;role=1001&quot;,
-    &quot;userId&quot;: 1001,
-    &quot;areaId&quot;: 1,
+    &quot;roleId&quot;: &quot;1001&quot;,
+    &quot;originalServerId&quot;: &quot;s1&quot;,
+    &quot;currentServerId&quot;: &quot;s1&quot;,
     &quot;openId&quot;: &quot;user123&quot;,
     &quot;lastNotifyAt&quot;: &quot;2026-11-17T02:36:00Z&quot;,
     &quot;notifySuccessAt&quot;: null,
@@ -1028,7 +1033,7 @@ Content-Type: application/json
   }
 }</code></pre></div>
 <h3>响应字段（data）</h3>
-<div class="table-wrap"><table><thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead><tbody><tr><td><code>id</code></td><td>string</td><td>订单内部主键，十进制字符串，不要转换为 JavaScript Number</td></tr><tr><td><code>gameId</code></td><td>integer (int64)</td><td>登记时所属游戏节点 ID</td></tr><tr><td><code>appid</code></td><td>string</td><td>渠道包 AppID</td></tr><tr><td><code>env</code></td><td>string</td><td>prod / test；历史订单可能保留 review</td></tr><tr><td><code>gameOrderId</code></td><td>string</td><td>游戏订单号</td></tr><tr><td><code>platformOrderNo</code></td><td>string</td><td>平台订单号，未绑定时为空字符串</td></tr><tr><td><code>amount</code></td><td>integer (int64)</td><td>原始下单金额，人民币分</td></tr><tr><td><code>paidAmount</code></td><td>integer (int64) / null</td><td>平台回调实际支付金额，人民币分；未支付时 null</td></tr><tr><td><code>paymentStatus</code></td><td>integer</td><td>0 未支付；1 已支付</td></tr><tr><td><code>notifyStatus</code></td><td>integer</td><td>0 待通知；1 成功；2 失败；3 待人工发货；4 禁止发货。未支付时 0 表示未触发通知</td></tr><tr><td><code>notifyAttempts</code></td><td>integer</td><td>通知任务领取/尝试次数，手动调度本身不增加</td></tr><tr><td><code>createdAt</code></td><td>string (RFC3339)</td><td>订单登记时间 UTC</td></tr><tr><td><code>paidAt</code></td><td>string (RFC3339) / null</td><td>支付完成 UTC 时间，未支付时 null</td></tr><tr><td><code>attach</code></td><td>string</td><td>订单登记时的原始透传字符串，可为空</td></tr><tr><td><code>userId</code></td><td>integer / null</td><td>登记时的用户 ID，缺失时为 null</td></tr><tr><td><code>areaId</code></td><td>integer / null</td><td>登记时的下单渠道区服 ID，缺失时为 null</td></tr><tr><td><code>openId</code></td><td>string / null</td><td>登记时的用户开放标识；登记时若提供则必须非空，缺失时为 null</td></tr><tr><td><code>lastNotifyAt</code></td><td>string (RFC3339) / null</td><td>最近通知领取/开始 UTC 时间；未领取时 null</td></tr><tr><td><code>notifySuccessAt</code></td><td>string (RFC3339) / null</td><td>首次通知成功 UTC 时间；未成功时 null</td></tr><tr><td><code>nextNotifyAt</code></td><td>string (RFC3339) / null</td><td>下次计划执行或租约到期 UTC 时间；无计划时 null</td></tr><tr><td><code>lastNotifyError</code></td><td>string</td><td>最近脱敏通知错误；状态 3 为暂停原因，状态 4 为禁止原因，无内容时为空字符串</td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>字段</th><th>类型</th><th>说明</th></tr></thead><tbody><tr><td><code>id</code></td><td>string</td><td>订单内部主键，十进制字符串，不要转换为 JavaScript Number</td></tr><tr><td><code>gameId</code></td><td>integer (int64)</td><td>登记时所属游戏节点 ID</td></tr><tr><td><code>appid</code></td><td>string</td><td>渠道包 AppID</td></tr><tr><td><code>env</code></td><td>string</td><td>prod / test；历史订单可能保留 review</td></tr><tr><td><code>gameOrderId</code></td><td>string</td><td>游戏订单号</td></tr><tr><td><code>platformOrderNo</code></td><td>string</td><td>平台订单号，未绑定时为空字符串</td></tr><tr><td><code>amount</code></td><td>integer (int64)</td><td>原始下单金额，人民币分</td></tr><tr><td><code>paidAmount</code></td><td>integer (int64) / null</td><td>平台回调实际支付金额，人民币分；未支付时 null</td></tr><tr><td><code>paymentStatus</code></td><td>integer</td><td>0 未支付；1 已支付</td></tr><tr><td><code>notifyStatus</code></td><td>integer</td><td>0 待通知；1 成功；2 失败；3 待人工发货；4 禁止发货。未支付时 0 表示未触发通知</td></tr><tr><td><code>notifyAttempts</code></td><td>integer</td><td>通知任务领取/尝试次数，手动调度本身不增加</td></tr><tr><td><code>createdAt</code></td><td>string (RFC3339)</td><td>订单登记时间 UTC</td></tr><tr><td><code>paidAt</code></td><td>string (RFC3339) / null</td><td>支付完成 UTC 时间，未支付时 null</td></tr><tr><td><code>attach</code></td><td>string</td><td>订单登记时的原始透传字符串，可为空</td></tr><tr><td><code>roleId</code></td><td>string / null</td><td>登记时的角色 ID，兼容旧订单由 user_id 回填，缺失时为 null</td></tr><tr><td><code>originalServerId</code></td><td>string / null</td><td>登记时的创角原始区服 ID（合服不变），历史兼容订单缺失时为 null</td></tr><tr><td><code>currentServerId</code></td><td>string / null</td><td>登记时的当前区服 ID（合服可变），兼容旧订单由 area_id 回填，缺失时为 null</td></tr><tr><td><code>openId</code></td><td>string / null</td><td>登记时的用户开放标识；登记时若提供则必须非空，缺失时为 null</td></tr><tr><td><code>lastNotifyAt</code></td><td>string (RFC3339) / null</td><td>最近通知领取/开始 UTC 时间；未领取时 null</td></tr><tr><td><code>notifySuccessAt</code></td><td>string (RFC3339) / null</td><td>首次通知成功 UTC 时间；未成功时 null</td></tr><tr><td><code>nextNotifyAt</code></td><td>string (RFC3339) / null</td><td>下次计划执行或租约到期 UTC 时间；无计划时 null</td></tr><tr><td><code>lastNotifyError</code></td><td>string</td><td>最近脱敏通知错误；状态 3 为暂停原因，状态 4 为禁止原因，无内容时为空字符串</td></tr></tbody></table></div>
 <div class="notice info">仅使用 gameId 和内部 id 定位，不需要 env 或 appid。订单不存在或不属于指定游戏均返回 404；不返回签名密钥或原始游戏回调 URL。</div>
 <div class="codebox"><div class="codehead"><span>HTTP 404</span><button class="copy" type="button" aria-label="复制示例">复制</button></div><pre><code>{
   &quot;code&quot;: 404,

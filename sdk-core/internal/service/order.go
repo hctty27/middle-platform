@@ -263,12 +263,13 @@ func (s *OrderService) Register(ctx context.Context, env, appid string, req mode
 		verified.App.Code != appid || verified.App.GameID <= 0 {
 		return ErrInvalidOrder
 	}
+	roleID, originalServerID, currentServerID, openID := req.NormalizedIdentity()
 	// 已存在订单的重试不依赖当前大区通知地址，避免配置变更破坏幂等。
 	stage = "find_order"
 	previous, lookupErr := s.Orders.Find(ctx, appid, req.GameOrderID)
 	if lookupErr == nil {
 		if previous.GameID != verified.App.GameID || !environment.Equivalent(previous.Env, env) || previous.Amount != req.Amount || previous.Attach != req.Attach ||
-			!previous.SameIdentity(req.UserID, req.AreaID, req.OpenID) {
+			!previous.SameIdentity(roleID, originalServerID, currentServerID, openID) {
 			return model.ErrOrderConflict
 		}
 		idempotent = true
@@ -296,7 +297,9 @@ func (s *OrderService) Register(ctx context.Context, env, appid string, req mode
 	stage = "persist_order"
 	return s.Orders.Register(ctx, model.Order{
 		AppID: appid, GameID: verified.App.GameID, Env: env, GameOrderID: req.GameOrderID,
-		Amount: req.Amount, Attach: req.Attach, UserID: req.UserID, AreaID: req.AreaID, OpenID: req.OpenID, GameNotifyURL: url,
+		Amount: req.Amount, Attach: req.Attach,
+		RoleID: roleID, OriginalServerID: originalServerID, CurrentServerID: currentServerID, OpenID: openID,
+		GameNotifyURL: url,
 	})
 }
 

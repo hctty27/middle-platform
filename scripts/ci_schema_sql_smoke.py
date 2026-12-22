@@ -469,6 +469,10 @@ CREATE DATABASE manual_seconds_access CHARACTER SET utf8mb4 COLLATE utf8mb4_0900
     mysql(database="manual_event_upgrade", script=level_up_migration)
     mysql(database="manual_event_upgrade", script=level_up_migration)
     mysql(database="manual_fresh", script=level_up_migration)
+    stage_pass_migration = source("db/incremental/V0042__role_stage_pass_event.sql")
+    mysql(database="manual_event_upgrade", script=stage_pass_migration)
+    mysql(database="manual_event_upgrade", script=stage_pass_migration)
+    mysql(database="manual_fresh", script=stage_pass_migration)
     for database in ("manual_fresh", "manual_event_upgrade"):
         assert_sql(f"""SELECT COUNT(*) FROM {database}.sdk_event_definition
           WHERE event_scope='server' AND event_code='server_online' AND default_archive=0
@@ -482,12 +486,18 @@ CREATE DATABASE manual_seconds_access CHARACTER SET utf8mb4 COLLATE utf8mb4_0900
           AND JSON_CONTAINS(JSON_EXTRACT(ext_schema,'$.properties.role.required'),JSON_QUOTE('role_level'))=1
           AND JSON_CONTAINS_PATH(ext_schema,'one','$.properties.previous_level')=1
           AND JSON_CONTAINS_PATH(ext_schema,'one','$.properties.family','$.properties.combat_power')=0""", "1")
+        assert_sql(f"""SELECT COUNT(*) FROM {database}.sdk_event_definition
+          WHERE event_scope='game' AND event_code='role_stage_pass' AND default_archive=1
+          AND JSON_LENGTH(ext_schema,'$.required')=2
+          AND JSON_CONTAINS(JSON_EXTRACT(ext_schema,'$.required'),JSON_QUOTE('role'))=1
+          AND JSON_CONTAINS(JSON_EXTRACT(ext_schema,'$.required'),JSON_QUOTE('stage_id'))=1
+          AND JSON_CONTAINS_PATH(ext_schema,'all','$.properties.stage_name','$.properties.previous_stage_id')=1""", "1")
         assert_sql(f"""SELECT COUNT(*) FROM information_schema.columns
           WHERE table_schema='{database}' AND table_name IN
           ('sdk_event_definition','sdk_event_platform','sdk_platform_event_mapping')
           AND column_name IN ('created_at','updated_at') AND data_type='datetime'
           AND datetime_precision=0""", "6")
-        assert_sql(f"SELECT COUNT(*) FROM {database}.sdk_event_definition WHERE enabled=1 AND validation_mode='schema'", "9")
+        assert_sql(f"SELECT COUNT(*) FROM {database}.sdk_event_definition WHERE enabled=1 AND validation_mode='schema'", "10")
         assert_sql(f"SELECT COUNT(*) FROM {database}.sdk_event_platform WHERE enabled=1 AND protocol_code='legacy_openapi_v1'", "2")
         assert_sql(f"SELECT COUNT(*) FROM {database}.sdk_platform_event_mapping WHERE enabled=1 AND version=2", "8")
         assert_sql(f"""SELECT CONCAT(p.code,':',d.event_scope,':',d.event_code,':',m.platform_event)
@@ -511,10 +521,11 @@ CREATE DATABASE manual_seconds_access CHARACTER SET utf8mb4 COLLATE utf8mb4_0900
     assert_sql("""SELECT JSON_UNQUOTE(JSON_EXTRACT(a.config,'$.eventReportChannel')),
       JSON_UNQUOTE(JSON_EXTRACT(a.config,'$.eventArchive.enabled')),
       JSON_CONTAINS(JSON_EXTRACT(a.config,'$.eventArchive.eventTypes'),JSON_QUOTE('role_level_up')),
+      JSON_CONTAINS(JSON_EXTRACT(a.config,'$.eventArchive.eventTypes'),JSON_QUOTE('role_stage_pass')),
       ch.enabled,JSON_UNQUOTE(JSON_EXTRACT(ch.config,'$.keep'))
       FROM manual_event_upgrade.sdk_channel_app a
       JOIN manual_event_upgrade.sdk_service_channel ch ON ch.channel_app_id=a.id
-      WHERE a.id=602""", "fangzhou\ttrue\t1\t1\ttrue")
+      WHERE a.id=602""", "fangzhou\ttrue\t1\t1\t1\ttrue")
     mysql(database="manual_event_upgrade", script="""INSERT INTO sdk_platform_event_mapping
       (platform_id,definition_id,platform_event,mapping_config)
       SELECT platform_id,definition_id,'duplicate',JSON_ARRAY() FROM sdk_platform_event_mapping LIMIT 1;""", ok=False)
@@ -523,6 +534,36 @@ CREATE DATABASE manual_seconds_access CHARACTER SET utf8mb4 COLLATE utf8mb4_0900
       VALUES(999999,999999,'invalid',JSON_ARRAY());""", ok=False)
     mysql(database="manual_event_upgrade", script=event_migration, ok=False)
     assert_sql("SELECT COUNT(*) FROM manual_event_upgrade.sdk_platform_event_mapping", "9")
+
+    # V0041 / V0043: 订单身份字段规范化（方式 B 两步零中断迁移）与新库列断言。
+    assert_sql("""SELECT COUNT(*) FROM information_schema.columns
+      WHERE table_schema='manual_fresh' AND table_name='game_order'
+        AND column_name IN ('role_id','original_server_id','current_server_id','open_id')""", "4")
+    assert_sql("""SELECT COUNT(*) FROM information_schema.columns
+      WHERE table_schema='manual_fresh' AND table_name='game_order'
+        AND column_name IN ('user_id','area_id')""", "0")
+    mysql("CREATE DATABASE manual_order_identity_upgrade CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;")
+    mysql(database="manual_order_identity_upgrade", script=order)
+    mysql(database="manual_order_identity_upgrade", script=source("db/incremental/V0025__config_center_order_identity.sql"))
+    mysql(database="manual_order_identity_upgrade", script="""INSERT INTO game_order
+      (appid,game_id,env,game_order_id,amount,attach,user_id,area_id,open_id,game_notify_url)
+      VALUES ('app',1,'prod','ord_with_id',100,'',12345,7,'open-1','https://game.example/notify'),
+             ('app',1,'prod','ord_empty',200,'',NULL,NULL,NULL,'https://game.example/notify');""")
+    mysql(database="manual_order_identity_upgrade", script=source("db/incremental/V0041__game_order_identity_expand.sql"))
+    assert_sql("""SELECT game_order_id,role_id,original_server_id,current_server_id,open_id,user_id,area_id
+      FROM manual_order_identity_upgrade.game_order ORDER BY game_order_id""",
+      "ord_empty\tNULL\tNULL\tNULL\tNULL\tNULL\tNULL\nord_with_id\t12345\tNULL\t7\topen-1\t12345\t7")
+    # 模拟滚动发布窗口内旧版 sdk-core 写入的订单，执行 V0043 前会兜底回填再删旧列。
+    mysql(database="manual_order_identity_upgrade", script="""INSERT INTO game_order
+      (appid,game_id,env,game_order_id,amount,attach,user_id,area_id,open_id,game_notify_url)
+      VALUES ('app',1,'prod','ord_during_rollout',300,'',67890,9,'open-2','https://game.example/notify');""")
+    mysql(database="manual_order_identity_upgrade", script=source("db/incremental/V0043__game_order_identity_drop_legacy.sql"))
+    assert_sql("""SELECT game_order_id,role_id,original_server_id,current_server_id,open_id
+      FROM manual_order_identity_upgrade.game_order ORDER BY game_order_id""",
+      "ord_during_rollout\t67890\tNULL\t9\topen-2\nord_empty\tNULL\tNULL\tNULL\tNULL\nord_with_id\t12345\tNULL\t7\topen-1")
+    assert_sql("""SELECT COUNT(*) FROM information_schema.columns
+      WHERE table_schema='manual_order_identity_upgrade' AND table_name='game_order'
+        AND column_name IN ('user_id','area_id')""", "0")
 
     print("通过：手动 SQL 初始化、升级、现有事件绑定保留、GTID 与数据库约束", flush=True)
 

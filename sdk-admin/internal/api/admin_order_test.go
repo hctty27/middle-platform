@@ -93,9 +93,9 @@ func (c *orderTestConn) QueryContext(_ context.Context, query string, args []dri
 	c.connector.queries = append(c.connector.queries, query)
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	values := []driver.Value{int64(7), int64(1), "app", "test", "order", "", int64(100), nil, int64(0), int64(0), int64(0), now, nil}
-	if strings.Contains(query, "attach,user_id,area_id,open_id") {
+	if strings.Contains(query, "attach,role_id,original_server_id,current_server_id,open_id") {
 		if len(args) != 2 || args[0].Value != int64(7) || args[1].Value != int64(1) { return nil, fmt.Errorf("incorrect detail scope: %v", args) }
-		values = append(values, "", c.connector.identity[0], c.connector.identity[1], c.connector.identity[2], nil, nil, nil, "")
+		values = append(values, "", c.connector.identity[0], c.connector.identity[1], c.connector.identity[2], c.connector.identity[3], nil, nil, nil, "")
 	}
 	return &orderTestRows{values: values}, nil
 }
@@ -115,9 +115,9 @@ func TestAdminOrderDetailIdentity(t *testing.T) {
 		identity []driver.Value
 		want []any
 	}{
-		{"null", []driver.Value{nil, nil, nil}, []any{nil, nil, nil}},
-		{"values", []driver.Value{int64(123), int64(2147483647), "openid"}, []any{float64(123), float64(2147483647), "openid"}},
-		{"zero and empty", []driver.Value{int64(0), int64(0), ""}, []any{float64(0), float64(0), ""}},
+		{"null", []driver.Value{nil, nil, nil, nil}, []any{nil, nil, nil, nil}},
+		{"values", []driver.Value{"role-123", "s1", "s2", "openid"}, []any{"role-123", "s1", "s2", "openid"}},
+		{"empty strings", []driver.Value{"", nil, "", ""}, []any{"", nil, "", ""}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			connector := &orderTestConnector{identity: tc.identity}
@@ -137,13 +137,15 @@ func TestAdminOrderDetailIdentity(t *testing.T) {
 				if item["amount"] != float64(100) || item["paidAmount"] != nil {
 					t.Fatalf("unexpected order amounts: %v", item)
 				}
-				for i, key := range []string{"userId", "areaId", "openId"} {
+				for i, key := range []string{"roleId", "originalServerId", "currentServerId", "openId"} {
 					value, found := item[key]
 					if list && found { t.Fatalf("list unexpectedly contains %s", key) }
 					if !list && (!found || value != tc.want[i]) { t.Errorf("%s = %v (present %v), want %v", key, value, found, tc.want[i]) }
 				}
 			}
-			if strings.Contains(connector.queries[1], "user_id") || strings.Contains(connector.queries[1], "area_id") || strings.Contains(connector.queries[1], "open_id") { t.Fatalf("identity selected in list query: %s", connector.queries[1]) }
+			for _, col := range []string{"role_id", "original_server_id", "current_server_id", "open_id"} {
+				if strings.Contains(connector.queries[1], col) { t.Fatalf("identity selected in list query: %s", connector.queries[1]) }
+			}
 		})
 	}
 }
