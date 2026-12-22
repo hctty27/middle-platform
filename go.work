@@ -1,10 +1,11 @@
 go 1.27.3
 
 use (
+	./analytics-service
 	./config-center
 	./config-center-access
+	./sdk-admin
 	./sdk-core
 	./sdk-service
-	./sdk-admin
 	./shared
 )

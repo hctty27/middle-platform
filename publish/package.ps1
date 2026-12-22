@@ -13,7 +13,7 @@ param(
 
     [switch]$IncludeAdmin,
 
-    [ValidateSet('all', 'config-center', 'config-center-access', 'sdk-core', 'sdk-service', 'sdk-event-worker', 'sdk-admin', 'admin')]
+    [ValidateSet('all', 'config-center', 'config-center-access', 'sdk-core', 'sdk-service', 'sdk-event-worker', 'sdk-admin', 'analytics-service', 'admin')]
     [string]$Service = 'all',
 
     [switch]$Fast
@@ -162,13 +162,19 @@ try {
         @{ Module = 'sdk-core';             Command = 'sdk-core';             Output = 'sdk-core' },
         @{ Module = 'sdk-service';          Command = 'sdk-service';          Output = 'sdk-service' },
         @{ Module = 'sdk-service'; Command = 'sdk-event-worker'; Output = 'sdk-event-worker' },
-        @{ Module = 'sdk-admin';            Command = 'sdk-admin';            Output = 'sdk-admin' }
+        @{ Module = 'sdk-admin';            Command = 'sdk-admin';            Output = 'sdk-admin' },
+        @{ Module = 'analytics-service';    Command = 'analytics-service';    Output = 'analytics-service' }
     )
 
     if ($Service -eq 'admin') {
         $targets = @()
     } elseif ($Service -eq 'all') {
-        $targets = @($targets | Where-Object { $_.Output -ne 'config-center-access' -and $_.Output -ne 'sdk-event-worker' })
+        $targets = @($targets | Where-Object { $_.Output -ne 'config-center-access' -and $_.Output -ne 'sdk-event-worker' -and $_.Output -ne 'analytics-service' })
+    } elseif ($Service -eq 'analytics-service') {
+        $targets = @(
+            @{ Module = 'analytics-service'; Command = 'analytics-service';  Output = 'analytics-service' },
+            @{ Module = 'analytics-service'; Command = 'analytics-backfill'; Output = 'analytics-backfill' }
+        )
     } else {
         $targets = @($targets | Where-Object { $_.Output -eq $Service })
     }

@@ -1,0 +1,47 @@
+# Copy to /data/middle-platform/config/analytics-service.yaml.
+# 真实凭据请通过环境变量注入，严禁提交至仓库。
+server:
+  address: "127.0.0.1:8241"
+
+database:
+  # 只读 config_center MySQL（ANALYTICS_MYSQL_DSN 可覆盖）
+  dsn: ""
+  maxOpenConns: 5
+  maxIdleConns: 2
+
+clickhouse:
+  # Native clickhouse:// DSN 指向独立分析库 sdk_ops_analytics（ANALYTICS_CLICKHOUSE_DSN 可覆盖）
+  dsn: ""
+  maxOpenConns: 10
+  maxIdleConns: 4
+
+nats:
+  # ANALYTICS_NATS_ENABLED / ANALYTICS_NATS_URL 可覆盖
+  enabled: false
+  url: ""
+  stream: "SDK_OPS_ANALYTICS"
+  dlqStream: "SDK_OPS_ANALYTICS_DLQ"
+  subjectPrefix: "sdk.ops.analytics"
+  durable: "analytics-ingest-v1"
+  replicas: 1
+  batchSize: 500
+  flushInterval: "1s"
+  ackWait: "120s"
+  maxDeliver: 10
+  connectTimeout: "5s"
+
+orderSync:
+  enabled: true
+  interval: "5s"
+  batchSize: 500
+  reconcileInterval: "1h"
+  reconcileLookback: "24h"
+
+auth:
+  # 当前阶段使用 hmac（ADMIN_AUTH_SECRET 至少 32 字节）；阶段 5 可切换为 sso_jwt。
+  mode: "hmac"
+  adminSecret: ""
+
+log:
+  level: "info"
+  accessEnabled: false

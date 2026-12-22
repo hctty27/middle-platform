@@ -1,0 +1,157 @@
+// Package app 负责运营分析服务的依赖初始化与生命周期管理。
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"sync"
+	"syscall"
+	"time"
+
+	"hitall.com/middle-platform/analytics-service/internal/api"
+	"hitall.com/middle-platform/analytics-service/internal/auth"
+	"hitall.com/middle-platform/analytics-service/internal/ch"
+	"hitall.com/middle-platform/analytics-service/internal/ingest"
+	"hitall.com/middle-platform/analytics-service/internal/meta"
+	"hitall.com/middle-platform/analytics-service/internal/query"
+	"hitall.com/middle-platform/analytics-service/internal/settings"
+	"hitall.com/middle-platform/shared/bootstrap"
+	"hitall.com/middle-platform/shared/logging"
+)
+
+func Run(configPath string) error {
+	cfg, err := settings.Load(configPath)
+	if err != nil {
+		return err
+	}
+	if err := logging.Init("analytics-service", cfg.Log); err != nil {
+		return fmt.Errorf("初始化日志失败: %w", err)
+	}
+	stopCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	db, err := bootstrap.OpenMySQL(bootstrap.MySQLConfig{
+		DSN:             cfg.Database.DSN,
+		MaxOpenConns:    cfg.Database.MaxOpenConns,
+		MaxIdleConns:    cfg.Database.MaxIdleConns,
+		ConnMaxLifetime: cfg.Database.ConnMaxLifetime,
+	})
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	initCtx, cancel := context.WithTimeout(stopCtx, 15*time.Second)
+	defer cancel()
+	if err := db.PingContext(initCtx); err != nil {
+		return fmt.Errorf("连接只读配置中心 MySQL 失败: %w", err)
+	}
+
+	chClient, err := ch.Open(cfg.ClickHouse.DSN, cfg.ClickHouse.MaxOpenConns, cfg.ClickHouse.MaxIdleConns)
+	if err != nil {
+		return err
+	}
+	defer chClient.Close()
+	if err := chClient.Ping(initCtx); err != nil {
+		return fmt.Errorf("连接 ClickHouse 失败: %w", err)
+	}
+	if err := chClient.VerifySchema(initCtx); err != nil {
+		return err
+	}
+
+	metaCache := meta.NewCache(db)
+	if err := metaCache.Refresh(initCtx); err != nil {
+		return fmt.Errorf("初始化游戏/渠道元数据缓存失败: %w", err)
+	}
+
+	querySvc := query.NewService(chClient, metaCache)
+
+	natsConsumer := ingest.NewNATSConsumer(cfg.NATS, chClient)
+	if err := natsConsumer.Init(initCtx); err != nil {
+		return err
+	}
+
+	orderSyncer := ingest.NewOrderSyncer(db, chClient, metaCache, cfg.OrderSync)
+	if cfg.OrderSync.Enabled {
+		if err := orderSyncer.InitWatermark(initCtx); err != nil {
+			return fmt.Errorf("初始化订单增量同步水位失败: %w", err)
+		}
+	}
+
+	var authenticator auth.Authenticator
+	if cfg.Auth.Mode == "sso_jwt" {
+		authenticator = auth.NewSSOJWT()
+	} else {
+		authenticator = auth.NewHMAC(cfg.Auth.AdminSecret)
+	}
+
+	workerCtx, stopWorkers := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		metaCache.Run(workerCtx, 60*time.Second)
+	}()
+	go func() {
+		defer wg.Done()
+		natsConsumer.Run(workerCtx)
+	}()
+	go func() {
+		defer wg.Done()
+		orderSyncer.Run(workerCtx)
+	}()
+
+	health := bootstrap.NewHealthState()
+	health.SetReady(true)
+	server := &http.Server{
+		Addr: cfg.Server.Address,
+		Handler: logging.HTTP(cfg.Log, health.Middleware(api.Router(authenticator, api.StatusProvider{
+			AuthMode:  authenticator.Mode(),
+			NATSCons:  natsConsumer,
+			OrderSync: orderSyncer,
+			MetaCache: metaCache,
+			Query:     querySvc,
+		}))),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		slog.Info("Analytics Service 已启动", "address", cfg.Server.Address, "auth_mode", authenticator.Mode(), "nats_enabled", cfg.NATS.Enabled, "order_sync_enabled", cfg.OrderSync.Enabled)
+		errCh <- server.ListenAndServe()
+	}()
+
+	var listenErr error
+	select {
+	case <-stopCtx.Done():
+	case err := <-errCh:
+		if !errors.Is(err, http.ErrServerClosed) {
+			listenErr = err
+		}
+	}
+
+	health.SetReady(false)
+	stop()
+	slog.Info("Analytics Service 正在关闭")
+	shutdownCtx, finish := context.WithTimeout(context.Background(), bootstrap.HTTPShutdownTimeout)
+	defer finish()
+	shutdownErr := server.Shutdown(shutdownCtx)
+	if shutdownErr != nil {
+		shutdownErr = errors.Join(shutdownErr, server.Close())
+	}
+	stopWorkers()
+	wg.Wait()
+	if err := errors.Join(listenErr, shutdownErr); err != nil {
+		return err
+	}
+	slog.Info("Analytics Service 已停止")
+	return nil
+}

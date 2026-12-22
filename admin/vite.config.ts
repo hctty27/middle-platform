@@ -9,6 +9,7 @@ export default defineConfig({
   server: {
     host: '127.0.0.1',
     proxy: {
+      '/api/analytics': 'http://127.0.0.1:8241',
       '/api/sdk': 'http://127.0.0.1:8231',
       '/api/service': 'http://127.0.0.1:8221',
       '/api/core': 'http://127.0.0.1:8082',

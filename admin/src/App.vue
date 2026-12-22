@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import axios from 'axios'
 import { api, apiErrorMessage } from './api/http'
@@ -19,9 +19,12 @@ import SDKNodeConfigPage from './features/services/SDKNodeConfigPage.vue'
 import SubscriberPage from './features/subscribers/SubscriberPage.vue'
 import OrderPage from './features/orders/OrderPage.vue'
 import PlatformSimulatorPage from './features/platform/PlatformSimulatorPage.vue'
+import { analyticsHostAdapter } from './adapters/analyticsHostAdapter'
 
-type Page = 'overview' | 'nodes' | 'channel_apps' | 'sdk_node_config' | 'sdk_services' | 'event_catalog' | 'event_records' | 'chat_monitor' | 'orders' | 'subscribers' | 'platform_simulator' | 'about'
-const pageSet: Page[] = ['overview', 'nodes', 'channel_apps', 'sdk_node_config', 'sdk_services', 'event_catalog', 'event_records', 'chat_monitor', 'orders', 'subscribers', 'platform_simulator', 'about']
+const AnalyticsShell = defineAsyncComponent(() => import('./analytics/AnalyticsShell.vue'))
+
+type Page = 'overview' | 'nodes' | 'channel_apps' | 'sdk_node_config' | 'sdk_services' | 'event_catalog' | 'event_records' | 'chat_monitor' | 'orders' | 'subscribers' | 'platform_simulator' | 'analytics_realtime' | 'analytics_dashboard' | 'about'
+const pageSet: Page[] = ['overview', 'nodes', 'channel_apps', 'sdk_node_config', 'sdk_services', 'event_catalog', 'event_records', 'chat_monitor', 'orders', 'subscribers', 'platform_simulator', 'analytics_realtime', 'analytics_dashboard', 'about']
 const panelPages: Page[] = [
   'nodes', 'channel_apps', 'sdk_node_config', 'sdk_services', 'event_catalog', 'event_records', 'orders', 'subscribers'
 ]
@@ -30,11 +33,12 @@ const sdkFocusNodeId = ref<number | null>(null)
 const sidebarCollapsed = ref(false)
 const titles: Record<Page, string> = {
   overview: '工作台', nodes: '配置管理', channel_apps: '渠道应用', sdk_node_config: 'SDK 配置', sdk_services: '服务管理', event_catalog: '事件管理', event_records: '事件记录', chat_monitor: '聊天监控', orders: '订单管理',
-  subscribers: '接入同步', platform_simulator: '发行平台模拟', about: '系统说明'
+  subscribers: '接入同步', platform_simulator: '发行平台模拟', analytics_realtime: '实时监控', analytics_dashboard: '核心大盘', about: '系统说明'
 }
 const currentTitle = computed(() => titles[navigation.value])
-const currentSection = computed(() => ['sdk_node_config', 'sdk_services', 'event_catalog', 'event_records', 'chat_monitor', 'channel_apps', 'orders', 'platform_simulator'].includes(navigation.value)
-  ? 'SDK 管理' : ['nodes', 'subscribers'].includes(navigation.value) ? '配置中心' : '工作空间')
+const currentSection = computed(() => ['analytics_realtime', 'analytics_dashboard'].includes(navigation.value)
+  ? '运营分析' : ['sdk_node_config', 'sdk_services', 'event_catalog', 'event_records', 'chat_monitor', 'channel_apps', 'orders', 'platform_simulator'].includes(navigation.value)
+    ? 'SDK 管理' : ['nodes', 'subscribers'].includes(navigation.value) ? '配置中心' : '工作空间')
 const activeGame = computed(() => games.value.find(game => game.id === currentGameId.value))
 const updating = ref(false)
 const loginSecret = ref('')
@@ -179,6 +183,13 @@ onUnmounted(() => {
         <button class="nav-item" title="发行平台模拟" :class="{ active: navigation === 'platform_simulator' }" @click="navigate('platform_simulator')">
           <span class="nav-symbol"><NavIcon name="platform_simulator" /></span><span v-if="!sidebarCollapsed">发行平台模拟</span>
         </button>
+        <div v-if="!sidebarCollapsed" class="group-title">运营分析</div>
+        <button class="nav-item" title="实时监控" :class="{ active: navigation === 'analytics_realtime' }" @click="navigate('analytics_realtime')">
+          <span class="nav-symbol"><NavIcon name="analytics_realtime" /></span><span v-if="!sidebarCollapsed">实时监控</span>
+        </button>
+        <button class="nav-item" title="核心大盘" :class="{ active: navigation === 'analytics_dashboard' }" @click="navigate('analytics_dashboard')">
+          <span class="nav-symbol"><NavIcon name="analytics_dashboard" /></span><span v-if="!sidebarCollapsed">核心大盘</span>
+        </button>
         <div v-if="!sidebarCollapsed" class="group-title">系统与文档</div>
         <button class="nav-item" title="系统说明" :class="{ active: navigation === 'about' }" @click="navigate('about')">
           <span class="nav-symbol"><NavIcon name="about" /></span><span v-if="!sidebarCollapsed">系统说明</span>
@@ -232,6 +243,18 @@ onUnmounted(() => {
         <SubscriberPage v-if="navigation === 'subscribers'" />
         <OrderPage v-if="navigation === 'orders'" :game-id="currentGameId" />
         <PlatformSimulatorPage v-if="navigation === 'platform_simulator'" :game-id="currentGameId" />
+        <AnalyticsShell
+          v-if="navigation === 'analytics_realtime'"
+          :adapter="analyticsHostAdapter"
+          page="realtime"
+          :host-game-id="currentGameId"
+        />
+        <AnalyticsShell
+          v-if="navigation === 'analytics_dashboard'"
+          :adapter="analyticsHostAdapter"
+          page="dashboard"
+          :host-game-id="currentGameId"
+        />
         <main v-if="navigation === 'about'" class="mp-page mp-page-narrow">
           <div class="mp-page-header">
             <div>

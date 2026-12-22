@@ -25,6 +25,7 @@ var (
 
 // Target 保存已验证的渠道环境路由、上下游密钥及游戏接口地址。
 type Target struct {
+	GameID             int64
 	ChannelAppID       int64
 	EventArchive archivepolicy.Policy
 	PlatformDisabled bool
@@ -230,7 +231,10 @@ type ServerEventTarget struct {
 
 // ServerEventRoute 是按游戏、大区、区服组三个 code 解析出的上报路由。
 type ServerEventRoute struct {
-	Env        string
+	GameID        int64
+	RegionID      int64
+	ServerGroupID int64
+	Env           string
 	GameSecret string
 	Targets    []ServerEventTarget
 }

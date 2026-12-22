@@ -48,7 +48,7 @@ SELECT a.config, g.code, COALESCE(gs.config, JSON_OBJECT()), COALESCE(rs.config,
 LEFT JOIN sdk_node_config rs ON rs.node_id=r.id` + routeSwitches
 
 const outboundRouteQuery = `
-SELECT a.config, a.id, COALESCE(gs.config, JSON_OBJECT()),
+SELECT a.config, a.id, a.game_id, COALESCE(gs.config, JSON_OBJECT()),
     COALESCE(sv.enabled, 0), COALESCE(ch.enabled, 0)` + routeBinding + routeSwitches
 
 // VerifySchema 检查服务所需的表结构和服务目录是否已初始化。
@@ -210,10 +210,10 @@ func (s *Store) LookupService(ctx context.Context, appID, env, serviceCode strin
 
 func (s *Store) lookupOutboundRoute(ctx context.Context, appID, env, serviceCode string) (model.Target, error) {
 	var appJSON, gameJSON []byte
-	var channelAppID int64
+	var channelAppID, gameID int64
 	var globalEnabled, channelEnabled int
 	err := s.db.QueryRowContext(ctx, outboundRouteQuery, env, env, serviceCode, env, appID).Scan(
-		&appJSON, &channelAppID, &gameJSON, &globalEnabled, &channelEnabled,
+		&appJSON, &channelAppID, &gameID, &gameJSON, &globalEnabled, &channelEnabled,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.Target{}, model.ErrNotFound
@@ -253,14 +253,14 @@ func (s *Store) lookupOutboundRoute(ctx context.Context, appID, env, serviceCode
 		platformUnavailable = true
 	}
 	if !platformUnavailable && strings.TrimSpace(app.AppSecret)=="" {return model.Target{},model.ErrInvalidConfig}
-	return model.Target{AppID: appID, Env: env, ChannelAppID: channelAppID, EventArchive: policy, PlatformDisabled: platformUnavailable, AppSecret: app.AppSecret, GameSecret: game.GameSecret, EventReportChannel: eventReportChannel}, nil
+	return model.Target{GameID: gameID, AppID: appID, Env: env, ChannelAppID: channelAppID, EventArchive: policy, PlatformDisabled: platformUnavailable, AppSecret: app.AppSecret, GameSecret: game.GameSecret, EventReportChannel: eventReportChannel}, nil
 }
 
 
 // serverEventRouteQuery resolves the game/region/server-group path and all channel apps
 // bound to the server group for the region's configured environment.
 const serverEventRouteQuery = `
-SELECT g.status, r.status, sg.status, r.env_type, COALESCE(gs.config, JSON_OBJECT()),
+SELECT g.id, r.id, sg.id, g.status, r.status, sg.status, r.env_type, COALESCE(gs.config, JSON_OBJECT()),
     a.id, a.code, a.status, a.config, COALESCE(sv.enabled, 0), COALESCE(ch.enabled, 0)
 FROM config_node g
 JOIN config_node r ON r.node_type='region' AND r.game_id=g.id AND r.code=?
@@ -290,6 +290,7 @@ func (s *Store) LookupServerEvent(ctx context.Context, gameCode, regionCode, ser
 	var route model.ServerEventRoute
 	var initialized bool
 	for rows.Next() {
+		var gameID, regionID, serverGroupID int64
 		var gameStatus, regionStatus, groupStatus int
 		var env sql.NullString
 		var gameJSON []byte
@@ -297,7 +298,7 @@ func (s *Store) LookupServerEvent(ctx context.Context, gameCode, regionCode, ser
 		var appCode sql.NullString
 		var appJSON []byte
 		var globalEnabled, channelEnabled int
-		if err := rows.Scan(&gameStatus, &regionStatus, &groupStatus, &env, &gameJSON,
+		if err := rows.Scan(&gameID, &regionID, &serverGroupID, &gameStatus, &regionStatus, &groupStatus, &env, &gameJSON,
 			&appID, &appCode, &appStatus, &appJSON, &globalEnabled, &channelEnabled); err != nil {
 			return model.ServerEventRoute{}, err
 		}
@@ -315,6 +316,7 @@ func (s *Store) LookupServerEvent(ctx context.Context, gameCode, regionCode, ser
 			if json.Unmarshal(gameJSON, &game) != nil || strings.TrimSpace(game.GameSecret) == "" {
 				return model.ServerEventRoute{}, model.ErrInvalidConfig
 			}
+			route.GameID, route.RegionID, route.ServerGroupID = gameID, regionID, serverGroupID
 			route.Env, route.GameSecret = env.String, game.GameSecret
 		}
 		if !appID.Valid {

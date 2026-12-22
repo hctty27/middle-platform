@@ -11,6 +11,8 @@ export type NavIconName =
   | 'chat_monitor'
   | 'orders'
   | 'platform_simulator'
+  | 'analytics_realtime'
+  | 'analytics_dashboard'
   | 'about'
   | 'api_doc'
   | 'ops_doc'
@@ -101,6 +103,15 @@ defineProps<{ name: NavIconName }>()
       <rect x="3" y="4" width="14" height="12" rx="1.8" />
       <path d="M6.5 8.2L9 10.2L6.5 12.2" />
       <path d="M10.5 12.2H13.5" />
+    </template>
+    <template v-else-if="name === 'analytics_realtime'">
+      <path d="M2.5 10H5.5L7.5 4.8L10.2 15.2L12.5 8.2L14 10H17.5" />
+    </template>
+    <template v-else-if="name === 'analytics_dashboard'">
+      <path d="M3 16.5H17" />
+      <rect x="4.2" y="10" width="2.8" height="6.5" rx="0.6" />
+      <rect x="8.6" y="6.5" width="2.8" height="10" rx="0.6" />
+      <rect x="13" y="3.5" width="2.8" height="13" rx="0.6" />
     </template>
     <template v-else-if="name === 'about'">
       <circle cx="10" cy="10" r="7" />

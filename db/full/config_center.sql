@@ -144,6 +144,7 @@ CREATE TABLE game_order (
     KEY idx_game_env_paid (game_id,env,paid_at),
     KEY idx_game_order_no (game_id,game_order_id),
     KEY idx_game_notify (game_id,payment_status,notify_status,env),
+    KEY idx_updated_id (updated_at,id),
     CONSTRAINT chk_order_env CHECK (env IN ('prod','test','review')),
     CONSTRAINT chk_order_amount CHECK (amount>0),
     CONSTRAINT chk_order_payment CHECK (payment_status IN (0,1)),

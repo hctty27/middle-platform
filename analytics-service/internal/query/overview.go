@@ -1,0 +1,692 @@
+package query
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/ClickHouse/clickhouse-go/v2"
+)
+
+type OverviewRow struct {
+	StatDate            string  `json:"stat_date"`
+	DAU                 uint64  `json:"dau"`
+	NewReg              uint64  `json:"new_reg"`
+	RollingReg          uint64  `json:"rolling_reg"`
+	RollingDAU          uint64  `json:"rolling_dau"`
+	NewRoles            uint64  `json:"new_roles"`
+	EffectiveCreate     uint64  `json:"effective_create"`
+	EffectiveCreateRate float64 `json:"effective_create_rate"`
+	RevenueCent         uint64  `json:"revenue_cent"`
+	PaidOrders          uint64  `json:"paid_orders"`
+	PayingUsers         uint64  `json:"paying_users"`
+	NewPayingUsers      uint64  `json:"new_paying_users"`
+	NewRegPayingUsers   uint64  `json:"new_reg_paying_users"`
+	NewRegRevenueCent   uint64  `json:"new_reg_revenue_cent"`
+	NewRegPayRate       float64 `json:"new_reg_pay_rate"`
+	PayRate             float64 `json:"pay_rate"`
+	ARPU                float64 `json:"arpu"`
+	ARPPU               float64 `json:"arppu"`
+	PCU                 uint64  `json:"pcu"`
+	ACU                 uint64  `json:"acu"`
+	TotalOnlineSec      uint64  `json:"total_online_sec"`
+	AvgOnlineMinutes    float64 `json:"avg_online_minutes"`
+}
+
+type OverviewDeltas struct {
+	DAU                 *float64 `json:"dau"`
+	NewReg              *float64 `json:"new_reg"`
+	RollingReg          *float64 `json:"rolling_reg"`
+	NewRoles            *float64 `json:"new_roles"`
+	EffectiveCreate     *float64 `json:"effective_create"`
+	EffectiveCreateRate *float64 `json:"effective_create_rate"`
+	RevenueCent         *float64 `json:"revenue_cent"`
+	PaidOrders          *float64 `json:"paid_orders"`
+	PayingUsers         *float64 `json:"paying_users"`
+	NewPayingUsers      *float64 `json:"new_paying_users"`
+	PayRate             *float64 `json:"pay_rate"`
+	ARPU                *float64 `json:"arpu"`
+	ARPPU               *float64 `json:"arppu"`
+	PCU                 *float64 `json:"pcu"`
+	ACU                 *float64 `json:"acu"`
+	AvgOnlineMinutes    *float64 `json:"avg_online_minutes"`
+}
+
+type OverviewSummaryResult struct {
+	StartDate         string         `json:"start_date"`
+	EndDate           string         `json:"end_date"`
+	PrevStartDate     string         `json:"prev_start_date"`
+	PrevEndDate       string         `json:"prev_end_date"`
+	Current           OverviewRow    `json:"current"`
+	Previous          OverviewRow    `json:"previous"`
+	Deltas            OverviewDeltas `json:"deltas"`
+	ChannelFilterNote string         `json:"channel_filter_note,omitempty"`
+}
+
+type OverviewDailyResult struct {
+	StartDate         string        `json:"start_date"`
+	EndDate           string        `json:"end_date"`
+	Summary           OverviewRow   `json:"summary"`
+	Rows              []OverviewRow `json:"rows"`
+	ChannelFilterNote string        `json:"channel_filter_note,omitempty"`
+}
+
+type activityAgg struct {
+	dau             uint64
+	effectiveCreate uint64
+	rollingReg      uint64
+	rollingDAU      uint64
+	totalOnlineSec  uint64
+}
+
+type orderAgg struct {
+	revenueCent       uint64
+	paidOrders        uint64
+	payingUsers       uint64
+	newPayingUsers    uint64
+	newRegPayingUsers uint64
+	newRegRevenueCent uint64
+}
+
+type onlineDailyAgg struct {
+	pcu uint64
+	acu uint64
+}
+
+func finalizeOverviewRow(r *OverviewRow) {
+	r.EffectiveCreateRate = safePct(r.EffectiveCreate, r.NewReg)
+	r.NewRegPayRate = safePct(r.NewRegPayingUsers, r.NewReg)
+	r.PayRate = safePct(r.PayingUsers, r.DAU)
+	r.ARPU = safeYuanRatio(r.RevenueCent, r.DAU)
+	r.ARPPU = safeYuanRatio(r.RevenueCent, r.PayingUsers)
+	r.AvgOnlineMinutes = safeMinutes(r.TotalOnlineSec, r.DAU)
+}
+
+// GetOverviewSummary 返回当前周期精确去重汇总及上一等长周期环比。
+func (s *Service) GetOverviewSummary(ctx context.Context, f Filter, startDate, endDate string) (OverviewSummaryResult, error) {
+	prevStart, prevEnd := prevDateRange(startDate, endDate)
+
+	qCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+
+	var (
+		curr     OverviewRow
+		prev     OverviewRow
+		firstErr error
+		errOnce  sync.Once
+		wg       sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		row, err := s.queryPeriodSummary(qCtx, f, startDate, endDate)
+		if err != nil {
+			errOnce.Do(func() { firstErr = err; cancel() })
+			return
+		}
+		curr = row
+	}()
+	go func() {
+		defer wg.Done()
+		row, err := s.queryPeriodSummary(qCtx, f, prevStart, prevEnd)
+		if err != nil {
+			errOnce.Do(func() { firstErr = err; cancel() })
+			return
+		}
+		prev = row
+	}()
+	wg.Wait()
+	if firstErr != nil {
+		return OverviewSummaryResult{}, firstErr
+	}
+
+	return OverviewSummaryResult{
+		StartDate:     startDate,
+		EndDate:       endDate,
+		PrevStartDate: prevStart,
+		PrevEndDate:   prevEnd,
+		Current:       curr,
+		Previous:      prev,
+		Deltas: OverviewDeltas{
+			DAU:                 calcDeltaPct(float64(curr.DAU), float64(prev.DAU)),
+			NewReg:              calcDeltaPct(float64(curr.NewReg), float64(prev.NewReg)),
+			RollingReg:          calcDeltaPct(float64(curr.RollingReg), float64(prev.RollingReg)),
+			NewRoles:            calcDeltaPct(float64(curr.NewRoles), float64(prev.NewRoles)),
+			EffectiveCreate:     calcDeltaPct(float64(curr.EffectiveCreate), float64(prev.EffectiveCreate)),
+			EffectiveCreateRate: calcDeltaPct(curr.EffectiveCreateRate, prev.EffectiveCreateRate),
+			RevenueCent:         calcDeltaPct(float64(curr.RevenueCent), float64(prev.RevenueCent)),
+			PaidOrders:          calcDeltaPct(float64(curr.PaidOrders), float64(prev.PaidOrders)),
+			PayingUsers:         calcDeltaPct(float64(curr.PayingUsers), float64(prev.PayingUsers)),
+			NewPayingUsers:      calcDeltaPct(float64(curr.NewPayingUsers), float64(prev.NewPayingUsers)),
+			PayRate:             calcDeltaPct(curr.PayRate, prev.PayRate),
+			ARPU:                calcDeltaPct(curr.ARPU, prev.ARPU),
+			ARPPU:               calcDeltaPct(curr.ARPPU, prev.ARPPU),
+			PCU:                 calcDeltaPct(float64(curr.PCU), float64(prev.PCU)),
+			ACU:                 calcDeltaPct(float64(curr.ACU), float64(prev.ACU)),
+			AvgOnlineMinutes:    calcDeltaPct(curr.AvgOnlineMinutes, prev.AvgOnlineMinutes),
+		},
+		ChannelFilterNote: channelNote(f),
+	}, nil
+}
+
+// GetOverviewDaily 返回补齐日期后的核心日报表与精确去重合计行。
+func (s *Service) GetOverviewDaily(ctx context.Context, f Filter, startDate, endDate string) (OverviewDailyResult, error) {
+	qCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+
+	var (
+		summary  OverviewRow
+		actMap   map[string]activityAgg
+		regMap   map[string]uint64
+		roleMap  map[string]uint64
+		ordMap   map[string]orderAgg
+		onMap    map[string]onlineDailyAgg
+		firstErr error
+		errOnce  sync.Once
+		wg       sync.WaitGroup
+	)
+	run := func(fn func() error) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := fn(); err != nil {
+				errOnce.Do(func() { firstErr = err; cancel() })
+			}
+		}()
+	}
+
+	run(func() error {
+		r, err := s.queryPeriodSummary(qCtx, f, startDate, endDate)
+		if err != nil {
+			return err
+		}
+		summary = r
+		return nil
+	})
+	run(func() error {
+		m, err := s.queryActivityByDate(qCtx, f, startDate, endDate, true)
+		if err != nil {
+			return err
+		}
+		actMap = m
+		return nil
+	})
+	run(func() error {
+		m, err := s.queryNewRegByDate(qCtx, f, startDate, endDate, true)
+		if err != nil {
+			return err
+		}
+		regMap = m
+		return nil
+	})
+	run(func() error {
+		m, err := s.queryNewRolesByDate(qCtx, f, startDate, endDate, true)
+		if err != nil {
+			return err
+		}
+		roleMap = m
+		return nil
+	})
+	run(func() error {
+		m, err := s.queryOrdersByDate(qCtx, f, startDate, endDate, true)
+		if err != nil {
+			return err
+		}
+		ordMap = m
+		return nil
+	})
+	run(func() error {
+		m, err := s.queryOnlineByDate(qCtx, f, startDate, endDate, true)
+		if err != nil {
+			return err
+		}
+		onMap = m
+		return nil
+	})
+
+	wg.Wait()
+	if firstErr != nil {
+		return OverviewDailyResult{}, firstErr
+	}
+
+	dates := listDates(startDate, endDate)
+	rows := make([]OverviewRow, 0, len(dates))
+	for _, d := range dates {
+		act := actMap[d]
+		ord := ordMap[d]
+		on := onMap[d]
+		row := OverviewRow{
+			StatDate:          d,
+			DAU:               act.dau,
+			NewReg:            regMap[d],
+			RollingReg:        act.rollingReg,
+			RollingDAU:        act.rollingDAU,
+			NewRoles:          roleMap[d],
+			EffectiveCreate:   act.effectiveCreate,
+			RevenueCent:       ord.revenueCent,
+			PaidOrders:        ord.paidOrders,
+			PayingUsers:       ord.payingUsers,
+			NewPayingUsers:    ord.newPayingUsers,
+			NewRegPayingUsers: ord.newRegPayingUsers,
+			NewRegRevenueCent: ord.newRegRevenueCent,
+			PCU:               on.pcu,
+			ACU:               on.acu,
+			TotalOnlineSec:    act.totalOnlineSec,
+		}
+		finalizeOverviewRow(&row)
+		rows = append(rows, row)
+	}
+
+	return OverviewDailyResult{
+		StartDate:         startDate,
+		EndDate:           endDate,
+		Summary:           summary,
+		Rows:              rows,
+		ChannelFilterNote: channelNote(f),
+	}, nil
+}
+
+func (s *Service) queryPeriodSummary(ctx context.Context, f Filter, startDate, endDate string) (OverviewRow, error) {
+	var (
+		actMap   map[string]activityAgg
+		regMap   map[string]uint64
+		roleMap  map[string]uint64
+		ordMap   map[string]orderAgg
+		onMap    map[string]onlineDailyAgg
+		firstErr error
+		errOnce  sync.Once
+		wg       sync.WaitGroup
+	)
+	run := func(fn func() error) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := fn(); err != nil {
+				errOnce.Do(func() { firstErr = err })
+			}
+		}()
+	}
+
+	run(func() error {
+		m, err := s.queryActivityByDate(ctx, f, startDate, endDate, false)
+		if err != nil {
+			return err
+		}
+		actMap = m
+		return nil
+	})
+	run(func() error {
+		m, err := s.queryNewRegByDate(ctx, f, startDate, endDate, false)
+		if err != nil {
+			return err
+		}
+		regMap = m
+		return nil
+	})
+	run(func() error {
+		m, err := s.queryNewRolesByDate(ctx, f, startDate, endDate, false)
+		if err != nil {
+			return err
+		}
+		roleMap = m
+		return nil
+	})
+	run(func() error {
+		m, err := s.queryOrdersByDate(ctx, f, startDate, endDate, false)
+		if err != nil {
+			return err
+		}
+		ordMap = m
+		return nil
+	})
+	run(func() error {
+		m, err := s.queryOnlineByDate(ctx, f, startDate, endDate, false)
+		if err != nil {
+			return err
+		}
+		onMap = m
+		return nil
+	})
+
+	wg.Wait()
+	if firstErr != nil {
+		return OverviewRow{}, firstErr
+	}
+
+	act := actMap["__total__"]
+	ord := ordMap["__total__"]
+	on := onMap["__total__"]
+	row := OverviewRow{
+		StatDate:          "汇总",
+		DAU:               act.dau,
+		NewReg:            regMap["__total__"],
+		RollingReg:        act.rollingReg,
+		RollingDAU:        act.rollingDAU,
+		NewRoles:          roleMap["__total__"],
+		EffectiveCreate:   act.effectiveCreate,
+		RevenueCent:       ord.revenueCent,
+		PaidOrders:        ord.paidOrders,
+		PayingUsers:       ord.payingUsers,
+		NewPayingUsers:    ord.newPayingUsers,
+		NewRegPayingUsers: ord.newRegPayingUsers,
+		NewRegRevenueCent: ord.newRegRevenueCent,
+		PCU:               on.pcu,
+		ACU:               on.acu,
+		TotalOnlineSec:    act.totalOnlineSec,
+	}
+	finalizeOverviewRow(&row)
+	return row, nil
+}
+
+func (s *Service) queryActivityByDate(ctx context.Context, f Filter, startDate, endDate string, byDate bool) (map[string]activityAgg, error) {
+	actClauses := []string{
+		"game_id = @game_id",
+		"stat_date >= toDate(@start_date)",
+		"stat_date <= toDate(@end_date)",
+	}
+	fsClauses := []string{"game_id = @game_id"}
+	args := []any{
+		clickhouse.Named("game_id", f.GameID),
+		clickhouse.Named("start_date", startDate),
+		clickhouse.Named("end_date", endDate),
+	}
+	actClauses, args = appendEnvFilter(actClauses, args, "env", f.Env)
+	fsClauses, _ = appendEnvFilter(fsClauses, nil, "env", f.Env)
+	actClauses, args = appendInt64SliceFilter(actClauses, args, "channel_app_id", "ch", f.ChannelAppIDs)
+	actClauses, args = appendStringSliceFilter(actClauses, args, "original_server_id", "srv", f.ServerIDs)
+
+	bucketExpr := "'__total__'"
+	groupBy := ""
+	if byDate {
+		bucketExpr = "toString(a.stat_date)"
+		groupBy = "GROUP BY d"
+	}
+
+	sqlText := fmt.Sprintf(`
+		SELECT
+			%s AS d,
+			toUInt64(uniqExact(a.open_id)) AS dau,
+			toUInt64(uniqExactIf(a.open_id, a.has_eff > 0)) AS effective_create,
+			toUInt64(uniqExactIf(a.open_id, a.has_create_m > 0 AND fs.first_srv != '' AND a.original_server_id != fs.first_srv)) AS rolling_reg,
+			toUInt64(uniqExactIf(a.open_id, fs.first_srv != '' AND a.original_server_id != fs.first_srv)) AS rolling_dau,
+			toUInt64(sum(a.dur_sec)) AS total_online_sec
+		FROM (
+			SELECT
+				env,
+				stat_date,
+				original_server_id,
+				open_id,
+				max(has_create) AS has_create_m,
+				max(has_effective_create) AS has_eff,
+				sum(online_duration_sec) AS dur_sec
+			FROM %s.dwd_user_daily_activity
+			WHERE %s
+			GROUP BY env, stat_date, original_server_id, open_id
+		) a
+		LEFT JOIN (
+			SELECT
+				env,
+				open_id,
+				argMinMerge(first_server_id) AS first_srv
+			FROM %s.dim_user_first_seen
+			WHERE %s
+			GROUP BY env, open_id
+		) fs ON a.env = fs.env AND a.open_id = fs.open_id
+		%s`, bucketExpr, s.ch.Database(), strings.Join(actClauses, " AND "), s.ch.Database(), strings.Join(fsClauses, " AND "), groupBy)
+
+	out := map[string]activityAgg{}
+	rows, err := s.ch.Conn().Query(ctx, sqlText, args...)
+	if err != nil {
+		return nil, fmt.Errorf("查询大盘活跃汇总失败: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d string
+		var agg activityAgg
+		if err := rows.Scan(&d, &agg.dau, &agg.effectiveCreate, &agg.rollingReg, &agg.rollingDAU, &agg.totalOnlineSec); err != nil {
+			return nil, err
+		}
+		out[d] = agg
+	}
+	return out, rows.Err()
+}
+
+func (s *Service) queryNewRegByDate(ctx context.Context, f Filter, startDate, endDate string, byDate bool) (map[string]uint64, error) {
+	innerClauses := []string{"game_id = @game_id"}
+	args := []any{
+		clickhouse.Named("game_id", f.GameID),
+		clickhouse.Named("start_date", startDate),
+		clickhouse.Named("end_date", endDate),
+	}
+	innerClauses, args = appendEnvFilter(innerClauses, args, "env", f.Env)
+
+	having := []string{
+		"toDate(reg_time) >= toDate(@start_date)",
+		"toDate(reg_time) <= toDate(@end_date)",
+	}
+	having, args = appendInt64SliceFilter(having, args, "first_ch", "ch", f.ChannelAppIDs)
+	having, args = appendStringSliceFilter(having, args, "first_srv", "srv", f.ServerIDs)
+
+	bucketExpr := "'__total__'"
+	groupBy := ""
+	if byDate {
+		bucketExpr = "toString(toDate(reg_time))"
+		groupBy = "GROUP BY d"
+	}
+
+	sqlText := fmt.Sprintf(`
+		SELECT %s AS d, toUInt64(count()) AS cnt
+		FROM (
+			SELECT
+				env,
+				open_id,
+				min(first_reg_time) AS reg_time,
+				argMinMerge(first_channel_app_id) AS first_ch,
+				argMinMerge(first_server_id) AS first_srv
+			FROM %s.dim_user_first_seen
+			WHERE %s
+			GROUP BY env, open_id
+			HAVING %s
+		)
+		%s`, bucketExpr, s.ch.Database(), strings.Join(innerClauses, " AND "), strings.Join(having, " AND "), groupBy)
+
+	out := map[string]uint64{}
+	rows, err := s.ch.Conn().Query(ctx, sqlText, args...)
+	if err != nil {
+		return nil, fmt.Errorf("查询大盘新增注册失败: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d string
+		var cnt uint64
+		if err := rows.Scan(&d, &cnt); err != nil {
+			return nil, err
+		}
+		out[d] = cnt
+	}
+	return out, rows.Err()
+}
+
+func (s *Service) queryNewRolesByDate(ctx context.Context, f Filter, startDate, endDate string, byDate bool) (map[string]uint64, error) {
+	clauses := []string{
+		"game_id = @game_id",
+		"event_type = 'role_create'",
+		"toDate(event_time) >= toDate(@start_date)",
+		"toDate(event_time) <= toDate(@end_date)",
+	}
+	args := []any{
+		clickhouse.Named("game_id", f.GameID),
+		clickhouse.Named("start_date", startDate),
+		clickhouse.Named("end_date", endDate),
+	}
+	clauses, args = appendEnvFilter(clauses, args, "env", f.Env)
+	clauses, args = appendInt64SliceFilter(clauses, args, "channel_app_id", "ch", f.ChannelAppIDs)
+	clauses, args = appendStringSliceFilter(clauses, args, "original_server_id", "srv", f.ServerIDs)
+
+	bucketExpr := "'__total__'"
+	groupBy := ""
+	if byDate {
+		bucketExpr = "toString(toDate(event_time))"
+		groupBy = "GROUP BY d"
+	}
+
+	sqlText := fmt.Sprintf(`
+		SELECT %s AS d, toUInt64(uniqExactIf(role_id, role_id != '')) AS cnt
+		FROM %s.dwd_role_event
+		WHERE %s
+		%s`, bucketExpr, s.ch.Database(), strings.Join(clauses, " AND "), groupBy)
+
+	out := map[string]uint64{}
+	rows, err := s.ch.Conn().Query(ctx, sqlText, args...)
+	if err != nil {
+		return nil, fmt.Errorf("查询大盘新增角色失败: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d string
+		var cnt uint64
+		if err := rows.Scan(&d, &cnt); err != nil {
+			return nil, err
+		}
+		out[d] = cnt
+	}
+	return out, rows.Err()
+}
+
+func (s *Service) queryOrdersByDate(ctx context.Context, f Filter, startDate, endDate string, byDate bool) (map[string]orderAgg, error) {
+	ordClauses := []string{
+		"o.game_id = @game_id",
+		"o.payment_status = 1",
+		"o.paid_at IS NOT NULL",
+		"toDate(assumeNotNull(o.paid_at)) >= toDate(@start_date)",
+		"toDate(assumeNotNull(o.paid_at)) <= toDate(@end_date)",
+	}
+	dimClauses := []string{"game_id = @game_id"}
+	args := []any{
+		clickhouse.Named("game_id", f.GameID),
+		clickhouse.Named("start_date", startDate),
+		clickhouse.Named("end_date", endDate),
+	}
+	ordClauses, args = appendEnvFilter(ordClauses, args, "o.env", f.Env)
+	dimClauses, _ = appendEnvFilter(dimClauses, nil, "env", f.Env)
+	ordClauses, args = appendInt64SliceFilter(ordClauses, args, "o.channel_app_id", "ch", f.ChannelAppIDs)
+	ordClauses, args = appendStringSliceFilter(ordClauses, args, "o.original_server_id", "srv", f.ServerIDs)
+
+	bucketExpr := "'__total__'"
+	groupBy := ""
+	newPayCond := "o.open_id != '' AND fp.first_pay_time >= toDateTime('2000-01-01 00:00:00', 'Asia/Shanghai') AND toDate(fp.first_pay_time) >= toDate(@start_date) AND toDate(fp.first_pay_time) <= toDate(@end_date)"
+	newRegPayCond := "o.open_id != '' AND fs.first_reg_time >= toDateTime64('2000-01-01 00:00:00', 3, 'Asia/Shanghai') AND toDate(fs.first_reg_time) >= toDate(@start_date) AND toDate(fs.first_reg_time) <= toDate(@end_date)"
+	if byDate {
+		bucketExpr = "toString(toDate(assumeNotNull(o.paid_at)))"
+		groupBy = "GROUP BY d"
+		newPayCond = "o.open_id != '' AND fp.first_pay_time >= toDateTime('2000-01-01 00:00:00', 'Asia/Shanghai') AND toDate(fp.first_pay_time) = toDate(assumeNotNull(o.paid_at))"
+		newRegPayCond = "o.open_id != '' AND fs.first_reg_time >= toDateTime64('2000-01-01 00:00:00', 3, 'Asia/Shanghai') AND toDate(fs.first_reg_time) = toDate(assumeNotNull(o.paid_at))"
+	}
+
+	sqlText := fmt.Sprintf(`
+		SELECT
+			%s AS d,
+			toUInt64(sum(if(o.paid_amount_cent > 0, o.paid_amount_cent, o.amount_cent))) AS rev,
+			toUInt64(count()) AS ord_cnt,
+			toUInt64(uniqExactIf(o.open_id, o.open_id != '')) AS payers,
+			toUInt64(uniqExactIf(o.open_id, %s)) AS new_payers,
+			toUInt64(uniqExactIf(o.open_id, %s)) AS new_reg_payers,
+			toUInt64(sumIf(if(o.paid_amount_cent > 0, o.paid_amount_cent, o.amount_cent), %s)) AS new_reg_rev
+		FROM %s.dwd_game_order o FINAL
+		LEFT JOIN (
+			SELECT env, open_id, min(first_pay_time) AS first_pay_time
+			FROM %s.dim_user_first_pay
+			WHERE %s
+			GROUP BY env, open_id
+		) fp ON o.env = fp.env AND o.open_id = fp.open_id
+		LEFT JOIN (
+			SELECT env, open_id, min(first_reg_time) AS first_reg_time
+			FROM %s.dim_user_first_seen
+			WHERE %s
+			GROUP BY env, open_id
+		) fs ON o.env = fs.env AND o.open_id = fs.open_id
+		WHERE %s
+		%s`,
+		bucketExpr,
+		newPayCond,
+		newRegPayCond,
+		newRegPayCond,
+		s.ch.Database(),
+		s.ch.Database(), strings.Join(dimClauses, " AND "),
+		s.ch.Database(), strings.Join(dimClauses, " AND "),
+		strings.Join(ordClauses, " AND "),
+		groupBy,
+	)
+
+	out := map[string]orderAgg{}
+	rows, err := s.ch.Conn().Query(ctx, sqlText, args...)
+	if err != nil {
+		return nil, fmt.Errorf("查询大盘充值汇总失败: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d string
+		var agg orderAgg
+		if err := rows.Scan(&d, &agg.revenueCent, &agg.paidOrders, &agg.payingUsers, &agg.newPayingUsers, &agg.newRegPayingUsers, &agg.newRegRevenueCent); err != nil {
+			return nil, err
+		}
+		out[d] = agg
+	}
+	return out, rows.Err()
+}
+
+func (s *Service) queryOnlineByDate(ctx context.Context, f Filter, startDate, endDate string, byDate bool) (map[string]onlineDailyAgg, error) {
+	clauses := []string{
+		"game_id = @game_id",
+		"toDate(stat_time_5m) >= toDate(@start_date)",
+		"toDate(stat_time_5m) <= toDate(@end_date)",
+	}
+	args := []any{
+		clickhouse.Named("game_id", f.GameID),
+		clickhouse.Named("start_date", startDate),
+		clickhouse.Named("end_date", endDate),
+	}
+	clauses, args = appendEnvFilter(clauses, args, "env", f.Env)
+	clauses, args = appendStringSliceFilter(clauses, args, "server_id", "srv", f.ServerIDs)
+
+	bucketExpr := "'__total__'"
+	groupBy := ""
+	if byDate {
+		bucketExpr = "toString(stat_date)"
+		groupBy = "GROUP BY d"
+	}
+
+	sqlText := fmt.Sprintf(`
+		SELECT
+			%s AS d,
+			if(count() > 0, toUInt64(max(total_online)), toUInt64(0)) AS pcu,
+			if(count() > 0, toUInt64(round(avg(total_online))), toUInt64(0)) AS acu
+		FROM (
+			SELECT
+				toDate(stat_time_5m) AS stat_date,
+				stat_time_5m,
+				sum(toUInt64(online_count)) AS total_online
+			FROM %s.dwd_server_online FINAL
+			WHERE %s
+			GROUP BY stat_date, stat_time_5m
+		)
+		%s`, bucketExpr, s.ch.Database(), strings.Join(clauses, " AND "), groupBy)
+
+	out := map[string]onlineDailyAgg{}
+	rows, err := s.ch.Conn().Query(ctx, sqlText, args...)
+	if err != nil {
+		return nil, fmt.Errorf("查询大盘在线指标失败: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d string
+		var agg onlineDailyAgg
+		if err := rows.Scan(&d, &agg.pcu, &agg.acu); err != nil {
+			return nil, err
+		}
+		out[d] = agg
+	}
+	return out, rows.Err()
+}

@@ -1,0 +1,271 @@
+-- 目标数据库：sdk_ops_analytics（独立单机 ClickHouse 实例）。
+-- 适配 ClickHouse 26.8；与 sdk_analytics.sdk_event_archive 完全解耦。
+-- 包含 4 张明细事实表 + 4 张物化汇总底表 + 4 个增量物化视图。
+-- 全部时间字段统一使用 Asia/Shanghai 时区。
+
+CREATE DATABASE IF NOT EXISTS sdk_ops_analytics;
+
+-- ============================================================
+-- 一、明细事实层（4 张）
+-- ============================================================
+
+-- 1. 角色行为明细（7 类运营分析事件，跳过 role_chat）
+CREATE TABLE IF NOT EXISTS sdk_ops_analytics.dwd_role_event
+(
+    event_id FixedString(32),
+    game_id Int64,
+    channel_app_id Int64,
+    env LowCardinality(String),
+    event_type LowCardinality(String),
+    event_time DateTime64(3, 'Asia/Shanghai'),
+    open_id String DEFAULT '',
+    role_id String DEFAULT '',
+    role_name String DEFAULT '',
+    original_server_id String DEFAULT '',
+    original_server_name String DEFAULT '',
+    current_server_id String DEFAULT '',
+    current_server_name String DEFAULT '',
+    role_level Int32 DEFAULT 0,
+    previous_level Int32 DEFAULT 0,
+    vip_level Int32 DEFAULT 0,
+    reincarnation_level Int32 DEFAULT 0,
+    recharge_total_cent Int64 DEFAULT 0,
+    profession_id String DEFAULT '',
+    profession_name String DEFAULT '',
+    stage_id String DEFAULT '',
+    previous_stage_id String DEFAULT '',
+    stage_num Int64 DEFAULT 0,
+    online_duration_sec UInt32 DEFAULT 0,
+    active_value Int64 DEFAULT 0,
+    effective_value Int64 DEFAULT 0,
+    os LowCardinality(String) DEFAULT '',
+    device_brand String DEFAULT '',
+    ip String DEFAULT '',
+    ingested_at DateTime64(3, 'Asia/Shanghai')
+)
+ENGINE = ReplacingMergeTree(ingested_at)
+PARTITION BY toYYYYMM(event_time)
+ORDER BY (game_id, env, event_type, toDate(event_time), channel_app_id, original_server_id, open_id, role_id, event_time, event_id);
+
+-- 2. 5 分钟区服在线快照（渠道扇出前单份上报，避免 CCU 翻倍）
+CREATE TABLE IF NOT EXISTS sdk_ops_analytics.dwd_server_online
+(
+    game_id Int64,
+    region_id Int64,
+    server_group_id Int64,
+    env LowCardinality(String),
+    server_id String,
+    server_name String DEFAULT '',
+    stat_time_5m DateTime('Asia/Shanghai'),
+    event_time DateTime64(3, 'Asia/Shanghai'),
+    online_count UInt32 DEFAULT 0,
+    ios_online_count UInt32 DEFAULT 0,
+    android_online_count UInt32 DEFAULT 0,
+    pc_online_count UInt32 DEFAULT 0,
+    h5_online_count UInt32 DEFAULT 0,
+    other_online_count UInt32 DEFAULT 0,
+    ingested_at DateTime64(3, 'Asia/Shanghai')
+)
+ENGINE = ReplacingMergeTree(ingested_at)
+PARTITION BY toYYYYMM(stat_time_5m)
+ORDER BY (game_id, env, server_id, stat_time_5m);
+
+-- 3. 开服记录（区服名与开服时间来源）
+CREATE TABLE IF NOT EXISTS sdk_ops_analytics.dwd_server_open
+(
+    game_id Int64,
+    region_id Int64,
+    server_group_id Int64,
+    env LowCardinality(String),
+    server_id String,
+    server_name String DEFAULT '',
+    server_open_type UInt8 DEFAULT 0,
+    open_time DateTime64(3, 'Asia/Shanghai'),
+    ingested_at DateTime64(3, 'Asia/Shanghai')
+)
+ENGINE = ReplacingMergeTree(ingested_at)
+ORDER BY (game_id, env, server_id);
+
+-- 4. 充值订单事实表（镜像 MySQL game_order；按不可变的 created_at 分区保证幂等覆盖）
+CREATE TABLE IF NOT EXISTS sdk_ops_analytics.dwd_game_order
+(
+    order_id UInt64,
+    game_id Int64,
+    channel_app_id Int64 DEFAULT 0,
+    appid String,
+    env LowCardinality(String),
+    game_order_id String,
+    platform_order_no String DEFAULT '',
+    open_id String DEFAULT '',
+    role_id String DEFAULT '',
+    original_server_id String DEFAULT '',
+    current_server_id String DEFAULT '',
+    amount_cent UInt64,
+    paid_amount_cent UInt64 DEFAULT 0,
+    currency LowCardinality(String) DEFAULT 'CNY',
+    payment_status UInt8 DEFAULT 0,
+    notify_status UInt8 DEFAULT 0,
+    created_at DateTime('Asia/Shanghai'),
+    paid_at Nullable(DateTime('Asia/Shanghai')),
+    updated_at DateTime('Asia/Shanghai')
+)
+ENGINE = ReplacingMergeTree(updated_at)
+PARTITION BY toYYYYMM(created_at)
+ORDER BY (game_id, env, order_id);
+
+-- ============================================================
+-- 二、物化汇总底表（4 张 + 4 个增量 MV）
+-- ============================================================
+
+-- 5. 用户首次创角 / 注册归属表（注册口径：游戏内 open_id 首次 role_create）
+CREATE TABLE IF NOT EXISTS sdk_ops_analytics.dim_user_first_seen
+(
+    game_id Int64,
+    env LowCardinality(String),
+    open_id String,
+    first_reg_time SimpleAggregateFunction(min, DateTime64(3, 'Asia/Shanghai')),
+    first_channel_app_id AggregateFunction(argMin, Int64, DateTime64(3, 'Asia/Shanghai')),
+    first_server_id AggregateFunction(argMin, String, DateTime64(3, 'Asia/Shanghai')),
+    first_role_id AggregateFunction(argMin, String, DateTime64(3, 'Asia/Shanghai')),
+    first_os AggregateFunction(argMin, String, DateTime64(3, 'Asia/Shanghai'))
+)
+ENGINE = AggregatingMergeTree
+ORDER BY (game_id, env, open_id);
+
+CREATE MATERIALIZED VIEW IF NOT EXISTS sdk_ops_analytics.mv_user_first_seen
+TO sdk_ops_analytics.dim_user_first_seen
+AS
+SELECT
+    game_id,
+    env,
+    open_id,
+    min(event_time) AS first_reg_time,
+    argMinState(channel_app_id, event_time) AS first_channel_app_id,
+    argMinState(original_server_id, event_time) AS first_server_id,
+    argMinState(role_id, event_time) AS first_role_id,
+    argMinState(toString(os), event_time) AS first_os
+FROM sdk_ops_analytics.dwd_role_event
+WHERE event_type = 'role_create' AND open_id != ''
+GROUP BY game_id, env, open_id;
+
+-- 6. 用户首次付费表（min / argMin 天然幂等）
+CREATE TABLE IF NOT EXISTS sdk_ops_analytics.dim_user_first_pay
+(
+    game_id Int64,
+    env LowCardinality(String),
+    open_id String,
+    first_pay_time SimpleAggregateFunction(min, DateTime('Asia/Shanghai')),
+    first_pay_amount_cent AggregateFunction(argMin, UInt64, DateTime('Asia/Shanghai')),
+    first_pay_channel_app_id AggregateFunction(argMin, Int64, DateTime('Asia/Shanghai')),
+    first_pay_server_id AggregateFunction(argMin, String, DateTime('Asia/Shanghai'))
+)
+ENGINE = AggregatingMergeTree
+ORDER BY (game_id, env, open_id);
+
+CREATE MATERIALIZED VIEW IF NOT EXISTS sdk_ops_analytics.mv_user_first_pay
+TO sdk_ops_analytics.dim_user_first_pay
+AS
+SELECT
+    game_id,
+    env,
+    open_id,
+    min(assumeNotNull(paid_at)) AS first_pay_time,
+    argMinState(if(paid_amount_cent > 0, paid_amount_cent, amount_cent), assumeNotNull(paid_at)) AS first_pay_amount_cent,
+    argMinState(channel_app_id, assumeNotNull(paid_at)) AS first_pay_channel_app_id,
+    argMinState(original_server_id, assumeNotNull(paid_at)) AS first_pay_server_id
+FROM sdk_ops_analytics.dwd_game_order
+WHERE payment_status = 1 AND paid_at IS NOT NULL AND open_id != ''
+GROUP BY game_id, env, open_id;
+
+-- 7. 角色最新画像表（稀疏字段使用 argMaxIf 避免被空值覆盖）
+CREATE TABLE IF NOT EXISTS sdk_ops_analytics.dim_role_profile
+(
+    game_id Int64,
+    env LowCardinality(String),
+    role_id String,
+    open_id AggregateFunction(argMax, String, DateTime64(3, 'Asia/Shanghai')),
+    channel_app_id AggregateFunction(argMax, Int64, DateTime64(3, 'Asia/Shanghai')),
+    original_server_id AggregateFunction(argMax, String, DateTime64(3, 'Asia/Shanghai')),
+    current_server_id AggregateFunction(argMaxIf, String, DateTime64(3, 'Asia/Shanghai'), UInt8),
+    role_name AggregateFunction(argMaxIf, String, DateTime64(3, 'Asia/Shanghai'), UInt8),
+    profession_id AggregateFunction(argMaxIf, String, DateTime64(3, 'Asia/Shanghai'), UInt8),
+    last_stage_id AggregateFunction(argMaxIf, String, DateTime64(3, 'Asia/Shanghai'), UInt8),
+    created_at SimpleAggregateFunction(min, DateTime64(3, 'Asia/Shanghai')),
+    last_active_at SimpleAggregateFunction(max, DateTime64(3, 'Asia/Shanghai')),
+    max_role_level SimpleAggregateFunction(max, Int32),
+    max_vip_level SimpleAggregateFunction(max, Int32),
+    max_stage_num SimpleAggregateFunction(max, Int64),
+    max_recharge_total_cent SimpleAggregateFunction(max, Int64)
+)
+ENGINE = AggregatingMergeTree
+ORDER BY (game_id, env, role_id);
+
+CREATE MATERIALIZED VIEW IF NOT EXISTS sdk_ops_analytics.mv_role_profile
+TO sdk_ops_analytics.dim_role_profile
+AS
+SELECT
+    game_id,
+    env,
+    role_id,
+    argMaxState(open_id, event_time) AS open_id,
+    argMaxState(channel_app_id, event_time) AS channel_app_id,
+    argMaxState(original_server_id, event_time) AS original_server_id,
+    argMaxIfState(current_server_id, event_time, toUInt8(current_server_id != '')) AS current_server_id,
+    argMaxIfState(role_name, event_time, toUInt8(role_name != '')) AS role_name,
+    argMaxIfState(profession_id, event_time, toUInt8(profession_id != '')) AS profession_id,
+    argMaxIfState(stage_id, event_time, toUInt8(stage_id != '')) AS last_stage_id,
+    min(event_time) AS created_at,
+    max(event_time) AS last_active_at,
+    max(role_level) AS max_role_level,
+    max(vip_level) AS max_vip_level,
+    max(stage_num) AS max_stage_num,
+    max(recharge_total_cent) AS max_recharge_total_cent
+FROM sdk_ops_analytics.dwd_role_event
+WHERE role_id != ''
+GROUP BY game_id, env, role_id;
+
+-- 8. 用户每日活跃汇总底表（付费日指标由上层基于 dwd_game_order FINAL 精确计算）
+CREATE TABLE IF NOT EXISTS sdk_ops_analytics.dwd_user_daily_activity
+(
+    game_id Int64,
+    env LowCardinality(String),
+    stat_date Date,
+    channel_app_id Int64,
+    original_server_id String,
+    open_id String,
+    has_create SimpleAggregateFunction(max, UInt8),
+    has_effective_create SimpleAggregateFunction(max, UInt8),
+    has_login SimpleAggregateFunction(max, UInt8),
+    has_active SimpleAggregateFunction(max, UInt8),
+    login_count SimpleAggregateFunction(sum, UInt64),
+    online_duration_sec SimpleAggregateFunction(sum, UInt64),
+    max_role_level SimpleAggregateFunction(max, Int32),
+    max_stage_num SimpleAggregateFunction(max, Int64),
+    role_ids AggregateFunction(uniq, String)
+)
+ENGINE = AggregatingMergeTree
+PARTITION BY toYYYYMM(stat_date)
+ORDER BY (game_id, env, stat_date, channel_app_id, original_server_id, open_id);
+
+CREATE MATERIALIZED VIEW IF NOT EXISTS sdk_ops_analytics.mv_user_daily_activity
+TO sdk_ops_analytics.dwd_user_daily_activity
+AS
+SELECT
+    game_id,
+    env,
+    toDate(event_time) AS stat_date,
+    channel_app_id,
+    original_server_id,
+    open_id,
+    max(toUInt8(event_type = 'role_create')) AS has_create,
+    max(toUInt8(event_type = 'role_create_effective')) AS has_effective_create,
+    max(toUInt8(event_type = 'role_login')) AS has_login,
+    max(toUInt8(event_type = 'role_active')) AS has_active,
+    sum(toUInt64(event_type = 'role_login')) AS login_count,
+    sum(toUInt64(online_duration_sec)) AS online_duration_sec,
+    max(role_level) AS max_role_level,
+    max(stage_num) AS max_stage_num,
+    uniqState(role_id) AS role_ids
+FROM sdk_ops_analytics.dwd_role_event
+WHERE open_id != ''
+GROUP BY game_id, env, stat_date, channel_app_id, original_server_id, open_id;

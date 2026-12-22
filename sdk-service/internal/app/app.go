@@ -19,6 +19,7 @@ import (
 	"hitall.com/middle-platform/sdk-service/internal/adapter/transport"
 	"hitall.com/middle-platform/sdk-service/internal/api"
 	"hitall.com/middle-platform/sdk-service/internal/eventarchive"
+	"hitall.com/middle-platform/sdk-service/internal/opsanalytics"
 	"hitall.com/middle-platform/sdk-service/internal/platform"
 	"hitall.com/middle-platform/sdk-service/internal/service"
 	"hitall.com/middle-platform/sdk-service/internal/settings"
@@ -135,9 +136,25 @@ func Run(configPath string) error {
 		}()
 		archiver = archivePublisher
 	}
+	var analyticsPub service.AnalyticsPublisher
+	if cfg.Analytics.Enabled {
+		analyticsCtx, finishAnalytics := context.WithTimeout(stopCtx, 15*time.Second)
+		ap, err := opsanalytics.NewAsync(analyticsCtx, cfg.Analytics)
+		finishAnalytics()
+		if err != nil {
+			return fmt.Errorf("运营分析发布器初始化失败，SDK Service 无法启动: %w", err)
+		}
+		slog.Info("运营分析发布器初始化成功", "stream", cfg.Analytics.Stream, "subject_prefix", cfg.Analytics.SubjectPrefix, "replicas", cfg.Analytics.Replicas)
+		defer func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			ap.Shutdown(ctx)
+		}()
+		analyticsPub = ap
+	}
 	outbound := &service.OutboundService{
 		Routes: routes, ServerEventRoutes: repository, Sender: publisher,
-		EventCatalog: eventCatalog, Archiver: archiver,
+		EventCatalog: eventCatalog, Archiver: archiver, Analytics: analyticsPub,
 	}
 
 	requestTimeout, _ := time.ParseDuration(cfg.Server.RequestTimeout)

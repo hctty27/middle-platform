@@ -10,6 +10,7 @@ declare global {
       sdkApiBaseUrl?: string
       sdkAdminApiBaseUrl?: string
       sdkServiceApiBaseUrl?: string
+      analyticsApiBaseUrl?: string
     }
   }
 }

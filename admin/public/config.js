@@ -3,5 +3,6 @@
 window.__MIDDLE_PLATFORM_CONFIG__ = {
   apiBaseUrl: '/api/config',
   sdkAdminApiBaseUrl: '/api/sdk',
-  sdkServiceApiBaseUrl: '/api/service'
+  sdkServiceApiBaseUrl: '/api/service',
+  analyticsApiBaseUrl: '/api/analytics'
 }

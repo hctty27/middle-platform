@@ -49,6 +49,8 @@ func (s *OutboundService) ReportServerEvent(r *http.Request, input model.ServerE
 		if err == nil { definition, data, err = snapshot.server(input, rawBody) }
 	}
 	if err != nil { return model.ServerEventReport{}, err }
+	// 运营分析在渠道扇出之前只发送 1 份区服事件，避免 CCU 按渠道包数量翻倍。
+	s.publishServerAnalytics(r.Context(), route, input)
 	supports := func(channel string) bool {
 		if definition == nil { return supportsServerEvent(input.Event, channel) }
 		mapping := definition.mappings[channel]
