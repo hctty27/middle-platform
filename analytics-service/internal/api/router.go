@@ -2,19 +2,24 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"hitall.com/middle-platform/analytics-service/internal/ai"
 	"hitall.com/middle-platform/analytics-service/internal/auth"
 	"hitall.com/middle-platform/analytics-service/internal/ch"
 	"hitall.com/middle-platform/analytics-service/internal/ingest"
 	"hitall.com/middle-platform/analytics-service/internal/meta"
 	"hitall.com/middle-platform/analytics-service/internal/query"
+	"hitall.com/middle-platform/analytics-service/internal/workspace"
 )
 
 type StatusProvider struct {
@@ -23,6 +28,8 @@ type StatusProvider struct {
 	OrderSync *ingest.OrderSyncer
 	MetaCache *meta.Cache
 	Query     *query.Service
+	AI        *ai.Service
+	Workspace *workspace.Store
 }
 
 type apiResponse struct {
@@ -82,6 +89,78 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			payload["meta_cache"] = status.MetaCache.Stats()
 		}
 		writeOK(w, payload)
+	})
+
+	// AI 引擎状态（绝不泄漏 api_key 或 base_url）
+	mux.HandleFunc("GET /api/analytics/v1/ai/status", func(w http.ResponseWriter, _ *http.Request) {
+		if status.AI == nil {
+			writeOK(w, ai.StatusInfo{AllowedViews: []string{"v_roles", "v_orders", "v_daily_activity", "v_server_open"}})
+			return
+		}
+		writeOK(w, status.AI.Status())
+	})
+
+	// AI 分析对话（SSE 流式推送步骤、证据表、图表与解读）
+	mux.HandleFunc("POST /api/analytics/v1/ai/chat/stream", func(w http.ResponseWriter, r *http.Request) {
+		if status.AI == nil || !status.AI.Status().Enabled {
+			writeJSON(w, http.StatusServiceUnavailable, apiResponse{
+				Code:    http.StatusServiceUnavailable,
+				Message: "AI 分析引擎尚未启用，请在 analytics-service.yaml 配置 ai.enabled/baseUrl/apiKey/model 后重启服务",
+			})
+			return
+		}
+		raw, err := io.ReadAll(io.LimitReader(r.Body, 128*1024+1))
+		if err != nil || len(raw) > 128*1024 {
+			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: "请求体过大或不可读"})
+			return
+		}
+		var req ai.ChatRequest
+		if err := json.Unmarshal(raw, &req); err != nil {
+			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: "JSON 参数格式不合法"})
+			return
+		}
+		if req.Context.GameID <= 0 || strings.TrimSpace(req.Message) == "" {
+			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: "context.game_id 与 message 均为必填"})
+			return
+		}
+		if err := query.CheckGameAccess(principalFrom(r), req.Context.GameID); err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		if req.Context.StartDate == "" || req.Context.EndDate == "" {
+			sd, ed, err := query.ParseDateRange(req.Context.StartDate, req.Context.EndDate, 14, time.Now().In(ch.ShanghaiLoc))
+			if err != nil {
+				writeErr(w, r, err)
+				return
+			}
+			req.Context.StartDate, req.Context.EndDate = sd, ed
+		}
+
+		rc := http.NewResponseController(w)
+		_ = rc.SetWriteDeadline(time.Time{})
+		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Connection", "keep-alive")
+		w.Header().Set("X-Accel-Buffering", "no")
+		w.WriteHeader(http.StatusOK)
+		_ = rc.Flush()
+
+		emit := func(event string, payload any) error {
+			data, err := json.Marshal(payload)
+			if err != nil {
+				return err
+			}
+			if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, data); err != nil {
+				return err
+			}
+			return rc.Flush()
+		}
+
+		chatCtx, cancel := context.WithTimeout(r.Context(), status.AI.Timeout())
+		defer cancel()
+		if err := status.AI.RunChatStream(chatCtx, principalFrom(r), req, emit); err != nil {
+			slog.Warn("AI 分析流执行结束（含异常）", "game_id", req.Context.GameID, "error", err)
+		}
 	})
 
 	// 指标口径字典（静态元数据，无需 ClickHouse 连接）
@@ -263,7 +342,103 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		data, err := status.Query.GetRetentionCohort(r.Context(), f, startDate, endDate, cohortType)
+		entityType, err := query.ParseEntityType(q.Get("entity_type"))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		retentionType, err := query.ParseRetentionType(q.Get("retention_type"))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		data, err := status.Query.GetRetentionCohortWithOptions(r.Context(), f, startDate, endDate, cohortType, entityType, retentionType)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		writeOK(w, data)
+	})
+
+	// 付费区间分层留存矩阵（8 档 D0 充值分层）
+	mux.HandleFunc("GET /api/analytics/v1/retention/pay-buckets", func(w http.ResponseWriter, r *http.Request) {
+		if !requireQuery(w) {
+			return
+		}
+		q := r.URL.Query()
+		f, err := query.ParseFilter(q, true)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		if err := query.CheckGameAccess(principalFrom(r), f.GameID); err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		startDate, endDate, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 14, time.Now().In(ch.ShanghaiLoc))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		cohortType, err := query.ParseCohortType(q.Get("cohort_type"))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		entityType, err := query.ParseEntityType(q.Get("entity_type"))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		retentionType, err := query.ParseRetentionType(q.Get("retention_type"))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		data, err := status.Query.GetRetentionByPayBucket(r.Context(), f, startDate, endDate, cohortType, entityType, retentionType)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		writeOK(w, data)
+	})
+
+	// 商品/礼包营收分析（SKU 汇总 / 按日）
+	mux.HandleFunc("GET /api/analytics/v1/revenue/products", func(w http.ResponseWriter, r *http.Request) {
+		if !requireQuery(w) {
+			return
+		}
+		q := r.URL.Query()
+		f, err := query.ParseFilter(q, true)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		if err := query.CheckGameAccess(principalFrom(r), f.GameID); err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		startDate, endDate, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 14, time.Now().In(ch.ShanghaiLoc))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		gran, err := query.ParseProductGranularity(q.Get("granularity"))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		sortBy, sortOrder, err := query.ParseProductSort(q.Get("sort_by"), q.Get("sort_order"))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		page, pageSize, err := query.ParsePagination(q.Get("page"), q.Get("page_size"), 20, 200)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		data, err := status.Query.GetProductRevenue(r.Context(), f, startDate, endDate, gran, q.Get("keyword"), sortBy, sortOrder, page, pageSize)
 		if err != nil {
 			writeErr(w, r, err)
 			return
@@ -585,7 +760,7 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 				return
 			}
 			ep.StartMonth, ep.EndMonth, ep.StartDate, ep.EndDate, ep.MonthList = sm, em, sd, ed, ml
-		case query.ReportRetentionCohort, query.ReportLTVCohort:
+		case query.ReportRetentionCohort, query.ReportRetentionPayBuckets, query.ReportLTVCohort:
 			sd, ed, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 14, now)
 			if err != nil {
 				writeErr(w, r, err)
@@ -596,7 +771,29 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 				writeErr(w, r, err)
 				return
 			}
-			ep.StartDate, ep.EndDate, ep.CohortType = sd, ed, ct
+			et, err := query.ParseEntityType(q.Get("entity_type"))
+			if err != nil {
+				writeErr(w, r, err)
+				return
+			}
+			rt, err := query.ParseRetentionType(q.Get("retention_type"))
+			if err != nil {
+				writeErr(w, r, err)
+				return
+			}
+			ep.StartDate, ep.EndDate, ep.CohortType, ep.EntityType, ep.RetentionType = sd, ed, ct, et, rt
+		case query.ReportRevenueProducts:
+			sd, ed, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 14, now)
+			if err != nil {
+				writeErr(w, r, err)
+				return
+			}
+			gran, err := query.ParseProductGranularity(q.Get("granularity"))
+			if err != nil {
+				writeErr(w, r, err)
+				return
+			}
+			ep.StartDate, ep.EndDate, ep.Granularity = sd, ed, gran
 		case query.ReportBehaviorLevels, query.ReportBehaviorStages, query.ReportBehaviorProfessions:
 			sd, ed, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 30, now)
 			if err != nil {
@@ -641,6 +838,8 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			slog.Error("写出导出 CSV 失败", "report", report, "error", err)
 		}
 	})
+
+	registerR3Routes(mux, status, requireQuery)
 
 	return authenticator.Middleware(mux, []string{"/api/analytics/v1"})
 }

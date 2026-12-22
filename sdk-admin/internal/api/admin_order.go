@@ -17,7 +17,7 @@ import (
 	"hitall.com/middle-platform/shared/logging"
 )
 
-const adminOrderColumns = "id,game_id,appid,env,game_order_id,COALESCE(platform_order_no,''),amount,paid_amount,payment_status,notify_status,notify_attempts,created_at,paid_at"
+const adminOrderColumns = "id,game_id,appid,env,game_order_id,COALESCE(platform_order_no,''),product_id,product_name,amount,paid_amount,payment_status,notify_status,notify_attempts,created_at,paid_at"
 
 type adminOrderRow struct {
 	ID string `json:"id"`
@@ -26,6 +26,8 @@ type adminOrderRow struct {
 	Env string `json:"env"`
 	GameOrderID string `json:"gameOrderId"`
 	PlatformOrderNo string `json:"platformOrderNo"`
+	ProductID *string `json:"productId"`
+	ProductName *string `json:"productName"`
 	Amount int64 `json:"amount"`
 	PaidAmount *int64 `json:"paidAmount"`
 	PaymentStatus int `json:"paymentStatus"`
@@ -49,7 +51,7 @@ type adminOrderDetail struct {
 }
 
 func (o *adminOrderRow) destinations() []any {
-	return []any{&o.ID,&o.GameID,&o.AppID,&o.Env,&o.GameOrderID,&o.PlatformOrderNo,&o.Amount,&o.PaidAmount,&o.PaymentStatus,&o.NotifyStatus,&o.NotifyAttempts,&o.CreatedAt,&o.PaidAt}
+	return []any{&o.ID,&o.GameID,&o.AppID,&o.Env,&o.GameOrderID,&o.PlatformOrderNo,&o.ProductID,&o.ProductName,&o.Amount,&o.PaidAmount,&o.PaymentStatus,&o.NotifyStatus,&o.NotifyAttempts,&o.CreatedAt,&o.PaidAt}
 }
 
 type adminOrderStats struct {

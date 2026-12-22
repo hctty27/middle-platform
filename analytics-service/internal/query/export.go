@@ -13,7 +13,9 @@ import (
 const (
 	ReportOverviewDaily       = "overview_daily"
 	ReportRetentionCohort     = "retention_cohort"
+	ReportRetentionPayBuckets = "retention_pay_buckets"
 	ReportLTVCohort           = "ltv_cohort"
+	ReportRevenueProducts     = "revenue_products"
 	ReportChannelRevenue      = "channel_revenue"
 	ReportMonthlyRevenue      = "monthly_revenue"
 	ReportBehaviorLevels      = "behavior_levels"
@@ -26,7 +28,9 @@ func ParseExportReport(raw string) (string, error) {
 	switch strings.TrimSpace(raw) {
 	case ReportOverviewDaily,
 		ReportRetentionCohort,
+		ReportRetentionPayBuckets,
 		ReportLTVCohort,
+		ReportRevenueProducts,
 		ReportChannelRevenue,
 		ReportMonthlyRevenue,
 		ReportBehaviorLevels,
@@ -42,8 +46,11 @@ type ExportParams struct {
 	Report     string
 	StartDate  string
 	EndDate    string
-	CohortType string
-	StartMonth string
+	CohortType    string
+	EntityType    string
+	RetentionType string
+	Granularity   string
+	StartMonth    string
 	EndMonth   string
 	MonthList  []string
 	Scope      string
@@ -115,14 +122,14 @@ func (s *Service) BuildExportCSV(ctx context.Context, f Filter, p ExportParams) 
 		headers := []string{
 			"日期", "活跃账号数(DAU)", "新增注册", "滚服新增", "滚服活跃", "新增角色数",
 			"有效创角数", "有效创角率(%)", "充值金额(元)", "付费订单数", "付费账号数",
-			"新增付费账号数", "新注付费账号数", "新注充值(元)", "新注付费率(%)",
+			"新增付费账号数", "新注付费账号数", "新注充值(元)", "新注付费率(%)", "新注ARPU(元)", "新注ARPPU(元)", "10分钟留存率(%)", "30分钟留存率(%)",
 			"付费率(%)", "ARPU(元)", "ARPPU(元)", "PCU", "ACU", "人均在线(分钟)",
 		}
 		appendRow := func(r OverviewRow) []string {
 			return []string{
 				r.StatDate, fmtUint(r.DAU), fmtUint(r.NewReg), fmtUint(r.RollingReg), fmtUint(r.RollingDAU), fmtUint(r.NewRoles),
 				fmtUint(r.EffectiveCreate), fmtFloat2(r.EffectiveCreateRate), fmtYuanFromCent(r.RevenueCent), fmtUint(r.PaidOrders), fmtUint(r.PayingUsers),
-				fmtUint(r.NewPayingUsers), fmtUint(r.NewRegPayingUsers), fmtYuanFromCent(r.NewRegRevenueCent), fmtFloat2(r.NewRegPayRate),
+				fmtUint(r.NewPayingUsers), fmtUint(r.NewRegPayingUsers), fmtYuanFromCent(r.NewRegRevenueCent), fmtFloat2(r.NewRegPayRate), fmtFloat2(r.NewRegARPU), fmtFloat2(r.NewRegARPPU), fmtFloat2(r.Ret10mRate), fmtFloat2(r.Ret30mRate),
 				fmtFloat2(r.PayRate), fmtFloat2(r.ARPU), fmtFloat2(r.ARPPU), fmtUint(r.PCU), fmtUint(r.ACU), fmtFloat2(r.AvgOnlineMinutes),
 			}
 		}
@@ -140,7 +147,15 @@ func (s *Service) BuildExportCSV(ctx context.Context, f Filter, p ExportParams) 
 		}, nil
 
 	case ReportRetentionCohort:
-		data, err := s.GetRetentionCohort(ctx, f, p.StartDate, p.EndDate, p.CohortType)
+		et := p.EntityType
+		if et == "" {
+			et = EntityOpenID
+		}
+		rt := p.RetentionType
+		if rt == "" {
+			rt = RetentionActive
+		}
+		data, err := s.GetRetentionCohortWithOptions(ctx, f, p.StartDate, p.EndDate, p.CohortType, et, rt)
 		if err != nil {
 			return ExportCSVSpec{}, err
 		}
@@ -165,7 +180,86 @@ func (s *Service) BuildExportCSV(ctx context.Context, f Filter, p ExportParams) 
 			rows = append(rows, buildRow(r, r.CohortDate))
 		}
 		return ExportCSVSpec{
-			Filename: fmt.Sprintf("retention_%s_g%d_%s_%s_%s.csv", p.CohortType, f.GameID, p.StartDate, p.EndDate, stamp),
+			Filename: fmt.Sprintf("retention_%s_%s_%s_g%d_%s_%s_%s.csv", p.CohortType, data.EntityType, data.RetentionType, f.GameID, p.StartDate, p.EndDate, stamp),
+			Headers:  headers,
+			Rows:     rows,
+		}, nil
+
+	case ReportRetentionPayBuckets:
+		et := p.EntityType
+		if et == "" {
+			et = EntityOpenID
+		}
+		rt := p.RetentionType
+		if rt == "" {
+			rt = RetentionActive
+		}
+		data, err := s.GetRetentionByPayBucket(ctx, f, p.StartDate, p.EndDate, p.CohortType, et, rt)
+		if err != nil {
+			return ExportCSVSpec{}, err
+		}
+		headers := []string{"D0付费区间", "分群规模", "人数占比(%)"}
+		for _, d := range data.Horizons {
+			headers = append(headers, fmt.Sprintf("D%d留存率(%%)", d), fmt.Sprintf("D%d留存/基数", d))
+		}
+		buildBucketRow := func(r RetentionPayBucketRow) []string {
+			row := []string{r.BucketLabel, fmtUint(r.CohortSize), fmtFloat2(r.SharePct)}
+			for _, c := range r.Cells {
+				if c.Matured && c.Rate != nil {
+					row = append(row, fmtFloat2(*c.Rate), fmt.Sprintf("%d/%d", c.Retained, c.Base))
+				} else {
+					row = append(row, "", "未到期")
+				}
+			}
+			return row
+		}
+		rows := make([][]string, 0, len(data.Rows)+1)
+		rows = append(rows, buildBucketRow(data.Summary))
+		for _, r := range data.Rows {
+			rows = append(rows, buildBucketRow(r))
+		}
+		return ExportCSVSpec{
+			Filename: fmt.Sprintf("retention_pay_buckets_%s_%s_g%d_%s_%s_%s.csv", et, rt, f.GameID, p.StartDate, p.EndDate, stamp),
+			Headers:  headers,
+			Rows:     rows,
+		}, nil
+
+	case ReportRevenueProducts:
+		gran := p.Granularity
+		if gran == "" {
+			gran = ProductGranularitySummary
+		}
+		data, err := s.GetAllProductRevenue(ctx, f, p.StartDate, p.EndDate, gran, p.Search)
+		if err != nil {
+			return ExportCSVSpec{}, err
+		}
+		headers := []string{"商品ID", "商品名称", "订单次数", "次数占比(%)", "付费人数", "人数占比(%)", "人均次数", "充值金额(元)", "金额占比(%)", "均单(元)"}
+		if gran == ProductGranularityDaily {
+			headers = append([]string{"日期"}, headers...)
+		}
+		rows := make([][]string, 0, len(data.Rows)+1)
+		sumRow := []string{
+			"ALL", data.Summary.ProductName, fmtUint(data.Summary.PaidOrders), "100.00",
+			fmtUint(data.Summary.PayingUsers), "100.00", fmtFloat2(data.Summary.OrdersPerPayer),
+			fmtYuanFromCent(data.Summary.RevenueCent), "100.00", fmtFloat2(data.Summary.AvgOrderYuan),
+		}
+		if gran == ProductGranularityDaily {
+			sumRow = append([]string{"全盘汇总"}, sumRow...)
+		}
+		rows = append(rows, sumRow)
+		for _, r := range data.Rows {
+			row := []string{
+				sanitizeCSVText(r.ProductID), sanitizeCSVText(r.ProductName), fmtUint(r.PaidOrders), fmtFloat2(r.OrderSharePct),
+				fmtUint(r.PayingUsers), fmtFloat2(r.PayerSharePct), fmtFloat2(r.OrdersPerPayer),
+				fmtYuanFromCent(r.RevenueCent), fmtFloat2(r.RevenueSharePct), fmtFloat2(r.AvgOrderYuan),
+			}
+			if gran == ProductGranularityDaily {
+				row = append([]string{r.StatDate}, row...)
+			}
+			rows = append(rows, row)
+		}
+		return ExportCSVSpec{
+			Filename: fmt.Sprintf("revenue_products_%s_g%d_%s_%s_%s.csv", gran, f.GameID, p.StartDate, p.EndDate, stamp),
 			Headers:  headers,
 			Rows:     rows,
 		}, nil

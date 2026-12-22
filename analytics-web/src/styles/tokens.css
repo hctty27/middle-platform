@@ -1,0 +1,53 @@
+:root {
+  --aw-canvas: #f6f8fb;
+  --aw-surface: #ffffff;
+  --aw-rail: #eef1f6;
+  --aw-rail-hover: #e4e9f2;
+  --aw-ink: #0f172a;
+  --aw-ink-2: #334155;
+  --aw-ink-3: #64748b;
+  --aw-line: #e2e8f0;
+  --aw-line-strong: #cbd5e1;
+
+  --aw-accent: #1d4ed8;
+  --aw-accent-soft: #eff6ff;
+  --aw-verify: #0d9488;
+  --aw-verify-soft: #f0fdfa;
+  --aw-warn: #d97706;
+  --aw-warn-soft: #fffbeb;
+  --aw-danger: #dc2626;
+  --aw-danger-soft: #fef2f2;
+
+  --aw-radius-sm: 4px;
+  --aw-radius: 6px;
+  --aw-radius-lg: 8px;
+
+  --aw-font-sans: "PingFang SC", "Microsoft YaHei UI", "Inter", system-ui, -apple-system, sans-serif;
+  --aw-font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: var(--aw-canvas);
+  color: var(--aw-ink);
+  font-family: var(--aw-font-sans);
+  font-size: 13px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+.aw-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.aw-mono {
+  font-family: var(--aw-font-mono);
+}

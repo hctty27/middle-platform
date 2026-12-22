@@ -91,6 +91,8 @@ type GameOrderRow struct {
 	RoleID           string
 	OriginalServerID string
 	CurrentServerID  string
+	ProductID        string
+	ProductName      string
 	AmountCent       uint64
 	PaidAmountCent   uint64
 	Currency         string

@@ -13,6 +13,9 @@ import (
 	"syscall"
 	"time"
 
+	"strings"
+
+	"hitall.com/middle-platform/analytics-service/internal/ai"
 	"hitall.com/middle-platform/analytics-service/internal/api"
 	"hitall.com/middle-platform/analytics-service/internal/auth"
 	"hitall.com/middle-platform/analytics-service/internal/ch"
@@ -20,6 +23,8 @@ import (
 	"hitall.com/middle-platform/analytics-service/internal/meta"
 	"hitall.com/middle-platform/analytics-service/internal/query"
 	"hitall.com/middle-platform/analytics-service/internal/settings"
+	"hitall.com/middle-platform/analytics-service/internal/sqlguard"
+	"hitall.com/middle-platform/analytics-service/internal/workspace"
 	"hitall.com/middle-platform/shared/bootstrap"
 	"hitall.com/middle-platform/shared/logging"
 )
@@ -71,6 +76,39 @@ func Run(configPath string) error {
 
 	querySvc := query.NewService(chClient, metaCache)
 
+	roClient := chClient
+	useDedicatedRO := false
+	if dsn := strings.TrimSpace(cfg.ClickHouse.ReadOnlyDSN); dsn != "" {
+		ro, err := ch.Open(dsn, max(2, cfg.ClickHouse.MaxOpenConns/2), 1)
+		if err != nil {
+			return fmt.Errorf("初始化 ClickHouse 只读连接失败: %w", err)
+		}
+		defer ro.Close()
+		if err := ro.Ping(initCtx); err != nil {
+			return fmt.Errorf("连接 ClickHouse 只读账号失败: %w", err)
+		}
+		roClient = ro
+		useDedicatedRO = true
+	}
+	sqlExec := sqlguard.NewExecutor(roClient, useDedicatedRO, 500)
+	aiSvc := ai.NewService(cfg.AI, querySvc, metaCache, sqlExec)
+
+	wsDB := db
+	if dsn := strings.TrimSpace(cfg.Workspace.DSN); dsn != "" {
+		wdb, err := bootstrap.OpenMySQL(bootstrap.MySQLConfig{
+			DSN:             dsn,
+			MaxOpenConns:    4,
+			MaxIdleConns:    1,
+			ConnMaxLifetime: cfg.Database.ConnMaxLifetime,
+		})
+		if err != nil {
+			return fmt.Errorf("连接工作区 MySQL 失败: %w", err)
+		}
+		defer wdb.Close()
+		wsDB = wdb
+	}
+	wsStore := workspace.NewStore(wsDB)
+
 	natsConsumer := ingest.NewNATSConsumer(cfg.NATS, chClient)
 	if err := natsConsumer.Init(initCtx); err != nil {
 		return err
@@ -116,6 +154,8 @@ func Run(configPath string) error {
 			OrderSync: orderSyncer,
 			MetaCache: metaCache,
 			Query:     querySvc,
+			AI:        aiSvc,
+			Workspace: wsStore,
 		}))),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
@@ -125,7 +165,7 @@ func Run(configPath string) error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		slog.Info("Analytics Service 已启动", "address", cfg.Server.Address, "auth_mode", authenticator.Mode(), "nats_enabled", cfg.NATS.Enabled, "order_sync_enabled", cfg.OrderSync.Enabled)
+		slog.Info("Analytics Service 已启动", "address", cfg.Server.Address, "auth_mode", authenticator.Mode(), "nats_enabled", cfg.NATS.Enabled, "order_sync_enabled", cfg.OrderSync.Enabled, "ai_enabled", aiSvc.Status().Enabled, "dedicated_ro_ch", useDedicatedRO)
 		errCh <- server.ListenAndServe()
 	}()
 

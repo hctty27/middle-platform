@@ -106,7 +106,7 @@ func (c *Client) InsertGameOrders(ctx context.Context, rows []GameOrderRow) erro
 	}
 	query := fmt.Sprintf(`INSERT INTO %s.dwd_game_order (
 		order_id, game_id, channel_app_id, appid, env, game_order_id, platform_order_no,
-		open_id, role_id, original_server_id, current_server_id,
+		open_id, role_id, original_server_id, current_server_id, product_id, product_name,
 		amount_cent, paid_amount_cent, currency,
 		payment_status, notify_status, created_at, paid_at, updated_at
 	)`, c.database)
@@ -122,7 +122,7 @@ func (c *Client) InsertGameOrders(ctx context.Context, rows []GameOrderRow) erro
 		}
 		if err := batch.Append(
 			r.OrderID, r.GameID, r.ChannelAppID, r.AppID, r.Env, r.GameOrderID, r.PlatformOrderNo,
-			r.OpenID, r.RoleID, r.OriginalServerID, r.CurrentServerID,
+			r.OpenID, r.RoleID, r.OriginalServerID, r.CurrentServerID, r.ProductID, r.ProductName,
 			r.AmountCent, r.PaidAmountCent, currency,
 			r.PaymentStatus, r.NotifyStatus, r.CreatedAt, r.PaidAt, r.UpdatedAt,
 		); err != nil {

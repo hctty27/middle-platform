@@ -100,7 +100,7 @@ func TestMetaMetricsAndValidationEndpoints(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode metrics failed: %v", err)
 	}
-	if len(body.Data.Metrics) != 40 || body.Data.Timezone != "Asia/Shanghai" {
+	if len(body.Data.Metrics) != 48 || body.Data.Timezone != "Asia/Shanghai" {
 		t.Fatalf("unexpected metrics payload: count=%d tz=%s", len(body.Data.Metrics), body.Data.Timezone)
 	}
 

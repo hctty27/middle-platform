@@ -26,6 +26,12 @@ type OverviewRow struct {
 	NewRegPayingUsers   uint64  `json:"new_reg_paying_users"`
 	NewRegRevenueCent   uint64  `json:"new_reg_revenue_cent"`
 	NewRegPayRate       float64 `json:"new_reg_pay_rate"`
+	NewRegARPU          float64 `json:"new_reg_arpu"`
+	NewRegARPPU         float64 `json:"new_reg_arppu"`
+	Ret10mUsers         uint64  `json:"ret_10m_users"`
+	Ret30mUsers         uint64  `json:"ret_30m_users"`
+	Ret10mRate          float64 `json:"ret_10m_rate"`
+	Ret30mRate          float64 `json:"ret_30m_rate"`
 	PayRate             float64 `json:"pay_rate"`
 	ARPU                float64 `json:"arpu"`
 	ARPPU               float64 `json:"arppu"`
@@ -46,6 +52,11 @@ type OverviewDeltas struct {
 	PaidOrders          *float64 `json:"paid_orders"`
 	PayingUsers         *float64 `json:"paying_users"`
 	NewPayingUsers      *float64 `json:"new_paying_users"`
+	NewRegPayRate       *float64 `json:"new_reg_pay_rate"`
+	NewRegARPU          *float64 `json:"new_reg_arpu"`
+	NewRegARPPU         *float64 `json:"new_reg_arppu"`
+	Ret10mRate          *float64 `json:"ret_10m_rate"`
+	Ret30mRate          *float64 `json:"ret_30m_rate"`
 	PayRate             *float64 `json:"pay_rate"`
 	ARPU                *float64 `json:"arpu"`
 	ARPPU               *float64 `json:"arppu"`
@@ -95,9 +106,18 @@ type onlineDailyAgg struct {
 	acu uint64
 }
 
+type shortRetAgg struct {
+	ret10m uint64
+	ret30m uint64
+}
+
 func finalizeOverviewRow(r *OverviewRow) {
 	r.EffectiveCreateRate = safePct(r.EffectiveCreate, r.NewReg)
 	r.NewRegPayRate = safePct(r.NewRegPayingUsers, r.NewReg)
+	r.NewRegARPU = safeYuanRatio(r.NewRegRevenueCent, r.NewReg)
+	r.NewRegARPPU = safeYuanRatio(r.NewRegRevenueCent, r.NewRegPayingUsers)
+	r.Ret10mRate = safePct(r.Ret10mUsers, r.NewReg)
+	r.Ret30mRate = safePct(r.Ret30mUsers, r.NewReg)
 	r.PayRate = safePct(r.PayingUsers, r.DAU)
 	r.ARPU = safeYuanRatio(r.RevenueCent, r.DAU)
 	r.ARPPU = safeYuanRatio(r.RevenueCent, r.PayingUsers)
@@ -160,6 +180,11 @@ func (s *Service) GetOverviewSummary(ctx context.Context, f Filter, startDate, e
 			PaidOrders:          calcDeltaPct(float64(curr.PaidOrders), float64(prev.PaidOrders)),
 			PayingUsers:         calcDeltaPct(float64(curr.PayingUsers), float64(prev.PayingUsers)),
 			NewPayingUsers:      calcDeltaPct(float64(curr.NewPayingUsers), float64(prev.NewPayingUsers)),
+			NewRegPayRate:       calcDeltaPct(curr.NewRegPayRate, prev.NewRegPayRate),
+			NewRegARPU:          calcDeltaPct(curr.NewRegARPU, prev.NewRegARPU),
+			NewRegARPPU:         calcDeltaPct(curr.NewRegARPPU, prev.NewRegARPPU),
+			Ret10mRate:          calcDeltaPct(curr.Ret10mRate, prev.Ret10mRate),
+			Ret30mRate:          calcDeltaPct(curr.Ret30mRate, prev.Ret30mRate),
 			PayRate:             calcDeltaPct(curr.PayRate, prev.PayRate),
 			ARPU:                calcDeltaPct(curr.ARPU, prev.ARPU),
 			ARPPU:               calcDeltaPct(curr.ARPPU, prev.ARPPU),
@@ -183,6 +208,7 @@ func (s *Service) GetOverviewDaily(ctx context.Context, f Filter, startDate, end
 		roleMap  map[string]uint64
 		ordMap   map[string]orderAgg
 		onMap    map[string]onlineDailyAgg
+		retMap   map[string]shortRetAgg
 		firstErr error
 		errOnce  sync.Once
 		wg       sync.WaitGroup
@@ -245,6 +271,14 @@ func (s *Service) GetOverviewDaily(ctx context.Context, f Filter, startDate, end
 		onMap = m
 		return nil
 	})
+	run(func() error {
+		m, err := s.queryNewRegShortRetention(qCtx, f, startDate, endDate, true)
+		if err != nil {
+			return err
+		}
+		retMap = m
+		return nil
+	})
 
 	wg.Wait()
 	if firstErr != nil {
@@ -257,6 +291,7 @@ func (s *Service) GetOverviewDaily(ctx context.Context, f Filter, startDate, end
 		act := actMap[d]
 		ord := ordMap[d]
 		on := onMap[d]
+		sr := retMap[d]
 		row := OverviewRow{
 			StatDate:          d,
 			DAU:               act.dau,
@@ -271,6 +306,8 @@ func (s *Service) GetOverviewDaily(ctx context.Context, f Filter, startDate, end
 			NewPayingUsers:    ord.newPayingUsers,
 			NewRegPayingUsers: ord.newRegPayingUsers,
 			NewRegRevenueCent: ord.newRegRevenueCent,
+			Ret10mUsers:       sr.ret10m,
+			Ret30mUsers:       sr.ret30m,
 			PCU:               on.pcu,
 			ACU:               on.acu,
 			TotalOnlineSec:    act.totalOnlineSec,
@@ -295,6 +332,7 @@ func (s *Service) queryPeriodSummary(ctx context.Context, f Filter, startDate, e
 		roleMap  map[string]uint64
 		ordMap   map[string]orderAgg
 		onMap    map[string]onlineDailyAgg
+		retMap   map[string]shortRetAgg
 		firstErr error
 		errOnce  sync.Once
 		wg       sync.WaitGroup
@@ -349,6 +387,14 @@ func (s *Service) queryPeriodSummary(ctx context.Context, f Filter, startDate, e
 		onMap = m
 		return nil
 	})
+	run(func() error {
+		m, err := s.queryNewRegShortRetention(ctx, f, startDate, endDate, false)
+		if err != nil {
+			return err
+		}
+		retMap = m
+		return nil
+	})
 
 	wg.Wait()
 	if firstErr != nil {
@@ -358,6 +404,7 @@ func (s *Service) queryPeriodSummary(ctx context.Context, f Filter, startDate, e
 	act := actMap["__total__"]
 	ord := ordMap["__total__"]
 	on := onMap["__total__"]
+	sr := retMap["__total__"]
 	row := OverviewRow{
 		StatDate:          "汇总",
 		DAU:               act.dau,
@@ -372,6 +419,8 @@ func (s *Service) queryPeriodSummary(ctx context.Context, f Filter, startDate, e
 		NewPayingUsers:    ord.newPayingUsers,
 		NewRegPayingUsers: ord.newRegPayingUsers,
 		NewRegRevenueCent: ord.newRegRevenueCent,
+		Ret10mUsers:       sr.ret10m,
+		Ret30mUsers:       sr.ret30m,
 		PCU:               on.pcu,
 		ACU:               on.acu,
 		TotalOnlineSec:    act.totalOnlineSec,
@@ -684,6 +733,83 @@ func (s *Service) queryOnlineByDate(ctx context.Context, f Filter, startDate, en
 		var d string
 		var agg onlineDailyAgg
 		if err := rows.Scan(&d, &agg.pcu, &agg.acu); err != nil {
+			return nil, err
+		}
+		out[d] = agg
+	}
+	return out, rows.Err()
+}
+
+// queryNewRegShortRetention 按创角当日（D0）累计在线时长 >= 600s / 1800s 统计 10 分钟 / 30 分钟留存人数。
+func (s *Service) queryNewRegShortRetention(ctx context.Context, f Filter, startDate, endDate string, byDate bool) (map[string]shortRetAgg, error) {
+	innerClauses := []string{"game_id = @game_id"}
+	actClauses := []string{
+		"game_id = @game_id",
+		"stat_date >= toDate(@start_date)",
+		"stat_date <= toDate(@end_date)",
+	}
+	args := []any{
+		clickhouse.Named("game_id", f.GameID),
+		clickhouse.Named("start_date", startDate),
+		clickhouse.Named("end_date", endDate),
+	}
+	innerClauses, args = appendEnvFilter(innerClauses, args, "env", f.Env)
+	actClauses, _ = appendEnvFilter(actClauses, nil, "env", f.Env)
+
+	having := []string{
+		"reg_date >= toDate(@start_date)",
+		"reg_date <= toDate(@end_date)",
+	}
+	having, args = appendInt64SliceFilter(having, args, "first_ch", "ch", f.ChannelAppIDs)
+	having, args = appendStringSliceFilter(having, args, "first_srv", "srv", f.ServerIDs)
+
+	bucketExpr := "'__total__'"
+	groupBy := ""
+	if byDate {
+		bucketExpr = "toString(fs.reg_date)"
+		groupBy = "GROUP BY d"
+	}
+
+	sqlText := fmt.Sprintf(`
+		SELECT
+			%s AS d,
+			toUInt64(uniqExactIf(tuple(fs.env, fs.open_id), coalesce(a.d0_sec, 0) >= 600)) AS ret_10m,
+			toUInt64(uniqExactIf(tuple(fs.env, fs.open_id), coalesce(a.d0_sec, 0) >= 1800)) AS ret_30m
+		FROM (
+			SELECT
+				env,
+				open_id,
+				toDate(min(first_reg_time)) AS reg_date,
+				argMinMerge(first_channel_app_id) AS first_ch,
+				argMinMerge(first_server_id) AS first_srv
+			FROM %s.dim_user_first_seen
+			WHERE %s
+			GROUP BY env, open_id
+			HAVING %s
+		) fs
+		LEFT JOIN (
+			SELECT
+				env,
+				open_id,
+				stat_date,
+				sum(online_duration_sec) AS d0_sec
+			FROM %s.dwd_user_daily_activity
+			WHERE %s
+			GROUP BY env, open_id, stat_date
+		) a ON fs.env = a.env AND fs.open_id = a.open_id AND fs.reg_date = a.stat_date
+		%s`, bucketExpr, s.ch.Database(), strings.Join(innerClauses, " AND "), strings.Join(having, " AND "),
+		s.ch.Database(), strings.Join(actClauses, " AND "), groupBy)
+
+	out := map[string]shortRetAgg{}
+	rows, err := s.ch.Conn().Query(ctx, sqlText, args...)
+	if err != nil {
+		return nil, fmt.Errorf("查询大盘短时留存失败: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d string
+		var agg shortRetAgg
+		if err := rows.Scan(&d, &agg.ret10m, &agg.ret30m); err != nil {
 			return nil, err
 		}
 		out[d] = agg

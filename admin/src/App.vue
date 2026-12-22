@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import axios from 'axios'
 import { api, apiErrorMessage } from './api/http'
@@ -19,27 +19,22 @@ import SDKNodeConfigPage from './features/services/SDKNodeConfigPage.vue'
 import SubscriberPage from './features/subscribers/SubscriberPage.vue'
 import OrderPage from './features/orders/OrderPage.vue'
 import PlatformSimulatorPage from './features/platform/PlatformSimulatorPage.vue'
-import { analyticsHostAdapter } from './adapters/analyticsHostAdapter'
 
-const AnalyticsShell = defineAsyncComponent(() => import('./analytics/AnalyticsShell.vue'))
-
-type Page = 'overview' | 'nodes' | 'channel_apps' | 'sdk_node_config' | 'sdk_services' | 'event_catalog' | 'event_records' | 'chat_monitor' | 'orders' | 'subscribers' | 'platform_simulator' | 'analytics_realtime' | 'analytics_dashboard' | 'analytics_retention' | 'analytics_ltv' | 'analytics_revenue' | 'analytics_behavior' | 'analytics_dictionary' | 'about'
-const pageSet: Page[] = ['overview', 'nodes', 'channel_apps', 'sdk_node_config', 'sdk_services', 'event_catalog', 'event_records', 'chat_monitor', 'orders', 'subscribers', 'platform_simulator', 'analytics_realtime', 'analytics_dashboard', 'analytics_retention', 'analytics_ltv', 'analytics_revenue', 'analytics_behavior', 'analytics_dictionary', 'about']
+type Page = 'overview' | 'nodes' | 'channel_apps' | 'sdk_node_config' | 'sdk_services' | 'event_catalog' | 'event_records' | 'chat_monitor' | 'orders' | 'subscribers' | 'platform_simulator' | 'about'
+const pageSet: Page[] = ['overview', 'nodes', 'channel_apps', 'sdk_node_config', 'sdk_services', 'event_catalog', 'event_records', 'chat_monitor', 'orders', 'subscribers', 'platform_simulator', 'about']
 const panelPages: Page[] = [
-  'nodes', 'channel_apps', 'sdk_node_config', 'sdk_services', 'event_catalog', 'event_records', 'orders', 'subscribers',
-  'analytics_realtime', 'analytics_dashboard', 'analytics_retention', 'analytics_ltv', 'analytics_revenue', 'analytics_behavior', 'analytics_dictionary'
+  'nodes', 'channel_apps', 'sdk_node_config', 'sdk_services', 'event_catalog', 'event_records', 'orders', 'subscribers'
 ]
 const navigation = ref<Page>('overview')
 const sdkFocusNodeId = ref<number | null>(null)
 const sidebarCollapsed = ref(false)
 const titles: Record<Page, string> = {
   overview: '工作台', nodes: '配置管理', channel_apps: '渠道应用', sdk_node_config: 'SDK 配置', sdk_services: '服务管理', event_catalog: '事件管理', event_records: '事件记录', chat_monitor: '聊天监控', orders: '订单管理',
-  subscribers: '接入同步', platform_simulator: '发行平台模拟', analytics_realtime: '实时监控', analytics_dashboard: '核心大盘', analytics_retention: '留存分析', analytics_ltv: 'LTV 分析', analytics_revenue: '渠道与营收', analytics_behavior: '行为与流失', analytics_dictionary: '口径手册与导出', about: '系统说明'
+  subscribers: '接入同步', platform_simulator: '发行平台模拟', about: '系统说明'
 }
 const currentTitle = computed(() => titles[navigation.value])
-const currentSection = computed(() => ['analytics_realtime', 'analytics_dashboard', 'analytics_retention', 'analytics_ltv', 'analytics_revenue', 'analytics_behavior', 'analytics_dictionary'].includes(navigation.value)
-  ? '运营分析' : ['sdk_node_config', 'sdk_services', 'event_catalog', 'event_records', 'chat_monitor', 'channel_apps', 'orders', 'platform_simulator'].includes(navigation.value)
-    ? 'SDK 管理' : ['nodes', 'subscribers'].includes(navigation.value) ? '配置中心' : '工作空间')
+const currentSection = computed(() => ['sdk_node_config', 'sdk_services', 'event_catalog', 'event_records', 'chat_monitor', 'channel_apps', 'orders', 'platform_simulator'].includes(navigation.value)
+  ? 'SDK 管理' : ['nodes', 'subscribers'].includes(navigation.value) ? '配置中心' : '工作空间')
 const activeGame = computed(() => games.value.find(game => game.id === currentGameId.value))
 const updating = ref(false)
 const loginSecret = ref('')
@@ -184,28 +179,6 @@ onUnmounted(() => {
         <button class="nav-item" title="发行平台模拟" :class="{ active: navigation === 'platform_simulator' }" @click="navigate('platform_simulator')">
           <span class="nav-symbol"><NavIcon name="platform_simulator" /></span><span v-if="!sidebarCollapsed">发行平台模拟</span>
         </button>
-        <div v-if="!sidebarCollapsed" class="group-title">运营分析</div>
-        <button class="nav-item" title="实时监控" :class="{ active: navigation === 'analytics_realtime' }" @click="navigate('analytics_realtime')">
-          <span class="nav-symbol"><NavIcon name="analytics_realtime" /></span><span v-if="!sidebarCollapsed">实时监控</span>
-        </button>
-        <button class="nav-item" title="核心大盘" :class="{ active: navigation === 'analytics_dashboard' }" @click="navigate('analytics_dashboard')">
-          <span class="nav-symbol"><NavIcon name="analytics_dashboard" /></span><span v-if="!sidebarCollapsed">核心大盘</span>
-        </button>
-        <button class="nav-item" title="留存分析" :class="{ active: navigation === 'analytics_retention' }" @click="navigate('analytics_retention')">
-          <span class="nav-symbol"><NavIcon name="analytics_retention" /></span><span v-if="!sidebarCollapsed">留存分析</span>
-        </button>
-        <button class="nav-item" title="LTV 分析" :class="{ active: navigation === 'analytics_ltv' }" @click="navigate('analytics_ltv')">
-          <span class="nav-symbol"><NavIcon name="analytics_ltv" /></span><span v-if="!sidebarCollapsed">LTV 分析</span>
-        </button>
-        <button class="nav-item" title="渠道与营收" :class="{ active: navigation === 'analytics_revenue' }" @click="navigate('analytics_revenue')">
-          <span class="nav-symbol"><NavIcon name="analytics_revenue" /></span><span v-if="!sidebarCollapsed">渠道与营收</span>
-        </button>
-        <button class="nav-item" title="行为与流失" :class="{ active: navigation === 'analytics_behavior' }" @click="navigate('analytics_behavior')">
-          <span class="nav-symbol"><NavIcon name="analytics_behavior" /></span><span v-if="!sidebarCollapsed">行为与流失</span>
-        </button>
-        <button class="nav-item" title="口径手册与导出" :class="{ active: navigation === 'analytics_dictionary' }" @click="navigate('analytics_dictionary')">
-          <span class="nav-symbol"><NavIcon name="analytics_dictionary" /></span><span v-if="!sidebarCollapsed">口径手册与导出</span>
-        </button>
         <div v-if="!sidebarCollapsed" class="group-title">系统与文档</div>
         <button class="nav-item" title="系统说明" :class="{ active: navigation === 'about' }" @click="navigate('about')">
           <span class="nav-symbol"><NavIcon name="about" /></span><span v-if="!sidebarCollapsed">系统说明</span>
@@ -259,55 +232,6 @@ onUnmounted(() => {
         <SubscriberPage v-if="navigation === 'subscribers'" />
         <OrderPage v-if="navigation === 'orders'" :game-id="currentGameId" />
         <PlatformSimulatorPage v-if="navigation === 'platform_simulator'" :game-id="currentGameId" />
-        <AnalyticsShell
-          v-if="navigation === 'analytics_realtime'"
-          :adapter="analyticsHostAdapter"
-          page="realtime"
-          :host-game-id="currentGameId"
-          hide-game-selector
-        />
-        <AnalyticsShell
-          v-if="navigation === 'analytics_dashboard'"
-          :adapter="analyticsHostAdapter"
-          page="dashboard"
-          :host-game-id="currentGameId"
-          hide-game-selector
-        />
-        <AnalyticsShell
-          v-if="navigation === 'analytics_retention'"
-          :adapter="analyticsHostAdapter"
-          page="retention"
-          :host-game-id="currentGameId"
-          hide-game-selector
-        />
-        <AnalyticsShell
-          v-if="navigation === 'analytics_ltv'"
-          :adapter="analyticsHostAdapter"
-          page="ltv"
-          :host-game-id="currentGameId"
-          hide-game-selector
-        />
-        <AnalyticsShell
-          v-if="navigation === 'analytics_revenue'"
-          :adapter="analyticsHostAdapter"
-          page="revenue"
-          :host-game-id="currentGameId"
-          hide-game-selector
-        />
-        <AnalyticsShell
-          v-if="navigation === 'analytics_behavior'"
-          :adapter="analyticsHostAdapter"
-          page="behavior"
-          :host-game-id="currentGameId"
-          hide-game-selector
-        />
-        <AnalyticsShell
-          v-if="navigation === 'analytics_dictionary'"
-          :adapter="analyticsHostAdapter"
-          page="dictionary"
-          :host-game-id="currentGameId"
-          hide-game-selector
-        />
         <main v-if="navigation === 'about'" class="mp-page mp-page-narrow">
           <div class="mp-page-header">
             <div>

@@ -259,7 +259,7 @@ Host: api.example.com
 <tr><td><code>user_id</code></td><td>integer / int64</td><td>兼容过渡</td><td>旧格式用户/角色 ID；必须与 <code>area_id</code> 同时提供且不得与新字段混传，范围 1–2147483647</td></tr>
 <tr><td><code>area_id</code></td><td>integer / int64</td><td>兼容过渡</td><td>旧格式下单渠道区服 ID；必须与 <code>user_id</code> 同时提供且不得与新字段混传，范围 1–2147483647</td></tr>
 </tbody></table></div>
-<p>新规范要求 <code>open_id</code>、<code>role_id</code>、<code>original_server_id</code> 同时提供（<code>current_server_id</code> 可选）；过渡期仍兼容旧格式 <code>user_id</code> + <code>area_id</code>（可选 <code>open_id</code>）或全部省略，禁止新旧字段混传。可选字段缺失时省略，不得传 <code>null</code>；这些身份字段仅用于订单详情与运营分析，不会加入发货通知。</p>
+<p>新规范要求 <code>open_id</code>、<code>role_id</code>、<code>original_server_id</code> 同时提供（<code>current_server_id</code> 可选）；过渡期仍兼容旧格式 <code>user_id</code> + <code>area_id</code>（可选 <code>open_id</code>）或全部省略，禁止新旧字段混传。可选字段缺失时省略，不得传 <code>null</code>；这些身份字段仅用于订单详情展示和独立工作台的数据分析，不会加入发货通知。</p>
 <p>Body 最大 64 KiB；拒绝查询参数、重复字段、未知字段和 <code>null</code>。签名必须使用实际发送的原始 JSON 字节。</p>
 <h3>请求示例</h3><div class="codebox"><div class="codehead"><span>HTTP</span><button class="copy" type="button" aria-label="复制示例">复制</button></div><pre><code>POST /api/core/orders/test/110006 HTTP/1.1
 Host: api.example.com

@@ -11,13 +11,6 @@ export type NavIconName =
   | 'chat_monitor'
   | 'orders'
   | 'platform_simulator'
-  | 'analytics_realtime'
-  | 'analytics_dashboard'
-  | 'analytics_retention'
-  | 'analytics_ltv'
-  | 'analytics_revenue'
-  | 'analytics_behavior'
-  | 'analytics_dictionary'
   | 'about'
   | 'api_doc'
   | 'ops_doc'
@@ -108,42 +101,6 @@ defineProps<{ name: NavIconName }>()
       <rect x="3" y="4" width="14" height="12" rx="1.8" />
       <path d="M6.5 8.2L9 10.2L6.5 12.2" />
       <path d="M10.5 12.2H13.5" />
-    </template>
-    <template v-else-if="name === 'analytics_realtime'">
-      <path d="M2.5 10H5.5L7.5 4.8L10.2 15.2L12.5 8.2L14 10H17.5" />
-    </template>
-    <template v-else-if="name === 'analytics_dashboard'">
-      <path d="M3 16.5H17" />
-      <rect x="4.2" y="10" width="2.8" height="6.5" rx="0.6" />
-      <rect x="8.6" y="6.5" width="2.8" height="10" rx="0.6" />
-      <rect x="13" y="3.5" width="2.8" height="13" rx="0.6" />
-    </template>
-    <template v-else-if="name === 'analytics_retention'">
-      <rect x="3" y="3" width="4" height="4" rx="0.6" fill="currentColor" opacity="0.9" />
-      <rect x="8" y="3" width="4" height="4" rx="0.6" fill="currentColor" opacity="0.55" />
-      <rect x="13" y="3" width="4" height="4" rx="0.6" fill="currentColor" opacity="0.28" />
-      <rect x="3" y="8" width="4" height="4" rx="0.6" fill="currentColor" opacity="0.7" />
-      <rect x="8" y="8" width="4" height="4" rx="0.6" fill="currentColor" opacity="0.4" />
-      <rect x="3" y="13" width="4" height="4" rx="0.6" fill="currentColor" opacity="0.5" />
-    </template>
-    <template v-else-if="name === 'analytics_ltv'">
-      <path d="M3 16.5H17" />
-      <path d="M3.5 13L8 9.2L11.2 11.4L16.5 4.8" />
-      <path d="M13 4.8H16.5V8.3" />
-    </template>
-    <template v-else-if="name === 'analytics_revenue'">
-      <circle cx="10" cy="10" r="6.8" />
-      <path d="M10 3.2V10L14.8 14.8" />
-      <path d="M10 10H16.8" />
-    </template>
-    <template v-else-if="name === 'analytics_behavior'">
-      <path d="M3 4.2H17L12 10.6V15.8L8 14V10.6L3 4.2Z" />
-    </template>
-    <template v-else-if="name === 'analytics_dictionary'">
-      <path d="M4.5 3.2H13.5C14.6 3.2 15.5 4.1 15.5 5.2V16.8H6C5.2 16.8 4.5 16.1 4.5 15.3V3.2Z" />
-      <path d="M7.2 7H12.8" />
-      <path d="M7.2 10H12.8" />
-      <path d="M7.2 13H10.6" />
     </template>
     <template v-else-if="name === 'about'">
       <circle cx="10" cy="10" r="7" />

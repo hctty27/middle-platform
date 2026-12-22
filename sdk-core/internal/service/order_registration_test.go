@@ -314,3 +314,63 @@ func TestReviewRegistrationUsesTestAndPreservesOriginalSignature(t *testing.T) {
 		t.Fatalf("production must remain isolated: %v", err)
 	}
 }
+
+func TestRegisterProductValidationAndConflict(t *testing.T) {
+	str := func(s string) *string { return &s }
+	tooLongID := strings.Repeat("p", 129)
+	tooLongName := strings.Repeat("n", 257)
+	for _, tc := range []struct {
+		name     string
+		id, prod *string
+		wantErr  error
+	}{
+		{"both omitted", nil, nil, nil},
+		{"both valid", str("pkg_30"), str("月卡 30元"), nil},
+		{"id only", str("pkg_30"), nil, nil},
+		{"name only", nil, str("月卡礼包"), nil},
+		{"empty id", str(""), str("月卡礼包"), ErrInvalidOrder},
+		{"trim space name", str("pkg_30"), str(" 月卡"), ErrInvalidOrder},
+		{"control char", str("pkg\n30"), nil, ErrInvalidOrder},
+		{"too long id", &tooLongID, nil, ErrInvalidOrder},
+		{"too long name", nil, &tooLongName, ErrInvalidOrder},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _, orders, _, verified, req := prepareRegistrationTest(t, nil)
+			req.ProductID, req.ProductName = tc.id, tc.prod
+			err := svc.Register(context.Background(), "prod", registrationTestAppID, req, verified)
+			if tc.wantErr == nil {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				if orders.registered.ProductID != tc.id || orders.registered.ProductName != tc.prod {
+					t.Fatalf("product fields not persisted: %+v", orders.registered)
+				}
+			} else if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("got err=%v want=%v", err, tc.wantErr)
+			}
+		})
+	}
+	existing := model.Order{
+		AppID: registrationTestAppID, GameID: 42, Env: "prod", GameOrderID: "order-001", Amount: 600, Attach: "purchase",
+		ProductID: str("pkg_30"), ProductName: str("月卡礼包"),
+	}
+	for _, tc := range []struct {
+		name     string
+		id, prod *string
+		match    bool
+	}{
+		{"same product", str("pkg_30"), str("月卡礼包"), true},
+		{"changed id", str("pkg_68"), str("月卡礼包"), false},
+		{"changed name", str("pkg_30"), str("超值月卡"), false},
+		{"omitted product", nil, nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _, _, _, verified, req := prepareRegistrationTest(t, &existing)
+			req.ProductID, req.ProductName = tc.id, tc.prod
+			err := svc.Register(context.Background(), "prod", registrationTestAppID, req, verified)
+			if tc.match && err != nil || !tc.match && !errors.Is(err, model.ErrOrderConflict) {
+				t.Fatalf("unexpected result: %v", err)
+			}
+		})
+	}
+}

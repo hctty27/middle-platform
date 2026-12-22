@@ -27,6 +27,7 @@ type Database struct {
 
 type ClickHouse struct {
 	DSN          string `yaml:"dsn"`
+	ReadOnlyDSN  string `yaml:"readOnlyDsn"`
 	MaxOpenConns int    `yaml:"maxOpenConns"`
 	MaxIdleConns int    `yaml:"maxIdleConns"`
 }
@@ -59,6 +60,22 @@ type Auth struct {
 	AdminSecret string `yaml:"adminSecret"`
 }
 
+// AI 定义 OpenAI 兼容协议的大模型配置骨架（默认关闭，阶段 R2 启用）。
+// Workspace 定义钉选看板与 AI 对话历史可选的独立可写 MySQL 连接（留空复用 database.dsn）。
+type Workspace struct {
+	DSN string `yaml:"dsn"`
+}
+
+type AI struct {
+	Enabled   bool   `yaml:"enabled"`
+	BaseURL   string `yaml:"baseUrl"`
+	APIKey    string `yaml:"apiKey"`
+	Model     string `yaml:"model"`
+	Timeout   string `yaml:"timeout"`
+	MaxSteps  int    `yaml:"maxSteps"`
+	MaxTokens int    `yaml:"maxTokens"`
+}
+
 type Config struct {
 	Server     Server         `yaml:"server"`
 	Database   Database       `yaml:"database"`
@@ -66,6 +83,8 @@ type Config struct {
 	NATS       NATS           `yaml:"nats"`
 	OrderSync  OrderSync      `yaml:"orderSync"`
 	Auth       Auth           `yaml:"auth"`
+	Workspace  Workspace      `yaml:"workspace"`
+	AI         AI             `yaml:"ai"`
 	Log        logging.Config `yaml:"log"`
 }
 
@@ -102,7 +121,13 @@ func Load(path string) (Config, error) {
 			ReconcileLookback: "24h",
 		},
 		Auth: Auth{Mode: "hmac"},
-		Log:  logging.Default(),
+		AI: AI{
+			Enabled:   false,
+			Timeout:   "60s",
+			MaxSteps:  6,
+			MaxTokens: 4096,
+		},
+		Log: logging.Default(),
 	}
 	if path == "" {
 		path = "configs/config.yaml"
@@ -112,7 +137,12 @@ func Load(path string) (Config, error) {
 	}
 	bootstrap.OverrideString("ANALYTICS_ADDR", &cfg.Server.Address)
 	bootstrap.OverrideString("ANALYTICS_MYSQL_DSN", &cfg.Database.DSN)
+	bootstrap.OverrideString("ANALYTICS_WORKSPACE_MYSQL_DSN", &cfg.Workspace.DSN)
 	bootstrap.OverrideString("ANALYTICS_CLICKHOUSE_DSN", &cfg.ClickHouse.DSN)
+	bootstrap.OverrideString("ANALYTICS_CLICKHOUSE_RO_DSN", &cfg.ClickHouse.ReadOnlyDSN)
+	bootstrap.OverrideString("ANALYTICS_AI_BASE_URL", &cfg.AI.BaseURL)
+	bootstrap.OverrideString("ANALYTICS_AI_API_KEY", &cfg.AI.APIKey)
+	bootstrap.OverrideString("ANALYTICS_AI_MODEL", &cfg.AI.Model)
 	bootstrap.OverrideString("ANALYTICS_NATS_URL", &cfg.NATS.URL)
 	bootstrap.OverrideString("ADMIN_AUTH_SECRET", &cfg.Auth.AdminSecret)
 	if v, ok := os.LookupEnv("ANALYTICS_NATS_ENABLED"); ok {
@@ -128,6 +158,13 @@ func Load(path string) (Config, error) {
 			return Config{}, errors.New("ANALYTICS_ORDER_SYNC_ENABLED 配置不合法")
 		}
 		cfg.OrderSync.Enabled = parsed
+	}
+	if v, ok := os.LookupEnv("ANALYTICS_AI_ENABLED"); ok {
+		parsed, err := strconv.ParseBool(v)
+		if err != nil {
+			return Config{}, errors.New("ANALYTICS_AI_ENABLED 配置不合法")
+		}
+		cfg.AI.Enabled = parsed
 	}
 	if err := cfg.Log.ApplyEnv(); err != nil {
 		return Config{}, err
@@ -158,6 +195,9 @@ func (c Config) Validate() error {
 		return err
 	}
 	if err := validateOrderSync(c.OrderSync); err != nil {
+		return err
+	}
+	if err := validateAI(c.AI); err != nil {
 		return err
 	}
 	switch c.Auth.Mode {
@@ -216,6 +256,30 @@ func validateOrderSync(o OrderSync) error {
 		if d, err := time.ParseDuration(raw); err != nil || d <= 0 {
 			return fmt.Errorf("orderSync.%s 必须为正时长", name)
 		}
+	}
+	return nil
+}
+
+func validateAI(a AI) error {
+	if !a.Enabled {
+		if a.Timeout != "" {
+			if d, err := time.ParseDuration(a.Timeout); err != nil || d <= 0 {
+				return errors.New("ai.timeout 必须为正时长")
+			}
+		}
+		return nil
+	}
+	if d, err := time.ParseDuration(a.Timeout); err != nil || d <= 0 {
+		return errors.New("ai.timeout 必须为正时长")
+	}
+	if a.MaxSteps < 1 || a.MaxSteps > 20 {
+		return errors.New("ai.maxSteps 必须在 1 到 20 之间")
+	}
+	if a.MaxTokens < 256 || a.MaxTokens > 32768 {
+		return errors.New("ai.maxTokens 必须在 256 到 32768 之间")
+	}
+	if strings.TrimSpace(a.BaseURL) == "" || strings.TrimSpace(a.Model) == "" {
+		return errors.New("启用 AI 时必须配置 ai.baseUrl 和 ai.model")
 	}
 	return nil
 }

@@ -50,12 +50,14 @@ type RetentionCohortRow struct {
 }
 
 type RetentionCohortResult struct {
-	StartDate  string               `json:"start_date"`
-	EndDate    string               `json:"end_date"`
-	CohortType string               `json:"cohort_type"`
-	Horizons   []int                `json:"horizons"`
-	Summary    RetentionCohortRow   `json:"summary"`
-	Rows       []RetentionCohortRow `json:"rows"`
+	StartDate     string               `json:"start_date"`
+	EndDate       string               `json:"end_date"`
+	CohortType    string               `json:"cohort_type"`
+	EntityType    string               `json:"entity_type"`
+	RetentionType string               `json:"retention_type"`
+	Horizons      []int                `json:"horizons"`
+	Summary       RetentionCohortRow   `json:"summary"`
+	Rows          []RetentionCohortRow `json:"rows"`
 }
 
 type LTVCell struct {
@@ -394,8 +396,12 @@ func buildLTVResult(startDate, endDate, cohortType string, today time.Time, raw 
 	}
 }
 
-// GetRetentionCohort 返回分群留存矩阵（含精确分子/分母及仅对成熟分群加权的汇总行）。
+// GetRetentionCohort 返回分群留存矩阵（默认按账号 open_id 活跃留存）。
 func (s *Service) GetRetentionCohort(ctx context.Context, f Filter, startDate, endDate, cohortType string) (RetentionCohortResult, error) {
+	return s.GetRetentionCohortWithOptions(ctx, f, startDate, endDate, cohortType, EntityOpenID, RetentionActive)
+}
+
+func (s *Service) getLegacyRetentionCohort(ctx context.Context, f Filter, startDate, endDate, cohortType string) (RetentionCohortResult, error) {
 	today := s.nowShanghai()
 	todayDay := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, ch.ShanghaiLoc)
 	endDT, _ := time.ParseInLocation("2006-01-02", endDate, ch.ShanghaiLoc)

@@ -17,7 +17,7 @@ import (
 
 func TestDecodeOptionalIdentity(t *testing.T) {
 	required := []string{"game_order_id", "amount", "attach"}
-	optional := []string{"role_id", "original_server_id", "current_server_id", "open_id", "user_id", "area_id"}
+	optional := []string{"role_id", "original_server_id", "current_server_id", "open_id", "product_id", "product_name", "user_id", "area_id"}
 	cases := []struct {
 		suffix string
 		valid  bool
@@ -25,6 +25,13 @@ func TestDecodeOptionalIdentity(t *testing.T) {
 		{"", true},
 		{`,"role_id":"r1","original_server_id":"s1","open_id":"u1"`, true},
 		{`,"role_id":"r1","original_server_id":"s1","current_server_id":"s2","open_id":"u1"`, true},
+		{`,"product_id":"pkg_128","product_name":"月卡 30元"`, true},
+		{`,"product_id":"pkg_128"`, true},
+		{`,"product_name":"月卡礼包"`, true},
+		{`,"product_id":null`, false},
+		{`,"product_name":null`, false},
+		{`,"product_id":128`, false},
+		{`,"product_id":"pkg_1","product_id":"pkg_2"`, false},
 		{`,"role_id":null`, false},
 		{`,"original_server_id":1`, false},
 		{`,"current_server_id":2`, false},

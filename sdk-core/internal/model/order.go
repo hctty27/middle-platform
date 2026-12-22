@@ -28,6 +28,8 @@ type RegisterOrder struct {
 	OriginalServerID *string `json:"original_server_id"`
 	CurrentServerID  *string `json:"current_server_id"`
 	OpenID           *string `json:"open_id"`
+	ProductID        *string `json:"product_id"`
+	ProductName      *string `json:"product_name"`
 	// 过渡期兼容旧游戏服：映射为 role_id 与 current_server_id，禁止与新字段混传。
 	UserID *int64 `json:"user_id"`
 	AreaID *int64 `json:"area_id"`
@@ -93,6 +95,24 @@ func equalOptional[T comparable](a, b *T) bool {
 	return a == nil && b == nil || a != nil && b != nil && *a == *b
 }
 
+// ValidProduct validates optional product_id and product_name fields.
+// Both may be omitted; if either is provided it must be a valid non-empty UTF-8 string without leading/trailing whitespace or control characters.
+func (r RegisterOrder) ValidProduct() bool {
+	if r.ProductID != nil && !validIdentityString(r.ProductID, 128) {
+		return false
+	}
+	if r.ProductName != nil && !validIdentityString(r.ProductName, 256) {
+		return false
+	}
+	return true
+}
+
+// SameProduct compares both presence and value for optional product fields.
+func (o Order) SameProduct(productID, productName *string) bool {
+	return equalOptional(o.ProductID, productID) &&
+		equalOptional(o.ProductName, productName)
+}
+
 // SameIdentity compares both presence and value for all canonical identity fields.
 func (o Order) SameIdentity(roleID, originalServerID, currentServerID, openID *string) bool {
 	return equalOptional(o.RoleID, roleID) &&
@@ -114,6 +134,8 @@ type Order struct {
 	OriginalServerID *string
 	CurrentServerID  *string
 	OpenID           *string
+	ProductID        *string
+	ProductName      *string
 	GameNotifyURL    string
 	PlatformOrderNo  string
 	PaidAt           time.Time
