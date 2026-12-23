@@ -4,7 +4,7 @@
 
 本阶段不包含 MySQL 备份、Binlog 归档或数据库恢复脚本。
 
-SDK Service 所有已启用的游戏事件、区服事件与 `role_chat` 统一经 `SDK_OPS_ANALYTICS` 由 `analytics-service` 结构化写入 ClickHouse `ops_analytics`（聊天明细表为 `dwd_chat_message`，无 `raw_data`）。旧 `sdk_event_archive`、`eventArchive` 开关与 `sdk-event-worker` 已移除。
+SDK Service 所有已启用的游戏事件、区服事件与 `role_chat` 统一经 `SDK_OPS_ANALYTICS` 由 `analytics-service` 结构化写入 ClickHouse `ops_analytics`（聊天明细表为 `dwd_chat_message`，无 `raw_data`）。旧 `sdk_event_archive`、`eventArchive` 开关与 `sdk-event-worker` 已移除。正式服不间断升级与历史数据迁移步骤见 [OPS-ANALYTICS-UPGRADE.md](OPS-ANALYTICS-UPGRADE.md)。
 
 ## 进程与实例拓扑
 
