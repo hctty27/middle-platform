@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { analyticsApi, extractErrorMessage } from '../api/client'
+import { mcpMonitorApi } from '../api/mcpMonitorClient'
 import type {
   CohortType,
   EntityType,
   ExportReportType,
+  GameOption,
   GlobalContextState,
   IngestStatusPayload,
   MetricDefinition,
@@ -13,19 +15,108 @@ import type {
   RawTableType,
   RetentionType
 } from '../types/analytics'
+import type { McpApiKey, McpAuditLog, McpRole, SchemaGuidePayload } from '../types/mcpMonitor'
 import { saveBlob } from '../utils/format'
+import { copyToClipboard } from '../utils/clipboard'
+import { buildMcpEndpoint, buildMcpSnippets, EXAMPLE_MONITOR_PROMPTS, EXAMPLE_QUERY_PROMPTS } from '../utils/mcpSnippets'
+
+export type DataCenterTabKey = 'mcp' | 'audit' | 'raw' | 'reports' | 'metrics'
 
 const props = defineProps<{
   ctx: GlobalContextState
+  games: GameOption[]
   authenticated: boolean
 }>()
 
-const activeTab = ref<'raw' | 'reports' | 'metrics'>('raw')
+const emit = defineEmits<{
+  (e: 'tab-change', tab: DataCenterTabKey): void
+}>()
+
+const activeTab = ref<DataCenterTabKey>('mcp')
+const promptCategory = ref<'query' | 'monitor'>('query')
+const auditStatusFilter = ref<'all' | 'ok' | 'abnormal'>('all')
+const auditKeyFilter = ref<string>('all')
+const auditKeyword = ref('')
+const auditPage = ref(1)
+const auditPageSize = ref(20)
+const schemaExpanded = ref(false)
 const loadingMetrics = ref(false)
 const metrics = ref<MetricDefinition[]>([])
 const ingestStatus = ref<IngestStatusPayload | null>(null)
+const schemaGuide = ref<SchemaGuidePayload | null>(null)
 const keyword = ref('')
 const groupFilter = ref('all')
+
+watch(activeTab, tab => { emit('tab-change', tab) })
+watch([auditStatusFilter, auditKeyFilter, auditKeyword], () => { auditPage.value = 1 })
+
+const activeExamplePrompts = computed(() =>
+  promptCategory.value === 'query' ? EXAMPLE_QUERY_PROMPTS : EXAMPLE_MONITOR_PROMPTS
+)
+
+const gameNameMap = computed<Record<number, string>>(() => {
+  const map: Record<number, string> = {}
+  for (const g of props.games) map[g.id] = g.name
+  return map
+})
+
+const auditKeyOptions = computed(() => {
+  const seen = new Map<string, string>()
+  for (const k of mcpKeys.value) {
+    if (k.name) seen.set(k.name, k.name)
+  }
+  for (const l of mcpAudits.value) {
+    if (l.key_name) seen.set(l.key_name, l.key_name)
+  }
+  return Array.from(seen.values())
+})
+
+const filteredAudits = computed(() => {
+  const kw = auditKeyword.value.trim().toLowerCase()
+  return mcpAudits.value.filter(l => {
+    if (auditStatusFilter.value === 'ok' && l.status !== 'ok') return false
+    if (auditStatusFilter.value === 'abnormal' && l.status === 'ok') return false
+    if (auditKeyFilter.value !== 'all' && l.key_name !== auditKeyFilter.value) return false
+    if (kw) {
+      const hay = `${l.tool_name || ''} ${l.args_summary || ''} ${l.error_msg || ''} ${l.key_name || ''}`.toLowerCase()
+      if (!hay.includes(kw)) return false
+    }
+    return true
+  })
+})
+
+const pagedAudits = computed(() => {
+  const start = (auditPage.value - 1) * auditPageSize.value
+  return filteredAudits.value.slice(start, start + auditPageSize.value)
+})
+
+function formatGameScope(ids: number[] | undefined): { text: string; full: string } {
+  if (!ids || !ids.length) return { text: '全部游戏', full: '允许访问全部游戏' }
+  const names = ids.map(id => gameNameMap.value[id] || `游戏#${id}`)
+  if (names.length <= 2) return { text: names.join('、'), full: names.join('、') }
+  return { text: `${names.slice(0, 2).join('、')} 等 ${names.length} 款`, full: names.join('、') }
+}
+
+// MCP state
+const mcpLoading = ref(false)
+const mcpKeys = ref<McpApiKey[]>([])
+const mcpAudits = ref<McpAuditLog[]>([])
+const mcpTableNotReady = ref('')
+const createKeyVisible = ref(false)
+const creatingKey = ref(false)
+const newlyCreatedKey = ref('')
+const snippetClient = ref<'opencode' | 'claude-code' | 'codex' | 'generic'>('opencode')
+const keyForm = reactive({
+  name: '',
+  role: 'monitor_admin' as McpRole,
+  allowed_game_ids: [] as number[],
+  allow_semantic_sql: true,
+  rate_limit_per_min: 60
+})
+
+const mcpEndpoint = computed(() => buildMcpEndpoint(window.location.origin))
+const mcpSnippets = computed(() => buildMcpSnippets(mcpEndpoint.value, newlyCreatedKey.value))
+const activeSnippet = computed(() => mcpSnippets.value.find(s => s.id === snippetClient.value) ?? mcpSnippets.value[0])
 
 const bundling = ref(false)
 const rawLoading = ref<Record<string, boolean>>({})
@@ -86,21 +177,109 @@ const groupCounts = computed(() => {
   return counts
 })
 
+async function copyText(text: string, label = '已复制到剪贴板') {
+  const ok = await copyToClipboard(text)
+  if (ok) ElMessage.success(label)
+  else ElMessage.warning('当前浏览器环境不支持自动复制，请手动选中复制')
+}
+
+async function loadMcp() {
+  if (!props.authenticated) return
+  mcpLoading.value = true
+  mcpTableNotReady.value = ''
+  try {
+    const [kRes, aRes, sgRes] = await Promise.all([
+      mcpMonitorApi.listKeys(),
+      mcpMonitorApi.listAudit({ limit: 200 }),
+      mcpMonitorApi.getSchemaGuide().catch(() => null)
+    ])
+    mcpKeys.value = kRes.keys
+    mcpAudits.value = aRes.logs
+    schemaGuide.value = sgRes
+  } catch (err) {
+    const msg = extractErrorMessage(err, '加载 MCP 管控信息失败')
+    if (msg.includes('V0047') || msg.includes('尚未初始化')) {
+      mcpTableNotReady.value = msg
+    } else {
+      ElMessage.error(msg)
+    }
+  } finally {
+    mcpLoading.value = false
+  }
+}
+
+async function createMcpKey() {
+  if (!keyForm.name.trim()) { ElMessage.warning('请填写 Key 名称'); return }
+  creatingKey.value = true
+  try {
+    const res = await mcpMonitorApi.createKey({
+      name: keyForm.name.trim(),
+      role: keyForm.role,
+      allowed_game_ids: [...keyForm.allowed_game_ids],
+      allow_semantic_sql: keyForm.allow_semantic_sql,
+      rate_limit_per_min: keyForm.rate_limit_per_min
+    })
+    newlyCreatedKey.value = res.raw_key
+    createKeyVisible.value = false
+    keyForm.name = ''
+    ElMessage.success('MCP API Key 已生成，请立即复制保存（仅展示这一次）')
+    await loadMcp()
+  } catch (err) {
+    ElMessage.error(extractErrorMessage(err, '生成 MCP API Key 失败'))
+  } finally {
+    creatingKey.value = false
+  }
+}
+
+async function toggleKeyEnabled(k: McpApiKey, enabled: boolean) {
+  try {
+    await mcpMonitorApi.updateKey(k.id, {
+      name: k.name,
+      role: k.role,
+      allowed_game_ids: k.allowed_game_ids,
+      allow_semantic_sql: k.allow_semantic_sql,
+      rate_limit_per_min: k.rate_limit_per_min,
+      enabled
+    })
+    ElMessage.success(enabled ? 'Key 已启用' : 'Key 已禁用')
+    await loadMcp()
+  } catch (err) {
+    ElMessage.error(extractErrorMessage(err, '更新 Key 失败'))
+  }
+}
+
+async function deleteMcpKey(k: McpApiKey) {
+  try {
+    await ElMessageBox.confirm(`确认吊销并删除 MCP Key「${k.name}」？`, '删除确认', { type: 'warning' })
+    await mcpMonitorApi.deleteKey(k.id)
+    ElMessage.success('已吊销删除')
+    await loadMcp()
+  } catch (err) {
+    if (err !== 'cancel') ElMessage.error(extractErrorMessage(err, '删除 Key 失败'))
+  }
+}
+
 async function loadMeta() {
   if (!props.authenticated) return
   loadingMetrics.value = true
   try {
-    const [mRes, stRes] = await Promise.all([
+    const [mRes, stRes, sgRes] = await Promise.all([
       analyticsApi.getMetrics(),
-      analyticsApi.getIngestStatus().catch(() => null)
+      analyticsApi.getIngestStatus().catch(() => null),
+      mcpMonitorApi.getSchemaGuide().catch(() => null)
     ])
     metrics.value = mRes.metrics
     ingestStatus.value = stRes
+    if (sgRes) schemaGuide.value = sgRes
   } catch (err) {
     ElMessage.error(extractErrorMessage(err, '加载口径手册失败'))
   } finally {
     loadingMetrics.value = false
   }
+}
+
+async function loadAll() {
+  await Promise.all([loadMcp(), loadMeta()])
 }
 
 async function downloadBundle() {
@@ -173,53 +352,251 @@ async function doExport() {
   }
 }
 
-onMounted(() => { void loadMeta() })
-defineExpose({ reload: loadMeta })
+function fmtTime(raw: string | null | undefined): string {
+  if (!raw) return '—'
+  const d = new Date(raw)
+  return Number.isNaN(d.getTime()) ? raw : d.toLocaleString('zh-CN', { hour12: false })
+}
+
+onMounted(() => {
+  emit('tab-change', activeTab.value)
+  void loadAll()
+})
+defineExpose({ reload: loadAll })
 </script>
 
 <template>
-  <div style="display: flex; flex-direction: column; gap: 12px;">
-    <div class="aw-toolbar" style="justify-content: space-between;">
+  <div class="aw-fill-col">
+    <div class="aw-toolbar" style="justify-content: space-between; flex-shrink: 0;">
       <div class="aw-tabs">
+        <button type="button" class="aw-tab-btn" :class="{ 'is-active': activeTab === 'mcp' }" @click="activeTab = 'mcp'">
+          MCP 接入与管控
+        </button>
+        <button type="button" class="aw-tab-btn" :class="{ 'is-active': activeTab === 'audit' }" @click="activeTab = 'audit'">
+          MCP 调用审计（{{ mcpAudits.length }}）
+        </button>
         <button type="button" class="aw-tab-btn" :class="{ 'is-active': activeTab === 'raw' }" @click="activeTab = 'raw'">
-          明细底表与 AI 分析包
+          明细底表与分析包
         </button>
         <button type="button" class="aw-tab-btn" :class="{ 'is-active': activeTab === 'reports' }" @click="activeTab = 'reports'">
           标准汇总报表导出
         </button>
         <button type="button" class="aw-tab-btn" :class="{ 'is-active': activeTab === 'metrics' }" @click="activeTab = 'metrics'">
-          指标口径手册（{{ metrics.length }}）
+          字段说明与口径手册（{{ metrics.length }}）
         </button>
       </div>
     </div>
 
-    <template v-if="activeTab === 'raw'">
-      <section class="aw-panel" style="border-color: #bfdbfe; background: linear-gradient(180deg, #eff6ff 0%, #ffffff 100%);">
-        <div class="aw-panel-head" style="border-bottom-color: #dbeafe;">
+    <!-- MCP 接入与管控 -->
+    <template v-if="activeTab === 'mcp'">
+      <el-alert v-if="mcpTableNotReady" type="warning" show-icon :closable="false" :title="mcpTableNotReady" />
+
+      <section class="aw-panel aw-panel--accent aw-panel--compact" style="flex-shrink: 0;">
+        <div class="aw-panel-head" style="flex-wrap: wrap;">
           <div>
-            <div class="aw-panel-title" style="color: var(--aw-accent);">一键导出 AI-Ready 分析包（.zip）</div>
-            <div class="aw-panel-sub">打包 4 张明细底表 CSV + 自动生成的 <span class="aw-mono">DATA_GUIDE.md</span>（含后台标准 SQL 对账基准值与防幻觉校验提示）</div>
+            <div class="aw-panel-title">远程 Streamable HTTP MCP 服务</div>
+            <div class="aw-panel-sub">兼容 OpenCode、Claude Code、Codex、Workbuddy、ChatGPT 等远程 MCP 客户端；服务端统一管控权限、限流与审计。</div>
+          </div>
+          <div class="aw-toolbar">
+            <span class="aw-mono" style="font-size: 12px; background: var(--aw-surface-muted); border: 1px solid var(--aw-line-strong); padding: 4px 10px; border-radius: 6px; color: var(--aw-ink);">{{ mcpEndpoint }}</span>
+            <el-button size="small" plain @click="copyText(mcpEndpoint, 'MCP 地址已复制')">复制地址</el-button>
+            <el-button size="small" type="primary" @click="createKeyVisible = true">生成 MCP API Key</el-button>
+          </div>
+        </div>
+        <div v-if="newlyCreatedKey" class="aw-panel-body" style="padding: 10px 16px; border-top: 0;">
+          <div style="border: 1px solid #86efac; background: #f0fdf4; border-radius: 8px; padding: 10px 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+            <div style="font-size: 12.5px; color: #166534;">
+              <strong>新 Key 已生成（仅展示一次，已自动填入下方配置模板）：</strong>
+              <span class="aw-mono" style="margin-left: 4px; word-break: break-all;">{{ newlyCreatedKey }}</span>
+            </div>
+            <div class="aw-toolbar">
+              <el-button size="small" type="success" @click="copyText(newlyCreatedKey, 'API Key 已复制')">复制 Key</el-button>
+              <el-button size="small" link @click="newlyCreatedKey = ''">隐藏</el-button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div class="aw-mcp-grid" style="flex-shrink: 0;">
+        <section class="aw-panel aw-panel--compact" style="display: flex; flex-direction: column;">
+          <div class="aw-panel-head" style="flex-wrap: wrap;">
+            <div class="aw-tabs">
+              <button v-for="s in mcpSnippets" :key="s.id" type="button" class="aw-tab-btn" :class="{ 'is-active': snippetClient === s.id }" @click="snippetClient = s.id">
+                {{ s.label }}
+              </button>
+            </div>
+            <el-button size="small" plain @click="copyText(activeSnippet.content, `已复制 ${activeSnippet.label} 配置`)">复制配置（{{ activeSnippet.filenameHint }}）</el-button>
+          </div>
+          <div class="aw-panel-body" style="flex: 1; display: flex; flex-direction: column;">
+            <pre class="aw-mono" style="margin: 0; padding: 10px 12px; background: #0f172a; color: #e2e8f0; border-radius: 8px; font-size: 12px; overflow: auto; line-height: 1.55; flex: 1; max-height: 205px;">{{ activeSnippet.content }}</pre>
+          </div>
+        </section>
+
+        <section class="aw-panel aw-panel--compact" style="display: flex; flex-direction: column;">
+          <div class="aw-panel-head" style="flex-wrap: wrap;">
+            <div>
+              <div class="aw-panel-title">示例自然语言指令</div>
+              <div class="aw-panel-sub">接好 MCP 后，点击右侧复制并直接发给你的 Agent</div>
+            </div>
+            <div class="aw-tabs">
+              <button type="button" class="aw-tab-btn" :class="{ 'is-active': promptCategory === 'query' }" @click="promptCategory = 'query'">数据查询</button>
+              <button type="button" class="aw-tab-btn" :class="{ 'is-active': promptCategory === 'monitor' }" @click="promptCategory = 'monitor'">监控与推送</button>
+            </div>
+          </div>
+          <div class="aw-panel-body" style="display: flex; flex-direction: column; gap: 6px; flex: 1; overflow: auto;">
+            <div
+              v-for="(prompt, idx) in activeExamplePrompts"
+              :key="`${promptCategory}-${idx}`"
+              style="display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 6px 10px; background: var(--aw-surface-muted); border-radius: 7px; border: 1px solid var(--aw-line); font-size: 12px; color: var(--aw-ink-2); line-height: 1.45;"
+            >
+              <span>{{ idx + 1 }}. {{ prompt }}</span>
+              <el-button link type="primary" size="small" style="flex-shrink: 0; margin-top: 1px;" @click="copyText(prompt, '示例指令已复制')">复制</el-button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <section class="aw-panel aw-panel--compact aw-panel-fill" style="min-height: 168px;">
+        <div class="aw-panel-head">
+          <div>
+            <div class="aw-panel-title">API Key 管理（{{ mcpKeys.length }}）</div>
+            <div class="aw-panel-sub">建监控规则需要选择「监控管理员」角色；仅查数分析建议用「只读查询」。</div>
+          </div>
+        </div>
+        <div class="aw-panel-body aw-table-fill">
+          <el-table :data="mcpKeys" v-loading="mcpLoading" size="small" stripe height="100%" style="width: 100%;">
+            <el-table-column prop="name" label="名称 / 用途" min-width="150" />
+            <el-table-column prop="key_prefix" label="前缀" width="130"><template #default="{ row }"><span class="aw-mono">{{ row.key_prefix }}…</span></template></el-table-column>
+            <el-table-column label="权限角色" width="140">
+              <template #default="{ row }">
+                <el-tag size="small" :type="row.role === 'monitor_admin' ? 'primary' : 'info'" :effect="row.role === 'monitor_admin' ? 'light' : 'plain'">
+                  {{ row.role === 'monitor_admin' ? '监控管理员' : '只读查询' }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="游戏范围" min-width="150">
+              <template #default="{ row }">
+                <el-tooltip :content="formatGameScope(row.allowed_game_ids).full" placement="top" :disabled="(row.allowed_game_ids?.length ?? 0) <= 2">
+                  <span>{{ formatGameScope(row.allowed_game_ids).text }}</span>
+                </el-tooltip>
+              </template>
+            </el-table-column>
+            <el-table-column label="语义 SQL / 限流" width="140">
+              <template #default="{ row }">{{ row.allow_semantic_sql ? '允许' : '禁用' }} · {{ row.rate_limit_per_min }}/分</template>
+            </el-table-column>
+            <el-table-column label="最近调用" min-width="180">
+              <template #default="{ row }">{{ fmtTime(row.last_used_at) }} <span v-if="row.last_used_ip" style="color: var(--aw-ink-3);">({{ row.last_used_ip }})</span></template>
+            </el-table-column>
+            <el-table-column label="操作" width="130" fixed="right">
+              <template #default="{ row }">
+                <el-switch :model-value="row.enabled" size="small" style="margin-right: 8px;" @change="(v: any) => toggleKeyEnabled(row, Boolean(v))" />
+                <el-button link type="danger" size="small" @click="deleteMcpKey(row)">吊销</el-button>
+              </template>
+            </el-table-column>
+            <template #empty>
+              <div class="aw-empty">
+                <div class="aw-empty-title">暂无 MCP API Key</div>
+                <div class="aw-empty-desc">点击上方「生成 MCP API Key」创建访问令牌，填入 OpenCode / Claude Code / Codex 即可开始查数或配置监控。</div>
+                <el-button type="primary" size="small" @click="createKeyVisible = true">生成第一个 Key</el-button>
+              </div>
+            </template>
+          </el-table>
+        </div>
+      </section>
+    </template>
+
+    <!-- MCP 调用审计 -->
+    <template v-else-if="activeTab === 'audit'">
+      <el-alert v-if="mcpTableNotReady" type="warning" show-icon :closable="false" style="flex-shrink: 0;" :title="mcpTableNotReady" />
+      <section class="aw-panel aw-panel--compact aw-panel-fill">
+        <div class="aw-panel-head" style="flex-wrap: wrap;">
+          <div>
+            <div class="aw-panel-title">MCP 调用审计（{{ filteredAudits.length }} / 最近 {{ mcpAudits.length }} 条）</div>
+            <div class="aw-panel-sub">服务端保留最近 200 条调用记录，支持按 Key、工具/参数关键字与状态筛选分页查看。</div>
+          </div>
+          <div class="aw-toolbar">
+            <el-select v-model="auditKeyFilter" size="small" style="width: 140px;">
+              <el-option value="all" label="全部 Key" />
+              <el-option v-for="name in auditKeyOptions" :key="name" :value="name" :label="name" />
+            </el-select>
+            <el-input v-model="auditKeyword" size="small" clearable placeholder="搜索工具 / 参数 / 错误" style="width: 210px;" />
+            <el-radio-group v-model="auditStatusFilter" size="small">
+              <el-radio-button value="all">全部</el-radio-button>
+              <el-radio-button value="ok">仅成功</el-radio-button>
+              <el-radio-button value="abnormal">仅异常</el-radio-button>
+            </el-radio-group>
+          </div>
+        </div>
+        <div class="aw-panel-body aw-table-fill">
+          <el-table :data="pagedAudits" v-loading="mcpLoading" size="small" stripe height="100%" style="width: 100%;">
+            <el-table-column label="时间" width="160"><template #default="{ row }">{{ fmtTime(row.created_at) }}</template></el-table-column>
+            <el-table-column prop="key_name" label="Key" width="125" show-overflow-tooltip />
+            <el-table-column prop="tool_name" label="工具" width="180"><template #default="{ row }"><span class="aw-mono">{{ row.tool_name }}</span></template></el-table-column>
+            <el-table-column label="游戏" width="100" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.game_id ? (gameNameMap[row.game_id] || `#${row.game_id}`) : '—' }}</template>
+            </el-table-column>
+            <el-table-column label="状态" width="95">
+              <template #default="{ row }">
+                <el-tag size="small" :type="row.status === 'ok' ? 'success' : row.status === 'denied' || row.status === 'rate_limited' ? 'warning' : 'danger'">{{ row.status }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column prop="duration_ms" label="耗时ms" width="78" align="right" />
+            <el-table-column prop="args_summary" label="参数摘要" min-width="240" show-overflow-tooltip />
+            <el-table-column prop="error_msg" label="错误" min-width="160" show-overflow-tooltip />
+            <template #empty>
+              <div class="aw-empty">
+                <div class="aw-empty-title">暂无匹配的调用记录</div>
+                <div class="aw-empty-desc">客户端通过 MCP 调用查询或监控工具后，每次调用的耗时、参数摘要与状态会实时记录在此。</div>
+              </div>
+            </template>
+          </el-table>
+        </div>
+        <div class="aw-table-footer">
+          <el-pagination
+            v-model:current-page="auditPage"
+            v-model:page-size="auditPageSize"
+            :page-sizes="[20, 50, 100]"
+            :total="filteredAudits.length"
+            size="small"
+            layout="total, sizes, prev, pager, next"
+            background
+          />
+        </div>
+      </section>
+    </template>
+
+    <template v-else-if="activeTab === 'raw'">
+      <section class="aw-panel aw-panel--accent aw-panel--compact" style="flex-shrink: 0;">
+        <div class="aw-panel-head" style="flex-wrap: wrap;">
+          <div>
+            <div class="aw-panel-title">一键导出 AI-Ready 分析包（.zip）</div>
+            <div class="aw-panel-sub">打包 4 张明细底表 CSV + 自动生成的 <span class="aw-mono">DATA_GUIDE.md</span>（仅建议小规模抽样对账，大数据量请优先走 MCP）</div>
           </div>
           <el-button type="primary" :loading="bundling" @click="downloadBundle">下载 AI 分析包 (.zip)</el-button>
         </div>
         <div class="aw-panel-body" style="font-size: 12.5px; color: var(--aw-ink-2); line-height: 1.65;">
-          适用范围：顶部所选游戏 / 环境 / 渠道 / 区服 / 日期（单次最多 90 天）。将解压后的文件夹交给外部 AI（ChatGPT / Claude / Python）时，AI 会先核对 <span class="aw-mono">DATA_GUIDE.md</span> 中的总充值、订单数、DAU、留存等基准数字，杜绝口径跑偏和幻觉。
+          适用范围：顶部所选游戏 / 环境 / 渠道 / 区服 / 日期（单次最多 90 天）。超过行数上限或需要高频分析时，请改用「MCP 接入与管控」让 Agent 直接调用服务端聚合查询，避免压垮服务器或截断上下文。
         </div>
       </section>
 
       <section class="aw-panel">
         <div class="aw-panel-head">
-          <div class="aw-panel-title">独立明细底表流式 CSV 导出（UTF-8 BOM，上限 20 万行）</div>
-          <div class="aw-panel-sub">直接查询 ClickHouse 4 张只读语义视图</div>
+          <div>
+            <div class="aw-panel-title">独立明细底表流式 CSV 导出（UTF-8 BOM，上限 20 万行）</div>
+            <div class="aw-panel-sub">直接查询 ClickHouse 只读语义视图</div>
+          </div>
         </div>
-        <div class="aw-panel-body" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 10px;">
-          <div v-for="item in rawTables" :key="item.table" style="border: 1px solid var(--aw-line); border-radius: 6px; padding: 12px; display: flex; flex-direction: column; gap: 6px;">
+        <div class="aw-panel-body" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px;">
+          <div v-for="item in rawTables" :key="item.table" style="border: 1px solid var(--aw-line); border-radius: 8px; padding: 14px; background: var(--aw-surface-muted); display: flex; flex-direction: column; gap: 7px;">
             <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
-              <div style="font-weight: 600; color: var(--aw-ink);">{{ item.title }}</div>
+              <div style="display: flex; align-items: center; gap: 6px; min-width: 0;">
+                <span class="aw-mono" style="font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--aw-accent-soft); color: var(--aw-accent); border: 1px solid #dbeafe; flex-shrink: 0;">{{ item.table }}</span>
+                <span style="font-weight: 600; color: var(--aw-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">{{ item.title }}</span>
+              </div>
               <el-button size="small" plain :loading="rawLoading[item.table]" @click="downloadRaw(item.table)">下载 CSV</el-button>
             </div>
             <div class="aw-mono" style="font-size: 11px; color: var(--aw-verify);">主键：{{ item.pk }}</div>
-            <div style="font-size: 12px; color: var(--aw-ink-3);">{{ item.desc }}</div>
+            <div style="font-size: 12px; color: var(--aw-ink-3); line-height: 1.5;">{{ item.desc }}</div>
           </div>
         </div>
       </section>
@@ -229,7 +606,7 @@ defineExpose({ reload: loadMeta })
       <div class="aw-panel-head">
         <div>
           <div class="aw-panel-title">服务端标准汇总 CSV 导出</div>
-          <div class="aw-panel-sub">与黄金参考看板 100% 同源计算</div>
+          <div class="aw-panel-sub">与参考看板 100% 同源计算</div>
         </div>
       </div>
       <div class="aw-panel-body" style="max-width: 780px;">
@@ -271,29 +648,51 @@ defineExpose({ reload: loadMeta })
     </section>
 
     <template v-else>
-      <div v-if="ingestStatus" class="aw-ledger">
+      <div v-if="ingestStatus" class="aw-ledger aw-ledger--4 aw-ledger--compact" style="flex-shrink: 0;">
         <div class="aw-ledger-cell">
           <div class="aw-ledger-label">鉴权模式</div>
-          <div class="aw-ledger-value" style="font-size: 16px;">{{ ingestStatus.auth_mode }}</div>
+          <div class="aw-ledger-value aw-ledger-value--sm">{{ ingestStatus.auth_mode }}</div>
         </div>
         <div class="aw-ledger-cell">
-          <div class="aw-ledger-label">NATS 采集消费</div>
-          <div class="aw-ledger-value" style="font-size: 16px;">{{ ingestStatus.nats?.enabled ? (ingestStatus.nats.healthy ? '健康' : '异常') : '未启用' }}</div>
+          <div class="aw-ledger-label">
+            <span class="aw-status-dot" :class="ingestStatus.nats?.enabled ? (ingestStatus.nats.healthy ? 'is-ok' : 'is-danger') : ''" />
+            NATS 采集消费
+          </div>
+          <div class="aw-ledger-value aw-ledger-value--sm">{{ ingestStatus.nats?.enabled ? (ingestStatus.nats.healthy ? '健康' : '异常') : '未启用' }}</div>
           <div class="aw-ledger-meta"><span>角色写入 {{ ingestStatus.nats?.role_written ?? 0 }} · DLQ {{ ingestStatus.nats?.dlq_count ?? 0 }}</span></div>
         </div>
         <div class="aw-ledger-cell">
-          <div class="aw-ledger-label">MySQL 订单同步</div>
-          <div class="aw-ledger-value" style="font-size: 16px;">{{ ingestStatus.order_sync?.enabled ? '运行中' : '未启用' }}</div>
+          <div class="aw-ledger-label">
+            <span class="aw-status-dot" :class="ingestStatus.order_sync?.enabled ? 'is-ok' : ''" />
+            MySQL 订单同步
+          </div>
+          <div class="aw-ledger-value aw-ledger-value--sm">{{ ingestStatus.order_sync?.enabled ? '运行中' : '未启用' }}</div>
           <div class="aw-ledger-meta"><span>已同步 {{ ingestStatus.order_sync?.total_synced ?? 0 }} · 错误 {{ ingestStatus.order_sync?.sync_errors ?? 0 }}</span></div>
         </div>
         <div class="aw-ledger-cell">
-          <div class="aw-ledger-label">元数据缓存</div>
-          <div class="aw-ledger-value" style="font-size: 16px;">{{ ingestStatus.meta_cache?.game_count ?? 0 }} 游戏</div>
-          <div class="aw-ledger-meta"><span>{{ ingestStatus.meta_cache?.channel_app_count ?? 0 }} 渠道包</span></div>
+          <div class="aw-ledger-label">语义视图</div>
+          <div class="aw-ledger-value aw-ledger-value--sm">{{ schemaGuide?.allowed_views?.length ?? 4 }} 张</div>
+          <div class="aw-ledger-meta"><span>MCP {{ schemaGuide?.mcp_enabled ? '已开启' : '未开启' }}</span></div>
         </div>
       </div>
 
-      <section class="aw-panel">
+      <section v-if="schemaGuide" class="aw-panel aw-panel--compact" style="flex-shrink: 0;">
+        <div class="aw-panel-head" style="flex-wrap: wrap;">
+          <div>
+            <div class="aw-panel-title">语义视图字段说明 Markdown（与 MCP <span class="aw-mono">get_schema_guide</span> 同源）</div>
+            <div class="aw-panel-sub">Agent 连接 MCP 后会自动读取；如需手动贴给外部工具，可直接一键复制。</div>
+          </div>
+          <div class="aw-toolbar">
+            <el-button size="small" plain @click="schemaExpanded = !schemaExpanded">{{ schemaExpanded ? '收起预览' : '展开预览' }}</el-button>
+            <el-button size="small" plain @click="copyText(schemaGuide.markdown, '字段说明 Markdown 已复制')">复制全部字段说明</el-button>
+          </div>
+        </div>
+        <div v-if="schemaExpanded" class="aw-panel-body">
+          <pre class="aw-mono" style="margin: 0; padding: 12px; background: #f8fafc; border: 1px solid var(--aw-line); border-radius: 6px; font-size: 12px; max-height: 240px; overflow: auto; white-space: pre-wrap;">{{ schemaGuide.markdown }}</pre>
+        </div>
+      </section>
+
+      <section class="aw-panel aw-panel--compact aw-panel-fill">
         <div class="aw-panel-head">
           <div class="aw-toolbar">
             <button
@@ -310,8 +709,8 @@ defineExpose({ reload: loadMeta })
           </div>
           <el-input v-model="keyword" placeholder="搜索指标名 / key / 公式" clearable style="width: 240px;" />
         </div>
-        <div class="aw-panel-body" style="padding: 0;">
-          <el-table :data="filteredMetrics" v-loading="loadingMetrics" size="small" stripe max-height="540" style="width: 100%;">
+        <div class="aw-panel-body aw-table-fill">
+          <el-table :data="filteredMetrics" v-loading="loadingMetrics" size="small" stripe height="100%" style="width: 100%;">
             <el-table-column prop="name" label="指标名称" min-width="150" />
             <el-table-column prop="key" label="标识" min-width="170"><template #default="{ row }"><span class="aw-mono" style="font-size: 12px;">{{ row.key }}</span></template></el-table-column>
             <el-table-column prop="group" label="分类" width="100"><template #default="{ row }">{{ groupLabels[row.group] || row.group }}</template></el-table-column>
@@ -321,5 +720,36 @@ defineExpose({ reload: loadMeta })
         </div>
       </section>
     </template>
+
+    <!-- 创建 MCP API Key 弹窗 -->
+    <el-dialog v-model="createKeyVisible" title="生成 MCP API Key" width="520px">
+      <el-form label-width="115px" size="small">
+        <el-form-item label="名称 / 使用人" required>
+          <el-input v-model="keyForm.name" placeholder="例如：运营-张三-OpenCode" />
+        </el-form-item>
+        <el-form-item label="权限角色">
+          <el-radio-group v-model="keyForm.role">
+            <el-radio-button value="readonly">仅只读查询</el-radio-button>
+            <el-radio-button value="monitor_admin">查询 + 管理监控</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="授权游戏范围">
+          <el-select v-model="keyForm.allowed_game_ids" multiple placeholder="留空表示全部游戏" style="width: 100%;">
+            <el-option v-for="g in games" :key="g.id" :value="g.id" :label="g.name" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="每分钟限流">
+          <el-input-number v-model="keyForm.rate_limit_per_min" :min="1" :max="600" />
+          <span style="margin-left: 8px; font-size: 11px; color: var(--aw-ink-3);">次 / 分钟</span>
+        </el-form-item>
+        <el-form-item label="允许只读 SQL">
+          <el-switch v-model="keyForm.allow_semantic_sql" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="createKeyVisible = false">取消</el-button>
+        <el-button type="primary" :loading="creatingKey" @click="createMcpKey">生成 Key</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>

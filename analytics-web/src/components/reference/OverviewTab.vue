@@ -50,7 +50,7 @@ const chartOption = computed<ECOption | null>(() => {
   return {
     tooltip: { trigger: 'axis' },
     legend: { top: 4, left: 'center', type: 'scroll', itemWidth: 14, itemHeight: 8, textStyle: { color: '#475569', fontSize: 11.5 } },
-    grid: { left: 16, right: 16, top: 44, bottom: 10, containLabel: true },
+    grid: { left: 14, right: 14, top: 32, bottom: 6, containLabel: true },
     xAxis: {
       type: 'category',
       data: rows.value.map(r => r.stat_date.slice(5)),
@@ -143,9 +143,9 @@ defineExpose({ reload })
 </script>
 
 <template>
-  <div style="display: flex; flex-direction: column; gap: 12px;">
-    <div v-if="error" class="aw-reference-error" role="alert">{{ error }}</div>
-    <div v-if="summaryData" class="aw-ledger">
+  <div class="aw-fill-col">
+    <div v-if="error" class="aw-reference-error" role="alert" style="flex-shrink: 0;">{{ error }}</div>
+    <div v-if="summaryData" class="aw-ledger aw-ledger--7 aw-ledger--compact" style="flex-shrink: 0;">
       <div v-for="card in kpiCards" :key="card.label" class="aw-ledger-cell">
         <div class="aw-ledger-label">{{ card.label }}</div>
         <div class="aw-ledger-value">{{ card.value }}</div>
@@ -156,26 +156,46 @@ defineExpose({ reload })
       </div>
     </div>
 
-    <section class="aw-panel">
-      <div class="aw-panel-head">
-        <div>
-          <div class="aw-panel-title">营收与新用户质量趋势</div>
-          <div class="aw-panel-sub">10m / 30m 留存按创角当日累计在线时长 ≥ 600s / 1800s 计算</div>
+    <section class="aw-panel aw-panel--compact" style="flex-shrink: 0;">
+      <div class="aw-panel-head" style="flex-wrap: wrap;">
+        <div class="aw-toolbar" style="gap: 10px;">
+          <span class="aw-panel-title">营收与新用户质量趋势</span>
+          <span class="aw-panel-sub" style="margin-top: 0;">10m / 30m 留存按创角当日累计在线 ≥ 600s / 1800s</span>
         </div>
         <el-button size="small" :loading="exporting" @click="handleExport">导出 CSV</el-button>
       </div>
       <div class="aw-panel-body">
-        <AnalyticsChart :option="chartOption" height="250px" :loading="loading" :empty="!rows.length" />
+        <AnalyticsChart
+          :option="chartOption"
+          height="190px"
+          :loading="loading"
+          :empty="!rows.length"
+        />
       </div>
     </section>
 
-    <section class="aw-panel">
-      <div class="aw-panel-head">
-        <div class="aw-panel-title">核心大盘每日明细（首行置顶精确去重汇总）</div>
-        <div class="aw-panel-sub">{{ summaryData?.prev_start_date ? `环比周期：${summaryData.prev_start_date} ~ ${summaryData.prev_end_date}` : '' }}</div>
+    <section
+      class="aw-panel aw-panel--compact"
+      style="flex: 1; min-height: 220px; display: flex; flex-direction: column;"
+    >
+      <div class="aw-panel-head" style="flex-wrap: wrap;">
+        <div class="aw-toolbar" style="gap: 10px;">
+          <span class="aw-panel-title">核心大盘每日明细（首行置顶精确去重汇总）</span>
+          <span v-if="summaryData?.prev_start_date" class="aw-panel-sub" style="margin-top: 0;">
+            环比周期：{{ summaryData.prev_start_date }} ~ {{ summaryData.prev_end_date }}
+          </span>
+        </div>
       </div>
-      <div class="aw-panel-body" style="padding: 0;">
-        <el-table :data="tableRows" v-loading="loading" size="small" border style="width: 100%;" max-height="420">
+      <div class="aw-panel-body" style="flex: 1; min-height: 0; padding: 0; overflow: hidden;">
+        <el-table
+          :data="tableRows"
+          :row-class-name="({ rowIndex }: { rowIndex: number }) => (rowIndex === 0 ? 'aw-row-summary' : '')"
+          v-loading="loading"
+          size="small"
+          border
+          height="100%"
+          style="width: 100%;"
+        >
           <el-table-column prop="stat_date" label="日期" width="128" fixed="left" />
           <el-table-column prop="dau" label="DAU" align="right" min-width="82">
             <template #default="{ row }"><span class="aw-num">{{ formatInt(row.dau) }}</span></template>

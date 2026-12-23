@@ -50,8 +50,8 @@ defineExpose({ reload })
 </script>
 
 <template>
-  <section class="aw-panel">
-    <div v-if="error" class="aw-reference-error" role="alert">{{ error }}</div>
+  <section class="aw-panel aw-panel--compact aw-panel-fill">
+    <div v-if="error" class="aw-reference-error" role="alert" style="flex-shrink: 0;">{{ error }}</div>
     <div class="aw-panel-head">
       <div class="aw-toolbar">
         <el-radio-group v-model="cohortType" size="small">
@@ -62,8 +62,16 @@ defineExpose({ reload })
       </div>
       <el-button size="small" :loading="exporting" @click="handleExport">导出 CSV</el-button>
     </div>
-    <div class="aw-panel-body" style="padding: 0;">
-      <el-table :data="rows" v-loading="loading" size="small" border max-height="560" style="width: 100%;">
+    <div class="aw-panel-body aw-table-fill">
+      <el-table
+        :data="rows"
+        :row-class-name="({ row, rowIndex }: { row: any; rowIndex: number }) => (rowIndex === 0 && String(row?.cohort_date ?? '').includes('汇总') ? 'aw-row-summary' : '')"
+        v-loading="loading"
+        size="small"
+        border
+        height="100%"
+        style="width: 100%;"
+      >
         <el-table-column prop="cohort_date" label="分群日期" width="114" fixed="left" />
         <el-table-column prop="cohort_size" label="规模" width="80" align="right" fixed="left"><template #default="{ row }"><span class="aw-num">{{ formatInt(row.cohort_size) }}</span></template></el-table-column>
         <el-table-column prop="pay_rate" label="付费率" width="82" align="right" fixed="left"><template #default="{ row }"><span class="aw-num">{{ formatPercent(row.pay_rate) }}</span></template></el-table-column>

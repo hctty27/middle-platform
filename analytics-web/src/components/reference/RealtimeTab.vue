@@ -52,9 +52,9 @@ defineExpose({ reload })
 </script>
 
 <template>
-  <div style="display: flex; flex-direction: column; gap: 12px;">
-    <div v-if="error" class="aw-reference-error" role="alert">{{ error }}</div>
-    <div class="aw-toolbar" style="justify-content: space-between;">
+  <div class="aw-fill-col">
+    <div v-if="error" class="aw-reference-error" role="alert" style="flex-shrink: 0;">{{ error }}</div>
+    <div class="aw-toolbar" style="justify-content: space-between; flex-shrink: 0;">
       <div class="aw-toolbar">
         <el-date-picker v-model="date" type="date" size="small" value-format="YYYY-MM-DD" :clearable="false" style="width: 140px;" />
         <el-radio-group v-model="compare" size="small">
@@ -68,7 +68,7 @@ defineExpose({ reload })
       </span>
     </div>
 
-    <div v-if="overview" class="aw-ledger">
+    <div v-if="overview" class="aw-ledger aw-ledger--5 aw-ledger--compact" style="flex-shrink: 0;">
       <div v-for="k in kpis" :key="k.label" class="aw-ledger-cell">
         <div class="aw-ledger-label">{{ k.label }}</div>
         <div class="aw-ledger-value">{{ k.value }}</div>
@@ -79,17 +79,17 @@ defineExpose({ reload })
       </div>
     </div>
 
-    <div class="aw-split">
-      <section class="aw-panel">
+    <div class="aw-split" style="flex: 1; min-height: 260px;">
+      <section class="aw-panel aw-panel--compact aw-panel-fill">
         <div class="aw-panel-head"><div class="aw-panel-title">5 分钟在线 (CCU) 分时趋势</div></div>
-        <div class="aw-panel-body">
-          <AnalyticsChart :option="ccuOption" height="300px" :loading="loading" :empty="!trend?.ccu_series?.length" />
+        <div class="aw-panel-body" style="flex: 1; min-height: 0; display: flex;">
+          <AnalyticsChart :option="ccuOption" height="100%" :loading="loading" :empty="!trend?.ccu_series?.length" />
         </div>
       </section>
-      <section class="aw-panel">
+      <section class="aw-panel aw-panel--compact aw-panel-fill">
         <div class="aw-panel-head"><div class="aw-panel-title">活跃区服榜 (Top 15)</div></div>
-        <div class="aw-panel-body" style="padding: 0;">
-          <el-table :data="overview?.top_servers ?? []" v-loading="loading" size="small" max-height="324" style="width: 100%;">
+        <div class="aw-panel-body aw-table-fill">
+          <el-table :data="overview?.top_servers ?? []" v-loading="loading" size="small" height="100%" style="width: 100%;">
             <el-table-column prop="server_name" label="区服" min-width="130">
               <template #default="{ row }">{{ row.server_name || row.server_id }}</template>
             </el-table-column>

@@ -36,9 +36,11 @@ import type {
   StageFunnelPayload
 } from '../types/analytics'
 
-const client = axios.create({
+export const apiClient = axios.create({
   timeout: 20000
 })
+
+const client = apiClient
 
 client.interceptors.request.use(async config => {
   config.baseURL = apiBaseUrl()
@@ -88,7 +90,7 @@ function buildFilterParams(filter: CommonFilter): Record<string, string | number
   return params
 }
 
-async function unwrap<T>(promise: Promise<{ data: ApiEnvelope<T> }>): Promise<T> {
+export async function unwrap<T>(promise: Promise<{ data: ApiEnvelope<T> }>): Promise<T> {
   const res = await promise
   if (res.data && typeof res.data.code === 'number' && res.data.code !== 0) {
     throw new Error(res.data.message || '分析查询失败')

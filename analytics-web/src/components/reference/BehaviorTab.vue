@@ -51,10 +51,10 @@ defineExpose({ reload: () => searchPending.value ? searchNow() : reload() })
 </script>
 
 <template>
-  <div style="display: flex; flex-direction: column; gap: 12px;">
-    <div v-if="error" class="aw-reference-error" role="alert">{{ error }}</div>
-    <div v-if="searchPending" class="aw-panel-sub">按回车键或点击搜索以应用关键词。</div>
-    <div class="aw-toolbar" style="justify-content: space-between;">
+  <div class="aw-fill-col">
+    <div v-if="error" class="aw-reference-error" role="alert" style="flex-shrink: 0;">{{ error }}</div>
+    <div v-if="searchPending" class="aw-panel-sub" style="flex-shrink: 0;">按回车键或点击搜索以应用关键词。</div>
+    <div class="aw-toolbar" style="justify-content: space-between; flex-shrink: 0;">
       <div class="aw-tabs">
         <button type="button" class="aw-tab-btn" :class="{ 'is-active': subTab === 'online' }" @click="subTab = 'online'">在线时长</button>
         <button type="button" class="aw-tab-btn" :class="{ 'is-active': subTab === 'levels' }" @click="subTab = 'levels'">等级分布</button>
@@ -79,16 +79,16 @@ defineExpose({ reload: () => searchPending.value ? searchNow() : reload() })
       </div>
     </div>
 
-    <div v-if="subTab === 'online'" style="display: flex; flex-direction: column; gap: 12px;">
-      <div v-if="onlineData" class="aw-ledger">
+    <div v-if="subTab === 'online'" class="aw-fill-col">
+      <div v-if="onlineData" class="aw-ledger aw-ledger--4 aw-ledger--compact" style="flex-shrink: 0;">
         <div class="aw-ledger-cell"><div class="aw-ledger-label">人均在线时长</div><div class="aw-ledger-value">{{ onlineData.summary.avg_online_minutes.toFixed(1) }}m</div></div>
         <div class="aw-ledger-cell"><div class="aw-ledger-label">时长中位数</div><div class="aw-ledger-value">{{ onlineData.summary.median_online_minutes.toFixed(1) }}m</div></div>
         <div class="aw-ledger-cell"><div class="aw-ledger-label">P90 在线时长</div><div class="aw-ledger-value">{{ onlineData.summary.p90_online_minutes.toFixed(1) }}m</div></div>
         <div class="aw-ledger-cell"><div class="aw-ledger-label">日均登录次数</div><div class="aw-ledger-value">{{ onlineData.summary.avg_daily_logins.toFixed(2) }}</div></div>
       </div>
-      <section class="aw-panel">
-        <div class="aw-panel-body" style="padding: 0;">
-          <el-table :data="onlineData?.buckets ?? []" v-loading="loading" size="small" border style="width: 100%;">
+      <section class="aw-panel aw-panel--compact aw-panel-fill">
+        <div class="aw-panel-body aw-table-fill">
+          <el-table :data="onlineData?.buckets ?? []" v-loading="loading" size="small" border height="100%" style="width: 100%;">
             <el-table-column prop="label" label="在线时长区间" min-width="150" />
             <el-table-column prop="user_days" label="活跃人次" align="right"><template #default="{ row }"><span class="aw-num">{{ formatInt(row.user_days) }}</span></template></el-table-column>
             <el-table-column prop="share" label="占比" align="right"><template #default="{ row }"><span class="aw-num">{{ formatPercent(row.share) }}</span></template></el-table-column>
@@ -97,9 +97,9 @@ defineExpose({ reload: () => searchPending.value ? searchNow() : reload() })
       </section>
     </div>
 
-    <section v-else-if="subTab === 'levels'" class="aw-panel">
-      <div class="aw-panel-body" style="padding: 0;">
-        <el-table :data="levelData?.rows ?? []" v-loading="loading" size="small" border max-height="520" style="width: 100%;">
+    <section v-else-if="subTab === 'levels'" class="aw-panel aw-panel--compact aw-panel-fill">
+      <div class="aw-panel-body aw-table-fill">
+        <el-table :data="levelData?.rows ?? []" v-loading="loading" size="small" border height="100%" style="width: 100%;">
           <el-table-column prop="bucket_label" label="等级段" width="120" />
           <el-table-column prop="role_count" label="角色数" align="right"><template #default="{ row }"><span class="aw-num">{{ formatInt(row.role_count) }}</span></template></el-table-column>
           <el-table-column prop="role_share" label="占比" align="right"><template #default="{ row }"><span class="aw-num">{{ formatPercent(row.role_share) }}</span></template></el-table-column>
@@ -112,9 +112,9 @@ defineExpose({ reload: () => searchPending.value ? searchNow() : reload() })
       </div>
     </section>
 
-    <section v-else-if="subTab === 'stages'" class="aw-panel">
-      <div class="aw-panel-body" style="padding: 0;">
-        <el-table :data="stageData?.rows ?? []" v-loading="loading" size="small" border max-height="460" style="width: 100%;">
+    <section v-else-if="subTab === 'stages'" class="aw-panel aw-panel--compact aw-panel-fill">
+      <div class="aw-panel-body aw-table-fill">
+        <el-table :data="stageData?.rows ?? []" v-loading="loading" size="small" border height="100%" style="width: 100%;">
           <el-table-column prop="stage_label" label="关卡" min-width="140" />
           <el-table-column prop="reached_roles" label="到达角色" align="right"><template #default="{ row }"><span class="aw-num">{{ formatInt(row.reached_roles) }}</span></template></el-table-column>
           <el-table-column prop="reach_rate" label="到达率" align="right"><template #default="{ row }"><span class="aw-num">{{ formatPercent(row.reach_rate) }}</span></template></el-table-column>
@@ -122,15 +122,15 @@ defineExpose({ reload: () => searchPending.value ? searchNow() : reload() })
           <el-table-column prop="dropoff_rate" label="滞留率" align="right"><template #default="{ row }"><span class="aw-num">{{ formatPercent(row.dropoff_rate) }}</span></template></el-table-column>
           <el-table-column prop="churn_rate" label="流失率" align="right"><template #default="{ row }"><span class="aw-num">{{ formatPercent(row.churn_rate) }}</span></template></el-table-column>
         </el-table>
-        <div style="display: flex; justify-content: flex-end; padding: 10px 14px; border-top: 1px solid var(--aw-line);">
-          <el-pagination v-if="stageData" v-model:current-page="stagePage" :page-size="20" layout="total, prev, pager, next" :total="stageData?.total_stages ?? 0" size="small" />
-        </div>
+      </div>
+      <div v-if="stageData" class="aw-table-footer">
+        <el-pagination v-model:current-page="stagePage" :page-size="20" layout="total, prev, pager, next" :total="stageData?.total_stages ?? 0" size="small" />
       </div>
     </section>
 
-    <section v-else class="aw-panel">
-      <div class="aw-panel-body" style="padding: 0;">
-        <el-table :data="profData?.rows ?? []" v-loading="loading" size="small" border style="width: 100%;">
+    <section v-else class="aw-panel aw-panel--compact aw-panel-fill">
+      <div class="aw-panel-body aw-table-fill">
+        <el-table :data="profData?.rows ?? []" v-loading="loading" size="small" border height="100%" style="width: 100%;">
           <el-table-column prop="profession_name" label="职业" min-width="130" />
           <el-table-column prop="role_count" label="角色数" align="right"><template #default="{ row }"><span class="aw-num">{{ formatInt(row.role_count) }}</span></template></el-table-column>
           <el-table-column prop="role_share" label="占比" align="right"><template #default="{ row }"><span class="aw-num">{{ formatPercent(row.role_share) }}</span></template></el-table-column>

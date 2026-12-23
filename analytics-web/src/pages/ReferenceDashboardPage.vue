@@ -60,8 +60,8 @@ defineExpose({ reload, setTab: (tab: ReferenceTabKey) => { activeTab.value = tab
 </script>
 
 <template>
-  <div style="display: flex; flex-direction: column; gap: 12px;">
-    <div class="aw-toolbar" style="justify-content: space-between;">
+  <div class="aw-fill-col">
+    <div class="aw-toolbar" style="justify-content: space-between; flex-shrink: 0;">
       <div class="aw-tabs" style="flex-wrap: wrap;">
         <button type="button" class="aw-tab-btn" :class="{ 'is-active': activeTab === 'realtime' }" @click="activeTab = 'realtime'">实时盯盘</button>
         <button type="button" class="aw-tab-btn" :class="{ 'is-active': activeTab === 'overview' }" @click="activeTab = 'overview'">核心大盘</button>
@@ -71,8 +71,13 @@ defineExpose({ reload, setTab: (tab: ReferenceTabKey) => { activeTab.value = tab
         <button type="button" class="aw-tab-btn" :class="{ 'is-active': activeTab === 'behavior' }" @click="activeTab = 'behavior'">行为与流失</button>
       </div>
       <div class="aw-toolbar">
-        <span style="font-size: 12px; color: var(--aw-ink-3);">确定性 SQL · 稳定对账坐标</span>
-        <el-button size="small" type="primary" plain :disabled="!authenticated || !ctx.gameId" @click="askAiDeepDive">让 AI 深挖</el-button>
+        <el-button size="small" type="primary" plain :disabled="!authenticated || !ctx.gameId" @click="askAiDeepDive">
+          <svg style="width: 13px; height: 13px; margin-right: 4px; vertical-align: -2px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="9" y="9" width="13" height="13" rx="2" />
+            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+          </svg>
+          复制 AI 分析指令
+        </el-button>
       </div>
     </div>
 

@@ -50,7 +50,7 @@ const cohortRows = computed(() => {
 
 const bucketRows = computed(() => {
   if (!bucketData.value) return []
-  return [...bucketData.value.rows, bucketData.value.summary]
+  return [bucketData.value.summary, ...bucketData.value.rows]
 })
 
 function heatStyle(cell: RetentionCell | undefined): Record<string, string> {
@@ -98,9 +98,9 @@ defineExpose({ reload })
 </script>
 
 <template>
-  <div style="display: flex; flex-direction: column; gap: 12px;">
-    <div v-if="error" class="aw-reference-error" role="alert">{{ error }}</div>
-    <section class="aw-panel">
+  <div class="aw-fill-col">
+    <div v-if="error" class="aw-reference-error" role="alert" style="flex-shrink: 0;">{{ error }}</div>
+    <section class="aw-panel aw-panel--compact aw-panel-fill">
       <div class="aw-panel-head" style="flex-wrap: wrap;">
         <div class="aw-toolbar">
           <div class="aw-tabs">
@@ -125,8 +125,17 @@ defineExpose({ reload })
         <el-button size="small" :loading="exporting" @click="handleExport">导出 CSV</el-button>
       </div>
 
-      <div class="aw-panel-body" style="padding: 0;">
-        <el-table v-if="viewMode === 'cohort'" :data="cohortRows" v-loading="loading" size="small" border style="width: 100%;" max-height="560">
+      <div class="aw-panel-body aw-table-fill">
+        <el-table
+          v-if="viewMode === 'cohort'"
+          :data="cohortRows"
+          :row-class-name="({ row, rowIndex }: { row: any; rowIndex: number }) => (rowIndex === 0 && String(row?.cohort_date ?? '').includes('汇总') ? 'aw-row-summary' : '')"
+          v-loading="loading"
+          size="small"
+          border
+          height="100%"
+          style="width: 100%;"
+        >
           <el-table-column prop="cohort_date" label="分群日期" width="118" fixed="left" />
           <el-table-column prop="cohort_size" label="分群规模" width="90" align="right" fixed="left">
             <template #default="{ row }"><span class="aw-num">{{ formatInt(row.cohort_size) }}</span></template>
@@ -141,7 +150,16 @@ defineExpose({ reload })
           </el-table-column>
         </el-table>
 
-        <el-table v-else :data="bucketRows" v-loading="loading" size="small" border style="width: 100%;" max-height="560">
+        <el-table
+          v-else
+          :data="bucketRows"
+          :row-class-name="({ rowIndex }: { rowIndex: number }) => (rowIndex === 0 ? 'aw-row-summary' : '')"
+          v-loading="loading"
+          size="small"
+          border
+          height="100%"
+          style="width: 100%;"
+        >
           <el-table-column prop="bucket_label" label="D0 累计充值区间" width="142" fixed="left" />
           <el-table-column prop="cohort_size" label="分群规模" width="90" align="right" fixed="left">
             <template #default="{ row }"><span class="aw-num">{{ formatInt(row.cohort_size) }}</span></template>
@@ -161,7 +179,7 @@ defineExpose({ reload })
       </div>
     </section>
 
-    <div style="font-size: 12px; color: var(--aw-ink-3); padding: 0 2px;">
+    <div style="font-size: 12px; color: var(--aw-ink-3); padding: 0 2px; flex-shrink: 0;">
       说明：未到期分群显示 — 且不参与加权汇总。付费区间按 D0（分群当日）累计实付金额分为 8 档无断层区间（0元 / 0.01-6 / 7-49 / 50-100 / 101-200 / 201-500 / 501-1000 / 1000+）。
     </div>
   </div>

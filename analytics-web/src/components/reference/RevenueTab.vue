@@ -67,9 +67,9 @@ defineExpose({ reload: () => subTab.value === 'products' ? productsRef.value?.re
 </script>
 
 <template>
-  <div style="display: flex; flex-direction: column; gap: 12px;">
-    <div v-if="error" class="aw-reference-error" role="alert">{{ error }}</div>
-    <div class="aw-toolbar" style="justify-content: space-between;">
+  <div class="aw-fill-col">
+    <div v-if="error" class="aw-reference-error" role="alert" style="flex-shrink: 0;">{{ error }}</div>
+    <div class="aw-toolbar" style="justify-content: space-between; flex-shrink: 0;">
       <div class="aw-tabs">
         <button type="button" class="aw-tab-btn" :class="{ 'is-active': subTab === 'channels' }" @click="subTab = 'channels'">渠道表现</button>
         <button type="button" class="aw-tab-btn" :class="{ 'is-active': subTab === 'tiers' }" @click="subTab = 'tiers'">金额档位</button>
@@ -91,9 +91,17 @@ defineExpose({ reload: () => subTab.value === 'products' ? productsRef.value?.re
 
     <ProductsTab v-if="subTab === 'products'" ref="productsRef" :ctx="ctx" :authenticated="authenticated" />
 
-    <section v-else-if="subTab === 'channels'" class="aw-panel">
-      <div class="aw-panel-body" style="padding: 0;">
-        <el-table :data="channelRows" v-loading="loading" size="small" border max-height="540" style="width: 100%;">
+    <section v-else-if="subTab === 'channels'" class="aw-panel aw-panel--compact aw-panel-fill">
+      <div class="aw-panel-body aw-table-fill">
+        <el-table
+          :data="channelRows"
+          :row-class-name="({ rowIndex }: { rowIndex: number }) => (rowIndex === 0 ? 'aw-row-summary' : '')"
+          v-loading="loading"
+          size="small"
+          border
+          height="100%"
+          style="width: 100%;"
+        >
           <el-table-column prop="channel_app_name" label="渠道包" min-width="160" fixed="left" />
           <el-table-column prop="dau" label="DAU" align="right" min-width="82"><template #default="{ row }"><span class="aw-num">{{ formatInt(row.dau) }}</span></template></el-table-column>
           <el-table-column prop="new_reg" label="新增注册" align="right" min-width="88"><template #default="{ row }"><span class="aw-num">{{ formatInt(row.new_reg) }}</span></template></el-table-column>
@@ -107,9 +115,9 @@ defineExpose({ reload: () => subTab.value === 'products' ? productsRef.value?.re
       </div>
     </section>
 
-    <section v-else-if="subTab === 'tiers'" class="aw-panel">
-      <div class="aw-panel-body" style="padding: 0;">
-        <el-table :data="tierData?.rows ?? []" v-loading="loading" size="small" border style="width: 100%;">
+    <section v-else-if="subTab === 'tiers'" class="aw-panel aw-panel--compact aw-panel-fill">
+      <div class="aw-panel-body aw-table-fill">
+        <el-table :data="tierData?.rows ?? []" v-loading="loading" size="small" border height="100%" style="width: 100%;">
           <el-table-column prop="label" label="金额区间" min-width="140" />
           <el-table-column prop="orders" label="订单数" align="right"><template #default="{ row }"><span class="aw-num">{{ formatInt(row.orders) }}</span></template></el-table-column>
           <el-table-column prop="order_share" label="订单占比" align="right"><template #default="{ row }"><span class="aw-num">{{ formatPercent(row.order_share) }}</span></template></el-table-column>
@@ -121,16 +129,16 @@ defineExpose({ reload: () => subTab.value === 'products' ? productsRef.value?.re
       </div>
     </section>
 
-    <div v-else style="display: flex; flex-direction: column; gap: 12px;">
-      <section class="aw-panel">
+    <div v-else class="aw-fill-col">
+      <section class="aw-panel aw-panel--compact" style="flex-shrink: 0;">
         <div class="aw-panel-head"><div class="aw-panel-title">月度充值趋势</div></div>
         <div class="aw-panel-body">
-          <AnalyticsChart :option="monthlyOption" height="240px" :loading="loading" :empty="!monthlyData?.monthly_totals?.length" />
+          <AnalyticsChart :option="monthlyOption" height="190px" :loading="loading" :empty="!monthlyData?.monthly_totals?.length" />
         </div>
       </section>
-      <section class="aw-panel">
-        <div class="aw-panel-body" style="padding: 0;">
-          <el-table :data="monthlyData?.monthly_totals ?? []" v-loading="loading" size="small" border style="width: 100%;">
+      <section class="aw-panel aw-panel--compact aw-panel-fill">
+        <div class="aw-panel-body aw-table-fill">
+          <el-table :data="monthlyData?.monthly_totals ?? []" v-loading="loading" size="small" border height="100%" style="width: 100%;">
             <el-table-column prop="month" label="月份" width="110" />
             <el-table-column prop="dau" label="月活" align="right"><template #default="{ row }"><span class="aw-num">{{ formatInt(row.dau) }}</span></template></el-table-column>
             <el-table-column prop="new_reg" label="新增注册" align="right"><template #default="{ row }"><span class="aw-num">{{ formatInt(row.new_reg) }}</span></template></el-table-column>

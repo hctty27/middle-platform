@@ -51,8 +51,18 @@ const barOption = computed<ECOption | null>(() => {
   if (!bar.length) return null
   const ordered = [...bar].reverse()
   return {
-    tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
-    grid: { left: 10, right: 24, top: 14, bottom: 10, containLabel: true },
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow' },
+      formatter: (params: unknown) => {
+        const list = Array.isArray(params) ? params : [params]
+        const first = list[0] as { data?: { fullLabel?: string; value?: number; share?: number; orders?: number } } | undefined
+        const d = first?.data
+        if (!d) return ''
+        return `${d.fullLabel ?? ''}<br/>充值金额：¥${formatYuan(d.value ?? 0)}<br/>金额占比：${formatPercent(d.share ?? 0)}<br/>成功订单：${formatInt(d.orders ?? 0)} 笔`
+      }
+    },
+    grid: { left: 10, right: 115, top: 10, bottom: 10, containLabel: true },
     xAxis: {
       type: 'value',
       axisLabel: { color: '#64748b', fontSize: 11, formatter: '¥{value}' },
@@ -60,7 +70,7 @@ const barOption = computed<ECOption | null>(() => {
     },
     yAxis: {
       type: 'category',
-      data: ordered.map(x => x.label.length > 14 ? `${x.label.slice(0, 14)}…` : x.label),
+      data: ordered.map(x => x.label.length > 24 ? `${x.label.slice(0, 24)}…` : x.label),
       axisLabel: { color: '#334155', fontSize: 11.5 }
     },
     series: [
@@ -69,39 +79,22 @@ const barOption = computed<ECOption | null>(() => {
         type: 'bar',
         barMaxWidth: 18,
         itemStyle: { color: '#1d4ed8', borderRadius: [0, 3, 3, 0] },
-        data: ordered.map(x => Number((x.revenue_cent / 100).toFixed(2)))
-      }
-    ]
-  }
-})
-
-const pieOption = computed<ECOption | null>(() => {
-  const pie = payload.value?.top_chart.pie ?? []
-  if (!pie.length) return null
-  return {
-    tooltip: {
-      trigger: 'item',
-      formatter: '{b}: ¥{c} ({d}%)'
-    },
-    legend: {
-      type: 'scroll',
-      bottom: 0,
-      left: 'center',
-      itemWidth: 12,
-      itemHeight: 8,
-      textStyle: { color: '#475569', fontSize: 11 }
-    },
-    series: [
-      {
-        name: '营收占比',
-        type: 'pie',
-        radius: ['42%', '68%'],
-        center: ['50%', '43%'],
-        avoidLabelOverlap: true,
-        label: { show: false },
-        data: pie.map(x => ({
-          name: x.label,
-          value: Number((x.revenue_cent / 100).toFixed(2))
+        label: {
+          show: true,
+          position: 'right',
+          color: '#475569',
+          fontSize: 11,
+          formatter: (params: unknown) => {
+            const d = (params as { data?: { value?: number; share?: number } }).data
+            if (!d) return ''
+            return `¥${formatYuan(d.value ?? 0)} (${formatPercent(d.share ?? 0)})`
+          }
+        },
+        data: ordered.map(x => ({
+          value: Number((x.revenue_cent / 100).toFixed(2)),
+          share: x.revenue_share_pct,
+          orders: x.paid_orders,
+          fullLabel: x.label
         }))
       }
     ]
@@ -142,53 +135,28 @@ defineExpose({ reload: () => searchPending.value ? searchNow() : reload() })
 </script>
 
 <template>
-  <div style="display: flex; flex-direction: column; gap: 12px;">
-    <div v-if="error" class="aw-reference-error" role="alert">{{ error }}</div>
-    <div v-if="searchPending" class="aw-panel-sub">按回车键或点击搜索以应用关键词。</div>
-    <div v-if="summary" class="aw-ledger">
-      <div class="aw-ledger-cell">
-        <div class="aw-ledger-label">周期总充值 (元)</div>
-        <div class="aw-ledger-value">¥{{ formatYuanFromCent(summary.revenue_cent) }}</div>
-        <div class="aw-ledger-meta"><span>跨商品精确汇总</span></div>
+  <div class="aw-fill-col">
+    <div v-if="error" class="aw-reference-error" role="alert" style="flex-shrink: 0;">{{ error }}</div>
+    <div v-if="searchPending" class="aw-panel-sub" style="flex-shrink: 0;">按回车键或点击搜索以应用关键词。</div>
+    <section class="aw-panel aw-panel--compact" style="flex-shrink: 0;">
+      <div class="aw-panel-head" style="flex-wrap: wrap; gap: 10px;">
+        <div class="aw-panel-title">Top 10 商品营收排行</div>
+        <div v-if="summary" class="aw-toolbar" style="font-size: 12px; color: var(--aw-ink-2); gap: 8px; flex-wrap: wrap;">
+          <span>{{ appliedKeyword ? '命中充值' : '周期充值' }} <strong class="aw-num" style="color: var(--aw-ink);">¥{{ formatYuanFromCent(summary.revenue_cent) }}</strong></span>
+          <span style="color: var(--aw-line-strong, #cbd5e1);">·</span>
+          <span><strong class="aw-num" style="color: var(--aw-ink);">{{ formatInt(summary.paid_orders) }}</strong> 笔 (均单 ¥{{ formatYuan(summary.avg_order_yuan) }})</span>
+          <span style="color: var(--aw-line-strong, #cbd5e1);">·</span>
+          <span>付费账号 <strong class="aw-num" style="color: var(--aw-ink);">{{ formatInt(summary.paying_users) }}</strong> 人 (人均 {{ summary.orders_per_payer.toFixed(2) }} 单)</span>
+          <span style="color: var(--aw-line-strong, #cbd5e1);">·</span>
+          <span><strong class="aw-num" style="color: var(--aw-ink);">{{ formatInt(payload?.total ?? 0) }}</strong> 个商品</span>
+        </div>
       </div>
-      <div class="aw-ledger-cell">
-        <div class="aw-ledger-label">总成功订单</div>
-        <div class="aw-ledger-value">{{ formatInt(summary.paid_orders) }}</div>
-        <div class="aw-ledger-meta"><span>均单 ¥{{ formatYuan(summary.avg_order_yuan) }}</span></div>
+      <div class="aw-panel-body">
+        <AnalyticsChart :option="barOption" height="175px" :loading="loading" :empty="!payload?.top_chart.bar.length" />
       </div>
-      <div class="aw-ledger-cell">
-        <div class="aw-ledger-label">付费账号数 (去重)</div>
-        <div class="aw-ledger-value">{{ formatInt(summary.paying_users) }}</div>
-        <div class="aw-ledger-meta"><span>人均 {{ summary.orders_per_payer.toFixed(2) }} 单</span></div>
-      </div>
-      <div class="aw-ledger-cell">
-        <div class="aw-ledger-label">商品条目数</div>
-        <div class="aw-ledger-value">{{ formatInt(payload?.total ?? 0) }}</div>
-        <div class="aw-ledger-meta"><span>未上报字段归入“未上报商品”</span></div>
-      </div>
-    </div>
+    </section>
 
-    <div class="aw-split">
-      <section class="aw-panel">
-        <div class="aw-panel-head">
-          <div class="aw-panel-title">Top 10 商品营收排行</div>
-        </div>
-        <div class="aw-panel-body">
-          <AnalyticsChart :option="barOption" height="270px" :loading="loading" :empty="!payload?.top_chart.bar.length" />
-        </div>
-      </section>
-      <section class="aw-panel">
-        <div class="aw-panel-head">
-          <div class="aw-panel-title">营收占比环图（Top 8 + 其他）</div>
-          <div class="aw-panel-sub">避免长尾商品图例重叠</div>
-        </div>
-        <div class="aw-panel-body">
-          <AnalyticsChart :option="pieOption" height="270px" :loading="loading" :empty="!payload?.top_chart.pie.length" />
-        </div>
-      </section>
-    </div>
-
-    <section class="aw-panel">
+    <section class="aw-panel aw-panel--compact aw-panel-fill" style="min-height: 220px;">
       <div class="aw-panel-head" style="flex-wrap: wrap;">
         <div class="aw-toolbar">
           <el-radio-group v-model="granularity" size="small">
@@ -209,8 +177,8 @@ defineExpose({ reload: () => searchPending.value ? searchNow() : reload() })
         </div>
         <el-button size="small" :disabled="searchPending" :loading="exporting" @click="handleExport">导出 CSV</el-button>
       </div>
-      <div class="aw-panel-body" style="padding: 0;">
-        <el-table :data="rows" v-loading="loading" size="small" border style="width: 100%;" max-height="420">
+      <div class="aw-panel-body aw-table-fill">
+        <el-table :data="rows" v-loading="loading" size="small" border height="100%" style="width: 100%;">
           <el-table-column v-if="granularity === 'daily'" prop="stat_date" label="日期" width="108" fixed="left" />
           <el-table-column prop="product_name" label="商品名称 / ID" min-width="210" fixed="left">
             <template #default="{ row }">
@@ -248,17 +216,16 @@ defineExpose({ reload: () => searchPending.value ? searchNow() : reload() })
             <template #default="{ row }"><span class="aw-num">¥{{ formatYuan(row.avg_order_yuan) }}</span></template>
           </el-table-column>
         </el-table>
-        <div style="display: flex; justify-content: flex-end; padding: 10px 14px; border-top: 1px solid var(--aw-line);">
-          <el-pagination
-            v-if="payload"
-            v-model:current-page="page"
-            v-model:page-size="pageSize"
-            :page-sizes="[20, 50, 100]"
-            layout="total, sizes, prev, pager, next"
-            :total="payload?.total ?? 0"
-            size="small"
-          />
-        </div>
+      </div>
+      <div v-if="payload" class="aw-table-footer">
+        <el-pagination
+          v-model:current-page="page"
+          v-model:page-size="pageSize"
+          :page-sizes="[20, 50, 100]"
+          layout="total, sizes, prev, pager, next"
+          :total="payload?.total ?? 0"
+          size="small"
+        />
       </div>
     </section>
   </div>
