@@ -17,7 +17,9 @@ import (
 	"hitall.com/middle-platform/analytics-service/internal/auth"
 	"hitall.com/middle-platform/analytics-service/internal/ch"
 	"hitall.com/middle-platform/analytics-service/internal/ingest"
+	"hitall.com/middle-platform/analytics-service/internal/mcpserver"
 	"hitall.com/middle-platform/analytics-service/internal/meta"
+	"hitall.com/middle-platform/analytics-service/internal/monitor"
 	"hitall.com/middle-platform/analytics-service/internal/query"
 	"hitall.com/middle-platform/analytics-service/internal/workspace"
 )
@@ -31,6 +33,11 @@ type StatusProvider struct {
 	AI              *ai.Service
 	Workspace       *workspace.Store
 	AllowSharedHMAC bool
+	MCP             *mcpserver.Service
+	MCPStore        *mcpserver.Store
+	Monitor         *monitor.Engine
+	MonitorStore    *monitor.Store
+	MonitorEval     *monitor.Evaluator
 }
 
 type apiResponse struct {
@@ -841,6 +848,7 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 	})
 
 	registerR3Routes(mux, status, requireQuery)
+	registerMCPMonitorRoutes(mux, status)
 
 	return authenticator.Middleware(mux, []string{"/api/analytics/v1"})
 }

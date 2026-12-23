@@ -362,3 +362,24 @@ SELECT
     open_time,
     toDate(open_time) AS open_date
 FROM sdk_ops_analytics.dwd_server_open FINAL;
+
+-- 5. 5 分钟区服在线快照视图
+CREATE OR REPLACE VIEW sdk_ops_analytics.v_server_online
+DEFINER = CURRENT_USER SQL SECURITY DEFINER
+AS
+SELECT
+    game_id,
+    region_id,
+    server_group_id,
+    env,
+    server_id,
+    server_name,
+    stat_time_5m,
+    toDate(stat_time_5m) AS stat_date,
+    online_count,
+    ios_online_count,
+    android_online_count,
+    pc_online_count,
+    h5_online_count,
+    other_online_count
+FROM sdk_ops_analytics.dwd_server_online FINAL;

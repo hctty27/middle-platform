@@ -12,7 +12,7 @@ import (
 // ErrSQLRejected 表示 AI 生成的 SQL 未通过只读安全校验。
 var ErrSQLRejected = errors.New("SQL 未通过安全校验")
 
-// AllowedViews 限定 AI 仅可查询 4 张干净的语义只读视图。
+// AllowedViews 限定 AI 默认仅可查询 4 张核心语义只读视图。
 var AllowedViews = []string{
 	"v_roles",
 	"v_orders",
@@ -20,11 +20,20 @@ var AllowedViews = []string{
 	"v_server_open",
 }
 
-var allowedViewSet = map[string]bool{
-	"v_roles":          true,
-	"v_orders":         true,
-	"v_daily_activity": true,
-	"v_server_open":    true,
+// OptionalViews 列出可选扩展语义视图，存在且可读时自动加入执行器白名单。
+var OptionalViews = []string{
+	"v_server_online",
+}
+
+func makeAllowedViewSet(views []string) map[string]bool {
+	m := make(map[string]bool, len(views))
+	for _, v := range views {
+		v = strings.ToLower(strings.TrimSpace(v))
+		if v != "" {
+			m[v] = true
+		}
+	}
+	return m
 }
 
 // Scope 定义本次 SQL 执行的数据库与强制租户隔离范围。
@@ -292,7 +301,7 @@ func isAllowedGameID(scope Scope) bool {
 
 // 只接受顶层、顺序定义的非递归 CTE。把已校验的定义展开为子查询，
 // 不依赖数据库对同名物理表、嵌套 WITH 或 UNION 分支的名称解析规则。
-func rewriteQuery(sql string, toks []token, db string, gameID int64) (string, error) {
+func rewriteQuery(sql string, toks []token, db string, gameID int64, views []string, viewSet map[string]bool) (string, error) {
 	ctes := make(map[string]string)
 	if toks[0].upper == "WITH" {
 		toks = toks[1:]
@@ -301,7 +310,7 @@ func rewriteQuery(sql string, toks []token, db string, gameID int64) (string, er
 				return "", reject("WITH 仅支持 name AS (SELECT ...) 形式")
 			}
 			name := toks[0].val
-			if name != unquoteIdent(name) || allowedViewSet[strings.ToLower(name)] || ctes[name] != "" {
+			if name != unquoteIdent(name) || viewSet[strings.ToLower(name)] || ctes[name] != "" {
 				return "", reject("CTE 名称重复、带引号或与语义视图冲突")
 			}
 			i, depth := 3, 1
@@ -319,7 +328,7 @@ func rewriteQuery(sql string, toks []token, db string, gameID int64) (string, er
 			if i+1 >= len(toks) {
 				return "", reject("CTE 缺少结束括号或主查询")
 			}
-			body, err := rewriteSelect(sql, toks[3:i], db, gameID, ctes)
+			body, err := rewriteSelect(sql, toks[3:i], db, gameID, ctes, views, viewSet)
 			if err != nil {
 				return "", err
 			}
@@ -331,10 +340,10 @@ func rewriteQuery(sql string, toks []token, db string, gameID int64) (string, er
 			toks = toks[1:]
 		}
 	}
-	return rewriteSelect(sql, toks, db, gameID, ctes)
+	return rewriteSelect(sql, toks, db, gameID, ctes, views, viewSet)
 }
 
-func rewriteSelect(sql string, toks []token, db string, gameID int64, ctes map[string]string) (string, error) {
+func rewriteSelect(sql string, toks []token, db string, gameID int64, ctes map[string]string, views []string, viewSet map[string]bool) (string, error) {
 	if len(toks) == 0 || toks[0].upper != "SELECT" {
 		return "", reject("缺少 SELECT 查询")
 	}
@@ -396,12 +405,12 @@ func rewriteSelect(sql string, toks []token, db string, gameID int64, ctes map[s
 			name := toks[j].val
 			view := strings.ToLower(unquoteIdent(name))
 			var body string
-			if allowedViewSet[view] {
+			if viewSet[view] {
 				body = fmt.Sprintf("SELECT * FROM %s.%s WHERE game_id = %d", db, view, gameID)
 			} else if !qualified && ctes[name] != "" {
 				body = ctes[name]
 			} else {
-				return "", reject("仅允许查询语义只读视图（%s）", strings.Join(AllowedViews, ", "))
+				return "", reject("仅允许查询语义只读视图（%s）", strings.Join(views, ", "))
 			}
 			if j+1 < len(toks) && (toks[j+1].val == "(" || toks[j+1].val == ".") {
 				return "", reject("不支持表函数或多级表名")
@@ -432,9 +441,17 @@ func rewriteSelect(sql string, toks []token, db string, gameID int64, ctes map[s
 	return b.String(), nil
 }
 
-// ValidateAndRewrite 执行 Gate 1~4：词法只读校验、表名白名单、强制 game_id 重写与外层 LIMIT 包裹。
-// 返回用于执行（含 limit+1 探测截断）和展示（精确 limit）的 SQL。
+// ValidateAndRewrite 执行 Gate 1~4：词法只读校验、默认 4 视图白名单、强制 game_id 重写与外层 LIMIT 包裹。
 func ValidateAndRewrite(rawSQL string, scope Scope, maxRows int) (executedSQL string, displaySQL string, err error) {
+	return ValidateAndRewriteWithViews(rawSQL, scope, maxRows, AllowedViews)
+}
+
+// ValidateAndRewriteWithViews 允许按显式视图白名单执行 Gate 1~4 校验与重写。
+func ValidateAndRewriteWithViews(rawSQL string, scope Scope, maxRows int, views []string) (executedSQL string, displaySQL string, err error) {
+	if len(views) == 0 {
+		views = AllowedViews
+	}
+	viewSet := makeAllowedViewSet(views)
 	if !isAllowedGameID(scope) {
 		return "", "", reject("未授权的游戏 ID")
 	}
@@ -505,7 +522,7 @@ func ValidateAndRewrite(rawSQL string, scope Scope, maxRows int) (executedSQL st
 		}
 		cursor = tk.end
 	}
-	rewritten, err := rewriteQuery(string(clean), toks, db, scope.GameID)
+	rewritten, err := rewriteQuery(string(clean), toks, db, scope.GameID, views, viewSet)
 	if err != nil {
 		return "", "", err
 	}

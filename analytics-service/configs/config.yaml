@@ -61,6 +61,19 @@ ai:
   maxSteps: 6
   maxTokens: 4096
 
+mcp:
+  # 标准 Streamable HTTP MCP Server（挂载 /api/analytics/mcp，使用独立 Bearer API Key 鉴权）
+  enabled: true
+
+monitor:
+  # 确定性运营监控巡检引擎与飞书自定义机器人卡片推送
+  enabled: true
+  tickInterval: "30s"
+  evalTimeout: "15s"
+  maxRulesPerGame: 50
+  minIntervalSeconds: 60
+  dashboardUrl: ""
+
 log:
   level: "info"
   accessEnabled: false

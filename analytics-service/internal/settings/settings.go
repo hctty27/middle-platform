@@ -76,6 +76,19 @@ type AI struct {
 	MaxTokens int    `yaml:"maxTokens"`
 }
 
+type MCP struct {
+	Enabled bool `yaml:"enabled"`
+}
+
+type Monitor struct {
+	Enabled            bool   `yaml:"enabled"`
+	TickInterval       string `yaml:"tickInterval"`
+	EvalTimeout        string `yaml:"evalTimeout"`
+	MaxRulesPerGame    int    `yaml:"maxRulesPerGame"`
+	MinIntervalSeconds int    `yaml:"minIntervalSeconds"`
+	DashboardURL       string `yaml:"dashboardUrl"`
+}
+
 type Config struct {
 	Server     Server         `yaml:"server"`
 	Database   Database       `yaml:"database"`
@@ -85,6 +98,8 @@ type Config struct {
 	Auth       Auth           `yaml:"auth"`
 	Workspace  Workspace      `yaml:"workspace"`
 	AI         AI             `yaml:"ai"`
+	MCP        MCP            `yaml:"mcp"`
+	Monitor    Monitor        `yaml:"monitor"`
 	Log        logging.Config `yaml:"log"`
 }
 
@@ -126,6 +141,16 @@ func Load(path string) (Config, error) {
 			Timeout:   "60s",
 			MaxSteps:  6,
 			MaxTokens: 4096,
+		},
+		MCP: MCP{
+			Enabled: true,
+		},
+		Monitor: Monitor{
+			Enabled:            true,
+			TickInterval:       "30s",
+			EvalTimeout:        "15s",
+			MaxRulesPerGame:    50,
+			MinIntervalSeconds: 60,
 		},
 		Log: logging.Default(),
 	}
@@ -173,6 +198,21 @@ func Load(path string) (Config, error) {
 		}
 		cfg.AI.Enabled = parsed
 	}
+	if v, ok := os.LookupEnv("ANALYTICS_MCP_ENABLED"); ok {
+		parsed, err := strconv.ParseBool(v)
+		if err != nil {
+			return Config{}, errors.New("ANALYTICS_MCP_ENABLED 配置不合法")
+		}
+		cfg.MCP.Enabled = parsed
+	}
+	if v, ok := os.LookupEnv("ANALYTICS_MONITOR_ENABLED"); ok {
+		parsed, err := strconv.ParseBool(v)
+		if err != nil {
+			return Config{}, errors.New("ANALYTICS_MONITOR_ENABLED 配置不合法")
+		}
+		cfg.Monitor.Enabled = parsed
+	}
+	bootstrap.OverrideString("ANALYTICS_MONITOR_DASHBOARD_URL", &cfg.Monitor.DashboardURL)
 	if err := cfg.Log.ApplyEnv(); err != nil {
 		return Config{}, err
 	}
@@ -205,6 +245,9 @@ func (c Config) Validate() error {
 		return err
 	}
 	if err := validateAI(c.AI); err != nil {
+		return err
+	}
+	if err := validateMonitor(c.Monitor); err != nil {
 		return err
 	}
 	switch c.Auth.Mode {
@@ -287,6 +330,27 @@ func validateAI(a AI) error {
 	}
 	if strings.TrimSpace(a.BaseURL) == "" || strings.TrimSpace(a.Model) == "" {
 		return errors.New("启用 AI 时必须配置 ai.baseUrl 和 ai.model")
+	}
+	return nil
+}
+
+func validateMonitor(m Monitor) error {
+	if !m.Enabled && m.TickInterval == "" && m.EvalTimeout == "" && m.MaxRulesPerGame == 0 && m.MinIntervalSeconds == 0 {
+		return nil
+	}
+	for name, raw := range map[string]string{
+		"tickInterval": m.TickInterval,
+		"evalTimeout":  m.EvalTimeout,
+	} {
+		if d, err := time.ParseDuration(raw); err != nil || d <= 0 {
+			return fmt.Errorf("monitor.%s 必须为正时长", name)
+		}
+	}
+	if m.MaxRulesPerGame < 1 || m.MaxRulesPerGame > 500 {
+		return errors.New("monitor.maxRulesPerGame 必须在 1 到 500 之间")
+	}
+	if m.MinIntervalSeconds < 30 || m.MinIntervalSeconds > 3600 {
+		return errors.New("monitor.minIntervalSeconds 必须在 30 到 3600 之间")
 	}
 	return nil
 }

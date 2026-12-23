@@ -3,6 +3,7 @@ package sqlguard
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"math/big"
 	"reflect"
 	"time"
@@ -23,8 +24,9 @@ type QueryResult struct {
 
 // Executor 在 ClickHouse 只读语义视图上执行经过 6 道安全闸门校验的查询。
 type Executor struct {
-	client  *ch.Client
-	maxRows int
+	client       *ch.Client
+	maxRows      int
+	allowedViews []string
 }
 
 func NewExecutor(ctx context.Context, client *ch.Client, maxRows int) (*Executor, error) {
@@ -44,6 +46,7 @@ func NewExecutor(ctx context.Context, client *ch.Client, maxRows int) (*Executor
 			return nil, fmt.Errorf("只读账号不得直接读取底表 %s", table)
 		}
 	}
+	views := make([]string, 0, len(AllowedViews)+len(OptionalViews))
 	for _, view := range AllowedViews {
 		rows, err := client.Conn().Query(ctx, "SELECT * FROM "+view+" LIMIT 0")
 		if err != nil {
@@ -52,11 +55,35 @@ func NewExecutor(ctx context.Context, client *ch.Client, maxRows int) (*Executor
 		if err := rows.Close(); err != nil {
 			return nil, err
 		}
+		views = append(views, view)
+	}
+	for _, view := range OptionalViews {
+		rows, err := client.Conn().Query(ctx, "SELECT * FROM "+view+" LIMIT 0")
+		if err != nil {
+			slog.Warn("可选语义视图暂不可用，已跳过", "view", view, "error", err)
+			continue
+		}
+		if err := rows.Close(); err != nil {
+			slog.Warn("关闭可选语义视图探测失败", "view", view, "error", err)
+			continue
+		}
+		views = append(views, view)
 	}
 	if maxRows <= 0 {
 		maxRows = 500
 	}
-	return &Executor{client: client, maxRows: maxRows}, nil
+	return &Executor{client: client, maxRows: maxRows, allowedViews: views}, nil
+}
+
+// AllowedViews 返回当前只读账号实际可用的语义视图列表副本。
+func (e *Executor) AllowedViews() []string {
+	if e == nil {
+		return append([]string(nil), AllowedViews...)
+	}
+	if len(e.allowedViews) == 0 {
+		return append([]string(nil), AllowedViews...)
+	}
+	return append([]string(nil), e.allowedViews...)
 }
 
 // Execute 校验、重写并执行只读 SQL；所有异常均返回可回传模型自愈的明确说明。
@@ -65,7 +92,7 @@ func (e *Executor) Execute(ctx context.Context, rawSQL string, scope Scope) (Que
 		return QueryResult{}, fmt.Errorf("ClickHouse 只读查询执行器未初始化")
 	}
 	scope.Database = e.client.Database()
-	executedSQL, displaySQL, err := ValidateAndRewrite(rawSQL, scope, e.maxRows)
+	executedSQL, displaySQL, err := ValidateAndRewriteWithViews(rawSQL, scope, e.maxRows, e.AllowedViews())
 	if err != nil {
 		return QueryResult{OriginalSQL: rawSQL}, err
 	}

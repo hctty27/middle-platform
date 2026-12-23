@@ -20,7 +20,10 @@ import (
 	"hitall.com/middle-platform/analytics-service/internal/auth"
 	"hitall.com/middle-platform/analytics-service/internal/ch"
 	"hitall.com/middle-platform/analytics-service/internal/ingest"
+	"hitall.com/middle-platform/analytics-service/internal/mcpserver"
 	"hitall.com/middle-platform/analytics-service/internal/meta"
+	"hitall.com/middle-platform/analytics-service/internal/monitor"
+	"hitall.com/middle-platform/analytics-service/internal/notify"
 	"hitall.com/middle-platform/analytics-service/internal/query"
 	"hitall.com/middle-platform/analytics-service/internal/settings"
 	"hitall.com/middle-platform/analytics-service/internal/sqlguard"
@@ -120,6 +123,29 @@ func Run(configPath string) error {
 		wsDB = wdb
 	}
 	wsStore := workspace.NewStore(wsDB)
+	mcpStore := mcpserver.NewStore(wsDB)
+	monStore := monitor.NewStore(wsDB)
+	monEval := monitor.NewEvaluator(chClient, querySvc, metaCache, sqlExec)
+	tickDur, _ := time.ParseDuration(cfg.Monitor.TickInterval)
+	evalDur, _ := time.ParseDuration(cfg.Monitor.EvalTimeout)
+	monEngine := monitor.NewEngine(monStore, monEval, metaCache, notify.NewSender(), monitor.EngineConfig{
+		Enabled:            cfg.Monitor.Enabled,
+		TickInterval:       tickDur,
+		EvalTimeout:        evalDur,
+		MaxRulesPerGame:    cfg.Monitor.MaxRulesPerGame,
+		MinIntervalSeconds: cfg.Monitor.MinIntervalSeconds,
+		DashboardURL:       cfg.Monitor.DashboardURL,
+	})
+	mcpSvc := mcpserver.NewService(
+		mcpserver.Config{Enabled: cfg.MCP.Enabled},
+		mcpStore,
+		querySvc,
+		metaCache,
+		sqlExec,
+		monStore,
+		monEval,
+		monEngine,
+	)
 
 	natsConsumer := ingest.NewNATSConsumer(cfg.NATS, chClient)
 	if err := natsConsumer.Init(initCtx); err != nil {
@@ -142,7 +168,7 @@ func Run(configPath string) error {
 
 	workerCtx, stopWorkers := context.WithCancel(context.Background())
 	var wg sync.WaitGroup
-	wg.Add(3)
+	wg.Add(4)
 	go func() {
 		defer wg.Done()
 		metaCache.Run(workerCtx, 60*time.Second)
@@ -154,6 +180,10 @@ func Run(configPath string) error {
 	go func() {
 		defer wg.Done()
 		orderSyncer.Run(workerCtx)
+	}()
+	go func() {
+		defer wg.Done()
+		monEngine.Run(workerCtx)
 	}()
 
 	health := bootstrap.NewHealthState()
@@ -169,6 +199,11 @@ func Run(configPath string) error {
 			AI:              aiSvc,
 			Workspace:       wsStore,
 			AllowSharedHMAC: cfg.Workspace.AllowSharedHMAC,
+			MCP:             mcpSvc,
+			MCPStore:        mcpStore,
+			Monitor:         monEngine,
+			MonitorStore:    monStore,
+			MonitorEval:     monEval,
 		}))),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
@@ -178,7 +213,16 @@ func Run(configPath string) error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		slog.Info("Analytics Service 已启动", "address", cfg.Server.Address, "auth_mode", authenticator.Mode(), "nats_enabled", cfg.NATS.Enabled, "order_sync_enabled", cfg.OrderSync.Enabled, "ai_enabled", aiSvc.Status().Enabled, "dedicated_ro_ch", sqlExec != nil)
+		slog.Info("Analytics Service 已启动",
+			"address", cfg.Server.Address,
+			"auth_mode", authenticator.Mode(),
+			"nats_enabled", cfg.NATS.Enabled,
+			"order_sync_enabled", cfg.OrderSync.Enabled,
+			"ai_enabled", aiSvc.Status().Enabled,
+			"dedicated_ro_ch", sqlExec != nil,
+			"mcp_enabled", mcpSvc.Enabled(),
+			"monitor_enabled", cfg.Monitor.Enabled,
+		)
 		errCh <- server.ListenAndServe()
 	}()
 
