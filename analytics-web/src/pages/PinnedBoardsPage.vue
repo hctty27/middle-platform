@@ -156,7 +156,7 @@ defineExpose({ reload: loadCards, refreshAll })
     <div class="aw-toolbar" style="justify-content: space-between;">
       <div>
         <span style="font-weight: 600; color: var(--aw-ink);">钉选看板</span>
-        <span v-if="workspaceMode === 'shared'" style="font-size: 12px; color: var(--aw-warn); margin-left: 8px;">共享工作区：同一密钥用户可查看和删除卡片</span>
+        <el-tag v-if="workspaceMode === 'shared'" size="small" style="margin-left: 8px;" title="持有同一管理密钥的成员可查看和删除本游戏的钉选卡片">团队共享</el-tag>
         <span v-if="hasCards" style="font-size: 12px; color: var(--aw-ink-3); margin-left: 8px;">
           标准卡跟随顶部筛选，SQL 卡保留原查询条件；刷新不消耗大模型 Token
         </span>

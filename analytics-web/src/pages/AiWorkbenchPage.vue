@@ -397,7 +397,7 @@ onBeforeUnmount(cancelWorkspace)
           <span v-if="!statusLoading && ctx.gameId" class="aw-ai-pill" :class="aiEnabled ? 'is-on' : 'is-off'">
             {{ aiEnabled ? `● 已就绪 · ${status?.model}` : status ? '○ 未启用模型' : '状态检测失败' }}
           </span>
-          <span v-if="workspaceMode === 'shared'" class="aw-ai-pill is-off">共享工作区：同一密钥用户可查看和删除历史、钉选</span>
+          <el-tag v-if="workspaceMode === 'shared'" size="small" title="持有同一管理密钥的成员可查看、修改和删除本游戏的对话和钉选">团队共享</el-tag>
           <span v-if="status && !workspaceReady" class="aw-ai-pill is-off">
             {{ workspaceMode === 'disabled' ? '工作区已禁用，仅保留本页对话' : '工作区模式已变化，请下载后新建对话' }}
           </span>

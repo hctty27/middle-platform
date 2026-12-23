@@ -45,9 +45,9 @@ auth:
   adminSecret: ""
 
 workspace:
-  # 使用共享管理密钥时默认关闭持久化；开启后所有持钥者均可读写和删除同一游戏的历史和钉选。
-  # ANALYTICS_WORKSPACE_ALLOW_SHARED_HMAC 可覆盖。
-  allowSharedHmac: false
+  # 同一游戏的历史和钉选由所有管理密钥持有者共享，均可读写和删除。
+  # 可设置 ANALYTICS_WORKSPACE_ALLOW_SHARED_HMAC=false 关闭共享。
+  allowSharedHmac: true
   # 可选：钉选看板与 AI 会话持久化独立可写 MySQL DSN（ANALYTICS_WORKSPACE_MYSQL_DSN 可覆盖）；留空复用 database.dsn
   dsn: ""
 
