@@ -93,16 +93,23 @@ mysql -h <mysql-host> -P <mysql-port> -u <admin_user> -p ops_analytics \
   < sql/full/ops_analytics.sql
 ```
 
-创建 `analytics-service` 专用最小权限账号：
+直接复用现有 MySQL 账号即可快速上线：`database.dsn` 指向 `/config_center`，`analyticsDb.dsn` 复用同一账号并把库名改为 `/ops_analytics`。若现有账号仅授权了 `config_center`，补一条授权：
 
 ```sql
-CREATE USER IF NOT EXISTS '<analytics_mysql_user>'@'%' IDENTIFIED BY '<STRONG_PASSWORD>';
-GRANT SELECT ON config_center.* TO '<analytics_mysql_user>'@'%';
-GRANT SELECT, INSERT, UPDATE, DELETE ON ops_analytics.* TO '<analytics_mysql_user>'@'%';
+GRANT ALL PRIVILEGES ON ops_analytics.* TO '<existing_mysql_user>'@'%';
 FLUSH PRIVILEGES;
 ```
 
-### 2.3 ClickHouse 初始化 `ops_analytics` 与隔离账号（Docker Compose）
+> **可选（后续权限收敛时再执行）**：新建 `analytics-service` 专用最小权限账号：
+>
+> ```sql
+> CREATE USER IF NOT EXISTS '<analytics_mysql_user>'@'%' IDENTIFIED BY '<STRONG_PASSWORD>';
+> GRANT SELECT ON config_center.* TO '<analytics_mysql_user>'@'%';
+> GRANT SELECT, INSERT, UPDATE, DELETE ON ops_analytics.* TO '<analytics_mysql_user>'@'%';
+> FLUSH PRIVILEGES;
+> ```
+
+### 2.3 ClickHouse 初始化 `ops_analytics`（Docker Compose）
 
 单机实例执行 `db/clickhouse/ops_analytics_standalone.sql`；集群执行 `db/clickhouse/ops_analytics_replicated.sql`（已包含 `dwd_chat_message`、`product_id/product_name` 及全部 5 张 `SQL SECURITY DEFINER` 视图，**无需**再单独执行 `db/clickhouse/migrations/`）。
 
@@ -112,38 +119,51 @@ FLUSH PRIVILEGES;
 cd <clickhouse-compose-dir>
 read -rs -p 'ClickHouse admin password: ' CH_PASS; echo
 
-# 1) 初始化库、表、物化视图与 5 张 SQL SECURITY DEFINER 语义视图
+# 初始化库、表、物化视图与 5 张 SQL SECURITY DEFINER 语义视图
 docker compose exec -T <ch_service> clickhouse-client \
   --user <ch_admin_user> --password "$CH_PASS" --multiquery \
   < /path/to/ops_analytics_standalone.sql
 
-# 2) 创建读写账号与严格隐私隔离的只读账号 analytics_ro
-docker compose exec -T <ch_service> clickhouse-client \
-  --user <ch_admin_user> --password "$CH_PASS" --multiquery <<'SQL'
--- 读写账号（供 analytics-service 与 sdk-admin 使用）
-CREATE USER IF NOT EXISTS analytics_rw IDENTIFIED BY '<STRONG_RW_PASSWORD>'
-  DEFAULT DATABASE ops_analytics;
-GRANT SELECT, INSERT, ALTER, CREATE, DROP ON ops_analytics.* TO analytics_rw;
-
--- 只读隔离账号（供 MCP / 监控语义 SQL 使用，严格仅限 5 张语义视图）
-CREATE USER IF NOT EXISTS analytics_ro IDENTIFIED BY '<STRONG_RO_PASSWORD>'
-  DEFAULT DATABASE ops_analytics
-  SETTINGS readonly = 1;
-
-GRANT SELECT ON ops_analytics.v_roles TO analytics_ro;
-GRANT SELECT ON ops_analytics.v_orders TO analytics_ro;
-GRANT SELECT ON ops_analytics.v_daily_activity TO analytics_ro;
-GRANT SELECT ON ops_analytics.v_server_open TO analytics_ro;
-GRANT SELECT ON ops_analytics.v_server_online TO analytics_ro;
-SQL
-
 unset CH_PASS
 ```
 
-> **Docker Compose 常见注意点**：
+**账号快速上线策略**：
+- `analytics-service` 的 `clickhouse.dsn`、`sdk-admin` 的 `archive.clickhouseDSN` 以及 `analytics-backfill` 直接复用现有 ClickHouse 读写账号即可（DSN 末尾库名改为 `/ops_analytics`），**无需先建 `analytics_rw`**。
+- **`clickhouse.readOnlyDsn` 务必先留空 `""`**：**不要**填入现有读写账号（`analytics-service` 启动时会强校验 `readonly=1` 且不得拥有底表权限，填读写账号会导致启动直接失败）。留空时，NATS 实时采集、订单同步、历史回溯、中台聊天监控、全部参考看板与导出、全部标准 MCP 工具、全部内置飞书监控模板均**正常运行**；仅暂不开启「自定义只读语义 SQL」。
+
+> **可选（后续开启「自定义只读语义 SQL」/ 权限收敛时再执行）**：
+>
+> ```bash
+> cd <clickhouse-compose-dir>
+> read -rs -p 'ClickHouse admin password: ' CH_PASS; echo
+>
+> docker compose exec -T <ch_service> clickhouse-client \
+>   --user <ch_admin_user> --password "$CH_PASS" --multiquery <<'SQL'
+> -- 读写账号（供 analytics-service 与 sdk-admin 使用）
+> CREATE USER IF NOT EXISTS analytics_rw IDENTIFIED BY '<STRONG_RW_PASSWORD>'
+>   DEFAULT DATABASE ops_analytics;
+> GRANT SELECT, INSERT, ALTER, CREATE, DROP ON ops_analytics.* TO analytics_rw;
+>
+> -- 只读隔离账号（供 MCP / 监控语义 SQL 使用，严格仅限 5 张语义视图）
+> CREATE USER IF NOT EXISTS analytics_ro IDENTIFIED BY '<STRONG_RO_PASSWORD>'
+>   DEFAULT DATABASE ops_analytics
+>   SETTINGS readonly = 1;
+>
+> GRANT SELECT ON ops_analytics.v_roles TO analytics_ro;
+> GRANT SELECT ON ops_analytics.v_orders TO analytics_ro;
+> GRANT SELECT ON ops_analytics.v_daily_activity TO analytics_ro;
+> GRANT SELECT ON ops_analytics.v_server_open TO analytics_ro;
+> GRANT SELECT ON ops_analytics.v_server_online TO analytics_ro;
+> SQL
+>
+> unset CH_PASS
+> ```
+>
 > - 若执行 `CREATE USER` / `GRANT` 报权限不足（`access_management` 未开启），请在 Compose 中为管理员账号开启 `CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1`（或在挂载的 `users.d/*.xml` 中配置 `<access_management>1</access_management>`）。
-> - `docker compose exec -T` 仅用于人工运维命令；`analytics-service`、`sdk-admin` 和 `analytics-backfill` 仍通过宿主机映射的 ClickHouse **Native 端口**（常见为 `9000` 或 `19000`）连接。
-> - **安全红线**：严禁授予 `analytics_ro` 对 `ops_analytics.dwd_chat_message` 或任何 `dwd_*` 明细底表的查询权限。
+> - 严禁授予 `analytics_ro` 对 `ops_analytics.dwd_chat_message` 或任何 `dwd_*` 明细底表的查询权限。
+> - 建好 `analytics_ro` 后，将 `ANALYTICS_CLICKHOUSE_RO_DSN` 填入配置并重启 `analytics-service` 即可立即启用自定义语义 SQL。
+
+> **连接说明**：`docker compose exec -T` 仅用于人工运维命令；`analytics-service`、`sdk-admin` 和 `analytics-backfill` 仍通过宿主机映射的 ClickHouse **Native 端口**（常见为 `9000` 或 `19000`）连接。
 
 ### 2.4 NATS JetStream
 
@@ -163,10 +183,10 @@ unset CH_PASS
 
 1. 解压 `analytics-service-git-*.tar.gz` 中的 `bin/analytics-service` 与 `bin/analytics-backfill` 到 `/data/middle-platform/bin/`（权限 `0755`）。
 2. 参考 `analytics-service/configs/config.yaml` 准备 `/data/middle-platform/config/analytics-service.yaml`（敏感凭据建议通过 Supervisor 受限环境变量注入）：
-   - `ANALYTICS_MYSQL_DSN`：只读 `config_center` MySQL DSN
-   - `ANALYTICS_DB_DSN`：独立 `ops_analytics` MySQL DSN
-   - `ANALYTICS_CLICKHOUSE_DSN`：ClickHouse 读写 Native DSN（指向 `/ops_analytics`）
-   - `ANALYTICS_CLICKHOUSE_RO_DSN`：ClickHouse 只读 `analytics_ro` Native DSN（指向 `/ops_analytics`；留空则禁用自定义语义 SQL）
+   - `ANALYTICS_MYSQL_DSN`：`config_center` MySQL DSN（可直接复用现有账号）
+   - `ANALYTICS_DB_DSN`：独立 `ops_analytics` MySQL DSN（可直接复用现有账号，库名改为 `/ops_analytics`）
+   - `ANALYTICS_CLICKHOUSE_DSN`：ClickHouse 读写 Native DSN（可直接复用现有账号，库名改为 `/ops_analytics`）
+   - `ANALYTICS_CLICKHOUSE_RO_DSN`：**可选**；首次上线建议**留空 `""`**（严禁填读写账号）。待后续建好 `analytics_ro` 后再填入以开启自定义只读语义 SQL
    - `ANALYTICS_NATS_URL`：`nats://<nats-host>:4222`
    - `ADMIN_AUTH_SECRET`：与配置中心 / `sdk-admin` 一致（至少 32 字节）
    - `ANALYTICS_MONITOR_DASHBOARD_URL`：分析台外网地址（如 `https://mp.example.com/analytics/`）
@@ -249,7 +269,7 @@ analytics:
 ```yaml
 archive:
   storage: clickhouse
-  clickhouseDSN: "clickhouse://<rw_user>:<STRONG_RW_PASSWORD>@<ch-host>:<ch-native-port>/ops_analytics"
+  clickhouseDSN: "clickhouse://<ch_user>:<CH_PASSWORD>@<ch-host>:<ch-native-port>/ops_analytics"
 ```
 
 ### 4.2 执行零停机滚动发布
@@ -335,7 +355,7 @@ sudo supervisorctl stop sdk-event-worker
 
 - [ ] **健康探针**：所有实例（`config-center` / `sdk-core` / `sdk-service` / `sdk-admin` / `analytics-service`）`/health/ready` 均返回 `200`。
 - [ ] **消费与同步**：`analytics-service` 日志显示 NATS 实时消费（`role_event` / `server_online` / `server_open` / `chat`）与 `orderSync` 正常推进且无持续错误。
-- [ ] **ClickHouse 隐私隔离**（使用 `analytics_ro` 在容器内验证）：
+- [ ] **ClickHouse 隐私隔离**（**仅启用 `analytics_ro` / `readOnlyDsn` 时执行**；留空 `readOnlyDsn` 快速上线时跳过）：
   ```bash
   cd <clickhouse-compose-dir>
   read -rs -p 'analytics_ro password: ' CH_RO_PASS; echo
