@@ -27,10 +27,11 @@ type ChannelAppInfo struct {
 }
 
 type snapshot struct {
-	games     map[int64]GameInfo
-	appsByID  map[int64]ChannelAppInfo
-	appsByKey map[string]ChannelAppInfo
-	loadedAt  time.Time
+	games      map[int64]GameInfo
+	appsByID   map[int64]ChannelAppInfo
+	appsByKey  map[string]ChannelAppInfo
+	gameHasApp map[int64]bool
+	loadedAt   time.Time
 }
 
 // Cache 定时从只读 MySQL config_center 刷新游戏与渠道包名称映射。
@@ -44,9 +45,10 @@ type Cache struct {
 func NewCache(db *sql.DB) *Cache {
 	c := &Cache{db: db}
 	c.snap.Store(&snapshot{
-		games:     map[int64]GameInfo{},
-		appsByID:  map[int64]ChannelAppInfo{},
-		appsByKey: map[string]ChannelAppInfo{},
+		games:      map[int64]GameInfo{},
+		appsByID:   map[int64]ChannelAppInfo{},
+		appsByKey:  map[string]ChannelAppInfo{},
+		gameHasApp: map[int64]bool{},
 	})
 	return c
 }
@@ -78,6 +80,7 @@ func (c *Cache) Refresh(ctx context.Context) error {
 
 	appsByID := map[int64]ChannelAppInfo{}
 	appsByKey := map[string]ChannelAppInfo{}
+	gameHasApp := map[int64]bool{}
 	aRows, err := c.db.QueryContext(ctx,
 		"SELECT id, game_id, code, name, status FROM sdk_channel_app")
 	if err != nil {
@@ -91,6 +94,9 @@ func (c *Cache) Refresh(ctx context.Context) error {
 		}
 		appsByID[a.ID] = a
 		appsByKey[a.Code] = a
+		if a.GameID > 0 {
+			gameHasApp[a.GameID] = true
+		}
 	}
 	if err := aRows.Err(); err != nil {
 		aRows.Close()
@@ -101,10 +107,11 @@ func (c *Cache) Refresh(ctx context.Context) error {
 	now := time.Now().UTC()
 	c.lastRefresh = now
 	c.snap.Store(&snapshot{
-		games:     games,
-		appsByID:  appsByID,
-		appsByKey: appsByKey,
-		loadedAt:  now,
+		games:      games,
+		appsByID:   appsByID,
+		appsByKey:  appsByKey,
+		gameHasApp: gameHasApp,
+		loadedAt:   now,
 	})
 	return nil
 }
@@ -136,14 +143,17 @@ func (c *Cache) ChannelAppIDByCode(appCode string) int64 {
 	return 0
 }
 
-// ListGames 按 ID 升序返回当前缓存中的全部游戏拷贝。
+// ListGames 按 ID 升序返回当前缓存中至少存在一个渠道包的游戏拷贝。
 func (c *Cache) ListGames() []GameInfo {
 	if c == nil {
 		return nil
 	}
 	s := c.snap.Load()
-	out := make([]GameInfo, 0, len(s.games))
+	out := make([]GameInfo, 0, len(s.gameHasApp))
 	for _, g := range s.games {
+		if !s.gameHasApp[g.ID] {
+			continue
+		}
 		out = append(out, g)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
