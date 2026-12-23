@@ -156,3 +156,34 @@ func (c *Client) MaxOrderUpdatedAt(ctx context.Context) (time.Time, bool, error)
 	}
 	return maxAt.UTC(), true, nil
 }
+
+// InsertChatMessages 批量写入结构化聊天明细（不含 raw_data）。
+func (c *Client) InsertChatMessages(ctx context.Context, rows []ChatMessageRow) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	query := fmt.Sprintf(`INSERT INTO %s.dwd_chat_message (
+		id, game_id, channel_app_id, env, event_time, chat_type, content, message_id,
+		sender_open_id, sender_role_id, sender_role_name, sender_server_id, sender_server_num,
+		sender_server_name, sender_role_level, sender_vip_level, sender_recharge_cent, sender_ip,
+		recipient_open_id, recipient_role_id, recipient_role_name, recipient_server_id, recipient_server_name,
+		family_id, family_name, ingested_at
+	)`, c.database)
+	batch, err := c.conn.PrepareBatch(syncInsertCtx(ctx), query)
+	if err != nil {
+		return err
+	}
+	defer batch.Close()
+	for _, r := range rows {
+		if err := batch.Append(
+			r.ID, r.GameID, r.ChannelAppID, r.Env, r.EventTime, r.ChatType, r.Content, r.MessageID,
+			r.SenderOpenID, r.SenderRoleID, r.SenderRoleName, r.SenderServerID, r.SenderServerNum,
+			r.SenderServerName, r.SenderRoleLevel, r.SenderVipLevel, r.SenderRechargeCent, r.SenderIP,
+			r.RecipientOpenID, r.RecipientRoleID, r.RecipientRoleName, r.RecipientServerID, r.RecipientServerName,
+			r.FamilyID, r.FamilyName, r.IngestedAt,
+		); err != nil {
+			return err
+		}
+	}
+	return batch.Send()
+}

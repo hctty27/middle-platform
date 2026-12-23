@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
-
-	archivepolicy "hitall.com/middle-platform/shared/eventarchive"
 )
 
 var (
@@ -27,8 +25,8 @@ var (
 type Target struct {
 	GameID             int64
 	ChannelAppID       int64
-	EventArchive archivepolicy.Policy
 	PlatformDisabled bool
+	AppSecretMissing bool
 	AppID              string
 	Env                string
 	GameCode           string
@@ -218,7 +216,6 @@ type ServerOpenEvent struct {
 // ServerEventTarget 保存绑定当前区服组的渠道包及其上报配置。
 type ServerEventTarget struct {
 	ChannelAppID       int64
-	EventArchive archivepolicy.Policy
 	PlatformDisabled bool
 	AppCode            string
 	AppStatus          int

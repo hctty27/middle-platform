@@ -59,20 +59,33 @@ func TestAsyncPublisherRoutesRoleAndServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PublishServer failed: %v", err)
 	}
+	err = pub.PublishChat(context.Background(), contract.ChatMessage{
+		GameID:       10,
+		ChannelAppID: 20,
+		Env:          "prod",
+		EventTimeMS:  1766380800000,
+		Ext:          json.RawMessage(`{"chat_type":"local","content":"hi"}`),
+	})
+	if err != nil {
+		t.Fatalf("PublishChat failed: %v", err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	pub.Shutdown(ctx)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.items) != 2 {
-		t.Fatalf("got %d published items, want 2", len(s.items))
+	if len(s.items) != 3 {
+		t.Fatalf("got %d published items, want 3", len(s.items))
 	}
 	if s.items[0].subject != contract.SubjectRole {
 		t.Fatalf("item[0] subject = %s, want %s", s.items[0].subject, contract.SubjectRole)
 	}
 	if s.items[1].subject != contract.SubjectServer {
 		t.Fatalf("item[1] subject = %s, want %s", s.items[1].subject, contract.SubjectServer)
+	}
+	if s.items[2].subject != contract.SubjectChat {
+		t.Fatalf("item[2] subject = %s, want %s", s.items[2].subject, contract.SubjectChat)
 	}
 }
 

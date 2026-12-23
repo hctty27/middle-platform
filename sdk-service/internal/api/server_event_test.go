@@ -82,7 +82,7 @@ func TestServerOpenSignedFanout(t *testing.T) {
 	handler.ServeHTTP(rec,req)
 	var result struct { Code int; Data model.ServerEventReport }
 	if err := json.Unmarshal(rec.Body.Bytes(),&result); err != nil { t.Fatal(err) }
-	if rec.Code != 502 || result.Code != 502 || result.Data.Total != 5 || result.Data.Success != 1 || result.Data.Failed != 2 || result.Data.Skipped != 2 {
+	if rec.Code != 502 || result.Code != 502 || result.Data.Total != 5 || result.Data.Success != 1 || result.Data.Failed != 1 || result.Data.Skipped != 3 {
 		t.Fatalf("unexpected response: %d %s",rec.Code,rec.Body)
 	}
 	if routes.got != [3]string{"game1","region1","group1"} || len(sender.calls) != 2 { t.Fatalf("unexpected routing: %v / %v",routes.got,sender.calls) }

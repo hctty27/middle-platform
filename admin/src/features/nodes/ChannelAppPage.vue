@@ -24,7 +24,6 @@ const active = ref<ChannelApp | null>(null)
 const appSearch = ref('')
 const loading = ref(false)
 const saving = ref(false)
-const loadingDefaults = ref(false)
 const configEditorError = ref('')
 const visible = ref(false)
 const editing = ref<number | null>(null)
@@ -83,22 +82,8 @@ async function loadOptions(env: SdkEnvType, keyword = '') {
   } catch (error) { if (request === groupSequences[env]) ElMessage.error(apiErrorMessage(error, '加载区服组选项失败')) }
   finally { if (request === groupSequences[env]) groupLoading[env] = false }
 }
-async function openEditor(app?: ChannelApp) {
-  if (loadingDefaults.value) return
+function openEditor(app?: ChannelApp) {
   const initialForm = emptyForm()
-  if (!app) {
-    const gameId = props.gameId
-    loadingDefaults.value = true
-    try {
-      const { data } = await sdkAdminApi.get<{ definitions: { code: string; enabled: boolean; defaultArchive: boolean }[] }>('/admin/event-catalog')
-      if (gameId !== props.gameId) return
-      const eventTypes = [...new Set(data.definitions.filter(item => item.enabled && item.defaultArchive).map(item => item.code))]
-      initialForm.config = JSON.stringify({ ...JSON.parse(initialForm.config), eventArchive: { enabled: eventTypes.length > 0, mode: 'selected', eventTypes } }, null, 2)
-    } catch (error) {
-      ElMessage.error(apiErrorMessage(error, '加载默认保存事件失败，请重试'))
-      return
-    } finally { loadingDefaults.value = false }
-  }
   configEditorError.value = ''
   editing.value = app?.id ?? null
   form.value = app ? {
@@ -180,7 +165,7 @@ watch(() => props.gameId, () => { active.value = null; appSearch.value = ''; voi
         <h1>渠道应用</h1>
         <p>一个 AppID 统一管理正式服、测试服；外部 review 请求共用测试服绑定，两个环境共用一份 JSON 配置。</p>
       </div>
-      <el-button type="primary" :disabled="!gameId" :loading="loadingDefaults" @click="openEditor()">+ 新增渠道应用</el-button>
+      <el-button type="primary" :disabled="!gameId" @click="openEditor()">+ 新增渠道应用</el-button>
     </div>
     <div class="channel-layout">
       <section class="channel-list-panel">

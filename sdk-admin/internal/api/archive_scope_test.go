@@ -45,19 +45,17 @@ func TestArchiveRoutes(t *testing.T) {
 	const event = "?gameId=1&env=test&channelAppId=22"
 	const chat = "?gameId=1&env=test"
 	now := time.Date(2026, 2, 1, 0, 0, 0, 0, beijingLocation)
-	eventRow := []driver.Value{id, int64(22), "login", "test", now, "open", "role", "name", "1", "server", int64(3), nil, now}
+	_ = raw
+	_ = event
 	chatRow := []driver.Value{id, int64(22), "test", now.UnixMilli(), "private", "你好", nil, "open", "role", "name", "1", nil, "server", int64(3), int64(4), int64(0), "ip", nil, nil, "", nil, nil, nil, nil, now}
 	for _, tc := range []struct {
 		path, fragment, want string
 		row                  []driver.Value
 	}{
-		{"event-records" + event + dates + "&eventType=login&cursor=" + encodeEventRecordCursor(now, id), "ORDER BY e.created_at DESC,e.id DESC", `"channelAppName":"app"`, eventRow},
-		{"event-records" + event + dates + "&timeField=event&pageSize=20&eventType=login,role_login&roleId=role&serverId=1&roleName=name&cursor=" + encodeEventRecordCursor(now, id), "ORDER BY e.event_time DESC,e.id DESC", `"roleId":"role"`, eventRow},
-		{"event-records/" + id + event, "e.id=?", raw, append(eventRow, raw)},
 		{"chat-records" + chat + dates + "&channelAppIds=22,23&keyword=你好&cursor=" + encodeChatHistoryCursor(now.UnixMilli(), id), "ORDER BY m.event_time DESC,m.id DESC", `"recipientRoleName":""`, chatRow},
-		{"chat-records/" + id + chat, "m.id=?", raw, append(chatRow, raw)},
+		{"chat-records/" + id + chat, "m.id=?", `"content":"你好"`, chatRow},
 		{"chat-records/export" + chat + dates, "ORDER BY m.event_time DESC,m.id DESC", "2026-02-01 00:00:00,app (code)", chatRow},
-		{"chat-records" + chat + "&afterCursor=" + encodeChatAfterCursor(now, id), "ORDER BY m.created_at ASC,m.id ASC", `"afterCursor"`, chatRow},
+		{"chat-records" + chat + "&afterCursor=" + encodeChatAfterCursor(now, id), "ORDER BY m.ingested_at ASC,m.id ASC", `"afterCursor"`, chatRow},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			mysql := &archiveTestDB{values: []driver.Value{int64(22), "code", "app"}}
@@ -67,7 +65,6 @@ func TestArchiveRoutes(t *testing.T) {
 			defer archive.Close()
 			mux := http.NewServeMux()
 			registerChatRecordRoutes(mux, db, archive, "", "回补中")
-			registerEventRecordRoutes(mux, db, archive, "回补中")
 			run := func() *httptest.ResponseRecorder {
 				rr := httptest.NewRecorder()
 				mux.ServeHTTP(rr, httptest.NewRequest("GET", "/api/sdk/admin/"+tc.path, nil))
@@ -83,12 +80,12 @@ func TestArchiveRoutes(t *testing.T) {
 			if !strings.Contains(mysql.query, "sdk_channel_app WHERE game_id=?") || mysql.args[0].Value != int64(1) {
 				t.Fatal(mysql.query)
 			}
-			for _, fragment := range []string{" FINAL WHERE ", "channel_app_id", "env=?", tc.fragment} {
+			for _, fragment := range []string{"dwd_chat_message AS m FINAL WHERE ", "m.game_id=?", "m.env=?", tc.fragment} {
 				if !strings.Contains(ch.query, fragment) {
 					t.Fatal(ch.query)
 				}
 			}
-			if strings.HasPrefix(tc.path, "chat") && !strings.Contains(ch.query, "m.channel_app_id IN (?)") {
+			if strings.Contains(tc.path, "channelAppIds=") && !strings.Contains(ch.query, "m.channel_app_id IN (?)") {
 				t.Fatal(ch.query)
 			}
 			if strings.Contains(ch.query, " JOIN ") || strings.Contains(ch.query, "你好") {
@@ -106,8 +103,11 @@ func TestArchiveRoutes(t *testing.T) {
 			mysql.values = nil
 			ch.query = ""
 			rr = run()
-			if ch.query != "" || (strings.Contains(tc.path, id+"?") && rr.Code != 404) {
-				t.Fatalf("empty scope: %d %s", rr.Code, ch.query)
+			if strings.Contains(tc.path, "channelAppIds=") && ch.query != "" {
+				t.Fatalf("empty channelAppIds scope must not query CH: %d %s", rr.Code, ch.query)
+			}
+			if !strings.Contains(tc.path, "channelAppIds=") && !strings.Contains(ch.query, "m.game_id=?") {
+				t.Fatalf("game-scoped CH query missing game_id: %d %s", rr.Code, ch.query)
 			}
 		})
 	}

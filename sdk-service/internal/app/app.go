@@ -18,7 +18,6 @@ import (
 	"hitall.com/middle-platform/sdk-service/internal/adapter/serverquery"
 	"hitall.com/middle-platform/sdk-service/internal/adapter/transport"
 	"hitall.com/middle-platform/sdk-service/internal/api"
-	"hitall.com/middle-platform/sdk-service/internal/eventarchive"
 	"hitall.com/middle-platform/sdk-service/internal/opsanalytics"
 	"hitall.com/middle-platform/sdk-service/internal/platform"
 	"hitall.com/middle-platform/sdk-service/internal/service"
@@ -119,22 +118,8 @@ func Run(configPath string) error {
 	eventTTL, _ := time.ParseDuration(cfg.ConfigCache.TTL)
 	eventCatalog, err := service.NewEventCatalog(initCtx, db, eventTTL)
 	if err != nil { return fmt.Errorf("初始化事件配置失败（请先执行 V0028）: %w", err) }
-	var archiver service.EventArchiver
-	if cfg.EventArchive.Enabled {
-		// An enabled archive is a startup dependency, not a runtime HTTP dependency.
-		archiveCtx, finishArchive := context.WithTimeout(stopCtx, 15*time.Second)
-		archivePublisher, err := eventarchive.NewAsync(archiveCtx, cfg.EventArchive)
-		finishArchive()
-		if err != nil {
-			return fmt.Errorf("事件归档初始化失败，SDK Service 无法启动: %w", err)
-		}
-		slog.Info("事件归档初始化成功", "stream", cfg.EventArchive.Stream, "subject", cfg.EventArchive.Subject, "replicas", cfg.EventArchive.Replicas)
-		defer func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			archivePublisher.Shutdown(ctx)
-		}()
-		archiver = archivePublisher
+	if cfg.DeprecatedEventArchive != nil {
+		slog.Warn("检测到已废弃的 eventArchive 配置段，已忽略，可安全从 YAML 移除")
 	}
 	var analyticsPub service.AnalyticsPublisher
 	if cfg.Analytics.Enabled {
@@ -154,7 +139,7 @@ func Run(configPath string) error {
 	}
 	outbound := &service.OutboundService{
 		Routes: routes, ServerEventRoutes: repository, Sender: publisher,
-		EventCatalog: eventCatalog, Archiver: archiver, Analytics: analyticsPub,
+		EventCatalog: eventCatalog, Analytics: analyticsPub,
 	}
 
 	requestTimeout, _ := time.ParseDuration(cfg.Server.RequestTimeout)

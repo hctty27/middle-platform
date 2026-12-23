@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
 	"strings"
 	"time"
 )
@@ -46,10 +48,38 @@ func archiveApps(ctx context.Context, db *sql.DB, game int64, requested []int64)
 	return apps, rows.Err()
 }
 
-// Round both ends of a half-open filter up to the next representable instant.
-func ceilMillis(t time.Time) int64 {
-	if t.Nanosecond()%int(time.Millisecond) != 0 {
-		return t.UnixMilli() + 1
+// parseEventRecordCursor 解析分页游标（RFC3339Nano|32位hex id）。
+func parseEventRecordCursor(value string) (time.Time, string, bool) {
+	if value == "" || len(value) > 256 {
+		return time.Time{}, "", false
 	}
-	return t.UnixMilli()
+	raw, err := base64.RawURLEncoding.DecodeString(value)
+	if err != nil {
+		return time.Time{}, "", false
+	}
+	parts := strings.SplitN(string(raw), "|", 2)
+	if len(parts) != 2 || len(parts[1]) != 32 {
+		return time.Time{}, "", false
+	}
+	if _, err := hex.DecodeString(parts[1]); err != nil {
+		return time.Time{}, "", false
+	}
+	createdAt, err := time.Parse(time.RFC3339Nano, parts[0])
+	if err != nil {
+		return time.Time{}, "", false
+	}
+	return createdAt.UTC(), strings.ToLower(parts[1]), true
+}
+
+func encodeEventRecordCursor(createdAt time.Time, id string) string {
+	value := createdAt.UTC().Format(time.RFC3339Nano) + "|" + id
+	return base64.RawURLEncoding.EncodeToString([]byte(value))
+}
+
+func validEventRecordID(id string) bool {
+	if len(id) != 32 {
+		return false
+	}
+	_, err := hex.DecodeString(id)
+	return err == nil
 }

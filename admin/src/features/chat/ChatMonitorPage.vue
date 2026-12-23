@@ -3,7 +3,6 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import axios from 'axios'
 import { apiErrorMessage, sdkAdminApi } from '../../api/http'
-import { setPivot, takePivot } from '../archivePivot'
 import ChatInspector from './ChatInspector.vue'
 import {
   beijingInputToUTC,
@@ -20,12 +19,11 @@ import {
   formatRechargeYuan,
   getChatTypeMeta,
   hasWatchwordHit,
-  isChatArchiveEnabled,
   splitHighlightedSegments
 } from './types'
 
 const props = defineProps<{ gameId: number | null }>()
-const emit = defineEmits<{ navigate: [page: 'channel_apps' | 'event_records'] }>()
+const emit = defineEmits<{ navigate: [page: 'event_catalog'] }>()
 
 const WATCHWORDS_STORAGE_KEY = 'mp_chat_watchwords_v1'
 const LIVE_MAX_ROWS = 500
@@ -121,9 +119,7 @@ let listController: AbortController | undefined
 let liveController: AbortController | undefined
 let liveTimer: ReturnType<typeof setTimeout> | undefined
 
-const unarchivedApps = computed(() =>
-  apps.value.filter(app => app.status === 1 && !isChatArchiveEnabled(app.config))
-)
+const chatEventDisabled = ref(false)
 
 const advancedActiveCount = computed(() => {
   let count = 0
@@ -376,6 +372,14 @@ async function loadApps() {
     apps.value = data
     const validIds = new Set(data.map(a => a.id))
     form.channelAppIds = form.channelAppIds.filter(id => validIds.has(id))
+    try {
+      const catalog = await sdkAdminApi.get<{ definitions: { scope: string; code: string; enabled: boolean }[] }>('/admin/event-catalog')
+      if (sequence !== appSequence || gameId !== props.gameId) return
+      const def = catalog.data.definitions?.find(d => d.scope === 'game' && d.code === 'role_chat')
+      chatEventDisabled.value = !def || !def.enabled
+    } catch {
+      chatEventDisabled.value = false
+    }
   } catch (error) {
     if (sequence === appSequence) ElMessage.error(apiErrorMessage(error, '加载渠道应用失败'))
   } finally {
@@ -658,13 +662,6 @@ function pivotByIp(ip: string) {
   search()
 }
 
-function showEvents(row: ChatRecord) {
-  if (!props.gameId) return
-  setPivot({ target: 'event_records', gameId: props.gameId, channelAppId: row.channelAppId,
-    env: row.env, roleId: row.senderRoleId, serverId: row.senderServerId, at: row.eventTimeMs })
-  emit('navigate', 'event_records')
-}
-
 function closeContext() {
   contextController?.abort()
   if (contextAnchor.value && liveEnabled.value) scheduleNextLivePoll(0)
@@ -737,15 +734,6 @@ watch(() => props.gameId, newGameId => {
   form.channelAppIds = []
   void loadApps()
   if (newGameId) {
-    const pivot = takePivot('chat_monitor', newGameId)
-    if (pivot) {
-      form.env = pivot.env
-      form.channelAppIds = [pivot.channelAppId]
-      form.roleId = pivot.roleId
-      form.serverId = pivot.serverId
-      form.quickPreset = null
-      form.dates = [`${formatBeijingDateOnly(pivot.at)} 00:00:00`, `${formatBeijingDateOnly(pivot.at + 86400000)} 00:00:00`]
-    }
     if (form.quickPreset !== null) form.dates = resolveQuickRange(form.quickPreset)
     void startFreshSearch(false)
   }
@@ -866,7 +854,7 @@ onBeforeUnmount(() => {
 
     <!-- Archive Readiness Strip -->
     <el-alert
-      v-if="gameId && !appsLoading && unarchivedApps.length > 0"
+      v-if="gameId && !appsLoading && chatEventDisabled"
       type="warning"
       show-icon
       :closable="false"
@@ -874,10 +862,8 @@ onBeforeUnmount(() => {
     >
       <template #title>
         <div class="archive-notice-row">
-          <span>
-            当前游戏有 {{ unarchivedApps.length }} 个启用渠道包未开启 <code>role_chat</code> 归档（如：{{ unarchivedApps.slice(0, 3).map(a => a.name).join('、') }}{{ unarchivedApps.length > 3 ? ' 等' : '' }}），未开启的渠道将不会产生监控记录。
-          </span>
-          <el-button link type="primary" @click="emit('navigate', 'channel_apps')">前往配置渠道应用</el-button>
+          <span>全局事件 <code>role_chat</code> 当前未启用，启用前不会采集新的聊天监控记录。</span>
+          <el-button link type="primary" @click="emit('navigate', 'event_catalog')">前往事件管理</el-button>
         </div>
       </template>
     </el-alert>
@@ -1277,7 +1263,6 @@ onBeforeUnmount(() => {
         @pivot-role="pivotByRole"
         @pivot-ip="pivotByIp"
         @context="showContext"
-        @events="showEvents"
         @pivot-server="pivotByServer"
       />
     </section>
@@ -1299,7 +1284,6 @@ onBeforeUnmount(() => {
         @pivot-role="pivotByRole"
         @pivot-ip="pivotByIp"
         @context="showContext"
-        @events="showEvents"
         @pivot-server="pivotByServer"
       />
     </el-drawer>

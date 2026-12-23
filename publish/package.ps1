@@ -13,7 +13,7 @@ param(
 
     [switch]$IncludeAdmin,
 
-    [ValidateSet('all', 'config-center', 'config-center-access', 'sdk-core', 'sdk-service', 'sdk-event-worker', 'sdk-admin', 'analytics-service', 'admin')]
+    [ValidateSet('all', 'config-center', 'config-center-access', 'sdk-core', 'sdk-service', 'sdk-admin', 'analytics-service', 'admin')]
     [string]$Service = 'all',
 
     [switch]$Fast
@@ -161,7 +161,6 @@ try {
         @{ Module = 'config-center-access'; Command = 'config-center-access'; Output = 'config-center-access' },
         @{ Module = 'sdk-core';             Command = 'sdk-core';             Output = 'sdk-core' },
         @{ Module = 'sdk-service';          Command = 'sdk-service';          Output = 'sdk-service' },
-        @{ Module = 'sdk-service'; Command = 'sdk-event-worker'; Output = 'sdk-event-worker' },
         @{ Module = 'sdk-admin';            Command = 'sdk-admin';            Output = 'sdk-admin' },
         @{ Module = 'analytics-service';    Command = 'analytics-service';    Output = 'analytics-service' }
     )
@@ -169,7 +168,7 @@ try {
     if ($Service -eq 'admin') {
         $targets = @()
     } elseif ($Service -eq 'all') {
-        $targets = @($targets | Where-Object { $_.Output -ne 'config-center-access' -and $_.Output -ne 'sdk-event-worker' -and $_.Output -ne 'analytics-service' })
+        $targets = @($targets | Where-Object { $_.Output -ne 'config-center-access' -and $_.Output -ne 'analytics-service' })
     } elseif ($Service -eq 'analytics-service') {
         $targets = @(
             @{ Module = 'analytics-service'; Command = 'analytics-service';  Output = 'analytics-service' },
@@ -200,17 +199,7 @@ try {
     }
 
     # 默认四服务发布包仅包含二进制；显式单服务包保持原有 SQL 分发行为。
-    if ($Service -eq 'sdk-event-worker') {
-        $archiveDir = Join-Path $stageDir 'sql/incremental'
-        New-Item -ItemType Directory -Force -Path $archiveDir | Out-Null
-        foreach ($sqlName in @(
-            'V0031__create_sdk_event_archive.sql',
-            'V0037__create_sdk_chat_message.sql',
-            'V0038__migrate_role_chat_from_event_archive.sql'
-        )) {
-            Copy-Item -LiteralPath (Join-Path $repoRoot "db/incremental/$sqlName") -Destination $archiveDir
-        }
-    } elseif ($Service -ne 'all') {
+    if ($Service -ne 'all') {
         # 发布包携带人工审核的 SQL，不会在安装或运行服务时执行。
         $sqlDir = Join-Path $stageDir 'sql'
         $fullDir = Join-Path $sqlDir 'full'

@@ -23,12 +23,13 @@ func mustLoadShanghai() *time.Location {
 	return loc
 }
 
-// RequiredTables 列出 ops_analytics 必须存在的 8 张核心表。
+// RequiredTables 列出 ops_analytics 必须存在的 9 张核心表。
 var RequiredTables = []string{
 	"dwd_role_event",
 	"dwd_server_online",
 	"dwd_server_open",
 	"dwd_game_order",
+	"dwd_chat_message",
 	"dim_user_first_seen",
 	"dim_user_first_pay",
 	"dim_role_profile",
@@ -91,7 +92,7 @@ func (c *Client) Close() error {
 	return c.conn.Close()
 }
 
-// VerifySchema 检查 8 张核心表是否均已创建（不自动建表）。
+// VerifySchema 检查 9 张核心表是否均已创建（不自动建表）。
 func (c *Client) VerifySchema(ctx context.Context) error {
 	rows, err := c.conn.Query(ctx,
 		"SELECT name FROM system.tables WHERE database = ?", c.database)

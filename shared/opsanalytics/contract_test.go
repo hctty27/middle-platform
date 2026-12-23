@@ -29,6 +29,12 @@ func TestEventTypePredicates(t *testing.T) {
 	if IsAnalyticsServerEvent("role_login") {
 		t.Fatal("role_login must not be treated as server event")
 	}
+	if !IsAnalyticsChatEvent("role_chat") || IsAnalyticsChatEvent("role_login") {
+		t.Fatal("unexpected IsAnalyticsChatEvent result")
+	}
+	if ChatSubject(DefaultSubjectPrefix) != SubjectChat {
+		t.Fatalf("unexpected ChatSubject: %s", ChatSubject(DefaultSubjectPrefix))
+	}
 	if strings.HasPrefix(DLQSubjectFor(DefaultSubjectPrefix), DefaultSubjectPrefix+".") {
 		t.Fatalf("DLQ subject %q overlaps stream filter %q", DLQSubjectFor(DefaultSubjectPrefix), StreamFilterSubject(DefaultSubjectPrefix))
 	}
@@ -72,6 +78,27 @@ func TestValidateMessages(t *testing.T) {
 	srv.ServerGroupID = 0
 	if err := srv.Validate(); err == nil {
 		t.Fatal("expected missing server_group_id to fail validation")
+	}
+
+	chat := ChatMessage{
+		EventID:      id,
+		GameID:       10,
+		ChannelAppID: 20,
+		Env:          "prod",
+		EventTimeMS:  1766380800000,
+		Ext:          json.RawMessage(`{"chat_type":"local","content":"hi"}`),
+	}
+	if err := chat.Validate(); err != nil {
+		t.Fatalf("valid chat message failed: %v", err)
+	}
+	chat.GameID = 0
+	if err := chat.Validate(); err == nil {
+		t.Fatal("expected missing game_id to fail chat validation")
+	}
+	chat.GameID = 10
+	chat.EventID = "bad"
+	if err := chat.Validate(); err == nil {
+		t.Fatal("expected bad event_id to fail chat validation")
 	}
 }
 

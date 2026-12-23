@@ -1,5 +1,7 @@
 # sdk-admin · SDK 管理服务
 
+> **已废弃（2026-12-23）**：`sdk_event_archive`、`eventArchive` / `defaultArchive` 保存开关及 `sdk-event-worker` 进程已下线。所有已启用的游戏事件、区服事件与 `role_chat` 统一经 `SDK_OPS_ANALYTICS` 由 `analytics-service` 结构化写入 ClickHouse `ops_analytics`（含 `dwd_chat_message`，无 `raw_data`）；历史数据通过 `analytics-backfill -source archive|chat` 幂等迁移。
+
 独立承载 SDK 节点配置、渠道包、服务开关及订单管理接口。原 `/api/core/admin/**` 已迁移为 `/api/sdk/admin/**`。SDK Core 继续处理业务配置、订单、支付及发货 Worker。
 
 - 与 SDK Core 共享 MySQL `config_center`，但使用独立连接池；不建表，不启动发货 Worker。

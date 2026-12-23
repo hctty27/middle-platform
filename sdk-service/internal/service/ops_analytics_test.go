@@ -20,6 +20,7 @@ type fakeAnalyticsPublisher struct {
 	mu      sync.Mutex
 	roles   []opsanalytics.RoleMessage
 	servers []opsanalytics.ServerMessage
+	chats   []opsanalytics.ChatMessage
 }
 
 func (f *fakeAnalyticsPublisher) PublishRole(_ context.Context, msg opsanalytics.RoleMessage) error {
@@ -33,6 +34,13 @@ func (f *fakeAnalyticsPublisher) PublishServer(_ context.Context, msg opsanalyti
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.servers = append(f.servers, msg)
+	return nil
+}
+
+func (f *fakeAnalyticsPublisher) PublishChat(_ context.Context, msg opsanalytics.ChatMessage) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.chats = append(f.chats, msg)
 	return nil
 }
 
@@ -121,6 +129,9 @@ func TestRoleAnalyticsDecoupledFromEventArchive(t *testing.T) {
 	got := analytics.roles[0]
 	if got.GameID != 100 || got.ChannelAppID != 200 || got.Env != "prod" || got.EventType != "role_stage_pass" {
 		t.Fatalf("unexpected role analytics message: %+v", got)
+	}
+	if len(analytics.chats) != 1 || analytics.chats[0].GameID != 100 || analytics.chats[0].ChannelAppID != 200 || analytics.chats[0].Env != "prod" {
+		t.Fatalf("expected 1 chat analytics message, got %+v", analytics.chats)
 	}
 }
 

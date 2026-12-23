@@ -1,12 +1,12 @@
 -- 目标数据库：ops_analytics（自建复制集群模板，需提前配置 Keeper 及 {shard}/{replica} 宏）。
 -- 适配 ClickHouse 26.8；与 sdk_analytics.sdk_event_archive 完全解耦。
--- 包含 4 张明细事实表 + 4 张物化汇总底表 + 4 个增量物化视图。
+-- 包含 5 张明细事实表 + 4 张物化汇总底表 + 4 个增量物化视图。
 -- 全部时间字段统一使用 Asia/Shanghai 时区。
 
 CREATE DATABASE IF NOT EXISTS ops_analytics;
 
 -- ============================================================
--- 一、明细事实层（4 张）
+-- 一、明细事实层（5 张）
 -- ============================================================
 
 CREATE TABLE IF NOT EXISTS ops_analytics.dwd_role_event
@@ -110,6 +110,40 @@ CREATE TABLE IF NOT EXISTS ops_analytics.dwd_game_order
 ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/ops_analytics/{table}', '{replica}', updated_at)
 PARTITION BY toYYYYMM(created_at)
 ORDER BY (game_id, env, order_id);
+
+-- 5. 结构化聊天明细（替代旧 sdk_chat_message；不含 raw_data；不加入 analytics_ro 只读视图）
+CREATE TABLE IF NOT EXISTS ops_analytics.dwd_chat_message
+(
+    id FixedString(32),
+    game_id Int64,
+    channel_app_id Int64,
+    env LowCardinality(String),
+    event_time DateTime64(3, 'Asia/Shanghai'),
+    chat_type LowCardinality(String),
+    content String,
+    message_id Nullable(String),
+    sender_open_id String,
+    sender_role_id String,
+    sender_role_name String,
+    sender_server_id String,
+    sender_server_num Nullable(Int64),
+    sender_server_name String,
+    sender_role_level Int64,
+    sender_vip_level Int64,
+    sender_recharge_cent Nullable(Int64),
+    sender_ip Nullable(String),
+    recipient_open_id Nullable(String),
+    recipient_role_id Nullable(String),
+    recipient_role_name Nullable(String),
+    recipient_server_id Nullable(String),
+    recipient_server_name Nullable(String),
+    family_id Nullable(String),
+    family_name Nullable(String),
+    ingested_at DateTime64(3, 'Asia/Shanghai')
+)
+ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/ops_analytics/{table}', '{replica}', ingested_at)
+PARTITION BY toYYYYMM(event_time)
+ORDER BY (game_id, env, channel_app_id, event_time, id);
 
 -- ============================================================
 -- 二、物化汇总底表（4 张 + 4 个增量 MV）

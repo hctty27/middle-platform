@@ -1,10 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed } from 'vue'
 import { ElMessage } from 'element-plus'
-import { apiErrorMessage, sdkAdminApi } from '../../api/http'
 import {
   type ChatRecord,
-  type ChatRecordDetail,
   formatBeijingDateTime,
   formatRechargeYuan,
   getChatTypeMeta,
@@ -24,7 +22,6 @@ const emit = defineEmits<{
   pivotRole: [roleId: string, includeRecipient: boolean]
   pivotIp: [ip: string]
   context: [row: ChatRecord]
-  events: [row: ChatRecord]
   pivotServer: [serverId: string]
 }>()
 
@@ -39,23 +36,11 @@ const contextReason = computed(() => {
   return '无法确定跨服会话范围'
 })
 
-const showRawJson = ref(false)
-const rawLoading = ref(false)
-const rawDetail = ref<ChatRecordDetail | null>(null)
-const rawError = ref('')
-
 const meta = computed(() => props.record ? getChatTypeMeta(props.record.chatType) : null)
 const segments = computed(() =>
   props.record ? splitHighlightedSegments(props.record.content, props.keyword, props.watchwords) : []
 )
 const rechargeText = computed(() => formatRechargeYuan(props.record?.senderRechargeCent) || '未上报')
-const rawJsonText = computed(() => rawDetail.value ? JSON.stringify(rawDetail.value.rawData, null, 2) : '')
-
-watch(() => props.record?.id, () => {
-  showRawJson.value = false
-  rawDetail.value = null
-  rawError.value = ''
-})
 
 async function copyText(text: string | undefined, label: string) {
   if (!text) return
@@ -67,27 +52,6 @@ async function copyText(text: string | undefined, label: string) {
   }
 }
 
-async function toggleRawJson() {
-  if (showRawJson.value) {
-    showRawJson.value = false
-    return
-  }
-  showRawJson.value = true
-  if (rawDetail.value || !props.record || !props.gameId) return
-  rawLoading.value = true
-  rawError.value = ''
-  try {
-    const { data } = await sdkAdminApi.get<{ data: ChatRecordDetail }>(
-      `/admin/chat-records/${encodeURIComponent(props.record.id)}`,
-      { params: { gameId: props.gameId, env: props.record.env } }
-    )
-    rawDetail.value = data.data
-  } catch (error) {
-    rawError.value = apiErrorMessage(error, '加载原始 JSON 失败')
-  } finally {
-    rawLoading.value = false
-  }
-}
 </script>
 
 <template>
@@ -126,7 +90,6 @@ async function toggleRawJson() {
         </div>
         <div class="pivot-actions">
           <el-button size="small" type="primary" plain :disabled="!!contextReason" @click="emit('context', record)">查看上下文</el-button>
-          <el-button size="small" :disabled="!record.senderRoleId.trim() || !record.senderServerId.trim() || !record.channelAppId || !record.eventTimeMs" @click="emit('events', record)">查看发言人事件</el-button>
         </div>
         <div v-if="contextReason" class="inspector-submeta">{{ contextReason }}，无法查看上下文。</div>
       </section>
@@ -211,23 +174,6 @@ async function toggleRawJson() {
         </div>
       </section>
 
-      <section class="inspector-card">
-        <div class="card-label-row">
-          <span>原始事件载荷</span>
-          <div class="raw-actions">
-            <el-button v-if="rawJsonText" link type="primary" size="small" @click="copyText(rawJsonText, '原始 JSON')">
-              复制 JSON
-            </el-button>
-            <el-button link type="primary" size="small" @click="toggleRawJson">
-              {{ showRawJson ? '收起' : '查看原始 JSON' }}
-            </el-button>
-          </div>
-        </div>
-        <div v-if="showRawJson" v-loading="rawLoading">
-          <el-alert v-if="rawError" :title="rawError" type="error" :closable="false" />
-          <pre v-else-if="rawJsonText" class="raw-json">{{ rawJsonText }}</pre>
-        </div>
-      </section>
     </div>
   </aside>
 </template>
@@ -365,25 +311,6 @@ async function toggleRawJson() {
 }
 .pivot-actions .el-button {
   margin-left: 0;
-}
-.raw-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.raw-json {
-  margin: 6px 0 0;
-  padding: 10px 12px;
-  max-height: 280px;
-  overflow: auto;
-  border: 1px solid var(--mp-border);
-  border-radius: 7px;
-  background: var(--mp-surface);
-  font-family: var(--mp-font-mono);
-  font-size: 11px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 .channel-pill {
   display: inline-flex;

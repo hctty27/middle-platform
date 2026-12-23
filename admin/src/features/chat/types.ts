@@ -38,10 +38,6 @@ export interface ChatRecord {
   createdAt: string
 }
 
-export interface ChatRecordDetail extends ChatRecord {
-  rawData: unknown
-}
-
 export interface ChatBatchDivider {
   afterRecordId: string
   count: number
@@ -128,24 +124,6 @@ export function formatRechargeYuan(cent?: number): string {
   if (cent === undefined || cent === null || cent <= 0) return ''
   const yuan = cent / 100
   return Number.isInteger(yuan) ? `¥${yuan}` : `¥${yuan.toFixed(2)}`
-}
-
-export function isChatArchiveEnabled(rawConfig: string): boolean {
-  try {
-    const parsed = JSON.parse(rawConfig) as {
-      eventArchive?: {
-        enabled?: unknown
-        mode?: unknown
-        eventTypes?: unknown
-      }
-    }
-    const archive = parsed.eventArchive
-    if (!archive || archive.enabled !== true) return false
-    if (archive.mode === 'all') return true
-    return Array.isArray(archive.eventTypes) && archive.eventTypes.includes('role_chat')
-  } catch {
-    return false
-  }
 }
 
 function escapeRegExp(text: string): string {

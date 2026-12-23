@@ -15,7 +15,7 @@ export interface FieldSchema {
   'x-group'?: string
   'x-order'?: number
   'x-placeholder'?: string
-  'x-editor'?: 'json' | 'switch' | 'event-archive'
+  'x-editor'?: 'json' | 'switch'
   items?: FieldSchema
   required?: string[]
   'x-maxBytes'?: number

@@ -34,13 +34,13 @@ adminAuth:
   secret: 0123456789abcdef0123456789abcdef
 archive:
   storage: clickhouse
-  clickhouseDSN: clickhouse://localhost/sdk_analytics
+  clickhouseDSN: clickhouse://localhost/ops_analytics
   chatSyncEpoch: 42
   backfillNotice: 历史回补中
 `
  if err := os.WriteFile(path, []byte(raw), 0600); err != nil { t.Fatal(err) }
  cfg, err := Load(path)
- if err != nil || cfg.Archive.Storage != "clickhouse" || cfg.Archive.ClickHouseDSN != "clickhouse://localhost/sdk_analytics" || cfg.Archive.ChatSyncEpoch != "42" || cfg.Archive.BackfillNotice != "历史回补中" { t.Fatalf("archive YAML: %v", err) }
+ if err != nil || cfg.Archive.Storage != "clickhouse" || cfg.Archive.ClickHouseDSN != "clickhouse://localhost/ops_analytics" || cfg.Archive.ChatSyncEpoch != "42" || cfg.Archive.BackfillNotice != "历史回补中" { t.Fatalf("archive YAML: %v", err) }
  t.Setenv("SDK_ADMIN_CLICKHOUSE_DSN", "clickhouse://localhost/override")
  t.Setenv("SDK_ADMIN_CHAT_SYNC_EPOCH", "43")
  t.Setenv("SDK_ADMIN_ARCHIVE_BACKFILL_NOTICE", "")

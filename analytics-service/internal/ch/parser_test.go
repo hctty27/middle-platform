@@ -114,3 +114,75 @@ func TestParseServerMessages(t *testing.T) {
 		t.Fatalf("unexpected server_open row: %+v", open)
 	}
 }
+
+func TestParseChatMessage(t *testing.T) {
+	id, _ := opsanalytics.NewEventID()
+	now := time.Date(2026, 12, 23, 16, 0, 0, 0, ShanghaiLoc)
+
+	// local chat with numeric server_id
+	local, err := ParseChatMessage(opsanalytics.ChatMessage{
+		EventID: id, GameID: 1, ChannelAppID: 2, Env: "prod", EventTimeMS: now.UnixMilli(),
+		Ext: json.RawMessage(`{
+			"chat_type":"local","content":"hello world","message_id":"m1",
+			"sender":{"open_id":"o1","role_id":"r1","role_name":"Hero","original_server_id":"101","original_server_name":"S101","role_level":10,"vip_level":2,"recharge_total_cent":600,"ip":"1.2.3.4"}
+		}`),
+	}, now)
+	if err != nil {
+		t.Fatalf("local chat parse failed: %v", err)
+	}
+	if local.SenderServerNum == nil || *local.SenderServerNum != 101 || local.SenderRechargeCent == nil || *local.SenderRechargeCent != 600 || local.MessageID == nil || *local.MessageID != "m1" || local.SenderIP == nil || *local.SenderIP != "1.2.3.4" {
+		t.Fatalf("unexpected local chat fields: %+v", local)
+	}
+
+	// private chat with non-numeric server_id
+	priv, err := ParseChatMessage(opsanalytics.ChatMessage{
+		EventID: id, GameID: 1, ChannelAppID: 2, Env: "test", EventTimeMS: now.UnixMilli(),
+		Ext: json.RawMessage(`{
+			"chat_type":"private","content":"secret",
+			"sender":{"open_id":"o1","role_id":"r1","role_name":"A","original_server_id":"s1","original_server_name":"S1","role_level":1,"vip_level":0},
+			"recipient":{"open_id":"o2","role_id":"r2","role_name":"B","original_server_id":"s2","original_server_name":"S2"}
+		}`),
+	}, now)
+	if err != nil {
+		t.Fatalf("private chat parse failed: %v", err)
+	}
+	if priv.SenderServerNum != nil || priv.RecipientRoleID == nil || *priv.RecipientRoleID != "r2" {
+		t.Fatalf("unexpected private chat fields: %+v", priv)
+	}
+
+	// family chat
+	fam, err := ParseChatMessage(opsanalytics.ChatMessage{
+		EventID: id, GameID: 1, ChannelAppID: 2, Env: "prod", EventTimeMS: now.UnixMilli(),
+		Ext: json.RawMessage(`{
+			"chat_type":"family","content":"rally",
+			"sender":{"open_id":"o1","role_id":"r1","role_name":"A","original_server_id":"1","original_server_name":"S1","role_level":1,"vip_level":0},
+			"family":{"family_id":"f1","family_name":"Guild"}
+		}`),
+	}, now)
+	if err != nil || fam.FamilyID == nil || *fam.FamilyID != "f1" {
+		t.Fatalf("family chat parse failed: %+v %v", fam, err)
+	}
+
+	// cross_server chat
+	if _, err := ParseChatMessage(opsanalytics.ChatMessage{
+		EventID: id, GameID: 1, ChannelAppID: 2, Env: "prod", EventTimeMS: now.UnixMilli(),
+		Ext: json.RawMessage(`{"chat_type":"cross_server","content":"hi","sender":{"open_id":"o1","role_id":"r1","role_name":"A","original_server_id":"1","original_server_name":"S1","role_level":1,"vip_level":0}}`),
+	}, now); err != nil {
+		t.Fatalf("cross_server chat parse failed: %v", err)
+	}
+
+	// invalid cases: missing recipient for private, missing family for family, blank content
+	bad := []string{
+		`{"chat_type":"private","content":"x","sender":{"open_id":"o1","role_id":"r1","role_name":"A","original_server_id":"1","original_server_name":"S1","role_level":1,"vip_level":0}}`,
+		`{"chat_type":"family","content":"x","sender":{"open_id":"o1","role_id":"r1","role_name":"A","original_server_id":"1","original_server_name":"S1","role_level":1,"vip_level":0}}`,
+		`{"chat_type":"local","content":"   ","sender":{"open_id":"o1","role_id":"r1","role_name":"A","original_server_id":"1","original_server_name":"S1","role_level":1,"vip_level":0}}`,
+		`{"chat_type":"world","content":"x","sender":{"open_id":"o1","role_id":"r1","role_name":"A","original_server_id":"1","original_server_name":"S1","role_level":1,"vip_level":0}}`,
+	}
+	for i, b := range bad {
+		if _, err := ParseChatMessage(opsanalytics.ChatMessage{
+			EventID: id, GameID: 1, ChannelAppID: 2, Env: "prod", EventTimeMS: now.UnixMilli(), Ext: json.RawMessage(b),
+		}, now); err == nil {
+			t.Fatalf("case %d expected error", i)
+		}
+	}
+}

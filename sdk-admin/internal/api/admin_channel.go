@@ -73,6 +73,23 @@ func scanChannel(row interface{ Scan(...any) error }) (channelApp, error) {
 	return a, err
 }
 
+// stripDeprecatedChannelFields 自动移除已废弃的 eventArchive 键，避免残留旧配置。
+func stripDeprecatedChannelFields(raw string) string {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &obj); err != nil || obj == nil {
+		return raw
+	}
+	if _, exists := obj["eventArchive"]; !exists {
+		return raw
+	}
+	delete(obj, "eventArchive")
+	cleaned, err := json.Marshal(obj)
+	if err != nil {
+		return raw
+	}
+	return string(cleaned)
+}
+
 // validChannelWrite 校验渠道包名称、状态、备注长度及 JSON 配置格式。
 func validChannelWrite(req channelWrite) bool {
 	if strings.TrimSpace(req.Name) == "" || len([]rune(req.Name)) > 128 ||
@@ -204,6 +221,7 @@ func (h *adminStore) createChannelApp(w http.ResponseWriter, r *http.Request) {
 		adminError(w, 400, "绑定区服组不合法")
 		return
 	}
+	req.Config = stripDeprecatedChannelFields(req.Config)
 	result, err := tx.ExecContext(ctx, `INSERT INTO sdk_channel_app
       (game_id,code,name,status,config,remark,prod_server_group_id,test_server_group_id,created_at,updated_at)
       VALUES(?,?,?,?,JSON_INSERT(?, '$.amountCheck', CAST('true' AS JSON)),?,?,?,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))`,
@@ -278,6 +296,7 @@ func (h *adminStore) updateChannelApp(w http.ResponseWriter, r *http.Request) {
 		adminError(w, 400, "绑定区服组不合法")
 		return
 	}
+	req.Config = stripDeprecatedChannelFields(req.Config)
 	_, err = tx.ExecContext(ctx, `UPDATE sdk_channel_app SET name=?,status=?,config=JSON_INSERT(?, '$.amountCheck', CAST('true' AS JSON)),remark=?,
       prod_server_group_id=?,test_server_group_id=?,
       updated_at=UTC_TIMESTAMP(3) WHERE id=?`, req.Name, *req.Status, req.Config, nullableText(req.Remark),

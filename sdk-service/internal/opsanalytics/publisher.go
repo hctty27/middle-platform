@@ -209,6 +209,7 @@ type AsyncPublisher struct {
 	closed        bool
 	roleSubject   string
 	serverSubject string
+	chatSubject   string
 	queue         chan queuedItem
 	cancel        context.CancelFunc
 	done          chan struct{}
@@ -258,6 +259,7 @@ func newAsyncWithInitial(prefix string, capacity, workers int, delay time.Durati
 	a := &AsyncPublisher{
 		roleSubject:   contract.RoleSubject(prefix),
 		serverSubject: contract.ServerSubject(prefix),
+		chatSubject:   contract.ChatSubject(prefix),
 		queue:         make(chan queuedItem, capacity),
 		cancel:        cancel,
 		done:          make(chan struct{}),
@@ -331,6 +333,32 @@ func (a *AsyncPublisher) PublishServer(_ context.Context, msg contract.ServerMes
 		return ErrRecordTooLarge
 	}
 	return a.enqueue(queuedItem{subject: a.serverSubject, eventID: msg.EventID, payload: payload})
+}
+
+// PublishChat 校验并异步入队一条聊天事件（role_chat）。
+func (a *AsyncPublisher) PublishChat(_ context.Context, msg contract.ChatMessage) error {
+	if len(msg.Ext) > maxRawExtSize {
+		a.rejected.Add(1)
+		return ErrRecordTooLarge
+	}
+	if msg.EventID == "" {
+		id, err := contract.NewEventID()
+		if err != nil {
+			a.rejected.Add(1)
+			return safeError("record", err)
+		}
+		msg.EventID = id
+	}
+	if err := msg.Validate(); err != nil {
+		a.rejected.Add(1)
+		return safeError("record", err)
+	}
+	payload, err := json.Marshal(msg)
+	if err != nil || len(payload) > contract.MaxMessageBytes {
+		a.rejected.Add(1)
+		return ErrRecordTooLarge
+	}
+	return a.enqueue(queuedItem{subject: a.chatSubject, eventID: msg.EventID, payload: payload})
 }
 
 func (a *AsyncPublisher) enqueue(item queuedItem) error {

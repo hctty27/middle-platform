@@ -35,7 +35,6 @@ func RouterWithArchive(db *sql.DB, secret string, archive *sql.DB, chatSyncEpoch
  registerAdminRoutes(mux, db)
  registerEventAdminRoutes(mux, db)
  registerAdminOrderRoutes(mux, db)
- registerEventRecordRoutes(mux, db, archive, notice)
  registerChatRecordRoutes(mux, db, archive, chatSyncEpoch, notice)
  mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, _ *http.Request) {
   writeJSON(w, 200, map[string]string{"status":"UP"})

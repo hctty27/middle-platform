@@ -308,3 +308,186 @@ func ParseServerOpenMessage(msg opsanalytics.ServerMessage, ingestedAt time.Time
 		IngestedAt:     ingestedAt.In(ShanghaiLoc).Truncate(time.Millisecond),
 	}, nil
 }
+
+// ChatMessageRow 对应 ops_analytics.dwd_chat_message（不含 raw_data）。
+type ChatMessageRow struct {
+	ID                  string
+	GameID              int64
+	ChannelAppID        int64
+	Env                 string
+	EventTime           time.Time
+	ChatType            string
+	Content             string
+	MessageID           *string
+	SenderOpenID        string
+	SenderRoleID        string
+	SenderRoleName      string
+	SenderServerID      string
+	SenderServerNum     *int64
+	SenderServerName    string
+	SenderRoleLevel     int64
+	SenderVipLevel      int64
+	SenderRechargeCent  *int64
+	SenderIP            *string
+	RecipientOpenID     *string
+	RecipientRoleID     *string
+	RecipientRoleName   *string
+	RecipientServerID   *string
+	RecipientServerName *string
+	FamilyID            *string
+	FamilyName          *string
+	IngestedAt          time.Time
+}
+
+type chatActorPayload struct {
+	OpenID             string `json:"open_id"`
+	RoleID             string `json:"role_id"`
+	RoleName           string `json:"role_name"`
+	OriginalServerID   string `json:"original_server_id"`
+	OriginalServerName string `json:"original_server_name"`
+	RoleLevel          int64  `json:"role_level"`
+	VipLevel           int64  `json:"vip_level"`
+	RechargeTotalCent  *int64 `json:"recharge_total_cent"`
+	IP                 string `json:"ip"`
+}
+
+type chatFamilyPayload struct {
+	FamilyID   string `json:"family_id"`
+	FamilyName string `json:"family_name"`
+}
+
+func truncateRunes(value string, maxRunes int) string {
+	if maxRunes <= 0 || len(value) <= maxRunes {
+		return value
+	}
+	count := 0
+	for idx := range value {
+		if count == maxRunes {
+			return value[:idx]
+		}
+		count++
+	}
+	return value
+}
+
+func nullableStringPtr(value string, maxRunes int) *string {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return nil
+	}
+	s := truncateRunes(trimmed, maxRunes)
+	return &s
+}
+
+func parseServerNumPtr(serverID string) *int64 {
+	if len(serverID) == 0 || len(serverID) > 18 {
+		return nil
+	}
+	for i := 0; i < len(serverID); i++ {
+		if serverID[i] < '0' || serverID[i] > '9' {
+			return nil
+		}
+	}
+	n, err := strconv.ParseInt(serverID, 10, 64)
+	if err != nil {
+		return nil
+	}
+	return &n
+}
+
+func validChatType(chatType string) bool {
+	switch chatType {
+	case "private", "family", "local", "cross_server":
+		return true
+	default:
+		return false
+	}
+}
+
+func validChatActor(actor *chatActorPayload) bool {
+	if actor == nil {
+		return false
+	}
+	return strings.TrimSpace(actor.OpenID) != "" &&
+		strings.TrimSpace(actor.RoleID) != "" &&
+		strings.TrimSpace(actor.RoleName) != "" &&
+		strings.TrimSpace(actor.OriginalServerID) != "" &&
+		strings.TrimSpace(actor.OriginalServerName) != ""
+}
+
+// ParseChatMessage 将 role_chat 运营分析消息解析为结构化 dwd_chat_message 行。
+func ParseChatMessage(msg opsanalytics.ChatMessage, ingestedAt time.Time) (ChatMessageRow, error) {
+	if err := msg.Validate(); err != nil {
+		return ChatMessageRow{}, err
+	}
+	eventID := msg.EventID
+	if eventID == "" {
+		var err error
+		eventID, err = opsanalytics.NewEventID()
+		if err != nil {
+			return ChatMessageRow{}, err
+		}
+	}
+	var ext struct {
+		ChatType  string             `json:"chat_type"`
+		Content   string             `json:"content"`
+		MessageID string             `json:"message_id"`
+		Sender    *chatActorPayload  `json:"sender"`
+		Recipient *chatActorPayload  `json:"recipient"`
+		Family    *chatFamilyPayload `json:"family"`
+	}
+	if err := json.Unmarshal(msg.Ext, &ext); err != nil {
+		return ChatMessageRow{}, fmt.Errorf("解析 role_chat ext 失败: %w", err)
+	}
+	if !validChatType(ext.ChatType) || strings.TrimSpace(ext.Content) == "" || !validChatActor(ext.Sender) {
+		return ChatMessageRow{}, opsanalytics.ErrInvalidMessage
+	}
+	sender := ext.Sender
+	if sender.RoleLevel < 0 || sender.VipLevel < 0 {
+		return ChatMessageRow{}, opsanalytics.ErrInvalidMessage
+	}
+	row := ChatMessageRow{
+		ID:               eventID,
+		GameID:           msg.GameID,
+		ChannelAppID:     msg.ChannelAppID,
+		Env:              msg.Env,
+		EventTime:        time.UnixMilli(msg.EventTimeMS).In(ShanghaiLoc),
+		ChatType:         ext.ChatType,
+		Content:          ext.Content,
+		MessageID:        nullableStringPtr(ext.MessageID, 128),
+		SenderOpenID:     truncateRunes(strings.TrimSpace(sender.OpenID), 128),
+		SenderRoleID:     truncateRunes(strings.TrimSpace(sender.RoleID), 128),
+		SenderRoleName:   truncateRunes(strings.TrimSpace(sender.RoleName), 128),
+		SenderServerID:   truncateRunes(strings.TrimSpace(sender.OriginalServerID), 128),
+		SenderServerNum:  parseServerNumPtr(strings.TrimSpace(sender.OriginalServerID)),
+		SenderServerName: truncateRunes(strings.TrimSpace(sender.OriginalServerName), 128),
+		SenderRoleLevel:  sender.RoleLevel,
+		SenderVipLevel:   sender.VipLevel,
+		SenderIP:         nullableStringPtr(sender.IP, 64),
+		IngestedAt:       ingestedAt.In(ShanghaiLoc).Truncate(time.Millisecond),
+	}
+	if sender.RechargeTotalCent != nil && *sender.RechargeTotalCent >= 0 {
+		v := *sender.RechargeTotalCent
+		row.SenderRechargeCent = &v
+	}
+	switch ext.ChatType {
+	case "private":
+		if !validChatActor(ext.Recipient) {
+			return ChatMessageRow{}, opsanalytics.ErrInvalidMessage
+		}
+		rec := ext.Recipient
+		row.RecipientOpenID = nullableStringPtr(rec.OpenID, 128)
+		row.RecipientRoleID = nullableStringPtr(rec.RoleID, 128)
+		row.RecipientRoleName = nullableStringPtr(rec.RoleName, 128)
+		row.RecipientServerID = nullableStringPtr(rec.OriginalServerID, 128)
+		row.RecipientServerName = nullableStringPtr(rec.OriginalServerName, 128)
+	case "family":
+		fam := ext.Family
+		if fam == nil || strings.TrimSpace(fam.FamilyID) == "" || strings.TrimSpace(fam.FamilyName) == "" {
+			return ChatMessageRow{}, opsanalytics.ErrInvalidMessage
+		}
+		row.FamilyID = nullableStringPtr(fam.FamilyID, 128)
+		row.FamilyName = nullableStringPtr(fam.FamilyName, 128)
+	}
+	return row, nil
+}

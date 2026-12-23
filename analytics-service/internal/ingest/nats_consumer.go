@@ -21,6 +21,7 @@ type AnalyticsWriter interface {
 	InsertRoleEvents(context.Context, []ch.RoleEventRow) error
 	InsertServerOnline(context.Context, []ch.ServerOnlineRow) error
 	InsertServerOpen(context.Context, []ch.ServerOpenRow) error
+	InsertChatMessages(context.Context, []ch.ChatMessageRow) error
 }
 
 type NATSStats struct {
@@ -30,6 +31,7 @@ type NATSStats struct {
 	RoleWritten         uint64    `json:"role_written"`
 	ServerOnlineWritten uint64    `json:"server_online_written"`
 	ServerOpenWritten   uint64    `json:"server_open_written"`
+	ChatWritten         uint64    `json:"chat_written"`
 	DLQCount            uint64    `json:"dlq_count"`
 	WriteErrors         uint64    `json:"write_errors"`
 	LastMessageAt       time.Time `json:"last_message_at,omitempty"`
@@ -41,6 +43,7 @@ type NATSConsumer struct {
 	writer        AnalyticsWriter
 	roleSubject   string
 	serverSubject string
+	chatSubject   string
 	conn          *nats.Conn
 	js            nats.JetStreamContext
 	sub           *nats.Subscription
@@ -50,6 +53,7 @@ type NATSConsumer struct {
 	roleWritten         atomic.Uint64
 	serverOnlineWritten atomic.Uint64
 	serverOpenWritten   atomic.Uint64
+	chatWritten         atomic.Uint64
 	dlqCount            atomic.Uint64
 	writeErrors         atomic.Uint64
 	lastMessageUnixMS   atomic.Int64
@@ -61,6 +65,7 @@ func NewNATSConsumer(cfg settings.NATS, writer AnalyticsWriter) *NATSConsumer {
 		writer:        writer,
 		roleSubject:   opsanalytics.RoleSubject(cfg.SubjectPrefix),
 		serverSubject: opsanalytics.ServerSubject(cfg.SubjectPrefix),
+		chatSubject:   opsanalytics.ChatSubject(cfg.SubjectPrefix),
 	}
 }
 
@@ -72,6 +77,7 @@ func (c *NATSConsumer) Stats() NATSStats {
 		RoleWritten:         c.roleWritten.Load(),
 		ServerOnlineWritten: c.serverOnlineWritten.Load(),
 		ServerOpenWritten:   c.serverOpenWritten.Load(),
+		ChatWritten:         c.chatWritten.Load(),
 		DLQCount:            c.dlqCount.Load(),
 		WriteErrors:         c.writeErrors.Load(),
 	}
@@ -211,6 +217,7 @@ func (c *NATSConsumer) Run(ctx context.Context) {
 		roleRow     ch.RoleEventRow
 		onlineRow   ch.ServerOnlineRow
 		openRow     ch.ServerOpenRow
+		chatRow     ch.ChatMessageRow
 		numDelivery uint64
 	}
 	var buf []pending
@@ -224,6 +231,8 @@ func (c *NATSConsumer) Run(ctx context.Context) {
 		var onlineMsgs []*nats.Msg
 		var opens []ch.ServerOpenRow
 		var openMsgs []*nats.Msg
+		var chats []ch.ChatMessageRow
+		var chatMsgs []*nats.Msg
 		for _, p := range buf {
 			switch p.kind {
 			case "role":
@@ -235,6 +244,9 @@ func (c *NATSConsumer) Run(ctx context.Context) {
 			case "server_open":
 				opens = append(opens, p.openRow)
 				openMsgs = append(openMsgs, p.msg)
+			case "chat":
+				chats = append(chats, p.chatRow)
+				chatMsgs = append(chatMsgs, p.msg)
 			}
 		}
 		buf = buf[:0]
@@ -247,6 +259,9 @@ func (c *NATSConsumer) Run(ctx context.Context) {
 		c.flushGroup(ctx, "server_open", len(opens), func(wCtx context.Context) error {
 			return c.writer.InsertServerOpen(wCtx, opens)
 		}, openMsgs, &c.serverOpenWritten)
+		c.flushGroup(ctx, "chat", len(chats), func(wCtx context.Context) error {
+			return c.writer.InsertChatMessages(wCtx, chats)
+		}, chatMsgs, &c.chatWritten)
 	}
 
 	ticker := time.NewTicker(flushInterval)
@@ -300,6 +315,7 @@ func (c *NATSConsumer) Run(ctx context.Context) {
 				roleRow:     item.roleRow,
 				onlineRow:   item.onlineRow,
 				openRow:     item.openRow,
+				chatRow:     item.chatRow,
 				numDelivery: delivered,
 			})
 			if len(buf) >= c.cfg.BatchSize {
@@ -319,6 +335,7 @@ type parsedItem struct {
 	roleRow   ch.RoleEventRow
 	onlineRow ch.ServerOnlineRow
 	openRow   ch.ServerOpenRow
+	chatRow   ch.ChatMessageRow
 }
 
 func (c *NATSConsumer) parseRaw(m *nats.Msg, ingestedAt time.Time) (parsedItem, error) {
@@ -354,6 +371,16 @@ func (c *NATSConsumer) parseRaw(m *nats.Msg, ingestedAt time.Time) (parsedItem, 
 		default:
 			return parsedItem{}, opsanalytics.ErrInvalidMessage
 		}
+	case c.chatSubject:
+		var raw opsanalytics.ChatMessage
+		if err := json.Unmarshal(m.Data, &raw); err != nil {
+			return parsedItem{}, err
+		}
+		row, err := ch.ParseChatMessage(raw, ingestedAt)
+		if err != nil {
+			return parsedItem{}, err
+		}
+		return parsedItem{kind: "chat", chatRow: row}, nil
 	default:
 		return parsedItem{}, fmt.Errorf("unknown subject %s", m.Subject)
 	}

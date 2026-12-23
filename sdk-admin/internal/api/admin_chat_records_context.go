@@ -49,7 +49,7 @@ func (a *adminChatRecords) messageContext(w http.ResponseWriter, r *http.Request
 	}
 	at := time.UnixMilli(ms)
 	f := chatRecordFilter{GameID: game, ChannelAppIDs: []int64{app}, Env: env, HasTimeRange: true, StartTime: at, EndTime: at.Add(time.Millisecond)}
-	anchors, _, err := a.query(r.Context(), f, id, 1)
+	anchors, err := a.query(r.Context(), f, id, 1)
 	if err != nil {
 		chatRecordDBError(w, r, err)
 		return
@@ -67,14 +67,14 @@ func (a *adminChatRecords) messageContext(w http.ResponseWriter, r *http.Request
 	f.ChatTypes = []string{anchor.ChatType}
 	f.HasCursor, f.CursorTimeMS, f.CursorID = true, anchor.EventTimeMS, anchor.ID
 	f.StartTime = at.Add(-chatRecordMaxRange)
-	before, _, err := a.query(r.Context(), f, "", 20)
+	before, err := a.query(r.Context(), f, "", 20)
 	if err != nil {
 		chatRecordDBError(w, r, err)
 		return
 	}
 	f.Newer = true
 	f.StartTime, f.EndTime = at, at.Add(chatRecordMaxRange)
-	after, _, err := a.query(r.Context(), f, "", 20)
+	after, err := a.query(r.Context(), f, "", 20)
 	if err != nil {
 		chatRecordDBError(w, r, err)
 		return

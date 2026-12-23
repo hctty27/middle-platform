@@ -1,5 +1,7 @@
 # sdk-service · SDK 业务转发服务
 
+> **已废弃（2026-12-23）**：`sdk_event_archive`、`eventArchive` / `defaultArchive` 保存开关及 `sdk-event-worker` 进程已下线。所有已启用的游戏事件、区服事件与 `role_chat` 统一经 `SDK_OPS_ANALYTICS` 由 `analytics-service` 结构化写入 ClickHouse `ops_analytics`（含 `dwd_chat_message`，无 `raw_data`）；历史数据通过 `analytics-backfill -source archive|chat` 幂等迁移。
+
 直接只读访问共享权威库 `config_center`。承担平台 → 游戏的角色查询、区服查询、封禁/解禁，以及游戏 → 平台的用户核验、事件上报与订阅消息推送。业务请求不落库、不自动重试。
 
 ## 业务入口
@@ -76,8 +78,8 @@ go build ./cmd/sdk-service
 
 ## sdk-event-worker 归档日志
 
-独立 Worker 使用统一 JSON 日志，默认 info，支持 YAML `log.level` 或 `LOG_LEVEL`。启用后每分钟汇总消费、入库、ACK、重试及死信统计；DEBUG 可查看事件元数据和批量写入耗时，不输出原始 data。详见 [事件归档运维说明](../ops/nats-event-archive.md#worker-日志与运行统计)。不改变 SDK Service 请求日志或归档协议。
+独立 Worker 使用统一 JSON 日志，默认 info，支持 YAML `log.level` 或 `LOG_LEVEL`。启用后每分钟汇总消费、入库、ACK、重试及死信统计；DEBUG 可查看事件元数据和批量写入耗时，不输出原始 data。不改变 SDK Service 请求日志或归档协议。
 
 ## SDK Service 事件归档启动检查
 
-`eventArchive.enabled: true` 时必须先完成 NATS 认证、JetStream 主 Stream 初始化及配置校验才能启动 HTTP；失败返回非零退出码。关闭归档时不连接 NATS。运行阶段仍使用非阻塞异步发布与有限重试，不因 NATS 短暂故障退出服务。启动和归档发布失败日志使用脱敏错误类别。详见 [事件归档运维说明](../ops/nats-event-archive.md)。
+`eventArchive.enabled: true` 时必须先完成 NATS 认证、JetStream 主 Stream 初始化及配置校验才能启动 HTTP；失败返回非零退出码。关闭归档时不连接 NATS。运行阶段仍使用非阻塞异步发布与有限重试，不因 NATS 短暂故障退出服务。启动和归档发布失败日志使用脱敏错误类别。

@@ -79,9 +79,7 @@ func (c *contextChatConn) QueryContext(_ context.Context, q string, args []drive
 		row = append(row, "code", "app")
 	}
 	row = append(row, "test", int64(1700000000000), "local", "text", nil, "open", "role", "name", "1", nil, "server", int64(3), int64(4), nil, nil, nil, nil, nil, nil, nil, nil, nil, time.Now())
-	if db.calls == 1 {
-		row = append(row, "{}")
-	}
+
 	return &orderTestRows{values: row}, nil
 }
 func TestChatContextRoute(t *testing.T) {

@@ -18,6 +18,7 @@ const (
 	DefaultSubjectPrefix = "sdk.ops.analytics"
 	SubjectRole          = "sdk.ops.analytics.role"
 	SubjectServer        = "sdk.ops.analytics.server"
+	SubjectChat          = "sdk.ops.analytics.chat"
 	DLQSubject           = "sdk.ops.analytics_dlq"
 	MaxMessageBytes      = 256 * 1024
 	MinEventTimeMS       = int64(1_000_000_000_000)
@@ -58,6 +59,11 @@ func IsAnalyticsServerEvent(eventType string) bool {
 	return ok
 }
 
+// IsAnalyticsChatEvent 判断游戏事件是否为进入 ops_analytics 的聊天事件。
+func IsAnalyticsChatEvent(eventType string) bool {
+	return eventType == "role_chat"
+}
+
 // ValidStreamName 校验 JetStream Stream 名称。
 func ValidStreamName(name string) bool {
 	return streamPattern.MatchString(name)
@@ -76,6 +82,11 @@ func RoleSubject(prefix string) string {
 // ServerSubject 根据前缀返回区服事件 Subject。
 func ServerSubject(prefix string) string {
 	return prefix + ".server"
+}
+
+// ChatSubject 根据前缀返回聊天事件 Subject。
+func ChatSubject(prefix string) string {
+	return prefix + ".chat"
 }
 
 // StreamFilterSubject 返回 Stream 监听的通配符 Subject。
@@ -157,6 +168,29 @@ type ServerMessage struct {
 	EventType     string          `json:"event_type"`
 	EventTimeMS   int64           `json:"event_time_ms"`
 	Ext           json.RawMessage `json:"ext"`
+}
+
+// ChatMessage 是聊天事件（role_chat）进入运营分析流的标准 NATS 消息体（不含原始 JSON）。
+type ChatMessage struct {
+	EventID      string          `json:"event_id"`
+	GameID       int64           `json:"game_id"`
+	ChannelAppID int64           `json:"channel_app_id"`
+	Env          string          `json:"env"`
+	EventTimeMS  int64           `json:"event_time_ms"`
+	Ext          json.RawMessage `json:"ext"`
+}
+
+// Validate 校验聊天分析消息必填字段与取值范围。
+func (m ChatMessage) Validate() error {
+	if m.EventID != "" && !validEventID(m.EventID) {
+		return ErrInvalidMessage
+	}
+	if m.GameID <= 0 || m.ChannelAppID <= 0 || !validEnv(m.Env) ||
+		m.EventTimeMS < MinEventTimeMS || m.EventTimeMS >= MaxEventTimeMS ||
+		len(m.Ext) == 0 || !json.Valid(m.Ext) {
+		return ErrInvalidMessage
+	}
+	return nil
 }
 
 // Validate 校验区服分析消息必填字段与取值范围。

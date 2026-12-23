@@ -1,7 +1,6 @@
 package service
 
 import (
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,9 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"hitall.com/middle-platform/sdk-service/internal/model"
 	"hitall.com/middle-platform/shared/signature"
-	archivepolicy "hitall.com/middle-platform/shared/eventarchive"
 )
 
 func loadRoleLevelUpSeedCatalog(t *testing.T) *EventCatalog {
@@ -95,23 +92,17 @@ func TestRoleLevelUpArchiveOnlyWithoutMapping(t *testing.T) {
 	routes := &fakeOutboundRoutes{
 		enabled:            true,
 		eventReportChannel: "fangzhou",
-		policy:             archivepolicy.Policy{Enabled: true, Mode: "selected", EventTypes: []string{"role_level_up"}},
 	}
 	sender := &fakePlatformSender{}
-	archiver := &fakeEventArchiver{}
-	svc := &OutboundService{Routes: routes, Sender: sender, Archiver: archiver, EventCatalog: catalog}
+	analytics := &fakeAnalyticsPublisher{}
+	svc := &OutboundService{Routes: routes, Sender: sender, Analytics: analytics, EventCatalog: catalog}
 	if err := svc.ReportEvent(signReq(), "test", "110006", body); err != nil {
-		t.Fatalf("expected archive-only role_level_up to succeed, got %v", err)
+		t.Fatalf("expected analytics-only role_level_up to succeed, got %v", err)
 	}
-	if len(archiver.records) != 1 || archiver.records[0].EventType != "role_level_up" || string(archiver.records[0].Data) != raw {
-		t.Fatalf("unexpected archived records: %+v", archiver.records)
+	if len(analytics.roles) != 1 || analytics.roles[0].EventType != "role_level_up" {
+		t.Fatalf("unexpected analytics role events: %+v", analytics.roles)
 	}
 	if sender.calls != 0 {
 		t.Fatalf("expected 0 platform sends without mapping, got %d", sender.calls)
-	}
-
-	routes.policy = archivepolicy.Policy{Enabled: true, Mode: "selected", EventTypes: []string{"role_login"}}
-	if err := svc.ReportEvent(signReq(), "test", "110006", body); !errors.Is(err, model.ErrInvalidConfig) {
-		t.Fatalf("expected ErrInvalidConfig when neither archived nor mapped, got %v", err)
 	}
 }

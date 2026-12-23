@@ -7,7 +7,6 @@ export type NavIconName =
   | 'channel_apps'
   | 'sdk_services'
   | 'event_catalog'
-  | 'event_records'
   | 'chat_monitor'
   | 'orders'
   | 'platform_simulator'
@@ -78,13 +77,6 @@ defineProps<{ name: NavIconName }>()
       <circle cx="14.5" cy="10" r="2" />
       <path d="M5.5 7V13" />
       <path d="M7.3 5.7C10.5 6.3 11.2 8.2 12.6 9.3" />
-    </template>
-    <template v-else-if="name === 'event_records'">
-      <path d="M4 5.5H16" />
-      <path d="M4 10H11" />
-      <path d="M4 14.5H9.5" />
-      <circle cx="14.5" cy="13.5" r="3" />
-      <path d="M14.5 12.2V13.7L15.6 14.4" />
     </template>
     <template v-else-if="name === 'chat_monitor'">
       <path d="M3.5 5.2C3.5 4.2 4.3 3.5 5.3 3.5H14.7C15.7 3.5 16.5 4.2 16.5 5.2V11.8C16.5 12.8 15.7 13.5 14.7 13.5H8L4.5 16.5V13.5H5.3C4.3 13.5 3.5 12.8 3.5 11.8V5.2Z" />

@@ -25,19 +25,3 @@ platform:
 log:
   level: info
   accessEnabled: false
-
-# 可选 NATS JetStream 事件归档。默认关闭；启用后启动必须通过 NATS/Stream 检查，运行中仍异步归档。
-# 生产环境建议通过 SDK_EVENT_ARCHIVE_ENABLED / SDK_EVENT_ARCHIVE_URL 环境变量启用并注入连接地址。
-eventArchive:
-  enabled: false
-  # 单节点或同一集群的逗号分隔种子地址；不要混合新旧独立 NATS。
-  url: ""
-  stream: SDK_EVENT_ARCHIVE
-  subject: sdk.event.archive
-  maxAge: 0s
-  maxBytes: 5368709120
-  maxMessages: 10000000
-  # 单节点 1，三节点集群 3；主 Stream 和 DLQ 使用相同副本数。
-  replicas: 1
-  connectTimeout: 2s
-  publishTimeout: 500ms
