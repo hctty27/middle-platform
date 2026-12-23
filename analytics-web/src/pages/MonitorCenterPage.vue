@@ -720,7 +720,7 @@ defineExpose({ reload: loadAll })
         </el-form-item>
         <el-form-item label="游戏与环境" required>
           <div class="aw-toolbar" style="width: 100%;">
-            <el-select v-model="ruleForm.game_id" style="width: 180px;">
+            <el-select v-model="ruleForm.game_id" filterable style="width: 180px;">
               <el-option v-for="g in games" :key="g.id" :value="g.id" :label="g.name" />
             </el-select>
             <el-select v-model="ruleForm.env" style="width: 140px;">

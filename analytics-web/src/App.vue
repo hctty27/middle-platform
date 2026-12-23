@@ -260,7 +260,7 @@ onMounted(() => {
     <div class="aw-main">
       <header class="aw-topbar">
         <div class="aw-topbar-group">
-          <el-select v-model="ctx.gameId" size="small" placeholder="选择游戏" style="width: 152px;" :loading="filtersLoading">
+          <el-select v-model="ctx.gameId" size="small" filterable placeholder="选择游戏" style="width: 152px;" :loading="filtersLoading">
             <el-option v-for="g in games" :key="g.id" :value="g.id" :label="g.name" />
           </el-select>
           <el-select v-if="showEnvFilter" v-model="ctx.env" size="small" placeholder="全部环境" style="width: 122px;">
@@ -268,10 +268,10 @@ onMounted(() => {
           </el-select>
           <template v-if="showFullFilters">
             <span class="aw-topbar-divider" aria-hidden="true" />
-            <el-select v-model="ctx.channelAppIds" size="small" multiple collapse-tags collapse-tags-tooltip placeholder="全部渠道包" style="width: 152px;">
+            <el-select v-model="ctx.channelAppIds" size="small" multiple filterable collapse-tags collapse-tags-tooltip placeholder="全部渠道包" style="width: 152px;">
               <el-option v-for="c in channelApps" :key="c.id" :value="c.id" :label="c.name || c.code" />
             </el-select>
-            <el-select v-model="ctx.serverIds" size="small" multiple collapse-tags collapse-tags-tooltip placeholder="全部区服" style="width: 152px;">
+            <el-select v-model="ctx.serverIds" size="small" multiple filterable collapse-tags collapse-tags-tooltip placeholder="全部区服" style="width: 152px;">
               <el-option v-for="s in servers" :key="s.server_id" :value="s.server_id" :label="s.server_name || s.server_id" />
             </el-select>
             <el-date-picker

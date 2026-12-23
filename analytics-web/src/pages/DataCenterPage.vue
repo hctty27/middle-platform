@@ -734,7 +734,7 @@ defineExpose({ reload: loadAll })
           </el-radio-group>
         </el-form-item>
         <el-form-item label="授权游戏范围">
-          <el-select v-model="keyForm.allowed_game_ids" multiple placeholder="留空表示全部游戏" style="width: 100%;">
+          <el-select v-model="keyForm.allowed_game_ids" multiple filterable placeholder="留空表示全部游戏" style="width: 100%;">
             <el-option v-for="g in games" :key="g.id" :value="g.id" :label="g.name" />
           </el-select>
         </el-form-item>
