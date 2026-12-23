@@ -90,23 +90,53 @@ type Monitor struct {
 }
 
 type Config struct {
-	Server     Server         `yaml:"server"`
-	Database   Database       `yaml:"database"`
-	ClickHouse ClickHouse     `yaml:"clickhouse"`
-	NATS       NATS           `yaml:"nats"`
-	OrderSync  OrderSync      `yaml:"orderSync"`
-	Auth       Auth           `yaml:"auth"`
-	Workspace  Workspace      `yaml:"workspace"`
-	AI         AI             `yaml:"ai"`
-	MCP        MCP            `yaml:"mcp"`
-	Monitor    Monitor        `yaml:"monitor"`
-	Log        logging.Config `yaml:"log"`
+	Server      Server         `yaml:"server"`
+	Database    Database       `yaml:"database"`
+	AnalyticsDB Database       `yaml:"analyticsDb"`
+	ClickHouse  ClickHouse     `yaml:"clickhouse"`
+	NATS        NATS           `yaml:"nats"`
+	OrderSync   OrderSync      `yaml:"orderSync"`
+	Auth        Auth           `yaml:"auth"`
+	Workspace   Workspace      `yaml:"workspace"`
+	AI          AI             `yaml:"ai"`
+	MCP         MCP            `yaml:"mcp"`
+	Monitor     Monitor        `yaml:"monitor"`
+	Log         logging.Config `yaml:"log"`
+}
+
+// EffectiveAnalyticsDB 返回 analytics_* 持久化表使用的 MySQL 配置与是否独立于 database.dsn。
+// 优先级：analyticsDb.dsn > workspace.dsn（兼容旧配置） > database.dsn（回退）。
+func (c Config) EffectiveAnalyticsDB() (Database, bool) {
+	if strings.TrimSpace(c.AnalyticsDB.DSN) != "" {
+		db := c.AnalyticsDB
+		if db.MaxOpenConns <= 0 {
+			db.MaxOpenConns = 5
+		}
+		if db.ConnMaxLifetime == "" {
+			db.ConnMaxLifetime = c.Database.ConnMaxLifetime
+		}
+		return db, true
+	}
+	if strings.TrimSpace(c.Workspace.DSN) != "" {
+		return Database{
+			DSN:             c.Workspace.DSN,
+			MaxOpenConns:    4,
+			MaxIdleConns:    1,
+			ConnMaxLifetime: c.Database.ConnMaxLifetime,
+		}, true
+	}
+	return c.Database, false
 }
 
 func Load(path string) (Config, error) {
 	cfg := Config{
 		Server: Server{Address: "127.0.0.1:8241"},
 		Database: Database{
+			MaxOpenConns:    5,
+			MaxIdleConns:    2,
+			ConnMaxLifetime: "30m",
+		},
+		AnalyticsDB: Database{
 			MaxOpenConns:    5,
 			MaxIdleConns:    2,
 			ConnMaxLifetime: "30m",
@@ -162,6 +192,7 @@ func Load(path string) (Config, error) {
 	}
 	bootstrap.OverrideString("ANALYTICS_ADDR", &cfg.Server.Address)
 	bootstrap.OverrideString("ANALYTICS_MYSQL_DSN", &cfg.Database.DSN)
+	bootstrap.OverrideString("ANALYTICS_DB_DSN", &cfg.AnalyticsDB.DSN)
 	bootstrap.OverrideString("ANALYTICS_WORKSPACE_MYSQL_DSN", &cfg.Workspace.DSN)
 	bootstrap.OverrideString("ANALYTICS_CLICKHOUSE_DSN", &cfg.ClickHouse.DSN)
 	bootstrap.OverrideString("ANALYTICS_CLICKHOUSE_RO_DSN", &cfg.ClickHouse.ReadOnlyDSN)
@@ -231,6 +262,11 @@ func (c Config) Validate() error {
 	}
 	if c.Database.MaxOpenConns < 1 || c.Database.MaxIdleConns < 0 || c.Database.MaxIdleConns > c.Database.MaxOpenConns {
 		return errors.New("database 连接池配置不合法")
+	}
+	if strings.TrimSpace(c.AnalyticsDB.DSN) != "" {
+		if c.AnalyticsDB.MaxOpenConns < 1 || c.AnalyticsDB.MaxIdleConns < 0 || c.AnalyticsDB.MaxIdleConns > c.AnalyticsDB.MaxOpenConns {
+			return errors.New("analyticsDb 连接池配置不合法")
+		}
 	}
 	if strings.TrimSpace(c.ClickHouse.DSN) == "" {
 		return errors.New("必须配置 clickhouse.dsn 或 ANALYTICS_CLICKHOUSE_DSN")

@@ -457,7 +457,7 @@ func ValidateAndRewriteWithViews(rawSQL string, scope Scope, maxRows int, views 
 	}
 	db := strings.TrimSpace(scope.Database)
 	if db == "" {
-		db = "sdk_ops_analytics"
+		db = "ops_analytics"
 	}
 	if maxRows <= 0 {
 		maxRows = 500

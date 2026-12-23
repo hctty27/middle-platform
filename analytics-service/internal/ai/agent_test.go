@@ -40,7 +40,7 @@ func (m *mockSQLExec) Execute(_ context.Context, rawSQL string, scope sqlguard.S
 	}
 	return sqlguard.QueryResult{
 		OriginalSQL: rawSQL,
-		ExecutedSQL: "SELECT * FROM (SELECT product_name, sum(paid_amount_yuan) AS rev FROM (SELECT * FROM sdk_ops_analytics.v_orders WHERE game_id = 1) AS v_orders GROUP BY product_name) AS _ai_res LIMIT 500",
+		ExecutedSQL: "SELECT * FROM (SELECT product_name, sum(paid_amount_yuan) AS rev FROM (SELECT * FROM ops_analytics.v_orders WHERE game_id = 1) AS v_orders GROUP BY product_name) AS _ai_res LIMIT 500",
 		Columns:     []string{"product_name", "rev"},
 		Rows: []map[string]any{
 			{"product_name": "月卡", "rev": 300.0},

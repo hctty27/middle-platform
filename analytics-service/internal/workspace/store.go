@@ -1,5 +1,5 @@
 // Package workspace 提供钉选看板卡片与 AI 对话历史的 MySQL 持久化存储。
-// 若尚未执行 V0046 建表脚本，所有读写统一返回 ErrWorkspaceNotInitialized，绝不阻塞核心看板。
+// 若尚未在独立库 ops_analytics 执行 db/full/ops_analytics.sql，所有读写统一返回 ErrWorkspaceNotInitialized，绝不阻塞核心看板。
 package workspace
 
 import (
@@ -15,7 +15,7 @@ import (
 )
 
 var (
-	ErrWorkspaceNotInitialized = errors.New("工作区数据表尚未初始化，请先执行 db/incremental/V0046__analytics_workspace.sql")
+	ErrWorkspaceNotInitialized = errors.New("工作区数据表尚未初始化，请先在独立库 ops_analytics 执行 db/full/ops_analytics.sql")
 	ErrNotFound                = errors.New("记录不存在")
 )
 

@@ -198,7 +198,7 @@ async function loadMcp() {
     schemaGuide.value = sgRes
   } catch (err) {
     const msg = extractErrorMessage(err, '加载 MCP 管控信息失败')
-    if (msg.includes('V0047') || msg.includes('尚未初始化')) {
+    if (msg.includes('ops_analytics.sql') || msg.includes('V0047') || msg.includes('尚未初始化')) {
       mcpTableNotReady.value = msg
     } else {
       ElMessage.error(msg)

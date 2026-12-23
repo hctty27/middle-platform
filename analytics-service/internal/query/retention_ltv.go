@@ -87,7 +87,7 @@ type LTVCohortResult struct {
 }
 
 // buildCohortCTE 构建按 (env, open_id, cohort_date) 归属的分群 CTE（不含前导 WITH）。
-func buildCohortCTE(f Filter, startDate, endDate, cohortType string) (string, []any) {
+func buildCohortCTE(db string, f Filter, startDate, endDate, cohortType string) (string, []any) {
 	args := []any{
 		clickhouse.Named("game_id", f.GameID),
 		clickhouse.Named("start_date", startDate),
@@ -112,18 +112,18 @@ func buildCohortCTE(f Filter, startDate, endDate, cohortType string) (string, []
 
 		cte := fmt.Sprintf(`first_seen AS (
     SELECT env, open_id, argMinMerge(first_server_id) AS first_srv
-    FROM sdk_ops_analytics.dim_user_first_seen
+    FROM %s.dim_user_first_seen
     WHERE %s
     GROUP BY env, open_id
 ),
 cohort AS (
     SELECT DISTINCT a.env AS env, a.open_id AS open_id, a.stat_date AS cohort_date
-    FROM sdk_ops_analytics.dwd_user_daily_activity AS a
+    FROM %s.dwd_user_daily_activity AS a
     LEFT JOIN first_seen AS fs ON a.env = fs.env AND a.open_id = fs.open_id
     WHERE %s
     GROUP BY a.env, a.open_id, a.stat_date, a.original_server_id, fs.first_srv
     HAVING max(a.has_create) = 1
-)`, strings.Join(fsWhere, " AND "), strings.Join(aWhere, " AND "))
+)`, db, strings.Join(fsWhere, " AND "), db, strings.Join(aWhere, " AND "))
 		return cte, args
 
 	case CohortAllCreate:
@@ -138,11 +138,11 @@ cohort AS (
 
 		cte := fmt.Sprintf(`cohort AS (
     SELECT env, open_id, stat_date AS cohort_date
-    FROM sdk_ops_analytics.dwd_user_daily_activity
+    FROM %s.dwd_user_daily_activity
     WHERE %s
     GROUP BY env, open_id, stat_date
     HAVING max(has_create) = 1
-)`, strings.Join(aWhere, " AND "))
+)`, db, strings.Join(aWhere, " AND "))
 		return cte, args
 
 	default: // CohortNewReg
@@ -158,11 +158,11 @@ cohort AS (
 
 		cte := fmt.Sprintf(`cohort AS (
     SELECT env, open_id, toDate(min(first_reg_time)) AS cohort_date
-    FROM sdk_ops_analytics.dim_user_first_seen
+    FROM %s.dim_user_first_seen
     WHERE %s
     GROUP BY env, open_id
     HAVING %s
-)`, strings.Join(fsWhere, " AND "), strings.Join(having, " AND "))
+)`, db, strings.Join(fsWhere, " AND "), strings.Join(having, " AND "))
 		return cte, args
 	}
 }
@@ -411,7 +411,7 @@ func (s *Service) getLegacyRetentionCohort(ctx context.Context, f Filter, startD
 	}
 	actEndStr := actEndDT.Format("2006-01-02")
 
-	cohortCTE, args := buildCohortCTE(f, startDate, endDate, cohortType)
+	cohortCTE, args := buildCohortCTE(s.ch.Database(), f, startDate, endDate, cohortType)
 	actWhere := []string{
 		"game_id = @game_id",
 		"stat_date > toDate(@start_date)",
@@ -424,7 +424,7 @@ func (s *Service) getLegacyRetentionCohort(ctx context.Context, f Filter, startD
 %s,
 activity AS (
     SELECT DISTINCT env, open_id, stat_date AS act_date
-    FROM sdk_ops_analytics.dwd_user_daily_activity
+    FROM %s.dwd_user_daily_activity
     WHERE %s
 )
 SELECT
@@ -434,7 +434,7 @@ SELECT
 FROM cohort AS c
 LEFT JOIN activity AS a ON c.env = a.env AND c.open_id = a.open_id
 GROUP BY c.cohort_date
-ORDER BY c.cohort_date ASC`, cohortCTE, strings.Join(actWhere, " AND "), retentionHorizonExprs())
+ORDER BY c.cohort_date ASC`, cohortCTE, s.ch.Database(), strings.Join(actWhere, " AND "), retentionHorizonExprs())
 
 	qCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -475,7 +475,7 @@ ORDER BY c.cohort_date ASC`, cohortCTE, strings.Join(actWhere, " AND "), retenti
 // GetLTVCohort 返回分群累计 LTV 矩阵（D1..D30 为 D0..D(N-1) 累计，含累计 LTV 及付费转化）。
 func (s *Service) GetLTVCohort(ctx context.Context, f Filter, startDate, endDate, cohortType string) (LTVCohortResult, error) {
 	today := s.nowShanghai()
-	cohortCTE, args := buildCohortCTE(f, startDate, endDate, cohortType)
+	cohortCTE, args := buildCohortCTE(s.ch.Database(), f, startDate, endDate, cohortType)
 
 	ordWhere := []string{
 		"game_id = @game_id",
@@ -494,7 +494,7 @@ daily_orders AS (
         open_id,
         toDate(assumeNotNull(paid_at)) AS pay_date,
         sum(if(paid_amount_cent > 0, paid_amount_cent, amount_cent)) AS rev_cent
-    FROM sdk_ops_analytics.dwd_game_order FINAL
+    FROM %s.dwd_game_order FINAL
     WHERE %s
     GROUP BY env, open_id, pay_date
 )
@@ -507,7 +507,7 @@ SELECT
 FROM cohort AS c
 LEFT JOIN daily_orders AS o ON c.env = o.env AND c.open_id = o.open_id
 GROUP BY c.cohort_date
-ORDER BY c.cohort_date ASC`, cohortCTE, strings.Join(ordWhere, " AND "), ltvHorizonExprs())
+ORDER BY c.cohort_date ASC`, cohortCTE, s.ch.Database(), strings.Join(ordWhere, " AND "), ltvHorizonExprs())
 
 	qCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()

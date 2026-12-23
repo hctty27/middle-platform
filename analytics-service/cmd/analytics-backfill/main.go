@@ -1,4 +1,4 @@
-// analytics-backfill 将历史 MySQL game_order 幂等回灌到 ClickHouse sdk_ops_analytics.dwd_game_order。
+// analytics-backfill 将历史 MySQL game_order 幂等回灌到 ClickHouse ops_analytics.dwd_game_order。
 package main
 
 import (

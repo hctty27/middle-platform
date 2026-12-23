@@ -18,7 +18,7 @@ import (
 )
 
 var (
-	ErrMCPNotInitialized = errors.New("MCP 数据表尚未初始化，请先执行 db/incremental/V0047__analytics_mcp_monitor.sql")
+	ErrMCPNotInitialized = errors.New("MCP 数据表尚未初始化，请先在独立库 ops_analytics 执行 db/full/ops_analytics.sql")
 	ErrNotFound          = errors.New("记录不存在")
 	ErrBadRequest        = errors.New("参数不合法")
 )

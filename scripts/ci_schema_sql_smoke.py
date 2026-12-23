@@ -33,7 +33,7 @@ def assert_sql(query, expected):
 
 
 def verify_sql_layout():
-    for name in ("config_center.sql", "config_access.sql"):
+    for name in ("config_center.sql", "config_access.sql", "ops_analytics.sql"):
         if not (ROOT / "db" / "full" / name).is_file():
             raise AssertionError(f"缺少全量 SQL: {name}")
     files = sorted((ROOT / "db" / "incremental").iterdir())
@@ -564,6 +564,20 @@ CREATE DATABASE manual_seconds_access CHARACTER SET utf8mb4 COLLATE utf8mb4_0900
     assert_sql("""SELECT COUNT(*) FROM information_schema.columns
       WHERE table_schema='manual_order_identity_upgrade' AND table_name='game_order'
         AND column_name IN ('user_id','area_id')""", "0")
+
+    # 独立运营分析 MySQL 库：与 config_center 彻底解耦，幂等初始化 7 张 analytics_* 表。
+    assert_sql("""SELECT COUNT(*) FROM information_schema.tables
+      WHERE table_schema='manual_fresh' AND table_name LIKE 'analytics_%'""", "0")
+    mysql("CREATE DATABASE manual_ops_analytics CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;")
+    ops_analytics_sql = source("db/full/ops_analytics.sql")
+    mysql(database="manual_ops_analytics", script=ops_analytics_sql)
+    mysql(database="manual_ops_analytics", script=ops_analytics_sql)
+    assert_sql("""SELECT COUNT(*) FROM information_schema.tables
+      WHERE table_schema='manual_ops_analytics' AND table_name IN (
+        'analytics_mcp_key','analytics_mcp_audit_log','analytics_notify_channel',
+        'analytics_monitor_rule','analytics_monitor_event',
+        'analytics_pinned_card','analytics_ai_session'
+      )""", "7")
 
     print("通过：手动 SQL 初始化、升级、现有事件绑定保留、GTID 与数据库约束", flush=True)
 

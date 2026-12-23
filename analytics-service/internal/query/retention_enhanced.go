@@ -121,9 +121,9 @@ type RetentionPayBucketResult struct {
 
 // buildEntityCohortCTE 构建统一输出 (env, entity_id, cohort_date) 的分群 CTE。
 // 角色新增注册只取账号首创角色；滚服和全部创角按 (env, role_id) 归属。
-func buildEntityCohortCTE(f Filter, startDate, endDate, cohortType, entityType string) (string, []any) {
+func buildEntityCohortCTE(db string, f Filter, startDate, endDate, cohortType, entityType string) (string, []any) {
 	if entityType != EntityRoleID {
-		base, args := buildCohortCTE(f, startDate, endDate, cohortType)
+		base, args := buildCohortCTE(db, f, startDate, endDate, cohortType)
 		// 将输出列 open_id 统一别名为 entity_id，保持后续 JOIN 逻辑统一
 		wrapped := base + `,
 entity_cohort AS (
@@ -161,7 +161,7 @@ entity_cohort AS (
     WHERE %s
     GROUP BY env, open_id
     HAVING entity_id != '' AND %s
-)`, fDatabase, strings.Join(where, " AND "), strings.Join(having, " AND "))
+)`, db, strings.Join(where, " AND "), strings.Join(having, " AND "))
 		return cte, args
 	}
 
@@ -191,7 +191,7 @@ entity_cohort AS (
     FROM role_created AS rc
     LEFT JOIN first_seen AS fs ON rc.env = fs.env AND rc.owner_id = fs.open_id
     WHERE fs.first_srv != '' AND rc.first_srv != fs.first_srv
-)`, fDatabase, strings.Join(where, " AND "), fDatabase, strings.Join(evWhere, " AND "), strings.Join(having, " AND "))
+)`, db, strings.Join(where, " AND "), db, strings.Join(evWhere, " AND "), strings.Join(having, " AND "))
 		return cte, args
 	}
 
@@ -206,11 +206,10 @@ entity_cohort AS (
     WHERE %s
     GROUP BY env, role_id
     HAVING %s
-)`, fDatabase, strings.Join(evWhere, " AND "), strings.Join(having, " AND "))
+)`, db, strings.Join(evWhere, " AND "), strings.Join(having, " AND "))
 	return cte, args
 }
 
-const fDatabase = "sdk_ops_analytics"
 
 func (s *Service) buildEntityFollowCTE(f Filter, startDate, actEndStr, entityType, retentionType string, args []any) (string, []any) {
 	entityCol := "open_id"
@@ -296,7 +295,7 @@ func (s *Service) GetRetentionCohortWithOptions(ctx context.Context, f Filter, s
 		entityCol = "role_id"
 	}
 
-	cohortCTE, args := buildEntityCohortCTE(f, startDate, endDate, cohortType, entityType)
+	cohortCTE, args := buildEntityCohortCTE(s.ch.Database(), f, startDate, endDate, cohortType, entityType)
 	followCTE, args := s.buildEntityFollowCTE(f, startDate, actEndStr, entityType, retentionType, args)
 
 	var sqlText string
@@ -422,7 +421,7 @@ func (s *Service) GetRetentionByPayBucket(ctx context.Context, f Filter, startDa
 		entityCol = "role_id"
 	}
 
-	cohortCTE, args := buildEntityCohortCTE(f, startDate, endDate, cohortType, entityType)
+	cohortCTE, args := buildEntityCohortCTE(s.ch.Database(), f, startDate, endDate, cohortType, entityType)
 	followCTE, args := s.buildEntityFollowCTE(f, startDate, actEndStr, entityType, retentionType, args)
 
 	d0OrdWhere := []string{

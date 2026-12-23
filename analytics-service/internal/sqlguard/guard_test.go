@@ -7,14 +7,14 @@ import (
 )
 
 func TestValidateAndRewriteAllowedQueries(t *testing.T) {
-	scope := Scope{Database: "sdk_ops_analytics", GameID: 42, AllowedGameIDs: []int64{42, 99}}
+	scope := Scope{Database: "ops_analytics", GameID: 42, AllowedGameIDs: []int64{42, 99}}
 
 	t.Run("simple view without alias", func(t *testing.T) {
 		execSQL, dispSQL, err := ValidateAndRewrite("SELECT paid_date, sum(paid_amount_yuan) FROM v_orders GROUP BY paid_date ORDER BY paid_date DESC;", scope, 500)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		wantInject := "(SELECT * FROM sdk_ops_analytics.v_orders WHERE game_id = 42) AS v_orders"
+		wantInject := "(SELECT * FROM ops_analytics.v_orders WHERE game_id = 42) AS v_orders"
 		if !strings.Contains(dispSQL, wantInject) {
 			t.Fatalf("missing forced game_id rewrite in %s", dispSQL)
 		}
@@ -27,7 +27,7 @@ func TestValidateAndRewriteAllowedQueries(t *testing.T) {
 		sql := `
 		WITH paid AS (
 			SELECT role_id, sum(paid_amount_yuan) AS amt
-			FROM sdk_ops_analytics.v_orders o
+			FROM ops_analytics.v_orders o
 			WHERE o.paid_date >= '2026-12-01'
 			GROUP BY role_id
 		)
@@ -40,10 +40,10 @@ func TestValidateAndRewriteAllowedQueries(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if !strings.Contains(dispSQL, "(SELECT * FROM sdk_ops_analytics.v_orders WHERE game_id = 42) AS o") {
+		if !strings.Contains(dispSQL, "(SELECT * FROM ops_analytics.v_orders WHERE game_id = 42) AS o") {
 			t.Fatalf("missing v_orders rewrite: %s", dispSQL)
 		}
-		if !strings.Contains(dispSQL, "(SELECT * FROM sdk_ops_analytics.v_roles WHERE game_id = 42) AS r") {
+		if !strings.Contains(dispSQL, "(SELECT * FROM ops_analytics.v_roles WHERE game_id = 42) AS r") {
 			t.Fatalf("missing v_roles rewrite: %s", dispSQL)
 		}
 		if !strings.HasSuffix(dispSQL, "LIMIT 200") {
@@ -64,7 +64,7 @@ func TestValidateAndRewriteAllowedQueries(t *testing.T) {
 }
 
 func TestValidateAndRewriteRejectsUnsafeQueries(t *testing.T) {
-	scope := Scope{Database: "sdk_ops_analytics", GameID: 42, AllowedGameIDs: []int64{42}}
+	scope := Scope{Database: "ops_analytics", GameID: 42, AllowedGameIDs: []int64{42}}
 	cases := []struct {
 		name string
 		sql  string
@@ -93,7 +93,7 @@ func TestValidateAndRewriteRejectsUnsafeQueries(t *testing.T) {
 	}
 
 	t.Run("unauthorized game_id", func(t *testing.T) {
-		badScope := Scope{Database: "sdk_ops_analytics", GameID: 999, AllowedGameIDs: []int64{42}}
+		badScope := Scope{Database: "ops_analytics", GameID: 999, AllowedGameIDs: []int64{42}}
 		_, _, err := ValidateAndRewrite("SELECT * FROM v_orders", badScope, 500)
 		if !errors.Is(err, ErrSQLRejected) {
 			t.Fatalf("expected unauthorized rejection, got %v", err)

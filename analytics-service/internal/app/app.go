@@ -108,23 +108,27 @@ func Run(configPath string) error {
 	}
 	aiSvc := ai.NewService(cfg.AI, querySvc, metaCache, sqlExec)
 
-	wsDB := db
-	if dsn := strings.TrimSpace(cfg.Workspace.DSN); dsn != "" {
-		wdb, err := bootstrap.OpenMySQL(bootstrap.MySQLConfig{
-			DSN:             dsn,
-			MaxOpenConns:    4,
-			MaxIdleConns:    1,
-			ConnMaxLifetime: cfg.Database.ConnMaxLifetime,
+	analyticsDB := db
+	adbCfg, dedicatedAnalyticsDB := cfg.EffectiveAnalyticsDB()
+	if dedicatedAnalyticsDB {
+		adb, err := bootstrap.OpenMySQL(bootstrap.MySQLConfig{
+			DSN:             adbCfg.DSN,
+			MaxOpenConns:    adbCfg.MaxOpenConns,
+			MaxIdleConns:    adbCfg.MaxIdleConns,
+			ConnMaxLifetime: adbCfg.ConnMaxLifetime,
 		})
 		if err != nil {
-			return fmt.Errorf("连接工作区 MySQL 失败: %w", err)
+			return fmt.Errorf("连接运营分析持久化 MySQL 失败: %w", err)
 		}
-		defer wdb.Close()
-		wsDB = wdb
+		defer adb.Close()
+		if err := adb.PingContext(initCtx); err != nil {
+			return fmt.Errorf("校验运营分析持久化 MySQL 连通性失败: %w", err)
+		}
+		analyticsDB = adb
 	}
-	wsStore := workspace.NewStore(wsDB)
-	mcpStore := mcpserver.NewStore(wsDB)
-	monStore := monitor.NewStore(wsDB)
+	wsStore := workspace.NewStore(analyticsDB)
+	mcpStore := mcpserver.NewStore(analyticsDB)
+	monStore := monitor.NewStore(analyticsDB)
 	monEval := monitor.NewEvaluator(chClient, querySvc, metaCache, sqlExec)
 	tickDur, _ := time.ParseDuration(cfg.Monitor.TickInterval)
 	evalDur, _ := time.ParseDuration(cfg.Monitor.EvalTimeout)
@@ -220,6 +224,7 @@ func Run(configPath string) error {
 			"order_sync_enabled", cfg.OrderSync.Enabled,
 			"ai_enabled", aiSvc.Status().Enabled,
 			"dedicated_ro_ch", sqlExec != nil,
+			"dedicated_analytics_db", dedicatedAnalyticsDB,
 			"mcp_enabled", mcpSvc.Enabled(),
 			"monitor_enabled", cfg.Monitor.Enabled,
 		)

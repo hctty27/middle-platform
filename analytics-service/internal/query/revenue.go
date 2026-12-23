@@ -379,7 +379,7 @@ func (s *Service) queryChannelActivity(ctx context.Context, f Filter, startDate,
 
 	sqlText := fmt.Sprintf(`WITH first_seen AS (
     SELECT env, open_id, argMinMerge(first_server_id) AS first_srv
-    FROM sdk_ops_analytics.dim_user_first_seen
+    FROM %s.dim_user_first_seen
     WHERE %s
     GROUP BY env, open_id
 )
@@ -387,10 +387,10 @@ SELECT
     a.channel_app_id AS ch_id,
     uniqExact(tuple(a.env, a.open_id)) AS dau,
     uniqExactIf(tuple(a.env, a.open_id), a.has_create = 1 AND fs.first_srv != '' AND a.original_server_id != fs.first_srv) AS rolling_reg
-FROM sdk_ops_analytics.dwd_user_daily_activity AS a
+FROM %s.dwd_user_daily_activity AS a
 LEFT JOIN first_seen AS fs ON a.env = fs.env AND a.open_id = fs.open_id
 WHERE %s
-GROUP BY ch_id`, strings.Join(fsWhere, " AND "), strings.Join(aWhere, " AND "))
+GROUP BY ch_id`, s.ch.Database(), strings.Join(fsWhere, " AND "), s.ch.Database(), strings.Join(aWhere, " AND "))
 
 	rows, err := s.ch.Conn().Query(ctx, sqlText, args...)
 	if err != nil {
@@ -439,12 +439,12 @@ FROM (
         toDate(min(first_reg_time)) AS reg_date,
         argMinMerge(first_channel_app_id) AS first_ch,
         argMinMerge(first_server_id) AS first_srv
-    FROM sdk_ops_analytics.dim_user_first_seen
+    FROM %s.dim_user_first_seen
     WHERE %s
     GROUP BY env, open_id
     HAVING %s
 )
-GROUP BY ch_id`, strings.Join(where, " AND "), strings.Join(having, " AND "))
+GROUP BY ch_id`, s.ch.Database(), strings.Join(where, " AND "), strings.Join(having, " AND "))
 
 	rows, err := s.ch.Conn().Query(ctx, sqlText, args...)
 	if err != nil {
@@ -490,13 +490,13 @@ func (s *Service) queryChannelOrders(ctx context.Context, f Filter, startDate, e
 	sqlText := fmt.Sprintf(`WITH
 first_pay AS (
     SELECT env, open_id, toDate(min(first_pay_time)) AS first_pay_date
-    FROM sdk_ops_analytics.dim_user_first_pay
+    FROM %s.dim_user_first_pay
     WHERE %s
     GROUP BY env, open_id
 ),
 first_seen AS (
     SELECT env, open_id, toDate(min(first_reg_time)) AS first_reg_date
-    FROM sdk_ops_analytics.dim_user_first_seen
+    FROM %s.dim_user_first_seen
     WHERE %s
     GROUP BY env, open_id
 )
@@ -507,11 +507,11 @@ SELECT
     uniqExactIf(tuple(o.env, o.open_id), o.open_id != '') AS paying_users,
     uniqExactIf(tuple(o.env, o.open_id), o.open_id != '' AND fp.first_pay_date >= toDate('2000-01-01') AND fp.first_pay_date = toDate(assumeNotNull(o.paid_at))) AS new_paying_users,
     uniqExactIf(tuple(o.env, o.open_id), o.open_id != '' AND fs.first_reg_date >= toDate('2000-01-01') AND fs.first_reg_date = toDate(assumeNotNull(o.paid_at))) AS new_reg_paying_users
-FROM sdk_ops_analytics.dwd_game_order AS o FINAL
+FROM %s.dwd_game_order AS o FINAL
 LEFT JOIN first_pay AS fp ON o.env = fp.env AND o.open_id = fp.open_id
 LEFT JOIN first_seen AS fs ON o.env = fs.env AND o.open_id = fs.open_id
 WHERE %s
-GROUP BY ch_id`, dimClause, dimClause, strings.Join(oWhere, " AND "))
+GROUP BY ch_id`, s.ch.Database(), dimClause, s.ch.Database(), dimClause, s.ch.Database(), strings.Join(oWhere, " AND "))
 
 	rows, err := s.ch.Conn().Query(ctx, sqlText, args...)
 	if err != nil {
@@ -632,11 +632,11 @@ FROM (
         open_id,
         count() AS user_orders,
         sum(if(paid_amount_cent > 0, paid_amount_cent, amount_cent)) AS user_rev_cent
-    FROM sdk_ops_analytics.dwd_game_order FINAL
+    FROM %s.dwd_game_order FINAL
     WHERE %s
     GROUP BY env, open_id
 )
-GROUP BY tier_key`, strings.Join(where, " AND "))
+GROUP BY tier_key`, s.ch.Database(), strings.Join(where, " AND "))
 	} else {
 		sqlText = fmt.Sprintf(`SELECT
     multiIf(
@@ -655,10 +655,10 @@ FROM (
         env,
         open_id,
         if(paid_amount_cent > 0, paid_amount_cent, amount_cent) AS eff_cent
-    FROM sdk_ops_analytics.dwd_game_order FINAL
+    FROM %s.dwd_game_order FINAL
     WHERE %s
 )
-GROUP BY tier_key`, strings.Join(where, " AND "))
+GROUP BY tier_key`, s.ch.Database(), strings.Join(where, " AND "))
 	}
 
 	var (
@@ -706,8 +706,8 @@ GROUP BY tier_key`, strings.Join(where, " AND "))
 		go func() {
 			defer wg.Done()
 			totalSQL := fmt.Sprintf(`SELECT uniqExactIf(tuple(env, open_id), open_id != '')
-FROM sdk_ops_analytics.dwd_game_order FINAL
-WHERE %s`, strings.Join(where, " AND "))
+FROM %s.dwd_game_order FINAL
+WHERE %s`, s.ch.Database(), strings.Join(where, " AND "))
 			var cnt uint64
 			if err := s.ch.Conn().QueryRow(qCtx, totalSQL, args...).Scan(&cnt); err != nil {
 				errOnce.Do(func() { firstErr = fmt.Errorf("查询付费档位去重人数失败: %w", err); cancel() })
@@ -779,9 +779,9 @@ func (s *Service) GetMonthlyRevenue(ctx context.Context, f Filter, startMonth, e
 		rows, err := s.ch.Conn().Query(qCtx, fmt.Sprintf(`SELECT
     formatDateTime(toStartOfMonth(stat_date), '%%Y-%%m') AS month_str,
     uniqExact(tuple(env, open_id)) AS dau
-FROM sdk_ops_analytics.dwd_user_daily_activity
+FROM %s.dwd_user_daily_activity
 WHERE %s
-GROUP BY month_str`, clause), args...)
+GROUP BY month_str`, s.ch.Database(), clause), args...)
 		if err != nil {
 			recordErr(fmt.Errorf("查询月度活跃汇总失败: %w", err))
 			return
@@ -806,9 +806,9 @@ GROUP BY month_str`, clause), args...)
     formatDateTime(toStartOfMonth(stat_date), '%%Y-%%m') AS month_str,
     channel_app_id AS ch_id,
     uniqExact(tuple(env, open_id)) AS dau
-FROM sdk_ops_analytics.dwd_user_daily_activity
+FROM %s.dwd_user_daily_activity
 WHERE %s
-GROUP BY month_str, ch_id`, clause), args...)
+GROUP BY month_str, ch_id`, s.ch.Database(), clause), args...)
 		if err != nil {
 			recordErr(fmt.Errorf("查询月度渠道活跃失败: %w", err))
 			return
@@ -857,12 +857,12 @@ FROM (
         toDate(min(first_reg_time)) AS reg_date,
         argMinMerge(first_channel_app_id) AS first_ch,
         argMinMerge(first_server_id) AS first_srv
-    FROM sdk_ops_analytics.dim_user_first_seen
+    FROM %s.dim_user_first_seen
     WHERE %s
     GROUP BY env, open_id
     HAVING %s
 )
-GROUP BY month_str, ch_id`, strings.Join(where, " AND "), strings.Join(having, " AND "))
+GROUP BY month_str, ch_id`, s.ch.Database(), strings.Join(where, " AND "), strings.Join(having, " AND "))
 
 		rows, err := s.ch.Conn().Query(qCtx, sqlText, args...)
 		if err != nil {
@@ -910,9 +910,9 @@ GROUP BY month_str, ch_id`, strings.Join(where, " AND "), strings.Join(having, "
     sum(if(paid_amount_cent > 0, paid_amount_cent, amount_cent)) AS rev_cent,
     count() AS paid_orders,
     uniqExactIf(tuple(env, open_id), open_id != '') AS paying_users
-FROM sdk_ops_analytics.dwd_game_order FINAL
+FROM %s.dwd_game_order FINAL
 WHERE %s
-GROUP BY month_str`, strings.Join(where, " AND ")), args...)
+GROUP BY month_str`, s.ch.Database(), strings.Join(where, " AND ")), args...)
 		if err != nil {
 			recordErr(fmt.Errorf("查询月度充值汇总失败: %w", err))
 			return
@@ -957,9 +957,9 @@ GROUP BY month_str`, strings.Join(where, " AND ")), args...)
     sum(if(paid_amount_cent > 0, paid_amount_cent, amount_cent)) AS rev_cent,
     count() AS paid_orders,
     uniqExactIf(tuple(env, open_id), open_id != '') AS paying_users
-FROM sdk_ops_analytics.dwd_game_order FINAL
+FROM %s.dwd_game_order FINAL
 WHERE %s
-GROUP BY month_str, ch_id`, strings.Join(where, " AND ")), args...)
+GROUP BY month_str, ch_id`, s.ch.Database(), strings.Join(where, " AND ")), args...)
 		if err != nil {
 			recordErr(fmt.Errorf("查询月度渠道充值失败: %w", err))
 			return

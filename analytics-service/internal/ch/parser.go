@@ -12,7 +12,7 @@ import (
 
 const maxOnlineDurationSec = 7 * 86400
 
-// RoleEventRow 对应 sdk_ops_analytics.dwd_role_event。
+// RoleEventRow 对应 ops_analytics.dwd_role_event。
 type RoleEventRow struct {
 	EventID            string
 	GameID             int64
@@ -46,7 +46,7 @@ type RoleEventRow struct {
 	IngestedAt         time.Time
 }
 
-// ServerOnlineRow 对应 sdk_ops_analytics.dwd_server_online。
+// ServerOnlineRow 对应 ops_analytics.dwd_server_online。
 type ServerOnlineRow struct {
 	GameID             int64
 	RegionID           int64
@@ -65,7 +65,7 @@ type ServerOnlineRow struct {
 	IngestedAt         time.Time
 }
 
-// ServerOpenRow 对应 sdk_ops_analytics.dwd_server_open。
+// ServerOpenRow 对应 ops_analytics.dwd_server_open。
 type ServerOpenRow struct {
 	GameID         int64
 	RegionID       int64
@@ -78,7 +78,7 @@ type ServerOpenRow struct {
 	IngestedAt     time.Time
 }
 
-// GameOrderRow 对应 sdk_ops_analytics.dwd_game_order。
+// GameOrderRow 对应 ops_analytics.dwd_game_order。
 type GameOrderRow struct {
 	OrderID          uint64
 	GameID           int64

@@ -1,15 +1,15 @@
--- 目标数据库：sdk_ops_analytics（自建复制集群模板，需提前配置 Keeper 及 {shard}/{replica} 宏）。
+-- 目标数据库：ops_analytics（自建复制集群模板，需提前配置 Keeper 及 {shard}/{replica} 宏）。
 -- 适配 ClickHouse 26.8；与 sdk_analytics.sdk_event_archive 完全解耦。
 -- 包含 4 张明细事实表 + 4 张物化汇总底表 + 4 个增量物化视图。
 -- 全部时间字段统一使用 Asia/Shanghai 时区。
 
-CREATE DATABASE IF NOT EXISTS sdk_ops_analytics;
+CREATE DATABASE IF NOT EXISTS ops_analytics;
 
 -- ============================================================
 -- 一、明细事实层（4 张）
 -- ============================================================
 
-CREATE TABLE IF NOT EXISTS sdk_ops_analytics.dwd_role_event
+CREATE TABLE IF NOT EXISTS ops_analytics.dwd_role_event
 (
     event_id FixedString(32),
     game_id Int64,
@@ -42,11 +42,11 @@ CREATE TABLE IF NOT EXISTS sdk_ops_analytics.dwd_role_event
     ip String DEFAULT '',
     ingested_at DateTime64(3, 'Asia/Shanghai')
 )
-ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/sdk_ops_analytics/{table}', '{replica}', ingested_at)
+ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/ops_analytics/{table}', '{replica}', ingested_at)
 PARTITION BY toYYYYMM(event_time)
 ORDER BY (game_id, env, event_type, toDate(event_time), channel_app_id, original_server_id, open_id, role_id, event_time, event_id);
 
-CREATE TABLE IF NOT EXISTS sdk_ops_analytics.dwd_server_online
+CREATE TABLE IF NOT EXISTS ops_analytics.dwd_server_online
 (
     game_id Int64,
     region_id Int64,
@@ -64,11 +64,11 @@ CREATE TABLE IF NOT EXISTS sdk_ops_analytics.dwd_server_online
     other_online_count UInt32 DEFAULT 0,
     ingested_at DateTime64(3, 'Asia/Shanghai')
 )
-ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/sdk_ops_analytics/{table}', '{replica}', ingested_at)
+ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/ops_analytics/{table}', '{replica}', ingested_at)
 PARTITION BY toYYYYMM(stat_time_5m)
 ORDER BY (game_id, env, server_id, stat_time_5m);
 
-CREATE TABLE IF NOT EXISTS sdk_ops_analytics.dwd_server_open
+CREATE TABLE IF NOT EXISTS ops_analytics.dwd_server_open
 (
     game_id Int64,
     region_id Int64,
@@ -80,10 +80,10 @@ CREATE TABLE IF NOT EXISTS sdk_ops_analytics.dwd_server_open
     open_time DateTime64(3, 'Asia/Shanghai'),
     ingested_at DateTime64(3, 'Asia/Shanghai')
 )
-ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/sdk_ops_analytics/{table}', '{replica}', ingested_at)
+ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/ops_analytics/{table}', '{replica}', ingested_at)
 ORDER BY (game_id, env, server_id);
 
-CREATE TABLE IF NOT EXISTS sdk_ops_analytics.dwd_game_order
+CREATE TABLE IF NOT EXISTS ops_analytics.dwd_game_order
 (
     order_id UInt64,
     game_id Int64,
@@ -107,7 +107,7 @@ CREATE TABLE IF NOT EXISTS sdk_ops_analytics.dwd_game_order
     paid_at Nullable(DateTime('Asia/Shanghai')),
     updated_at DateTime('Asia/Shanghai')
 )
-ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/sdk_ops_analytics/{table}', '{replica}', updated_at)
+ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/ops_analytics/{table}', '{replica}', updated_at)
 PARTITION BY toYYYYMM(created_at)
 ORDER BY (game_id, env, order_id);
 
@@ -115,7 +115,7 @@ ORDER BY (game_id, env, order_id);
 -- 二、物化汇总底表（4 张 + 4 个增量 MV）
 -- ============================================================
 
-CREATE TABLE IF NOT EXISTS sdk_ops_analytics.dim_user_first_seen
+CREATE TABLE IF NOT EXISTS ops_analytics.dim_user_first_seen
 (
     game_id Int64,
     env LowCardinality(String),
@@ -126,11 +126,11 @@ CREATE TABLE IF NOT EXISTS sdk_ops_analytics.dim_user_first_seen
     first_role_id AggregateFunction(argMin, String, DateTime64(3, 'Asia/Shanghai')),
     first_os AggregateFunction(argMin, String, DateTime64(3, 'Asia/Shanghai'))
 )
-ENGINE = ReplicatedAggregatingMergeTree('/clickhouse/tables/{shard}/sdk_ops_analytics/{table}', '{replica}')
+ENGINE = ReplicatedAggregatingMergeTree('/clickhouse/tables/{shard}/ops_analytics/{table}', '{replica}')
 ORDER BY (game_id, env, open_id);
 
-CREATE MATERIALIZED VIEW IF NOT EXISTS sdk_ops_analytics.mv_user_first_seen
-TO sdk_ops_analytics.dim_user_first_seen
+CREATE MATERIALIZED VIEW IF NOT EXISTS ops_analytics.mv_user_first_seen
+TO ops_analytics.dim_user_first_seen
 AS
 SELECT
     game_id,
@@ -141,11 +141,11 @@ SELECT
     argMinState(original_server_id, event_time) AS first_server_id,
     argMinState(role_id, event_time) AS first_role_id,
     argMinState(toString(os), event_time) AS first_os
-FROM sdk_ops_analytics.dwd_role_event
+FROM ops_analytics.dwd_role_event
 WHERE event_type = 'role_create' AND open_id != ''
 GROUP BY game_id, env, open_id;
 
-CREATE TABLE IF NOT EXISTS sdk_ops_analytics.dim_user_first_pay
+CREATE TABLE IF NOT EXISTS ops_analytics.dim_user_first_pay
 (
     game_id Int64,
     env LowCardinality(String),
@@ -155,11 +155,11 @@ CREATE TABLE IF NOT EXISTS sdk_ops_analytics.dim_user_first_pay
     first_pay_channel_app_id AggregateFunction(argMin, Int64, DateTime('Asia/Shanghai')),
     first_pay_server_id AggregateFunction(argMin, String, DateTime('Asia/Shanghai'))
 )
-ENGINE = ReplicatedAggregatingMergeTree('/clickhouse/tables/{shard}/sdk_ops_analytics/{table}', '{replica}')
+ENGINE = ReplicatedAggregatingMergeTree('/clickhouse/tables/{shard}/ops_analytics/{table}', '{replica}')
 ORDER BY (game_id, env, open_id);
 
-CREATE MATERIALIZED VIEW IF NOT EXISTS sdk_ops_analytics.mv_user_first_pay
-TO sdk_ops_analytics.dim_user_first_pay
+CREATE MATERIALIZED VIEW IF NOT EXISTS ops_analytics.mv_user_first_pay
+TO ops_analytics.dim_user_first_pay
 AS
 SELECT
     game_id,
@@ -169,11 +169,11 @@ SELECT
     argMinState(if(paid_amount_cent > 0, paid_amount_cent, amount_cent), assumeNotNull(paid_at)) AS first_pay_amount_cent,
     argMinState(channel_app_id, assumeNotNull(paid_at)) AS first_pay_channel_app_id,
     argMinState(original_server_id, assumeNotNull(paid_at)) AS first_pay_server_id
-FROM sdk_ops_analytics.dwd_game_order
+FROM ops_analytics.dwd_game_order
 WHERE payment_status = 1 AND paid_at IS NOT NULL AND open_id != ''
 GROUP BY game_id, env, open_id;
 
-CREATE TABLE IF NOT EXISTS sdk_ops_analytics.dim_role_profile
+CREATE TABLE IF NOT EXISTS ops_analytics.dim_role_profile
 (
     game_id Int64,
     env LowCardinality(String),
@@ -192,11 +192,11 @@ CREATE TABLE IF NOT EXISTS sdk_ops_analytics.dim_role_profile
     max_stage_num SimpleAggregateFunction(max, Int64),
     max_recharge_total_cent SimpleAggregateFunction(max, Int64)
 )
-ENGINE = ReplicatedAggregatingMergeTree('/clickhouse/tables/{shard}/sdk_ops_analytics/{table}', '{replica}')
+ENGINE = ReplicatedAggregatingMergeTree('/clickhouse/tables/{shard}/ops_analytics/{table}', '{replica}')
 ORDER BY (game_id, env, role_id);
 
-CREATE MATERIALIZED VIEW IF NOT EXISTS sdk_ops_analytics.mv_role_profile
-TO sdk_ops_analytics.dim_role_profile
+CREATE MATERIALIZED VIEW IF NOT EXISTS ops_analytics.mv_role_profile
+TO ops_analytics.dim_role_profile
 AS
 SELECT
     game_id,
@@ -215,11 +215,11 @@ SELECT
     max(vip_level) AS max_vip_level,
     max(stage_num) AS max_stage_num,
     max(recharge_total_cent) AS max_recharge_total_cent
-FROM sdk_ops_analytics.dwd_role_event
+FROM ops_analytics.dwd_role_event
 WHERE role_id != ''
 GROUP BY game_id, env, role_id;
 
-CREATE TABLE IF NOT EXISTS sdk_ops_analytics.dwd_user_daily_activity
+CREATE TABLE IF NOT EXISTS ops_analytics.dwd_user_daily_activity
 (
     game_id Int64,
     env LowCardinality(String),
@@ -237,12 +237,12 @@ CREATE TABLE IF NOT EXISTS sdk_ops_analytics.dwd_user_daily_activity
     max_stage_num SimpleAggregateFunction(max, Int64),
     role_ids AggregateFunction(uniq, String)
 )
-ENGINE = ReplicatedAggregatingMergeTree('/clickhouse/tables/{shard}/sdk_ops_analytics/{table}', '{replica}')
+ENGINE = ReplicatedAggregatingMergeTree('/clickhouse/tables/{shard}/ops_analytics/{table}', '{replica}')
 PARTITION BY toYYYYMM(stat_date)
 ORDER BY (game_id, env, stat_date, channel_app_id, original_server_id, open_id);
 
-CREATE MATERIALIZED VIEW IF NOT EXISTS sdk_ops_analytics.mv_user_daily_activity
-TO sdk_ops_analytics.dwd_user_daily_activity
+CREATE MATERIALIZED VIEW IF NOT EXISTS ops_analytics.mv_user_daily_activity
+TO ops_analytics.dwd_user_daily_activity
 AS
 SELECT
     game_id,
@@ -260,7 +260,7 @@ SELECT
     max(role_level) AS max_role_level,
     max(stage_num) AS max_stage_num,
     uniqState(role_id) AS role_ids
-FROM sdk_ops_analytics.dwd_role_event
+FROM ops_analytics.dwd_role_event
 WHERE open_id != ''
 GROUP BY game_id, env, stat_date, channel_app_id, original_server_id, open_id;
 
@@ -270,7 +270,7 @@ GROUP BY game_id, env, stat_date, channel_app_id, original_server_id, open_id;
 -- ============================================================
 
 -- 1. 角色宽表视图
-CREATE OR REPLACE VIEW sdk_ops_analytics.v_roles
+CREATE OR REPLACE VIEW ops_analytics.v_roles
 DEFINER = CURRENT_USER SQL SECURITY DEFINER
 AS
 SELECT
@@ -292,11 +292,11 @@ SELECT
     max(dim_role_profile.max_vip_level) AS max_vip_level,
     max(dim_role_profile.max_stage_num) AS max_stage_num,
     round(max(dim_role_profile.max_recharge_total_cent) / 100.0, 2) AS recharge_total_yuan
-FROM sdk_ops_analytics.dim_role_profile
+FROM ops_analytics.dim_role_profile
 GROUP BY game_id, env, role_id;
 
 -- 2. 成功充值订单明细视图
-CREATE OR REPLACE VIEW sdk_ops_analytics.v_orders
+CREATE OR REPLACE VIEW ops_analytics.v_orders
 DEFINER = CURRENT_USER SQL SECURITY DEFINER
 AS
 SELECT
@@ -320,11 +320,11 @@ SELECT
     toDate(created_at) AS created_date,
     assumeNotNull(paid_at) AS paid_at,
     toDate(assumeNotNull(paid_at)) AS paid_date
-FROM sdk_ops_analytics.dwd_game_order FINAL
+FROM ops_analytics.dwd_game_order FINAL
 WHERE payment_status = 1 AND paid_at IS NOT NULL;
 
 -- 3. 每日活跃汇总视图（按日期 x 渠道 x 创角服 x open_id）
-CREATE OR REPLACE VIEW sdk_ops_analytics.v_daily_activity
+CREATE OR REPLACE VIEW ops_analytics.v_daily_activity
 DEFINER = CURRENT_USER SQL SECURITY DEFINER
 AS
 SELECT
@@ -344,11 +344,11 @@ SELECT
     max(dwd_user_daily_activity.max_role_level) AS max_role_level,
     max(dwd_user_daily_activity.max_stage_num) AS max_stage_num,
     uniqMerge(role_ids) AS active_role_count
-FROM sdk_ops_analytics.dwd_user_daily_activity
+FROM ops_analytics.dwd_user_daily_activity
 GROUP BY game_id, env, stat_date, channel_app_id, original_server_id, open_id;
 
 -- 4. 开服记录视图
-CREATE OR REPLACE VIEW sdk_ops_analytics.v_server_open
+CREATE OR REPLACE VIEW ops_analytics.v_server_open
 DEFINER = CURRENT_USER SQL SECURITY DEFINER
 AS
 SELECT
@@ -361,10 +361,10 @@ SELECT
     server_open_type,
     open_time,
     toDate(open_time) AS open_date
-FROM sdk_ops_analytics.dwd_server_open FINAL;
+FROM ops_analytics.dwd_server_open FINAL;
 
 -- 5. 5 分钟区服在线快照视图
-CREATE OR REPLACE VIEW sdk_ops_analytics.v_server_online
+CREATE OR REPLACE VIEW ops_analytics.v_server_online
 DEFINER = CURRENT_USER SQL SECURITY DEFINER
 AS
 SELECT
@@ -382,4 +382,4 @@ SELECT
     pc_online_count,
     h5_online_count,
     other_online_count
-FROM sdk_ops_analytics.dwd_server_online FINAL;
+FROM ops_analytics.dwd_server_online FINAL;

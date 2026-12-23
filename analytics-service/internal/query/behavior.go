@@ -105,7 +105,7 @@ func ParsePagination(pageRaw, sizeRaw string, defSize, maxSize int) (int, int, e
 }
 
 // buildRoleProfileCTE 构建按 (env, role_id) 合并的最新角色画像 CTE（不含前导 WITH）。
-func buildRoleProfileCTE(f Filter, startDate, endDate, scope string) (string, []any) {
+func buildRoleProfileCTE(db string, f Filter, startDate, endDate, scope string) (string, []any) {
 	args := []any{
 		clickhouse.Named("game_id", f.GameID),
 		clickhouse.Named("start_date", startDate),
@@ -139,11 +139,11 @@ func buildRoleProfileCTE(f Filter, startDate, endDate, scope string) (string, []
         max(max_role_level) AS r_level,
         max(max_stage_num) AS r_stage_num,
         max(max_recharge_total_cent) AS r_recharge_cent
-    FROM sdk_ops_analytics.dim_role_profile
+    FROM %s.dim_role_profile
     WHERE %s
     GROUP BY env, role_id
     HAVING %s
-)`, strings.Join(where, " AND "), strings.Join(having, " AND "))
+)`, db, strings.Join(where, " AND "), strings.Join(having, " AND "))
 	return cte, args
 }
 
@@ -217,10 +217,10 @@ func (s *Service) GetOnlineDuration(ctx context.Context, f Filter, startDate, en
         open_id AS u_open_id,
         sum(online_duration_sec) AS day_sec,
         sum(login_count) AS day_logins
-    FROM sdk_ops_analytics.dwd_user_daily_activity
+    FROM %s.dwd_user_daily_activity
     WHERE %s
     GROUP BY env, stat_date, open_id
-)`, strings.Join(where, " AND "))
+)`, s.ch.Database(), strings.Join(where, " AND "))
 		return cte, args
 	}
 
@@ -548,7 +548,7 @@ func (s *Service) queryAllLevelBuckets(ctx context.Context, f Filter, startDate,
 	qCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
-	cte, args := buildRoleProfileCTE(f, startDate, endDate, scope)
+	cte, args := buildRoleProfileCTE(s.ch.Database(), f, startDate, endDate, scope)
 	cutoff := s.nowShanghai().Add(-time.Duration(churnDays) * 24 * time.Hour).Format("2006-01-02 15:04:05")
 	args = append(args,
 		clickhouse.Named("churn_cutoff", cutoff),
@@ -833,7 +833,7 @@ func (s *Service) queryAllStageRows(ctx context.Context, f Filter, startDate, en
 	qCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
-	cte, args := buildRoleProfileCTE(f, startDate, endDate, scope)
+	cte, args := buildRoleProfileCTE(s.ch.Database(), f, startDate, endDate, scope)
 	cutoff := s.nowShanghai().Add(-time.Duration(churnDays) * 24 * time.Hour).Format("2006-01-02 15:04:05")
 	args = append(args, clickhouse.Named("churn_cutoff", cutoff))
 
@@ -980,7 +980,7 @@ func (s *Service) GetProfessionStats(ctx context.Context, f Filter, startDate, e
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		roleCTE, args := buildRoleProfileCTE(f, startDate, endDate, scope)
+		roleCTE, args := buildRoleProfileCTE(s.ch.Database(), f, startDate, endDate, scope)
 		cutoff := s.nowShanghai().Add(-time.Duration(churnDays) * 24 * time.Hour).Format("2006-01-02 15:04:05")
 		args = append(args, clickhouse.Named("churn_cutoff", cutoff))
 
@@ -999,7 +999,7 @@ role_orders AS (
         role_id AS o_role_id,
         toUInt64(sum(if(paid_amount_cent > 0, paid_amount_cent, amount_cent))) AS ord_rev_cent,
         toUInt64(count()) AS ord_cnt
-    FROM sdk_ops_analytics.dwd_game_order FINAL
+    FROM %s.dwd_game_order FINAL
     WHERE %s
     GROUP BY env, role_id
 )
@@ -1013,7 +1013,7 @@ SELECT
     toUInt64(sum(o.ord_cnt)) AS order_cnt
 FROM roles AS r
 LEFT JOIN role_orders AS o ON r.r_env = o.o_env AND r.r_role_id = o.o_role_id
-GROUP BY p_id`, roleCTE, strings.Join(ordWhere, " AND "))
+GROUP BY p_id`, roleCTE, s.ch.Database(), strings.Join(ordWhere, " AND "))
 
 		rows, err := s.ch.Conn().Query(qCtx, sqlText, args...)
 		if err != nil {
@@ -1045,10 +1045,10 @@ GROUP BY p_id`, roleCTE, strings.Join(ordWhere, " AND "))
 		sqlText := fmt.Sprintf(`SELECT
     profession_id AS p_id,
     argMaxIf(profession_name, event_time, profession_name != '') AS p_name
-FROM sdk_ops_analytics.dwd_role_event
+FROM %s.dwd_role_event
 WHERE %s
 GROUP BY p_id
-LIMIT 500`, strings.Join(where, " AND "))
+LIMIT 500`, s.ch.Database(), strings.Join(where, " AND "))
 		rows, err := s.ch.Conn().Query(qCtx, sqlText, args...)
 		if err != nil {
 			recordErr(fmt.Errorf("查询职业名称映射失败: %w", err))

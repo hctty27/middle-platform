@@ -9,8 +9,15 @@ database:
   maxOpenConns: 5
   maxIdleConns: 2
 
+analyticsDb:
+  # 独立运营分析 MySQL 库 ops_analytics（ANALYTICS_DB_DSN 可覆盖），专存 analytics_* 7 张持久化表
+  # 留空则兼容回退 workspace.dsn / database.dsn
+  dsn: ""
+  maxOpenConns: 5
+  maxIdleConns: 2
+
 clickhouse:
-  # Native clickhouse:// DSN 指向独立分析库 sdk_ops_analytics（ANALYTICS_CLICKHOUSE_DSN 可覆盖）
+  # Native clickhouse:// DSN 指向独立分析库 ops_analytics（ANALYTICS_CLICKHOUSE_DSN 可覆盖）
   dsn: ""
   # 可选：独立只读账号 DSN（ANALYTICS_CLICKHOUSE_RO_DSN 可覆盖）；仅限 readonly=1 且仅授权四张语义视图，留空禁用自定义 SQL
   readOnlyDsn: ""
@@ -48,7 +55,7 @@ workspace:
   # 同一游戏的历史和钉选由所有管理密钥持有者共享，均可读写和删除。
   # 可设置 ANALYTICS_WORKSPACE_ALLOW_SHARED_HMAC=false 关闭共享。
   allowSharedHmac: true
-  # 可选：钉选看板与 AI 会话持久化独立可写 MySQL DSN（ANALYTICS_WORKSPACE_MYSQL_DSN 可覆盖）；留空复用 database.dsn
+  # 已由 analyticsDb.dsn 替代，仅保留向下兼容（ANALYTICS_WORKSPACE_MYSQL_DSN 可覆盖）
   dsn: ""
 
 ai:

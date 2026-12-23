@@ -23,7 +23,7 @@ func mustLoadShanghai() *time.Location {
 	return loc
 }
 
-// RequiredTables 列出 sdk_ops_analytics 必须存在的 8 张核心表。
+// RequiredTables 列出 ops_analytics 必须存在的 8 张核心表。
 var RequiredTables = []string{
 	"dwd_role_event",
 	"dwd_server_online",

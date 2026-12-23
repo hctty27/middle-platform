@@ -84,7 +84,7 @@ async function loadAll() {
     events.value = evRes.events
   } catch (err) {
     const msg = extractErrorMessage(err, '加载监控中心失败')
-    if (msg.includes('V0047') || msg.includes('尚未初始化')) {
+    if (msg.includes('ops_analytics.sql') || msg.includes('V0047') || msg.includes('尚未初始化')) {
       tableNotReady.value = msg
     } else {
       ElMessage.error(msg)

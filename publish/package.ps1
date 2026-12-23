@@ -219,7 +219,7 @@ try {
 
         $fullSource = Join-Path $repoRoot 'db/full'
         $incrementalSource = Join-Path $repoRoot 'db/incremental'
-        foreach ($filename in @('config_center.sql', 'config_access.sql')) {
+        foreach ($filename in @('config_center.sql', 'config_access.sql', 'ops_analytics.sql')) {
             if (-not (Test-Path -LiteralPath (Join-Path $fullSource $filename) -PathType Leaf)) {
                 throw "缺少全量 SQL: $filename"
             }

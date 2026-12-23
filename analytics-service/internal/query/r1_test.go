@@ -99,7 +99,7 @@ func TestFinalizeOverviewNewUserMetrics(t *testing.T) {
 
 func TestRoleNewRegUsesAccountFirstRole(t *testing.T) {
 	f := Filter{GameID: 7, Env: "prod", ChannelAppIDs: []int64{3}, ServerIDs: []string{"s1"}}
-	cte, args := buildEntityCohortCTE(f, "2026-12-01", "2026-12-10", CohortNewReg, EntityRoleID)
+	cte, args := buildEntityCohortCTE("ops_analytics", f, "2026-12-01", "2026-12-10", CohortNewReg, EntityRoleID)
 	for _, want := range []string{
 		".dim_user_first_seen", "argMinMerge(first_role_id) AS entity_id", "toDate(min(first_reg_time)) AS cohort_date",
 		"argMinMerge(first_channel_app_id) AS first_ch", "argMinMerge(first_server_id) AS first_srv",
@@ -112,8 +112,8 @@ func TestRoleNewRegUsesAccountFirstRole(t *testing.T) {
 	if len(args) != 6 || strings.Contains(cte, "dwd_role_event") {
 		t.Fatalf("unexpected new registration filters: %v, %s", args, cte)
 	}
-	all, _ := buildEntityCohortCTE(f, "2026-12-01", "2026-12-10", CohortAllCreate, EntityRoleID)
-	rolling, _ := buildEntityCohortCTE(f, "2026-12-01", "2026-12-10", CohortRollingReg, EntityRoleID)
+	all, _ := buildEntityCohortCTE("ops_analytics", f, "2026-12-01", "2026-12-10", CohortAllCreate, EntityRoleID)
+	rolling, _ := buildEntityCohortCTE("ops_analytics", f, "2026-12-01", "2026-12-10", CohortRollingReg, EntityRoleID)
 	if !strings.Contains(all, "GROUP BY env, role_id") || !strings.Contains(rolling, "rc.first_srv != fs.first_srv") {
 		t.Fatalf("all and rolling cohorts must retain subsequent roles: %s / %s", all, rolling)
 	}

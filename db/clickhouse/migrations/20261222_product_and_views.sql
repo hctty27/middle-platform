@@ -1,7 +1,7 @@
 -- 2026-12-22: 增量变更（dwd_game_order 增加商品/礼包字段 + 新增 4 张只读语义视图）
 -- 适配 ClickHouse 26.8；执行后需配合刷新 analytics-service 同步版本。
 
-ALTER TABLE sdk_ops_analytics.dwd_game_order
+ALTER TABLE ops_analytics.dwd_game_order
     ADD COLUMN IF NOT EXISTS product_id String DEFAULT '' AFTER current_server_id,
     ADD COLUMN IF NOT EXISTS product_name String DEFAULT '' AFTER product_id;
 
@@ -11,7 +11,7 @@ ALTER TABLE sdk_ops_analytics.dwd_game_order
 -- ============================================================
 
 -- 1. 角色宽表视图
-CREATE OR REPLACE VIEW sdk_ops_analytics.v_roles
+CREATE OR REPLACE VIEW ops_analytics.v_roles
 DEFINER = CURRENT_USER SQL SECURITY DEFINER
 AS
 SELECT
@@ -33,11 +33,11 @@ SELECT
     max(dim_role_profile.max_vip_level) AS max_vip_level,
     max(dim_role_profile.max_stage_num) AS max_stage_num,
     round(max(dim_role_profile.max_recharge_total_cent) / 100.0, 2) AS recharge_total_yuan
-FROM sdk_ops_analytics.dim_role_profile
+FROM ops_analytics.dim_role_profile
 GROUP BY game_id, env, role_id;
 
 -- 2. 成功充值订单明细视图
-CREATE OR REPLACE VIEW sdk_ops_analytics.v_orders
+CREATE OR REPLACE VIEW ops_analytics.v_orders
 DEFINER = CURRENT_USER SQL SECURITY DEFINER
 AS
 SELECT
@@ -61,11 +61,11 @@ SELECT
     toDate(created_at) AS created_date,
     assumeNotNull(paid_at) AS paid_at,
     toDate(assumeNotNull(paid_at)) AS paid_date
-FROM sdk_ops_analytics.dwd_game_order FINAL
+FROM ops_analytics.dwd_game_order FINAL
 WHERE payment_status = 1 AND paid_at IS NOT NULL;
 
 -- 3. 每日活跃汇总视图（按日期 x 渠道 x 创角服 x open_id）
-CREATE OR REPLACE VIEW sdk_ops_analytics.v_daily_activity
+CREATE OR REPLACE VIEW ops_analytics.v_daily_activity
 DEFINER = CURRENT_USER SQL SECURITY DEFINER
 AS
 SELECT
@@ -85,11 +85,11 @@ SELECT
     max(dwd_user_daily_activity.max_role_level) AS max_role_level,
     max(dwd_user_daily_activity.max_stage_num) AS max_stage_num,
     uniqMerge(role_ids) AS active_role_count
-FROM sdk_ops_analytics.dwd_user_daily_activity
+FROM ops_analytics.dwd_user_daily_activity
 GROUP BY game_id, env, stat_date, channel_app_id, original_server_id, open_id;
 
 -- 4. 开服记录视图
-CREATE OR REPLACE VIEW sdk_ops_analytics.v_server_open
+CREATE OR REPLACE VIEW ops_analytics.v_server_open
 DEFINER = CURRENT_USER SQL SECURITY DEFINER
 AS
 SELECT
@@ -102,4 +102,4 @@ SELECT
     server_open_type,
     open_time,
     toDate(open_time) AS open_date
-FROM sdk_ops_analytics.dwd_server_open FINAL;
+FROM ops_analytics.dwd_server_open FINAL;
