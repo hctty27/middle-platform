@@ -36,6 +36,14 @@ func TestStreamCompletion(t *testing.T) {
 		{"function", tool + toolEnd + done, true, 1},
 		{"incomplete arguments", tool + strings.Replace(stop, "stop", "tool_calls", 1) + done, false, 0},
 		{"truncated function", tool + toolEnd, false, 0},
+		{"empty choices without usage", `data: {"choices":[]}` + "\n\n" + content + stop + `data: {"choices":[],"usage":null}` + "\n\n" + done, true, 0},
+		{"trailing empty chunk after stop", content + stop + `data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{}}` + "\n\n" + `data: {"choices":[{"delta":{},"finish_reason":null}]}` + "\n\n" + done, true, 0},
+		{"content after stop rejected", content + stop + content + done, false, 0},
+		{"empty error object ignored", `data: {"error":{},"choices":[]}` + "\n\n" + content + stop + done, true, 0},
+		{"real error message rejected", `data: {"error":{"message":"bad request"}}` + "\n\n" + done, false, 0},
+		{"real error type rejected", `data: {"error":{"type":"rate_limit_error"}}` + "\n\n" + done, false, 0},
+		{"tool calls with stop finish reason", tool + strings.Replace(toolEnd, `"finish_reason":"tool_calls"`, `"finish_reason":"stop"`, 1) + done, true, 1},
+		{"tool calls empty rejected", `data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}` + "\n\n" + done, false, 0},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, test.stream) }))

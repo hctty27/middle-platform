@@ -220,7 +220,9 @@ func buildProductRowsSQL(database, where, granularity, keyword, sortBy, sortOrde
 		search = "WHERE positionCaseInsensitiveUTF8(display_name, @kw) > 0 OR positionCaseInsensitiveUTF8(pid, @kw) > 0"
 	}
 	return fmt.Sprintf(`
-		SELECT stat_date, product_key, pid, display_name, latest_name != '' AS has_name,
+		SELECT stat_date, product_key, pid,
+			multiIf(latest_name != '', latest_name, pid != '', pid, '%s') AS display_name,
+			latest_name != '' AS has_name,
 			paid_orders, paying_users, revenue_cent
 		FROM (
 			SELECT
@@ -228,14 +230,13 @@ func buildProductRowsSQL(database, where, granularity, keyword, sortBy, sortOrde
 				multiIf(product_id != '', concat('id:', product_id), product_name != '', concat('name:', product_name), 'unknown') AS product_key,
 				max(product_id) AS pid,
 				argMaxIf(product_name, tuple(assumeNotNull(paid_at), order_id), product_name != '') AS latest_name,
-				multiIf(latest_name != '', latest_name, pid != '', pid, '%s') AS display_name,
 				%s
 			FROM %s.dwd_game_order FINAL
 			WHERE %s
 			GROUP BY stat_date, product_key
 		)
 		%s
-		ORDER BY %s`, dateExpr, productUnknownLabel, productTotalsExpr, database, where, search, productOrderClause(granularity, sortBy, sortOrder))
+		ORDER BY %s`, productUnknownLabel, dateExpr, productTotalsExpr, database, where, search, productOrderClause(granularity, sortBy, sortOrder))
 }
 
 // dailyProductTotals 使用与查询一致的商品键；StatDate 记录最近一次非空名称的日期。

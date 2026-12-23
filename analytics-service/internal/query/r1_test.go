@@ -162,6 +162,11 @@ func TestProductRowsSQL(t *testing.T) {
 				t.Fatalf("missing %q in %s query: %s", want, granularity, query)
 			}
 		}
+		// 避免在 ClickHouse 26.8 内层 GROUP BY 子查询中引用 tuple 聚合别名，否则触发 Code 572。
+		outer, inner, ok := strings.Cut(query, "FROM (")
+		if !ok || !strings.Contains(outer, "AS display_name") || strings.Contains(inner, "AS display_name") {
+			t.Fatalf("display_name must be computed in outer SELECT to avoid CH 572: %s", query)
+		}
 		if strings.Contains(query, "LIMIT") || strings.Contains(query, "tuple(env, open_id)") {
 			t.Fatalf("unexpected row cap or payer key: %s", query)
 		}

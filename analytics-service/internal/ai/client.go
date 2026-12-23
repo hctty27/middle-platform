@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -121,6 +122,8 @@ type sseChunk struct {
 	} `json:"choices"`
 	Error *struct {
 		Message string `json:"message"`
+		Type    string `json:"type"`
+		Code    any    `json:"code"`
 	} `json:"error"`
 }
 
@@ -180,24 +183,56 @@ func (c *OpenAIClient) ChatStream(ctx context.Context, req ChatCompletionRequest
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
 			return ChatCompletionResponse{}, errors.New("上游 AI 响应格式错误，回答未完成")
 		}
-		if chunk.Error != nil {
-			return ChatCompletionResponse{}, fmt.Errorf("上游 AI 模型报错: %s", sanitizeUpstreamError(chunk.Error.Message, c.apiKey))
+		if chunk.Error != nil && (strings.TrimSpace(chunk.Error.Message) != "" || strings.TrimSpace(chunk.Error.Type) != "" || chunk.Error.Code != nil) {
+			errText := strings.TrimSpace(chunk.Error.Message)
+			if errText == "" {
+				errText = strings.TrimSpace(fmt.Sprintf("%s %v", chunk.Error.Type, chunk.Error.Code))
+			}
+			return ChatCompletionResponse{}, fmt.Errorf("上游 AI 模型报错: %s", sanitizeUpstreamError(errText, c.apiKey))
 		}
-		if len(chunk.Choices) == 0 && chunk.Usage != nil {
+		if len(chunk.Choices) == 0 {
 			continue
 		}
-		if len(chunk.Choices) != 1 || finished != "" {
+		if len(chunk.Choices) != 1 {
+			slog.Warn("上游 AI SSE 片段异常",
+				"choices_len", len(chunk.Choices),
+				"prev_finish_reason", finished,
+				"has_usage", chunk.Usage != nil,
+			)
 			return ChatCompletionResponse{}, errors.New("上游 AI 响应片段异常，回答未完成")
 		}
-		finished = chunk.Choices[0].FinishReason
-		switch finished {
-		case "", "stop", "tool_calls":
-		case "length":
-			return ChatCompletionResponse{}, errors.New("回答已达到模型输出长度上限，内容不完整")
-		default:
-			return ChatCompletionResponse{}, errors.New("上游模型未正常结束，回答不完整")
+		choice := chunk.Choices[0]
+		delta := choice.Delta
+		if finished != "" {
+			hasPayload := delta.Content != "" || len(delta.ToolCalls) > 0
+			reasonConflict := choice.FinishReason != "" && choice.FinishReason != finished
+			if !hasPayload && !reasonConflict {
+				continue
+			}
+			slog.Warn("上游 AI SSE 结束标志后出现异常片段",
+				"choices_len", len(chunk.Choices),
+				"prev_finish_reason", finished,
+				"finish_reason", choice.FinishReason,
+				"has_usage", chunk.Usage != nil,
+				"has_content", delta.Content != "",
+				"tool_calls_len", len(delta.ToolCalls),
+			)
+			return ChatCompletionResponse{}, errors.New("上游 AI 响应片段异常，回答未完成")
 		}
-		delta := chunk.Choices[0].Delta
+		if choice.FinishReason != "" {
+			switch choice.FinishReason {
+			case "stop", "tool_calls":
+				finished = choice.FinishReason
+			case "length":
+				return ChatCompletionResponse{}, errors.New("回答已达到模型输出长度上限，内容不完整")
+			default:
+				slog.Warn("上游 AI 模型非正常结束",
+					"finish_reason", choice.FinishReason,
+					"has_usage", chunk.Usage != nil,
+				)
+				return ChatCompletionResponse{}, errors.New("上游模型未正常结束，回答不完整")
+			}
+		}
 		if delta.Content != "" {
 			contentBuf.WriteString(delta.Content)
 			if onDelta != nil {
@@ -233,7 +268,8 @@ func (c *OpenAIClient) ChatStream(ctx context.Context, req ChatCompletionRequest
 	if !done || finished == "" {
 		return ChatCompletionResponse{}, errors.New("上游 AI 流提前中断，回答未完成")
 	}
-	if (finished == "tool_calls") != (len(callsByIdx) > 0) || (finished == "stop" && strings.TrimSpace(contentBuf.String()) == "") {
+	if (finished == "tool_calls" && len(callsByIdx) == 0) ||
+		(finished == "stop" && len(callsByIdx) == 0 && strings.TrimSpace(contentBuf.String()) == "") {
 		return ChatCompletionResponse{}, errors.New("上游 AI 回答为空或工具调用不完整")
 	}
 	calls := make([]ToolCall, 0, len(callsByIdx))
