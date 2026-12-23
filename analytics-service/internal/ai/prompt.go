@@ -10,7 +10,7 @@ import (
 
 const semanticViewsSchemaDoc = `可查询的 4 张 ClickHouse 只读语义视图（禁止访问其他表或 system 库；后端会自动注入当前游戏 game_id 隔离过滤）：
 1. v_roles（角色宽表，1 行 = 1 角色）：
-   - game_id (Int64), env (String: prod/test/review), role_id (String), open_id (String)
+   - game_id (Int64), env (String: prod/test), role_id (String), open_id (String)
    - channel_app_id (Int64), original_server_id (String), current_server_id (String)
    - role_name (String), profession_id (String), last_stage_id (String)
    - created_at (DateTime64), created_date (Date), last_active_at (DateTime64), last_active_date (Date)

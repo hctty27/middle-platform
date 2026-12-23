@@ -727,7 +727,6 @@ defineExpose({ reload: loadAll })
               <el-option value="" label="全部环境" />
               <el-option value="prod" label="正式服 (prod)" />
               <el-option value="test" label="测试服 (test)" />
-              <el-option value="review" label="提审服 (review)" />
             </el-select>
           </div>
         </el-form-item>

@@ -37,7 +37,6 @@ var defaultEnvOptions = []EnvOption{
 	{Value: "", Label: "全部环境"},
 	{Value: "prod", Label: "正式服 (prod)"},
 	{Value: "test", Label: "测试服 (test)"},
-	{Value: "review", Label: "提审服 (review)"},
 }
 
 // GetFilterOptions 汇总游戏/渠道包（内存缓存）与区服列表（ClickHouse）。

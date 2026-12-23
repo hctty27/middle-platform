@@ -40,8 +40,7 @@ const games = ref<GameOption[]>([])
 const envs = ref<EnvOption[]>([
   { value: '', label: '全部环境' },
   { value: 'prod', label: '正式服 (prod)' },
-  { value: 'test', label: '测试服 (test)' },
-  { value: 'review', label: '提审服 (review)' }
+  { value: 'test', label: '测试服 (test)' }
 ])
 const channelApps = ref<ChannelAppOption[]>([])
 const servers = ref<ServerOption[]>([])

@@ -28,7 +28,7 @@ func BuildSchemaGuideMarkdown(allowedViews []string) string {
 	sb.WriteString("### `v_roles`（角色宽表视图，主键 `(env, role_id)`）\n")
 	sb.WriteString("| 字段 | 说明 |\n|---|---|\n")
 	sb.WriteString("| `game_id` | 游戏 ID（服务端强制注入隔离） |\n")
-	sb.WriteString("| `env` | 环境：`prod` / `test` / `review` |\n")
+	sb.WriteString("| `env` | 环境：`prod` / `test` |\n")
 	sb.WriteString("| `role_id` | 角色 ID |\n")
 	sb.WriteString("| `open_id` | 账号 ID |\n")
 	sb.WriteString("| `channel_app_id` | 渠道包 ID（可经 `get_filters` 映射名称） |\n")

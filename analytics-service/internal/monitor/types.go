@@ -323,8 +323,8 @@ func ValidateRule(r *MonitorRule, minIntervalSec int, allowedViews []string) err
 	if r.GameID <= 0 {
 		return badReq("game_id 必须为正整数")
 	}
-	if r.Env != "" && r.Env != "prod" && r.Env != "test" && r.Env != "review" {
-		return badReq("env 仅支持空、prod、test 或 review")
+	if r.Env != "" && r.Env != "prod" && r.Env != "test" {
+		return badReq("env 仅支持空、prod 或 test")
 	}
 	if r.Config == nil {
 		r.Config = map[string]any{}

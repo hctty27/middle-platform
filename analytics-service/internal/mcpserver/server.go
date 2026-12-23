@@ -175,7 +175,7 @@ func (s *Service) registerResources(srv *mcp.Server) {
 
 type commonScopeArgs struct {
 	GameID        int64    `json:"game_id" jsonschema:"游戏 ID（先调 list_games 获取）"`
-	Env           string   `json:"env,omitempty" jsonschema:"环境筛选：prod / test / review，留空表示全部环境"`
+	Env           string   `json:"env,omitempty" jsonschema:"环境筛选：prod / test，留空表示全部环境"`
 	ChannelAppIDs []int64  `json:"channel_app_ids,omitempty" jsonschema:"可选：渠道包 ID 列表"`
 	ServerIDs     []string `json:"server_ids,omitempty" jsonschema:"可选：区服 ID 列表"`
 }
@@ -271,7 +271,7 @@ func (s *Service) registerDiscoveryTools(srv *mcp.Server) {
 
 	type filtersArgs struct {
 		GameID int64  `json:"game_id" jsonschema:"游戏 ID"`
-		Env    string `json:"env,omitempty" jsonschema:"可选：prod / test / review"`
+		Env    string `json:"env,omitempty" jsonschema:"可选：prod / test"`
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "get_filters",
@@ -749,7 +749,7 @@ type ruleInputArgs struct {
 	Name             string         `json:"name" jsonschema:"规则名称（简洁清晰）"`
 	Description      string         `json:"description,omitempty" jsonschema:"规则说明"`
 	GameID           int64          `json:"game_id" jsonschema:"目标游戏 ID"`
-	Env              string         `json:"env,omitempty" jsonschema:"可选：prod / test / review"`
+	Env              string         `json:"env,omitempty" jsonschema:"可选：prod / test"`
 	ChannelAppIDs    []int64        `json:"channel_app_ids,omitempty" jsonschema:"可选：渠道包 ID 列表"`
 	ServerIDs        []string       `json:"server_ids,omitempty" jsonschema:"可选：区服 ID 列表"`
 	RuleType         string         `json:"rule_type" jsonschema:"template 或 semantic_sql"`
