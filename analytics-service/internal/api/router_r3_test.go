@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"hitall.com/middle-platform/analytics-service/internal/auth"
+	"hitall.com/middle-platform/analytics-service/internal/workspace"
 )
 
 func TestR3RoutesValidationAndUninitialized(t *testing.T) {
@@ -25,6 +26,7 @@ func TestR3RoutesValidationAndUninitialized(t *testing.T) {
 		t.Fatalf("nil workspace sessions = %d, want 503", rec.Code)
 	}
 
+	h = Router(auth.NewHMAC(secret), StatusProvider{AllowSharedHMAC: true, Workspace: workspace.NewStore(nil)})
 	// 无效 game_id 返回 400
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, signReq(t, secret, "/api/analytics/v1/workspace/pinned", "0000000000000aa3"))

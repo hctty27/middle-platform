@@ -120,14 +120,30 @@ type orderMini struct {
 	payingUsers uint64
 }
 
-// GetRealtimeOverview 返回实时在线、当日核心指标、昨日同期对比与 Top 15 活跃区服榜。
-func (s *Service) GetRealtimeOverview(ctx context.Context, f Filter, dateStr string) (RealtimeOverview, error) {
-	now := s.nowShanghai()
-	todayStr := now.Format("2006-01-02")
-	isToday := dateStr == todayStr
+func realtimeCompareDate(dateStr, compareType string) (string, error) {
+	target, err := time.ParseInLocation("2006-01-02", dateStr, ch.ShanghaiLoc)
+	if err != nil {
+		return "", badReq("日期格式非法")
+	}
+	switch compareType {
+	case "", "yesterday":
+		return target.AddDate(0, 0, -1).Format("2006-01-02"), nil
+	case "7d_ago":
+		return target.AddDate(0, 0, -7).Format("2006-01-02"), nil
+	case "none":
+		return "", nil
+	default:
+		return "", badReq("compare 参数仅支持 yesterday、7d_ago 或 none")
+	}
+}
 
-	targetTime, _ := time.ParseInLocation("2006-01-02", dateStr, ch.ShanghaiLoc)
-	compareDateStr := targetTime.AddDate(0, 0, -1).Format("2006-01-02")
+func (s *Service) GetRealtimeOverview(ctx context.Context, f Filter, dateStr, compareType string) (RealtimeOverview, error) {
+	now := s.nowShanghai()
+	isToday := dateStr == now.Format("2006-01-02")
+	compareDateStr, err := realtimeCompareDate(dateStr, compareType)
+	if err != nil {
+		return RealtimeOverview{}, err
+	}
 
 	compareMode := "full_day"
 	currCutoff := dateStr + " 23:59:59"
@@ -179,6 +195,11 @@ func (s *Service) GetRealtimeOverview(ctx context.Context, f Filter, dateStr str
 		}()
 	}
 
+	runCompare := func(fn func() error) {
+		if compareDateStr != "" {
+			run(fn)
+		}
+	}
 	run(func() error {
 		res, err := s.queryOnlineWindow(qCtx, f, dateStr+" 00:00:00", currSlotEnd, "")
 		if err != nil {
@@ -187,7 +208,7 @@ func (s *Service) GetRealtimeOverview(ctx context.Context, f Filter, dateStr str
 		todayOnline = res
 		return nil
 	})
-	run(func() error {
+	runCompare(func() error {
 		exactSlot := ""
 		if isToday {
 			exactSlot = cmpSlotEnd
@@ -207,7 +228,7 @@ func (s *Service) GetRealtimeOverview(ctx context.Context, f Filter, dateStr str
 		todayAct = res
 		return nil
 	})
-	run(func() error {
+	runCompare(func() error {
 		res, err := s.queryActivityMini(qCtx, f, compareDateStr)
 		if err != nil {
 			return err
@@ -223,7 +244,7 @@ func (s *Service) GetRealtimeOverview(ctx context.Context, f Filter, dateStr str
 		todayNewReg = v
 		return nil
 	})
-	run(func() error {
+	runCompare(func() error {
 		v, err := s.queryNewRegWindow(qCtx, f, compareDateStr+" 00:00:00", cmpCutoff)
 		if err != nil {
 			return err
@@ -239,7 +260,7 @@ func (s *Service) GetRealtimeOverview(ctx context.Context, f Filter, dateStr str
 		todayOrd = res
 		return nil
 	})
-	run(func() error {
+	runCompare(func() error {
 		res, err := s.queryOrderMini(qCtx, f, compareDateStr+" 00:00:00", cmpCutoff)
 		if err != nil {
 			return err
@@ -267,7 +288,7 @@ func (s *Service) GetRealtimeOverview(ctx context.Context, f Filter, dateStr str
 		topServers = []TopServerRow{}
 	}
 
-	return RealtimeOverview{
+	result := RealtimeOverview{
 		Date:             dateStr,
 		CompareDate:      compareDateStr,
 		CompareMode:      compareMode,
@@ -289,7 +310,12 @@ func (s *Service) GetRealtimeOverview(ctx context.Context, f Filter, dateStr str
 		OSBreakdown:       todayOnline.os,
 		TopServers:        topServers,
 		ChannelFilterNote: channelNote(f),
-	}, nil
+	}
+	if compareDateStr == "" {
+		result.CompareMode, result.DAUCompareMode = "none", "none"
+		result.Deltas = RealtimeDeltas{}
+	}
+	return result, nil
 }
 
 func buildRealtimeSnapshot(on onlineAgg, act actMini, newReg uint64, ord orderMini) RealtimeSnapshot {
@@ -662,17 +688,9 @@ func (s *Service) GetRealtimeTrend(ctx context.Context, f Filter, dateStr, compa
 	if compareType == "" {
 		compareType = "yesterday"
 	}
-	targetTime, _ := time.ParseInLocation("2006-01-02", dateStr, ch.ShanghaiLoc)
-	var compareDate string
-	switch compareType {
-	case "yesterday":
-		compareDate = targetTime.AddDate(0, 0, -1).Format("2006-01-02")
-	case "7d_ago":
-		compareDate = targetTime.AddDate(0, 0, -7).Format("2006-01-02")
-	case "none":
-		compareDate = ""
-	default:
-		return RealtimeTrend{}, badReq("compare 参数仅支持 yesterday、7d_ago 或 none")
+	compareDate, err := realtimeCompareDate(dateStr, compareType)
+	if err != nil {
+		return RealtimeTrend{}, err
 	}
 
 	now := s.nowShanghai()

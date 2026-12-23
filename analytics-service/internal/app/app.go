@@ -69,6 +69,15 @@ func Run(configPath string) error {
 		return err
 	}
 
+	if cfg.OrderSync.Enabled {
+		if err := ingest.VerifyOrderSource(initCtx, db); err != nil {
+			return fmt.Errorf("MySQL 订单列检查失败，请确认 V0045__game_order_product.sql 已执行: %w", err)
+		}
+		if err := chClient.VerifyOrderTarget(initCtx); err != nil {
+			return fmt.Errorf("ClickHouse 订单列检查失败，请确认 20261222_product_and_views.sql 已执行: %w", err)
+		}
+	}
+
 	metaCache := meta.NewCache(db)
 	if err := metaCache.Refresh(initCtx); err != nil {
 		return fmt.Errorf("初始化游戏/渠道元数据缓存失败: %w", err)
@@ -76,10 +85,9 @@ func Run(configPath string) error {
 
 	querySvc := query.NewService(chClient, metaCache)
 
-	roClient := chClient
-	useDedicatedRO := false
+	var sqlExec ai.SQLExecutor
 	if dsn := strings.TrimSpace(cfg.ClickHouse.ReadOnlyDSN); dsn != "" {
-		ro, err := ch.Open(dsn, max(2, cfg.ClickHouse.MaxOpenConns/2), 1)
+		ro, err := ch.OpenReadOnly(dsn, max(2, cfg.ClickHouse.MaxOpenConns/2), 1)
 		if err != nil {
 			return fmt.Errorf("初始化 ClickHouse 只读连接失败: %w", err)
 		}
@@ -87,10 +95,14 @@ func Run(configPath string) error {
 		if err := ro.Ping(initCtx); err != nil {
 			return fmt.Errorf("连接 ClickHouse 只读账号失败: %w", err)
 		}
-		roClient = ro
-		useDedicatedRO = true
+		if ro.Database() != chClient.Database() {
+			return errors.New("ClickHouse 只读连接必须与主连接使用相同的分析库")
+		}
+		sqlExec, err = sqlguard.NewExecutor(initCtx, ro, 500)
+		if err != nil {
+			return fmt.Errorf("检查语义查询账号失败: %w", err)
+		}
 	}
-	sqlExec := sqlguard.NewExecutor(roClient, useDedicatedRO, 500)
 	aiSvc := ai.NewService(cfg.AI, querySvc, metaCache, sqlExec)
 
 	wsDB := db
@@ -149,13 +161,14 @@ func Run(configPath string) error {
 	server := &http.Server{
 		Addr: cfg.Server.Address,
 		Handler: logging.HTTP(cfg.Log, health.Middleware(api.Router(authenticator, api.StatusProvider{
-			AuthMode:  authenticator.Mode(),
-			NATSCons:  natsConsumer,
-			OrderSync: orderSyncer,
-			MetaCache: metaCache,
-			Query:     querySvc,
-			AI:        aiSvc,
-			Workspace: wsStore,
+			AuthMode:        authenticator.Mode(),
+			NATSCons:        natsConsumer,
+			OrderSync:       orderSyncer,
+			MetaCache:       metaCache,
+			Query:           querySvc,
+			AI:              aiSvc,
+			Workspace:       wsStore,
+			AllowSharedHMAC: cfg.Workspace.AllowSharedHMAC,
 		}))),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
@@ -165,7 +178,7 @@ func Run(configPath string) error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		slog.Info("Analytics Service 已启动", "address", cfg.Server.Address, "auth_mode", authenticator.Mode(), "nats_enabled", cfg.NATS.Enabled, "order_sync_enabled", cfg.OrderSync.Enabled, "ai_enabled", aiSvc.Status().Enabled, "dedicated_ro_ch", useDedicatedRO)
+		slog.Info("Analytics Service 已启动", "address", cfg.Server.Address, "auth_mode", authenticator.Mode(), "nats_enabled", cfg.NATS.Enabled, "order_sync_enabled", cfg.OrderSync.Enabled, "ai_enabled", aiSvc.Status().Enabled, "dedicated_ro_ch", sqlExec != nil)
 		errCh <- server.ListenAndServe()
 	}()
 

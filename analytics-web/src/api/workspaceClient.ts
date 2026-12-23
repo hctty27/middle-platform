@@ -54,13 +54,17 @@ export interface AiSessionDetail {
   updated_at: string
 }
 
-async function wsRequest<T>(method: string, subPath: string, query = '', bodyObj?: unknown): Promise<T> {
+async function wsRequest<T>(method: string, subPath: string, signal?: AbortSignal, query = '', bodyObj?: unknown): Promise<T> {
   const signPath = `/api/analytics/v1/workspace${subPath}`
   const fullUrl = `${apiBaseUrl()}/v1/workspace${subPath}${query ? `?${query}` : ''}`
   const body = bodyObj !== undefined ? JSON.stringify(bodyObj) : ''
+  if (method === 'PUT' && new TextEncoder().encode(body).byteLength > 1024 * 1024) {
+    throw new Error('会话超过 1 MiB 限制，请下载完整对话后新建会话')
+  }
   const headers = await buildAuthHeaders({ method, path: signPath, query, body })
   if (body) headers['Content-Type'] = 'application/json'
-  const res = await fetch(fullUrl, { method, headers, body: body || undefined })
+  const res = await fetch(fullUrl, { method, headers, body: body || undefined, signal })
+  signal?.throwIfAborted()
   if (res.status === 401) {
     clearAuth()
     throw new Error('鉴权失败，请重新输入访问密钥')
@@ -73,8 +77,8 @@ async function wsRequest<T>(method: string, subPath: string, query = '', bodyObj
 }
 
 export const workspaceApi = {
-  listPinned: (gameId: number) =>
-    wsRequest<{ items: PinnedCard[] }>('GET', '/pinned', `game_id=${gameId}`),
+  listPinned: (gameId: number, signal?: AbortSignal) =>
+    wsRequest<{ items: PinnedCard[] }>('GET', '/pinned', signal, `game_id=${gameId}`),
   createPinned: (body: {
     game_id: number
     title: string
@@ -82,11 +86,11 @@ export const workspaceApi = {
     source_type: 'standard_api' | 'semantic_sql'
     tool_name: string
     payload: PinnedQueryPayload
-  }) => wsRequest<PinnedCard>('POST', '/pinned', '', body),
-  deletePinned: (id: number) =>
-    wsRequest<{ deleted: boolean }>('DELETE', `/pinned/${id}`),
-  runPinned: (id: number, ctx: GlobalContextState) =>
-    wsRequest<PinnedRunResult>('POST', `/pinned/${id}/run`, '', {
+  }, signal?: AbortSignal) => wsRequest<PinnedCard>('POST', '/pinned', signal, '', body),
+  deletePinned: (id: number, gameId: number, signal?: AbortSignal) =>
+    wsRequest<{ deleted: boolean }>('DELETE', `/pinned/${id}`, signal, `game_id=${gameId}`),
+  runPinned: (id: number, ctx: GlobalContextState, signal?: AbortSignal) =>
+    wsRequest<PinnedRunResult>('POST', `/pinned/${id}/run`, signal, '', {
       game_id: ctx.gameId,
       env: ctx.env || '',
       channel_app_ids: ctx.channelAppIds,
@@ -94,16 +98,16 @@ export const workspaceApi = {
       start_date: ctx.dateRange[0],
       end_date: ctx.dateRange[1]
     }),
-  listSessions: (gameId: number) =>
-    wsRequest<{ items: AiSessionMeta[] }>('GET', '/sessions', `game_id=${gameId}`),
-  getSession: (id: string) =>
-    wsRequest<AiSessionDetail>('GET', `/sessions/${encodeURIComponent(id)}`),
+  listSessions: (gameId: number, signal?: AbortSignal) =>
+    wsRequest<{ items: AiSessionMeta[] }>('GET', '/sessions', signal, `game_id=${gameId}`),
+  getSession: (id: string, gameId: number, signal?: AbortSignal) =>
+    wsRequest<AiSessionDetail>('GET', `/sessions/${encodeURIComponent(id)}`, signal, `game_id=${gameId}`),
   saveSession: (id: string, body: {
     game_id: number
     title: string
     context: Record<string, unknown>
     messages: unknown[]
-  }) => wsRequest<{ saved: boolean; id: string }>('PUT', `/sessions/${encodeURIComponent(id)}`, '', body),
-  deleteSession: (id: string) =>
-    wsRequest<{ deleted: boolean }>('DELETE', `/sessions/${encodeURIComponent(id)}`)
+  }, signal?: AbortSignal) => wsRequest<{ saved: boolean; id: string }>('PUT', `/sessions/${encodeURIComponent(id)}`, signal, '', body),
+  deleteSession: (id: string, gameId: number, signal?: AbortSignal) =>
+    wsRequest<{ deleted: boolean }>('DELETE', `/sessions/${encodeURIComponent(id)}`, signal, `game_id=${gameId}`)
 }

@@ -17,7 +17,7 @@ import (
 
 const (
 	adminWindow    = DefaultReplayWindow
-	adminBodyLimit = 1 << 20
+	AdminBodyLimit = 1 << 20
 )
 
 // SubscriberSecretLookup 根据接入端编码读取其启用状态和独立签名密钥。
@@ -125,13 +125,13 @@ func readSignedBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	var body []byte
 	var err error
 	if r.Body != nil {
-		body, err = io.ReadAll(io.LimitReader(r.Body, adminBodyLimit+1))
+		body, err = io.ReadAll(io.LimitReader(r.Body, AdminBodyLimit+1))
 		_ = r.Body.Close()
 		if err != nil {
 			rejectAdminSignature(w)
 			return nil, false
 		}
-		if len(body) > adminBodyLimit {
+		if len(body) > AdminBodyLimit {
 			http.Error(w, "签名请求体过大", http.StatusRequestEntityTooLarge)
 			return nil, false
 		}

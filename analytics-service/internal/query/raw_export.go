@@ -35,7 +35,7 @@ func ParseRawTable(raw string) (string, error) {
 	}
 }
 
-func validateRawDateSpan(startDate, endDate string) error {
+func ValidateRawDateSpan(startDate, endDate string) error {
 	s, err1 := time.ParseInLocation("2006-01-02", startDate, ch.ShanghaiLoc)
 	e, err2 := time.ParseInLocation("2006-01-02", endDate, ch.ShanghaiLoc)
 	if err1 != nil || err2 != nil || e.Before(s) {
@@ -141,7 +141,7 @@ func (s *Service) buildRawSQL(f Filter, spec rawTableSpec, startDate, endDate st
 func (s *Service) StreamRawTableCSV(ctx context.Context, w io.Writer, f Filter, table, startDate, endDate string, maxRows int) (int, bool, error) {
 	spec := getRawTableSpec(table)
 	if spec.dateCol != "" {
-		if err := validateRawDateSpan(startDate, endDate); err != nil {
+		if err := ValidateRawDateSpan(startDate, endDate); err != nil {
 			return 0, false, err
 		}
 	}
@@ -341,7 +341,7 @@ func buildDataGuideMarkdown(f Filter, gameName, startDate, endDate string, gener
 
 // WriteAIBundleZip 打包 4 张明细底表 CSV + 含对账基准值的 DATA_GUIDE.md 为 ZIP。
 func (s *Service) WriteAIBundleZip(ctx context.Context, w io.Writer, f Filter, startDate, endDate string) error {
-	if err := validateRawDateSpan(startDate, endDate); err != nil {
+	if err := ValidateRawDateSpan(startDate, endDate); err != nil {
 		return err
 	}
 

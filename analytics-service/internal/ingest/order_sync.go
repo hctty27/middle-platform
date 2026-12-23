@@ -13,6 +13,21 @@ import (
 	"hitall.com/middle-platform/analytics-service/internal/settings"
 )
 
+const orderSelect = `SELECT id, appid, game_id, env, game_order_id, COALESCE(platform_order_no, ''),
+		amount, COALESCE(paid_amount, 0),
+		COALESCE(role_id, ''), COALESCE(original_server_id, ''), COALESCE(current_server_id, ''), COALESCE(open_id, ''),
+		COALESCE(product_id, ''), COALESCE(product_name, ''),
+		payment_status, notify_status, created_at, paid_at, updated_at
+		FROM game_order`
+
+func VerifyOrderSource(ctx context.Context, db *sql.DB) error {
+	rows, err := db.QueryContext(ctx, orderSelect+" LIMIT 0")
+	if err != nil {
+		return err
+	}
+	return rows.Close()
+}
+
 type OrderWriter interface {
 	InsertGameOrders(context.Context, []ch.GameOrderRow) error
 	MaxOrderUpdatedAt(context.Context) (time.Time, bool, error)
@@ -208,12 +223,7 @@ func (s *OrderSyncer) BackfillOrders(ctx context.Context, fromUTC, toUTC *time.T
 	var lastID uint64
 	total := 0
 	for {
-		query := `SELECT id, appid, game_id, env, game_order_id, COALESCE(platform_order_no, ''),
-			amount, COALESCE(paid_amount, 0),
-			COALESCE(role_id, ''), COALESCE(original_server_id, ''), COALESCE(current_server_id, ''), COALESCE(open_id, ''),
-			COALESCE(product_id, ''), COALESCE(product_name, ''),
-			payment_status, notify_status, created_at, paid_at, updated_at
-			FROM game_order WHERE id > ?`
+		query := orderSelect + ` WHERE id > ?`
 		args := []any{lastID}
 		if fromUTC != nil {
 			query += " AND created_at >= ?"
@@ -246,12 +256,7 @@ func (s *OrderSyncer) BackfillOrders(ctx context.Context, fromUTC, toUTC *time.T
 }
 
 func (s *OrderSyncer) fetchBatch(ctx context.Context, wmAt time.Time, wmID uint64, limit int) ([]ch.GameOrderRow, time.Time, uint64, error) {
-	const query = `SELECT id, appid, game_id, env, game_order_id, COALESCE(platform_order_no, ''),
-		amount, COALESCE(paid_amount, 0),
-		COALESCE(role_id, ''), COALESCE(original_server_id, ''), COALESCE(current_server_id, ''), COALESCE(open_id, ''),
-		COALESCE(product_id, ''), COALESCE(product_name, ''),
-		payment_status, notify_status, created_at, paid_at, updated_at
-		FROM game_order
+	const query = orderSelect + `
 		WHERE (updated_at > ?) OR (updated_at = ? AND id > ?)
 		ORDER BY updated_at ASC, id ASC
 		LIMIT ?`

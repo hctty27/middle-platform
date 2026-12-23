@@ -23,13 +23,14 @@ import (
 )
 
 type StatusProvider struct {
-	AuthMode  string
-	NATSCons  *ingest.NATSConsumer
-	OrderSync *ingest.OrderSyncer
-	MetaCache *meta.Cache
-	Query     *query.Service
-	AI        *ai.Service
-	Workspace *workspace.Store
+	AuthMode        string
+	NATSCons        *ingest.NATSConsumer
+	OrderSync       *ingest.OrderSyncer
+	MetaCache       *meta.Cache
+	Query           *query.Service
+	AI              *ai.Service
+	Workspace       *workspace.Store
+	AllowSharedHMAC bool
 }
 
 type apiResponse struct {
@@ -66,6 +67,7 @@ func principalFrom(r *http.Request) auth.Principal {
 }
 
 func Router(authenticator auth.Authenticator, status StatusProvider) http.Handler {
+	status.AuthMode = authenticator.Mode()
 	mux := http.NewServeMux()
 	healthHandler := func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -92,12 +94,11 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 	})
 
 	// AI 引擎状态（绝不泄漏 api_key 或 base_url）
-	mux.HandleFunc("GET /api/analytics/v1/ai/status", func(w http.ResponseWriter, _ *http.Request) {
-		if status.AI == nil {
-			writeOK(w, ai.StatusInfo{AllowedViews: []string{"v_roles", "v_orders", "v_daily_activity", "v_server_open"}})
-			return
-		}
-		writeOK(w, status.AI.Status())
+	mux.HandleFunc("GET /api/analytics/v1/ai/status", func(w http.ResponseWriter, r *http.Request) {
+		writeOK(w, struct {
+			ai.StatusInfo
+			WorkspaceMode string `json:"workspace_mode"`
+		}{status.AI.Status(), status.workspaceMode(r)})
 	})
 
 	// AI 分析对话（SSE 流式推送步骤、证据表、图表与解读）
@@ -119,8 +120,8 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: "JSON 参数格式不合法"})
 			return
 		}
-		if req.Context.GameID <= 0 || strings.TrimSpace(req.Message) == "" {
-			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: "context.game_id 与 message 均为必填"})
+		if err := req.Validate(); err != nil {
+			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: err.Error()})
 			return
 		}
 		if err := query.CheckGameAccess(principalFrom(r), req.Context.GameID); err != nil {
@@ -225,7 +226,7 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		data, err := status.Query.GetRealtimeOverview(r.Context(), f, dateStr)
+		data, err := status.Query.GetRealtimeOverview(r.Context(), f, dateStr, strings.TrimSpace(r.URL.Query().Get("compare")))
 		if err != nil {
 			writeErr(w, r, err)
 			return

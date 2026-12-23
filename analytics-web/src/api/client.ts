@@ -110,9 +110,9 @@ export const analyticsApi = {
     if (params.env) q.env = params.env
     return unwrap<FilterOptionsPayload>(client.get('/v1/meta/filters', { params: q }))
   },
-  getRealtimeOverview: (filter: CommonFilter & { date: string }) =>
+  getRealtimeOverview: (filter: CommonFilter & { date: string; compare: RealtimeCompareType }) =>
     unwrap<RealtimeOverviewPayload>(client.get('/v1/realtime/overview', {
-      params: { ...buildFilterParams(filter), date: filter.date }
+      params: { ...buildFilterParams(filter), date: filter.date, compare: filter.compare }
     })),
   getRealtimeTrend: (filter: CommonFilter & { date: string; compare: RealtimeCompareType }) =>
     unwrap<RealtimeTrendPayload>(client.get('/v1/realtime/trend', {
@@ -258,6 +258,8 @@ export const analyticsApi = {
   })),
   downloadExportCSV: async (filter: CommonFilter & {
     report: ExportReportType
+    start_month?: string
+    end_month?: string
     start_date?: string
     end_date?: string
     cohort_type?: CohortType
@@ -274,6 +276,8 @@ export const analyticsApi = {
       ...buildFilterParams(filter),
       report: filter.report
     }
+    if (filter.start_month) params.start_month = filter.start_month
+    if (filter.end_month) params.end_month = filter.end_month
     if (filter.start_date) params.start_date = filter.start_date
     if (filter.end_date) params.end_date = filter.end_date
     if (filter.cohort_type) params.cohort_type = filter.cohort_type

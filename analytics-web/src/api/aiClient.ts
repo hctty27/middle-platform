@@ -1,7 +1,10 @@
 import { apiBaseUrl, buildAuthHeaders, clearAuth } from '../auth/authStore'
 import type { GlobalContextState } from '../types/analytics'
 
+export type WorkspaceMode = 'disabled' | 'shared' | 'personal'
+
 export interface AiStatusPayload {
+  workspace_mode: WorkspaceMode
   enabled: boolean
   configured: boolean
   model: string
@@ -21,6 +24,7 @@ export interface AiToolEvidence {
   title: string
   source_type?: 'standard_api' | 'semantic_sql'
   sql?: string
+  original_sql?: string
   params?: Record<string, unknown>
   duration_ms?: number
   row_count?: number
@@ -50,11 +54,12 @@ export interface AiStreamHandlers {
   onError?: (data: { message: string }) => void
 }
 
-export async function getAiStatus(): Promise<AiStatusPayload> {
+export async function getAiStatus(signal?: AbortSignal): Promise<AiStatusPayload> {
   const path = '/api/analytics/v1/ai/status'
   const url = `${apiBaseUrl()}/v1/ai/status`
   const headers = await buildAuthHeaders({ method: 'GET', path, query: '', body: '' })
-  const res = await fetch(url, { method: 'GET', headers })
+  const res = await fetch(url, { method: 'GET', headers, signal })
+  signal?.throwIfAborted()
   if (res.status === 401) {
     clearAuth()
     throw new Error('鉴权失败，请重新输入访问密钥')
@@ -63,7 +68,9 @@ export async function getAiStatus(): Promise<AiStatusPayload> {
   if (!res.ok || json.code !== 0) {
     throw new Error(json.message || '获取 AI 状态失败')
   }
-  return json.data
+  // 老服务未声明工作区隔离模式时，不允许读写历史或钉选。
+  const mode = json.data.workspace_mode
+  return { ...json.data, workspace_mode: mode === 'personal' || mode === 'shared' ? mode : 'disabled' }
 }
 
 export async function streamAiChat(
@@ -100,6 +107,7 @@ export async function streamAiChat(
     body,
     signal
   })
+  signal?.throwIfAborted()
 
   if (res.status === 401) {
     clearAuth()
@@ -124,12 +132,14 @@ export async function streamAiChat(
   let buffer = ''
 
   const dispatch = (eventName: string, rawData: string) => {
-    if (!rawData) return
     let parsed: unknown
     try {
       parsed = JSON.parse(rawData)
     } catch {
-      return
+      throw new Error('流式响应格式异常，生成未完成')
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('流式响应格式异常，生成未完成')
     }
     switch (eventName) {
       case 'status':
@@ -147,29 +157,43 @@ export async function streamAiChat(
       case 'delta':
         handlers.onDelta?.(parsed as { content: string })
         break
-      case 'done':
-        handlers.onDone?.(parsed as { total_steps: number; duration_ms: number; max_steps?: boolean })
-        break
-      case 'error':
-        handlers.onError?.(parsed as { message: string })
-        break
+      case 'done': {
+        const data = parsed as { total_steps: number; duration_ms: number; max_steps?: boolean }
+        if (!Number.isFinite(data.duration_ms) || !Number.isFinite(data.total_steps)) {
+          throw new Error('流式结束事件无效，生成未完成')
+        }
+        handlers.onDone?.(data)
+        return true
+      }
+      case 'error': {
+        const message = (parsed as { message?: string }).message || '生成未完成'
+        handlers.onError?.({ message })
+        throw new Error(message)
+      }
     }
+    return false
   }
 
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done) break
-    buffer += decoder.decode(value, { stream: true })
-    const blocks = buffer.split(/\r?\n\r?\n/)
-    buffer = blocks.pop() ?? ''
-    for (const block of blocks) {
-      let eventName = 'message'
-      const dataLines: string[] = []
-      for (const line of block.split(/\r?\n/)) {
-        if (line.startsWith('event:')) eventName = line.slice(6).trim()
-        else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim())
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      signal?.throwIfAborted()
+      if (done) throw new Error('流式响应提前结束，未收到 done 事件，生成未完成')
+      buffer += decoder.decode(value, { stream: true })
+      const blocks = buffer.split(/\r?\n\r?\n/)
+      buffer = blocks.pop() ?? ''
+      for (const block of blocks) {
+        let eventName = 'message'
+        const dataLines: string[] = []
+        for (const line of block.split(/\r?\n/)) {
+          if (line.startsWith('event:')) eventName = line.slice(6).trim()
+          else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim())
+        }
+        signal?.throwIfAborted()
+        if (dataLines.length && dispatch(eventName, dataLines.join('\n'))) return
       }
-      if (dataLines.length) dispatch(eventName, dataLines.join('\n'))
     }
+  } finally {
+    void reader.cancel().catch(() => {})
   }
 }

@@ -60,10 +60,10 @@ type Auth struct {
 	AdminSecret string `yaml:"adminSecret"`
 }
 
-// AI 定义 OpenAI 兼容协议的大模型配置骨架（默认关闭，阶段 R2 启用）。
 // Workspace 定义钉选看板与 AI 对话历史可选的独立可写 MySQL 连接（留空复用 database.dsn）。
 type Workspace struct {
-	DSN string `yaml:"dsn"`
+	AllowSharedHMAC bool   `yaml:"allowSharedHmac"`
+	DSN             string `yaml:"dsn"`
 }
 
 type AI struct {
@@ -158,6 +158,13 @@ func Load(path string) (Config, error) {
 			return Config{}, errors.New("ANALYTICS_ORDER_SYNC_ENABLED 配置不合法")
 		}
 		cfg.OrderSync.Enabled = parsed
+	}
+	if v, ok := os.LookupEnv("ANALYTICS_WORKSPACE_ALLOW_SHARED_HMAC"); ok {
+		parsed, err := strconv.ParseBool(v)
+		if err != nil {
+			return Config{}, errors.New("ANALYTICS_WORKSPACE_ALLOW_SHARED_HMAC 配置不合法")
+		}
+		cfg.Workspace.AllowSharedHMAC = parsed
 	}
 	if v, ok := os.LookupEnv("ANALYTICS_AI_ENABLED"); ok {
 		parsed, err := strconv.ParseBool(v)

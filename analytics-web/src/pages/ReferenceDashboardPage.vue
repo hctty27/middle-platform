@@ -72,11 +72,14 @@ defineExpose({ reload, setTab: (tab: ReferenceTabKey) => { activeTab.value = tab
       </div>
       <div class="aw-toolbar">
         <span style="font-size: 12px; color: var(--aw-ink-3);">确定性 SQL · 稳定对账坐标</span>
-        <el-button size="small" type="primary" plain @click="askAiDeepDive">让 AI 深挖</el-button>
+        <el-button size="small" type="primary" plain :disabled="!authenticated || !ctx.gameId" @click="askAiDeepDive">让 AI 深挖</el-button>
       </div>
     </div>
 
-    <RealtimeTab v-if="activeTab === 'realtime'" ref="rtRef" :ctx="ctx" :authenticated="authenticated" />
+    <div v-if="!authenticated || !ctx.gameId" class="aw-panel-sub" role="status">
+      {{ authenticated ? '请先在顶部选择游戏' : '请先连接分析服务' }}
+    </div>
+    <RealtimeTab v-else-if="activeTab === 'realtime'" ref="rtRef" :ctx="ctx" :authenticated="authenticated" />
     <OverviewTab v-else-if="activeTab === 'overview'" ref="overviewRef" :ctx="ctx" :authenticated="authenticated" />
     <RetentionTab v-else-if="activeTab === 'retention'" ref="retentionRef" :ctx="ctx" :authenticated="authenticated" />
     <LtvTab v-else-if="activeTab === 'ltv'" ref="ltvRef" :ctx="ctx" :authenticated="authenticated" />
@@ -84,3 +87,12 @@ defineExpose({ reload, setTab: (tab: ReferenceTabKey) => { activeTab.value = tab
     <BehaviorTab v-else ref="behaviorRef" :ctx="ctx" :authenticated="authenticated" />
   </div>
 </template>
+
+<style scoped>
+:deep(.aw-reference-error) {
+  padding: 10px 14px;
+  color: var(--aw-danger);
+  background: var(--aw-danger-soft);
+  border-radius: var(--aw-radius);
+}
+</style>

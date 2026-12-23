@@ -13,6 +13,8 @@ const showTable = ref(false)
 const isStandard = computed(() => props.evidence.source_type === 'standard_api')
 const columns = computed(() => props.evidence.columns ?? [])
 const rows = computed(() => props.evidence.rows ?? [])
+// 旧版历史只保存前 60 行，row_count 和 truncated 仍沿用查询结果。
+const partialSnapshot = computed(() => rows.value.length < (props.evidence.row_count ?? 0))
 const hasSQLOrParams = computed(() => Boolean(props.evidence.sql || (props.evidence.params && Object.keys(props.evidence.params).length)))
 
 function copySQL() {
@@ -51,9 +53,11 @@ function exportCSV() {
         <span v-if="evidence.duration_ms !== undefined" style="font-size: 11.5px; color: var(--aw-ink-3);">
           {{ evidence.duration_ms }}ms
         </span>
-        <span v-if="evidence.row_count !== undefined && !evidence.error" style="font-size: 11.5px; color: var(--aw-ink-3);">
+        <span v-if="partialSnapshot" style="font-size: 12px; color: var(--aw-warn);">历史快照已截断，仅保留 {{ rows.length }} / {{ evidence.row_count }} 行</span>
+        <span v-else-if="evidence.row_count !== undefined && !evidence.error" style="font-size: 11.5px; color: var(--aw-ink-3);">
           {{ evidence.row_count }} 行{{ evidence.truncated ? '（已截断）' : '' }}
         </span>
+        <span v-if="allowPin && evidence.source_type === 'semantic_sql'" style="font-size: 12px; color: var(--aw-warn);">钉选后固定 SQL 筛选</span>
       </div>
       <div class="aw-toolbar" style="gap: 4px;">
         <el-button v-if="hasSQLOrParams" size="small" link @click="showDetails = !showDetails">
@@ -62,7 +66,7 @@ function exportCSV() {
         <el-button v-if="rows.length" size="small" link @click="showTable = !showTable">
           {{ showTable ? '隐藏明细表' : '查看明细表' }}
         </el-button>
-        <el-button v-if="rows.length" size="small" link type="primary" @click="exportCSV">导出 CSV</el-button>
+        <el-button v-if="rows.length" size="small" link type="primary" @click="exportCSV">{{ partialSnapshot ? `仅导出快照 ${rows.length} 行` : '导出 CSV' }}</el-button>
         <el-button v-if="allowPin && rows.length && !evidence.error && evidence.source_type" size="small" link type="success" @click="emit('pin', evidence)">
           钉选到看板
         </el-button>

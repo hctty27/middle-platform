@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { getAiStatus, type WorkspaceMode } from '../api/aiClient'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { workspaceApi, type PinnedCard, type PinnedRunResult } from '../api/workspaceClient'
 import type { GlobalContextState } from '../types/analytics'
@@ -27,37 +28,69 @@ const showTableMap = ref<Record<number, boolean>>({})
 
 const hasCards = computed(() => cards.value.length > 0)
 
+const workspaceMode = ref<WorkspaceMode>()
+let boardCtrl: AbortController | undefined
+const runs = new Map<number, AbortController>()
+
+function cancelBoard() {
+  boardCtrl?.abort()
+  for (const ctrl of runs.values()) ctrl.abort()
+  runs.clear()
+}
+
 async function loadCards() {
-  if (!props.authenticated || !props.ctx.gameId) return
-  loading.value = true
+  cancelBoard()
+  cards.value = []
+  runResults.value = {}
+  runningMap.value = {}
+  errMap.value = {}
+  showSqlMap.value = {}
+  showTableMap.value = {}
+  workspaceMode.value = undefined
   initError.value = ''
+  loading.value = false
+  const gameId = props.ctx.gameId
+  if (!props.authenticated || !gameId) return
+  boardCtrl = new AbortController()
+  const { signal } = boardCtrl
+  loading.value = true
   try {
-    const res = await workspaceApi.listPinned(props.ctx.gameId)
-    cards.value = res.items ?? []
+    const status = await getAiStatus(signal)
+    if (signal.aborted) return
+    workspaceMode.value = status.workspace_mode
+    if (workspaceMode.value === 'disabled') return
+    const res = await workspaceApi.listPinned(gameId, signal)
+    if (signal.aborted) return
+    cards.value = (res.items ?? []).filter(card => card.game_id === gameId)
     void refreshAll()
   } catch (err) {
-    const msg = err instanceof Error ? err.message : '加载钉选看板失败'
-    if (msg.includes('V0046') || msg.includes('尚未初始化')) {
-      initError.value = msg
-    } else {
-      ElMessage.error(msg)
-    }
-    cards.value = []
+    if (!signal.aborted) initError.value = err instanceof Error ? err.message : '加载钉选看板失败'
   } finally {
-    loading.value = false
+    if (!signal.aborted) loading.value = false
   }
 }
 
 async function runCard(card: PinnedCard) {
-  runningMap.value[card.id] = true
-  errMap.value[card.id] = ''
+  if (!cards.value.includes(card) || card.game_id !== props.ctx.gameId) return
+  const id = card.id
+  runs.get(id)?.abort()
+  const ctrl = new AbortController()
+  runs.set(id, ctrl)
+  delete runResults.value[id]
+  runningMap.value[id] = true
+  errMap.value[id] = ''
   try {
-    const res = await workspaceApi.runPinned(card.id, props.ctx)
-    runResults.value[card.id] = res
+    const res = await workspaceApi.runPinned(id, props.ctx, ctrl.signal)
+    if (ctrl.signal.aborted) return
+    if (res.card.id !== id || res.card.game_id !== props.ctx.gameId) throw new Error('返回结果与当前卡片不匹配')
+    runResults.value[id] = res
   } catch (err) {
-    errMap.value[card.id] = err instanceof Error ? err.message : '执行卡片失败'
+    if (!ctrl.signal.aborted) errMap.value[id] = err instanceof Error ? err.message : '执行卡片失败'
   } finally {
-    runningMap.value[card.id] = false
+    if (!ctrl.signal.aborted) {
+      runs.delete(id)
+      runningMap.value[id] = false
+    }
   }
 }
 
@@ -66,6 +99,8 @@ async function refreshAll() {
 }
 
 async function removeCard(card: PinnedCard) {
+  const signal = boardCtrl?.signal
+  if (!signal || signal.aborted) return
   try {
     await ElMessageBox.confirm(`确认删除钉选卡片「${card.title}」？`, '删除确认', {
       type: 'warning',
@@ -76,12 +111,16 @@ async function removeCard(card: PinnedCard) {
     return
   }
   try {
-    await workspaceApi.deletePinned(card.id)
+    if (signal.aborted || props.ctx.gameId !== card.game_id) return
+    await workspaceApi.deletePinned(card.id, card.game_id, signal)
+    if (signal.aborted) return
+    runs.get(card.id)?.abort()
+    runs.delete(card.id)
     cards.value = cards.value.filter(c => c.id !== card.id)
     delete runResults.value[card.id]
     ElMessage.success('已删除')
   } catch (err) {
-    ElMessage.error(err instanceof Error ? err.message : '删除失败')
+    if (!signal.aborted) ElMessage.error(err instanceof Error ? err.message : '删除失败')
   }
 }
 
@@ -101,8 +140,13 @@ function exportCardCSV(card: PinnedCard) {
   saveBlob(new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' }), `pinned_${card.id}_${card.tool_name}.csv`)
 }
 
-watch(() => [props.authenticated, props.ctx.gameId], () => { void loadCards() })
-onMounted(() => { void loadCards() })
+watch([() => props.authenticated, () => props.ctx.gameId], loadCards, { immediate: true })
+watch(() => [props.ctx.env, props.ctx.dateRange, props.ctx.channelAppIds, props.ctx.serverIds], () => {
+  for (const card of cards.value) {
+    if (card.source_type === 'standard_api') void runCard(card)
+  }
+}, { deep: true })
+onBeforeUnmount(cancelBoard)
 
 defineExpose({ reload: loadCards, refreshAll })
 </script>
@@ -111,9 +155,10 @@ defineExpose({ reload: loadCards, refreshAll })
   <div style="display: flex; flex-direction: column; gap: 12px;">
     <div class="aw-toolbar" style="justify-content: space-between;">
       <div>
-        <span style="font-weight: 600; color: var(--aw-ink);">我的钉选看板</span>
-        <span style="font-size: 12px; color: var(--aw-ink-3); margin-left: 8px;">
-          按顶部全局筛选范围重跑，不消耗大模型 Token
+        <span style="font-weight: 600; color: var(--aw-ink);">钉选看板</span>
+        <span v-if="workspaceMode === 'shared'" style="font-size: 12px; color: var(--aw-warn); margin-left: 8px;">共享工作区：同一密钥用户可查看和删除卡片</span>
+        <span v-if="hasCards" style="font-size: 12px; color: var(--aw-ink-3); margin-left: 8px;">
+          标准卡跟随顶部筛选，SQL 卡保留原查询条件；刷新不消耗大模型 Token
         </span>
       </div>
       <div class="aw-toolbar">
@@ -123,19 +168,22 @@ defineExpose({ reload: loadCards, refreshAll })
     </div>
 
     <section v-if="initError" class="aw-panel">
-      <div class="aw-panel-head"><div class="aw-panel-title">工作区持久化表尚未初始化</div></div>
-      <div class="aw-panel-body" style="color: var(--aw-ink-2); line-height: 1.65;">
-        <div>{{ initError }}</div>
-        <div style="margin-top: 6px; font-size: 12px; color: var(--aw-ink-3);">
-          在 MySQL <span class="aw-mono">config_center</span> 库执行 <span class="aw-mono">db/incremental/V0046__analytics_workspace.sql</span> 后刷新页面即可启用钉选看板与 AI 历史会话。
-        </div>
+      <div class="aw-panel-head"><div class="aw-panel-title">加载钉选看板失败</div></div>
+      <div class="aw-panel-body" role="alert">
+        {{ initError }}
+        <el-button size="small" link type="primary" @click="loadCards">重试</el-button>
       </div>
     </section>
+    <section v-else-if="workspaceMode === 'disabled'" class="aw-panel">
+      <div class="aw-panel-head"><div class="aw-panel-title">工作区已禁用</div></div>
+      <div class="aw-panel-body">当前连接不可保存历史或钉选卡片。仍可在 AI 工作台对话并下载记录。</div>
+    </section>
+    <div v-else-if="!ctx.gameId">请先选择游戏</div>
 
     <section v-else-if="!loading && !hasCards" class="aw-panel" style="max-width: 720px; width: 100%; margin: 20px auto;">
       <div class="aw-panel-head"><div class="aw-panel-title">暂无钉选卡片</div></div>
       <div class="aw-panel-body" style="display: flex; flex-direction: column; gap: 10px; color: var(--aw-ink-2);">
-        <div>在「AI 分析工作台」得到验证过的数据卡片或 SQL 结果后，点击证据栏上的「钉选到看板」，即可固化在这里随时按新日期一键重跑。</div>
+        <div>在「AI 分析工作台」得到验证过的数据卡片或 SQL 结果后，点击证据栏上的「钉选到看板」，即可在此重跑。标准卡随顶部筛选更新，SQL 卡固定原查询条件。</div>
         <div><el-button type="primary" plain @click="emit('go-ai')">前往 AI 分析工作台</el-button></div>
       </div>
     </section>
@@ -146,7 +194,8 @@ defineExpose({ reload: loadCards, refreshAll })
           <div>
             <div class="aw-panel-title">{{ card.title }}</div>
             <div class="aw-panel-sub">
-              {{ card.source_type === 'standard_api' ? '标准坐标系 API' : '只读语义视图 SQL' }}
+              <span v-if="card.source_type === 'standard_api'">标准 API · 跟随顶部筛选</span>
+              <strong v-else style="color: var(--aw-warn);">SQL · 固定查询条件，不随顶部筛选变化</strong>
               <span v-if="card.description"> · {{ card.description }}</span>
             </div>
           </div>
@@ -194,8 +243,8 @@ defineExpose({ reload: loadCards, refreshAll })
               show-overflow-tooltip
             />
           </el-table>
-          <div v-else-if="!runningMap[card.id] && !errMap[card.id]" style="color: var(--aw-ink-3); font-size: 12px;">
-            当前筛选条件下暂无数据
+          <div v-else-if="!runningMap[card.id] && !errMap[card.id] && !runResults[card.id]?.artifact?.rows?.length" style="color: var(--aw-ink-3); font-size: 12px;">
+            当前查询条件下暂无数据
           </div>
         </div>
       </section>

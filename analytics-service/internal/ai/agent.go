@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"hitall.com/middle-platform/analytics-service/internal/auth"
 	"hitall.com/middle-platform/analytics-service/internal/meta"
@@ -153,21 +155,30 @@ func toolTitle(name string) string {
 	}
 }
 
-// RunChatStream 执行多轮 Tool-Calling Agent Loop 并实时推送 SSE 事件。
-func (s *Service) RunChatStream(ctx context.Context, principal auth.Principal, req ChatRequest, emit EventEmitter) error {
-	if s == nil || !s.cfg.Enabled || s.llm == nil {
-		return ErrNotEnabled
-	}
+func (req ChatRequest) Validate() error {
 	msg := strings.TrimSpace(req.Message)
 	if msg == "" {
 		return fmt.Errorf("提问内容不能为空")
 	}
-	if len(msg) > 4000 {
+	if utf8.RuneCountInString(msg) > 4000 {
 		return fmt.Errorf("提问内容过长（最多 4000 字符）")
 	}
 	if req.Context.GameID <= 0 {
 		return fmt.Errorf("缺少有效的 game_id")
 	}
+
+	return nil
+}
+
+// RunChatStream 执行多轮 Tool-Calling Agent Loop 并实时推送 SSE 事件。
+func (s *Service) RunChatStream(ctx context.Context, principal auth.Principal, req ChatRequest, emit EventEmitter) error {
+	if s == nil || !s.cfg.Enabled || s.llm == nil {
+		return ErrNotEnabled
+	}
+	if err := req.Validate(); err != nil {
+		return err
+	}
+	msg := strings.TrimSpace(req.Message)
 
 	started := time.Now()
 	gameName := ""
@@ -191,14 +202,18 @@ func (s *Service) RunChatStream(ctx context.Context, principal auth.Principal, r
 		if content == "" || (role != "user" && role != "assistant") {
 			continue
 		}
-		if len(content) > 2000 {
-			content = content[:2000]
+		if utf8.RuneCountInString(content) > 2000 {
+			content = string([]rune(content)[:2000])
 		}
 		messages = append(messages, ChatMessage{Role: role, Content: content})
 	}
 	messages = append(messages, ChatMessage{Role: "user", Content: msg})
 
 	tools := toolDefinitions()
+	if s.sqlExec == nil {
+		tools = slices.DeleteFunc(tools, func(t ToolDefinition) bool { return t.Function.Name == "query_semantic_sql" })
+		messages[0].Content += "\n当前未启用自定义 SQL；仅使用可用的标准工具。"
+	}
 	maxSteps := s.cfg.MaxSteps
 	if maxSteps <= 0 {
 		maxSteps = 6
@@ -219,11 +234,13 @@ func (s *Service) RunChatStream(ctx context.Context, principal auth.Principal, r
 
 	for step := 1; step <= maxSteps; step++ {
 		stepsUsed = step
-		_ = emit("status", map[string]any{
+		if err := emit("status", map[string]any{
 			"step":    step,
 			"phase":   "thinking",
 			"message": fmt.Sprintf("第 %d 步：正在分析问题并规划查询...", step),
-		})
+		}); err != nil {
+			return err
+		}
 
 		resp, err := s.llm.ChatStream(ctx, ChatCompletionRequest{
 			Model:       s.cfg.Model,
@@ -242,11 +259,10 @@ func (s *Service) RunChatStream(ctx context.Context, principal auth.Principal, r
 		}
 
 		if len(resp.ToolCalls) == 0 {
-			_ = emit("done", map[string]any{
+			return emit("done", map[string]any{
 				"total_steps": stepsUsed,
 				"duration_ms": time.Since(started).Milliseconds(),
 			})
-			return nil
 		}
 
 		messages = append(messages, ChatMessage{
@@ -257,20 +273,24 @@ func (s *Service) RunChatStream(ctx context.Context, principal auth.Principal, r
 
 		for _, call := range resp.ToolCalls {
 			title := toolTitle(call.Function.Name)
-			_ = emit("tool_start", map[string]any{
+			if err := emit("tool_start", map[string]any{
 				"call_id":   call.ID,
 				"tool_name": call.Function.Name,
 				"title":     title,
-			})
+			}); err != nil {
+				return err
+			}
 
 			if call.Function.Name == "query_semantic_sql" && sqlRetries >= maxSQLRetries {
 				errMsg := "只读 SQL 已达到最大重试次数（2 次），请改用更简洁的查询或向用户说明限制。"
-				_ = emit("tool_result", map[string]any{
+				if err := emit("tool_result", map[string]any{
 					"call_id":   call.ID,
 					"tool_name": call.Function.Name,
 					"title":     title,
 					"error":     errMsg,
-				})
+				}); err != nil {
+					return err
+				}
 				messages = append(messages, ChatMessage{
 					Role:       "tool",
 					ToolCallID: call.ID,
@@ -294,34 +314,46 @@ func (s *Service) RunChatStream(ctx context.Context, principal auth.Principal, r
 					errPayload["sql"] = art.SQL
 					errPayload["duration_ms"] = art.DurationMs
 				}
-				_ = emit("tool_result", errPayload)
+				if err := emit("tool_result", errPayload); err != nil {
+					return err
+				}
+				// 数据库错误可能带出处理失败的行值，不能用作模型输入。
+				modelErr := toolErr.Error()
+				if call.Function.Name == "query_semantic_sql" && !errors.Is(toolErr, sqlguard.ErrSQLRejected) {
+					modelErr = "只读查询执行失败，请核对视图、字段及类型或改用标准工具"
+				}
 				messages = append(messages, ChatMessage{
 					Role:       "tool",
 					ToolCallID: call.ID,
 					Name:       call.Function.Name,
-					Content:    fmt.Sprintf(`{"error":%q}`, toolErr.Error()),
+					Content:    mustJSON(map[string]string{"error": modelErr}),
 				})
 				continue
 			}
 
 			if art != nil {
-				_ = emit("tool_result", map[string]any{
-					"call_id":     call.ID,
-					"artifact_id": art.ArtifactID,
-					"tool_name":   art.ToolName,
-					"title":       art.Title,
-					"source_type": art.SourceType,
-					"sql":         art.SQL,
-					"params":      art.Params,
-					"duration_ms": art.DurationMs,
-					"row_count":   art.RowCount,
-					"truncated":   art.Truncated,
-					"columns":     art.Columns,
-					"rows":        art.Rows,
-				})
+				if err := emit("tool_result", map[string]any{
+					"call_id":      call.ID,
+					"artifact_id":  art.ArtifactID,
+					"tool_name":    art.ToolName,
+					"title":        art.Title,
+					"source_type":  art.SourceType,
+					"sql":          art.SQL,
+					"original_sql": art.OriginalSQL,
+					"params":       art.Params,
+					"duration_ms":  art.DurationMs,
+					"row_count":    art.RowCount,
+					"truncated":    art.Truncated,
+					"columns":      art.Columns,
+					"rows":         art.Rows,
+				}); err != nil {
+					return err
+				}
 			}
 			if chart != nil {
-				_ = emit("chart", chart)
+				if err := emit("chart", chart); err != nil {
+					return err
+				}
 			}
 			messages = append(messages, ChatMessage{
 				Role:       "tool",
@@ -332,12 +364,9 @@ func (s *Service) RunChatStream(ctx context.Context, principal auth.Principal, r
 		}
 	}
 
-	_ = emit("done", map[string]any{
-		"total_steps": stepsUsed,
-		"duration_ms": time.Since(started).Milliseconds(),
-		"max_steps":   true,
-	})
-	return nil
+	err := errors.New("已达到分析步骤上限，回答未完成，请缩小提问范围后重试")
+	_ = emit("error", map[string]any{"message": err.Error()})
+	return err
 }
 
 // PinnedChartMeta 描述钉选卡片绑定的图表配置。
@@ -349,7 +378,7 @@ type PinnedChartMeta struct {
 	YLabels   []string `json:"y_labels"`
 }
 
-// RunPinnedTool 使用当前全局筛选上下文重跑一张钉选卡片（不消耗大模型 token）。
+// RunPinnedTool 只对标准报表绑定全局筛选；SQL 卡片固定原查询条件，重新校验游戏权限。
 func (s *Service) RunPinnedTool(
 	ctx context.Context,
 	principal auth.Principal,
@@ -375,7 +404,10 @@ func (s *Service) RunPinnedTool(
 	var call ToolCall
 	call.ID = "pinned_run"
 	call.Type = "function"
-	if sourceType == "semantic_sql" || toolName == "query_semantic_sql" {
+	if (sourceType == "semantic_sql") != (toolName == "query_semantic_sql") {
+		return nil, nil, &query.BadRequestError{Msg: "钉选类型与工具不匹配，请重新钉选"}
+	}
+	if sourceType == "semantic_sql" {
 		argsBytes, _ := json.Marshal(map[string]any{"title": "钉选 SQL", "sql": sqlText})
 		call.Function = ToolCallFunction{Name: "query_semantic_sql", Arguments: string(argsBytes)}
 	} else {

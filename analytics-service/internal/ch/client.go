@@ -43,6 +43,14 @@ type Client struct {
 
 // Open 建立经严格校验的 ClickHouse Native 连接。
 func Open(dsn string, maxOpen, maxIdle int) (*Client, error) {
+	return open(dsn, maxOpen, maxIdle, false)
+}
+
+func OpenReadOnly(dsn string, maxOpen, maxIdle int) (*Client, error) {
+	return open(dsn, maxOpen, maxIdle, true)
+}
+
+func open(dsn string, maxOpen, maxIdle int, readOnly bool) (*Client, error) {
 	opts, err := clickhouse.ParseDSN(dsn)
 	if err != nil || !strings.HasPrefix(dsn, "clickhouse://") ||
 		opts.Protocol != clickhouse.Native || len(opts.Addr) == 0 || opts.Addr[0] == "" ||
@@ -54,7 +62,11 @@ func Open(dsn string, maxOpen, maxIdle int) (*Client, error) {
 	opts.MaxIdleConns = maxIdle
 	opts.ConnMaxLifetime = 10 * time.Minute
 	opts.Compression = &clickhouse.Compression{Method: clickhouse.CompressionLZ4}
-	opts.Settings = clickhouse.Settings{"max_execution_time": 60}
+	// readonly=1 的查询账户只能使用服务端配置的资源限制。
+	opts.Settings = nil
+	if !readOnly {
+		opts.Settings = clickhouse.Settings{"max_execution_time": 60}
+	}
 	conn, err := clickhouse.Open(opts)
 	if err != nil {
 		return nil, errors.New("初始化 ClickHouse 客户端失败")

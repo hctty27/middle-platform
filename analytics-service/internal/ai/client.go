@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"sort"
 	"strings"
 	"time"
 )
@@ -103,6 +102,7 @@ func NewOpenAIClient(baseURL, apiKey string, timeout time.Duration) *OpenAIClien
 }
 
 type sseChunk struct {
+	Usage   map[string]any `json:"usage"`
 	Choices []struct {
 		Delta struct {
 			Content          string `json:"content"`
@@ -161,6 +161,7 @@ func (c *OpenAIClient) ChatStream(ctx context.Context, req ChatCompletionRequest
 
 	var contentBuf strings.Builder
 	callsByIdx := map[int]*ToolCall{}
+	finished, done := "", false
 
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -172,17 +173,29 @@ func (c *OpenAIClient) ChatStream(ctx context.Context, req ChatCompletionRequest
 		}
 		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 		if data == "[DONE]" {
+			done = true
 			break
 		}
 		var chunk sseChunk
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
-			continue
+			return ChatCompletionResponse{}, errors.New("上游 AI 响应格式错误，回答未完成")
 		}
-		if chunk.Error != nil && chunk.Error.Message != "" {
+		if chunk.Error != nil {
 			return ChatCompletionResponse{}, fmt.Errorf("上游 AI 模型报错: %s", sanitizeUpstreamError(chunk.Error.Message, c.apiKey))
 		}
-		if len(chunk.Choices) == 0 {
+		if len(chunk.Choices) == 0 && chunk.Usage != nil {
 			continue
+		}
+		if len(chunk.Choices) != 1 || finished != "" {
+			return ChatCompletionResponse{}, errors.New("上游 AI 响应片段异常，回答未完成")
+		}
+		finished = chunk.Choices[0].FinishReason
+		switch finished {
+		case "", "stop", "tool_calls":
+		case "length":
+			return ChatCompletionResponse{}, errors.New("回答已达到模型输出长度上限，内容不完整")
+		default:
+			return ChatCompletionResponse{}, errors.New("上游模型未正常结束，回答不完整")
 		}
 		delta := chunk.Choices[0].Delta
 		if delta.Content != "" {
@@ -217,18 +230,20 @@ func (c *OpenAIClient) ChatStream(ctx context.Context, req ChatCompletionRequest
 		return ChatCompletionResponse{}, fmt.Errorf("读取 AI 流式响应失败: %w", err)
 	}
 
-	idxs := make([]int, 0, len(callsByIdx))
-	for idx := range callsByIdx {
-		idxs = append(idxs, idx)
+	if !done || finished == "" {
+		return ChatCompletionResponse{}, errors.New("上游 AI 流提前中断，回答未完成")
 	}
-	sort.Ints(idxs)
-	calls := make([]ToolCall, 0, len(idxs))
-	for _, idx := range idxs {
-		c := *callsByIdx[idx]
-		if c.ID == "" {
-			c.ID = fmt.Sprintf("call_%d", idx+1)
+	if (finished == "tool_calls") != (len(callsByIdx) > 0) || (finished == "stop" && strings.TrimSpace(contentBuf.String()) == "") {
+		return ChatCompletionResponse{}, errors.New("上游 AI 回答为空或工具调用不完整")
+	}
+	calls := make([]ToolCall, 0, len(callsByIdx))
+	for i := 0; i < len(callsByIdx); i++ {
+		call := callsByIdx[i]
+		var args map[string]any
+		if call == nil || call.Type != "function" || call.ID == "" || call.Function.Name == "" || json.Unmarshal([]byte(call.Function.Arguments), &args) != nil || args == nil {
+			return ChatCompletionResponse{}, errors.New("上游 AI 工具调用不完整，已停止执行")
 		}
-		calls = append(calls, c)
+		calls = append(calls, *call)
 	}
 
 	return ChatCompletionResponse{

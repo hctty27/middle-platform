@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"hitall.com/middle-platform/analytics-service/internal/query"
 	"hitall.com/middle-platform/analytics-service/internal/sqlguard"
 	"hitall.com/middle-platform/analytics-service/internal/workspace"
+	"hitall.com/middle-platform/shared/signature"
 )
 
 func writeWorkspaceErr(w http.ResponseWriter, r *http.Request, err error) {
@@ -31,95 +33,126 @@ func writeWorkspaceErr(w http.ResponseWriter, r *http.Request, err error) {
 	}
 }
 
-func subjectOf(r *http.Request) string {
-	p := principalFrom(r)
-	if strings.TrimSpace(p.Subject) != "" {
-		return strings.TrimSpace(p.Subject)
+func subjectOf(r *http.Request) string { return strings.TrimSpace(principalFrom(r).Subject) }
+
+func (s StatusProvider) workspaceMode(r *http.Request) string {
+	if subjectOf(r) == "" || s.Workspace == nil {
+		return "disabled"
 	}
-	return "default-operator"
+	if s.AuthMode == "hmac" {
+		if !s.AllowSharedHMAC {
+			return "disabled"
+		}
+		return "shared"
+	}
+	return "personal"
+}
+
+func workspaceGame(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	gameID, err := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("game_id")), 10, 64)
+	if err != nil || gameID <= 0 {
+		writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: "game_id 必须为正整数"})
+		return 0, false
+	}
+	if err := query.CheckGameAccess(principalFrom(r), gameID); err != nil {
+		writeErr(w, r, err)
+		return 0, false
+	}
+	return gameID, true
+}
+
+// CSV 和 ZIP 可能在写出多行后才收到查询错误，附件头必须等生成结束再发送。
+func serveExport(w http.ResponseWriter, r *http.Request, filename, mime string, generate func(io.Writer) error) {
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+	file, err := os.CreateTemp("", "analytics-export-*")
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	defer os.Remove(file.Name())
+	defer file.Close()
+	if err := generate(file); err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	size, err := file.Seek(0, io.SeekEnd)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", mime)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	w.Header().Set("Access-Control-Expose-Headers", "Content-Disposition")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+	if _, err := io.CopyN(w, file, size); err != nil {
+		slog.Warn("导出传输中断", "error", err)
+		panic(http.ErrAbortHandler)
+	}
 }
 
 func registerR3Routes(mux *http.ServeMux, status StatusProvider, requireQuery func(http.ResponseWriter) bool) {
-	// 1. 明细底表流式 CSV 导出（基于 4 张只读语义视图）
-	mux.HandleFunc("GET /api/analytics/v1/export/raw", func(w http.ResponseWriter, r *http.Request) {
+	export := func(w http.ResponseWriter, r *http.Request) {
 		if !requireQuery(w) {
 			return
 		}
 		q := r.URL.Query()
+		f, err := query.ParseFilter(q, true)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		if err := query.CheckGameAccess(principalFrom(r), f.GameID); err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		now := time.Now().In(ch.ShanghaiLoc)
+		sd, ed, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 14, now)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		if err := query.ValidateRawDateSpan(sd, ed); err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		suffix := fmt.Sprintf("g%d_%s_%s_%s", f.GameID, sd, ed, now.Format("20060102_150405"))
+		if r.URL.Path == "/api/analytics/v1/export/ai-bundle" {
+			serveExport(w, r, "ai_bundle_"+suffix+".zip", "application/zip", func(out io.Writer) error {
+				return status.Query.WriteAIBundleZip(r.Context(), out, f, sd, ed)
+			})
+			return
+		}
 		table, err := query.ParseRawTable(q.Get("table"))
 		if err != nil {
 			writeErr(w, r, err)
 			return
 		}
-		f, err := query.ParseFilter(q, true)
-		if err != nil {
-			writeErr(w, r, err)
-			return
-		}
-		if err := query.CheckGameAccess(principalFrom(r), f.GameID); err != nil {
-			writeErr(w, r, err)
-			return
-		}
-		now := time.Now().In(ch.ShanghaiLoc)
-		sd, ed, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 14, now)
-		if err != nil {
-			writeErr(w, r, err)
-			return
-		}
-		rc := http.NewResponseController(w)
-		_ = rc.SetWriteDeadline(time.Time{})
-		filename := fmt.Sprintf("raw_%s_g%d_%s_%s_%s.csv", table, f.GameID, sd, ed, now.Format("20060102_150405"))
-		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-		w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
-		w.Header().Set("Access-Control-Expose-Headers", "Content-Disposition")
-		w.WriteHeader(http.StatusOK)
-		if _, _, err := status.Query.StreamRawTableCSV(r.Context(), w, f, table, sd, ed, query.DefaultRawExportMaxRows); err != nil {
-			slog.Error("流式导出明细底表失败", "table", table, "game_id", f.GameID, "error", err)
-		}
-	})
+		serveExport(w, r, "raw_"+table+"_"+suffix+".csv", "text/csv; charset=utf-8", func(out io.Writer) error {
+			_, _, err := status.Query.StreamRawTableCSV(r.Context(), out, f, table, sd, ed, query.DefaultRawExportMaxRows)
+			return err
+		})
+	}
+	mux.HandleFunc("GET /api/analytics/v1/export/raw", export)
+	mux.HandleFunc("GET /api/analytics/v1/export/ai-bundle", export)
 
-	// 2. 一键导出 AI-Ready 分析包（.zip：4 张明细 CSV + 含对账基准值的 DATA_GUIDE.md）
-	mux.HandleFunc("GET /api/analytics/v1/export/ai-bundle", func(w http.ResponseWriter, r *http.Request) {
-		if !requireQuery(w) {
+	ws := http.NewServeMux()
+	mux.HandleFunc("/api/analytics/v1/workspace/", func(w http.ResponseWriter, r *http.Request) {
+		if status.workspaceMode(r) == "disabled" {
+			writeJSON(w, http.StatusServiceUnavailable, apiResponse{Code: http.StatusServiceUnavailable, Message: "工作区未启用，使用共享密钥时须显式允许共享工作区"})
 			return
 		}
-		q := r.URL.Query()
-		f, err := query.ParseFilter(q, true)
-		if err != nil {
-			writeErr(w, r, err)
-			return
-		}
-		if err := query.CheckGameAccess(principalFrom(r), f.GameID); err != nil {
-			writeErr(w, r, err)
-			return
-		}
-		now := time.Now().In(ch.ShanghaiLoc)
-		sd, ed, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 14, now)
-		if err != nil {
-			writeErr(w, r, err)
-			return
-		}
-		rc := http.NewResponseController(w)
-		_ = rc.SetWriteDeadline(time.Time{})
-		filename := fmt.Sprintf("ai_bundle_g%d_%s_%s_%s.zip", f.GameID, sd, ed, now.Format("20060102_150405"))
-		w.Header().Set("Content-Type", "application/zip")
-		w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
-		w.Header().Set("Access-Control-Expose-Headers", "Content-Disposition")
-		w.WriteHeader(http.StatusOK)
-		if err := status.Query.WriteAIBundleZip(r.Context(), w, f, sd, ed); err != nil {
-			slog.Error("导出 AI 分析包失败", "game_id", f.GameID, "error", err)
-		}
+		ws.ServeHTTP(w, r)
 	})
 
 	// 3. 钉选看板卡片 CRUD + 重跑
-	mux.HandleFunc("GET /api/analytics/v1/workspace/pinned", func(w http.ResponseWriter, r *http.Request) {
-		gameID, err := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("game_id")), 10, 64)
-		if err != nil || gameID <= 0 {
-			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: "game_id 必须为正整数"})
-			return
-		}
-		if err := query.CheckGameAccess(principalFrom(r), gameID); err != nil {
-			writeErr(w, r, err)
+	ws.HandleFunc("GET /api/analytics/v1/workspace/pinned", func(w http.ResponseWriter, r *http.Request) {
+		gameID, ok := workspaceGame(w, r)
+		if !ok {
 			return
 		}
 		cards, err := status.Workspace.ListPinned(r.Context(), subjectOf(r), gameID)
@@ -130,7 +163,7 @@ func registerR3Routes(mux *http.ServeMux, status StatusProvider, requireQuery fu
 		writeOK(w, map[string]any{"items": cards})
 	})
 
-	mux.HandleFunc("POST /api/analytics/v1/workspace/pinned", func(w http.ResponseWriter, r *http.Request) {
+	ws.HandleFunc("POST /api/analytics/v1/workspace/pinned", func(w http.ResponseWriter, r *http.Request) {
 		raw, err := io.ReadAll(io.LimitReader(r.Body, 256*1024+1))
 		if err != nil || len(raw) > 256*1024 {
 			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: "请求体过大或不可读"})
@@ -160,6 +193,10 @@ func registerR3Routes(mux *http.ServeMux, status StatusProvider, requireQuery fu
 			writeErr(w, r, err)
 			return
 		}
+		if (in.SourceType == "semantic_sql") != (in.ToolName == "query_semantic_sql") {
+			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: "卡片类型与工具不匹配"})
+			return
+		}
 		if in.SourceType == "semantic_sql" {
 			if _, _, err := sqlguard.ValidateAndRewrite(in.Payload.SQL, sqlguard.Scope{
 				GameID:         in.GameID,
@@ -185,39 +222,41 @@ func registerR3Routes(mux *http.ServeMux, status StatusProvider, requireQuery fu
 		writeOK(w, card)
 	})
 
-	mux.HandleFunc("DELETE /api/analytics/v1/workspace/pinned/{id}", func(w http.ResponseWriter, r *http.Request) {
+	ws.HandleFunc("DELETE /api/analytics/v1/workspace/pinned/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseUint(r.PathValue("id"), 10, 64)
 		if err != nil || id == 0 {
 			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: "卡片 ID 不合法"})
 			return
 		}
-		if err := status.Workspace.DeletePinned(r.Context(), subjectOf(r), id); err != nil {
+		gameID, ok := workspaceGame(w, r)
+		if !ok {
+			return
+		}
+		if err := status.Workspace.DeletePinned(r.Context(), subjectOf(r), gameID, id); err != nil {
 			writeWorkspaceErr(w, r, err)
 			return
 		}
 		writeOK(w, map[string]any{"deleted": true})
 	})
 
-	mux.HandleFunc("POST /api/analytics/v1/workspace/pinned/{id}/run", func(w http.ResponseWriter, r *http.Request) {
+	ws.HandleFunc("POST /api/analytics/v1/workspace/pinned/{id}/run", func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseUint(r.PathValue("id"), 10, 64)
 		if err != nil || id == 0 {
 			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: "卡片 ID 不合法"})
 			return
 		}
-		card, err := status.Workspace.GetPinned(r.Context(), subjectOf(r), id)
-		if err != nil {
-			writeWorkspaceErr(w, r, err)
-			return
-		}
 		var ctxIn ai.ChatContext
-		if r.Body != nil {
-			_ = json.NewDecoder(io.LimitReader(r.Body, 32*1024)).Decode(&ctxIn)
-		}
-		if ctxIn.GameID <= 0 {
-			ctxIn.GameID = card.GameID
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32*1024)).Decode(&ctxIn); err != nil || ctxIn.GameID <= 0 {
+			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: "重跑需要有效的 game_id 和筛选条件"})
+			return
 		}
 		if err := query.CheckGameAccess(principalFrom(r), ctxIn.GameID); err != nil {
 			writeErr(w, r, err)
+			return
+		}
+		card, err := status.Workspace.GetPinned(r.Context(), subjectOf(r), ctxIn.GameID, id)
+		if err != nil {
+			writeWorkspaceErr(w, r, err)
 			return
 		}
 		if ctxIn.StartDate == "" || ctxIn.EndDate == "" {
@@ -258,14 +297,9 @@ func registerR3Routes(mux *http.ServeMux, status StatusProvider, requireQuery fu
 	})
 
 	// 4. AI 对话历史 CRUD
-	mux.HandleFunc("GET /api/analytics/v1/workspace/sessions", func(w http.ResponseWriter, r *http.Request) {
-		gameID, err := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("game_id")), 10, 64)
-		if err != nil || gameID <= 0 {
-			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: "game_id 必须为正整数"})
-			return
-		}
-		if err := query.CheckGameAccess(principalFrom(r), gameID); err != nil {
-			writeErr(w, r, err)
+	ws.HandleFunc("GET /api/analytics/v1/workspace/sessions", func(w http.ResponseWriter, r *http.Request) {
+		gameID, ok := workspaceGame(w, r)
+		if !ok {
 			return
 		}
 		items, err := status.Workspace.ListSessions(r.Context(), subjectOf(r), gameID)
@@ -276,13 +310,17 @@ func registerR3Routes(mux *http.ServeMux, status StatusProvider, requireQuery fu
 		writeOK(w, map[string]any{"items": items})
 	})
 
-	mux.HandleFunc("GET /api/analytics/v1/workspace/sessions/{id}", func(w http.ResponseWriter, r *http.Request) {
+	ws.HandleFunc("GET /api/analytics/v1/workspace/sessions/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id := strings.TrimSpace(r.PathValue("id"))
 		if id == "" || len(id) > 64 {
 			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: "会话 ID 不合法"})
 			return
 		}
-		sess, err := status.Workspace.GetSession(r.Context(), subjectOf(r), id)
+		gameID, ok := workspaceGame(w, r)
+		if !ok {
+			return
+		}
+		sess, err := status.Workspace.GetSession(r.Context(), subjectOf(r), gameID, id)
 		if err != nil {
 			writeWorkspaceErr(w, r, err)
 			return
@@ -290,15 +328,15 @@ func registerR3Routes(mux *http.ServeMux, status StatusProvider, requireQuery fu
 		writeOK(w, sess)
 	})
 
-	mux.HandleFunc("PUT /api/analytics/v1/workspace/sessions/{id}", func(w http.ResponseWriter, r *http.Request) {
+	ws.HandleFunc("PUT /api/analytics/v1/workspace/sessions/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id := strings.TrimSpace(r.PathValue("id"))
 		if id == "" || len(id) > 64 {
 			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: "会话 ID 不合法"})
 			return
 		}
-		raw, err := io.ReadAll(io.LimitReader(r.Body, 2*1024*1024+1))
-		if err != nil || len(raw) > 2*1024*1024 {
-			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: "会话数据过大或不可读"})
+		raw, err := io.ReadAll(io.LimitReader(r.Body, signature.AdminBodyLimit+1))
+		if err != nil || len(raw) > signature.AdminBodyLimit {
+			writeJSON(w, http.StatusRequestEntityTooLarge, apiResponse{Code: http.StatusRequestEntityTooLarge, Message: "会话数据不可读或超过 1 MiB"})
 			return
 		}
 		var in struct {
@@ -333,13 +371,17 @@ func registerR3Routes(mux *http.ServeMux, status StatusProvider, requireQuery fu
 		writeOK(w, map[string]any{"saved": true, "id": id})
 	})
 
-	mux.HandleFunc("DELETE /api/analytics/v1/workspace/sessions/{id}", func(w http.ResponseWriter, r *http.Request) {
+	ws.HandleFunc("DELETE /api/analytics/v1/workspace/sessions/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id := strings.TrimSpace(r.PathValue("id"))
 		if id == "" || len(id) > 64 {
 			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: "会话 ID 不合法"})
 			return
 		}
-		if err := status.Workspace.DeleteSession(r.Context(), subjectOf(r), id); err != nil {
+		gameID, ok := workspaceGame(w, r)
+		if !ok {
+			return
+		}
+		if err := status.Workspace.DeleteSession(r.Context(), subjectOf(r), gameID, id); err != nil {
 			writeWorkspaceErr(w, r, err)
 			return
 		}

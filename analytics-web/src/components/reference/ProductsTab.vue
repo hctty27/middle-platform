@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
+import { useReferenceQuery } from './useReferenceQuery'
 import { ElMessage } from 'element-plus'
 import { analyticsApi, extractErrorMessage } from '../../api/client'
 import type { ECOption } from '../../echarts'
 import type {
   GlobalContextState,
   ProductGranularity,
-  ProductRevenuePayload,
   ProductRevenueRow,
   ProductSortBy,
   SortOrder
@@ -26,10 +26,22 @@ const sortOrder = ref<SortOrder>('desc')
 const page = ref(1)
 const pageSize = ref(20)
 
-const loading = ref(false)
 const exporting = ref(false)
-const payload = ref<ProductRevenuePayload | null>(null)
-let seq = 0
+const appliedKeyword = ref('')
+const searchPending = computed(() => keyword.value.trim() !== appliedKeyword.value)
+const { data: payload, loading, error, reload } = useReferenceQuery(
+  props,
+  () => searchPending.value ? null : {
+    granularity: granularity.value,
+    keyword: appliedKeyword.value,
+    sort_by: sortBy.value,
+    sort_order: sortOrder.value,
+    page_size: pageSize.value
+  },
+  filter => analyticsApi.getProductRevenue({ ...filter, page: page.value }),
+  err => extractErrorMessage(err, '加载商品/礼包营收失败'),
+  page
+)
 
 const rows = computed<ProductRevenueRow[]>(() => payload.value?.rows ?? [])
 const summary = computed<ProductRevenueRow | null>(() => payload.value?.summary ?? null)
@@ -96,38 +108,10 @@ const pieOption = computed<ECOption | null>(() => {
   }
 })
 
-async function load() {
-  if (!props.authenticated || !props.ctx.gameId) return
-  const curSeq = ++seq
-  loading.value = true
-  try {
-    const res = await analyticsApi.getProductRevenue({
-      game_id: props.ctx.gameId,
-      env: props.ctx.env || undefined,
-      channel_app_ids: props.ctx.channelAppIds,
-      server_ids: props.ctx.serverIds,
-      start_date: props.ctx.dateRange[0],
-      end_date: props.ctx.dateRange[1],
-      granularity: granularity.value,
-      keyword: keyword.value,
-      sort_by: sortBy.value,
-      sort_order: sortOrder.value,
-      page: page.value,
-      page_size: pageSize.value
-    })
-    if (curSeq !== seq) return
-    payload.value = res
-  } catch (err) {
-    if (curSeq !== seq) return
-    ElMessage.error(extractErrorMessage(err, '加载商品/礼包营收失败'))
-  } finally {
-    if (curSeq === seq) loading.value = false
-  }
-}
-
 function searchNow() {
+  appliedKeyword.value = keyword.value.trim()
   page.value = 1
-  void load()
+  reload()
 }
 
 async function handleExport() {
@@ -143,7 +127,7 @@ async function handleExport() {
       start_date: props.ctx.dateRange[0],
       end_date: props.ctx.dateRange[1],
       granularity: granularity.value,
-      search: keyword.value
+      search: appliedKeyword.value
     })
     saveBlob(res.blob, res.filename)
     ElMessage.success(`已导出 ${res.filename}`)
@@ -154,30 +138,13 @@ async function handleExport() {
   }
 }
 
-watch(
-  () => [
-    props.authenticated,
-    props.ctx.gameId,
-    props.ctx.env,
-    props.ctx.channelAppIds.join(','),
-    props.ctx.serverIds.join(','),
-    props.ctx.dateRange[0],
-    props.ctx.dateRange[1],
-    granularity.value,
-    sortBy.value,
-    sortOrder.value,
-    page.value,
-    pageSize.value
-  ],
-  () => { void load() },
-  { immediate: true }
-)
-
-defineExpose({ reload: load })
+defineExpose({ reload: () => searchPending.value ? searchNow() : reload() })
 </script>
 
 <template>
   <div style="display: flex; flex-direction: column; gap: 12px;">
+    <div v-if="error" class="aw-reference-error" role="alert">{{ error }}</div>
+    <div v-if="searchPending" class="aw-panel-sub">按回车键或点击搜索以应用关键词。</div>
     <div v-if="summary" class="aw-ledger">
       <div class="aw-ledger-cell">
         <div class="aw-ledger-label">周期总充值 (元)</div>
@@ -224,7 +191,7 @@ defineExpose({ reload: load })
     <section class="aw-panel">
       <div class="aw-panel-head" style="flex-wrap: wrap;">
         <div class="aw-toolbar">
-          <el-radio-group v-model="granularity" size="small" @change="page = 1">
+          <el-radio-group v-model="granularity" size="small">
             <el-radio-button value="summary">汇总统计</el-radio-button>
             <el-radio-button value="daily">按日统计</el-radio-button>
           </el-radio-group>
@@ -240,7 +207,7 @@ defineExpose({ reload: load })
             <el-option value="asc" label="升序" />
           </el-select>
         </div>
-        <el-button size="small" :loading="exporting" @click="handleExport">导出 CSV</el-button>
+        <el-button size="small" :disabled="searchPending" :loading="exporting" @click="handleExport">导出 CSV</el-button>
       </div>
       <div class="aw-panel-body" style="padding: 0;">
         <el-table :data="rows" v-loading="loading" size="small" border style="width: 100%;" max-height="420">
@@ -283,6 +250,7 @@ defineExpose({ reload: load })
         </el-table>
         <div style="display: flex; justify-content: flex-end; padding: 10px 14px; border-top: 1px solid var(--aw-line);">
           <el-pagination
+            v-if="payload"
             v-model:current-page="page"
             v-model:page-size="pageSize"
             :page-sizes="[20, 50, 100]"

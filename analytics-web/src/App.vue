@@ -45,6 +45,7 @@ const filtersLoading = ref(false)
 
 const refPageRef = ref<InstanceType<typeof ReferenceDashboardPage> | null>(null)
 const dataPageRef = ref<InstanceType<typeof DataCenterPage> | null>(null)
+const pinnedPageRef = ref<InstanceType<typeof PinnedBoardsPage> | null>(null)
 
 const currentGameName = computed(() => games.value.find(g => g.id === ctx.gameId)?.name ?? '')
 
@@ -74,7 +75,6 @@ async function loadFilters(keepGame = true) {
     servers.value = res.servers
     if (!ctx.gameId && res.games.length) {
       ctx.gameId = res.games[0].id
-      void loadFilters(true)
     }
   } catch (err) {
     if (curSeq !== filterSeq) return
@@ -102,19 +102,24 @@ function handleRefresh() {
   }
   if (activeNav.value === 'reference') refPageRef.value?.reload()
   else if (activeNav.value === 'data') void dataPageRef.value?.reload()
+  else if (activeNav.value === 'pinned') void pinnedPageRef.value?.reload()
   else void loadFilters(true)
 }
 
-function handleLogout() {
-  clearAuth()
+watch(isAuthenticated, connected => {
+  if (connected) return
+  ++filterSeq
+  filtersLoading.value = false
   games.value = []
-  channelApps.value = []
-  servers.value = []
+  aiPrefill.value = ''
   ctx.gameId = null
+  ctx.env = ''
   authDialogVisible.value = true
-}
+})
 
 watch(() => [ctx.gameId, ctx.env], () => {
+  channelApps.value = []
+  servers.value = []
   ctx.channelAppIds = []
   ctx.serverIds = []
   if (isAuthenticated.value && ctx.gameId) {
@@ -161,7 +166,7 @@ onMounted(() => {
           <span :style="{ color: isAuthenticated ? 'var(--aw-verify)' : 'var(--aw-warn)' }">
             {{ isAuthenticated ? '● 已连接服务' : '○ 未连接' }}
           </span>
-          <el-button v-if="isAuthenticated" link size="small" @click="handleLogout">断开</el-button>
+          <el-button v-if="isAuthenticated" link size="small" @click="clearAuth">断开</el-button>
           <el-button v-else link type="primary" size="small" @click="authDialogVisible = true">连接</el-button>
         </div>
         <div style="font-size: 11px; color: var(--aw-ink-3); padding: 0 6px;">
@@ -215,7 +220,7 @@ onMounted(() => {
 
         <template v-else>
           <AiWorkbenchPage
-            v-if="activeNav === 'ai'"
+            v-show="activeNav === 'ai'"
             :ctx="ctx"
             :game-name="currentGameName"
             :authenticated="isAuthenticated"
@@ -224,16 +229,16 @@ onMounted(() => {
             @consume-prefill="aiPrefill = ''"
           />
           <ReferenceDashboardPage
-            v-else-if="activeNav === 'reference'"
+            v-if="activeNav === 'reference'"
             ref="refPageRef"
             :ctx="ctx"
             :authenticated="isAuthenticated"
             :initial-tab="refInitialTab"
             @ask-ai="handleAskAi"
           />
-          <PinnedBoardsPage v-else-if="activeNav === 'pinned'" :ctx="ctx" :authenticated="isAuthenticated" @go-ai="activeNav = 'ai'" />
+          <PinnedBoardsPage v-else-if="activeNav === 'pinned'" ref="pinnedPageRef" :ctx="ctx" :authenticated="isAuthenticated" @go-ai="activeNav = 'ai'" />
           <DataCenterPage
-            v-else
+            v-else-if="activeNav === 'data'"
             ref="dataPageRef"
             :ctx="ctx"
             :authenticated="isAuthenticated"

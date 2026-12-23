@@ -120,7 +120,7 @@ type RetentionPayBucketResult struct {
 }
 
 // buildEntityCohortCTE 构建统一输出 (env, entity_id, cohort_date) 的分群 CTE。
-// 当 entityType=role_id 时，基于 role_create 按 (env, role_id) 归属；否则复用 open_id 分群口径。
+// 角色新增注册只取账号首创角色；滚服和全部创角按 (env, role_id) 归属。
 func buildEntityCohortCTE(f Filter, startDate, endDate, cohortType, entityType string) (string, []any) {
 	if entityType != EntityRoleID {
 		base, args := buildCohortCTE(f, startDate, endDate, cohortType)
@@ -138,12 +138,8 @@ entity_cohort AS (
 		clickhouse.Named("start_date", startDate),
 		clickhouse.Named("end_date", endDate),
 	}
-	evWhere := []string{
-		"game_id = @game_id",
-		"event_type = 'role_create'",
-		"role_id != ''",
-	}
-	evWhere, args = appendEnvFilter(evWhere, args, "env", f.Env)
+	where := []string{"game_id = @game_id"}
+	where, args = appendEnvFilter(where, args, "env", f.Env)
 
 	having := []string{
 		"cohort_date >= toDate(@start_date)",
@@ -152,9 +148,25 @@ entity_cohort AS (
 	having, args = appendInt64SliceFilter(having, args, "first_ch", "ch", f.ChannelAppIDs)
 	having, args = appendStringSliceFilter(having, args, "first_srv", "srv", f.ServerIDs)
 
+	if cohortType != CohortRollingReg && cohortType != CohortAllCreate {
+		// 先在账号全历史上合并首次创角状态，再按首创日期、渠道和区服筛选。
+		cte := fmt.Sprintf(`entity_cohort AS (
+    SELECT
+        env,
+        argMinMerge(first_role_id) AS entity_id,
+        toDate(min(first_reg_time)) AS cohort_date,
+        argMinMerge(first_channel_app_id) AS first_ch,
+        argMinMerge(first_server_id) AS first_srv
+    FROM %s.dim_user_first_seen
+    WHERE %s
+    GROUP BY env, open_id
+    HAVING entity_id != '' AND %s
+)`, fDatabase, strings.Join(where, " AND "), strings.Join(having, " AND "))
+		return cte, args
+	}
+
+	evWhere := append(where, "event_type = 'role_create'", "role_id != ''")
 	if cohortType == CohortRollingReg {
-		fsWhere := []string{"game_id = @game_id"}
-		fsWhere, _ = appendEnvFilter(fsWhere, nil, "env", f.Env)
 		cte := fmt.Sprintf(`first_seen AS (
     SELECT env, open_id, argMinMerge(first_server_id) AS first_srv
     FROM %s.dim_user_first_seen
@@ -165,7 +177,7 @@ role_created AS (
     SELECT
         env,
         role_id AS entity_id,
-        argMin(open_id, event_time) AS open_id,
+        argMin(open_id, event_time) AS owner_id,
         toDate(min(event_time)) AS cohort_date,
         argMin(channel_app_id, event_time) AS first_ch,
         argMin(original_server_id, event_time) AS first_srv
@@ -177,9 +189,9 @@ role_created AS (
 entity_cohort AS (
     SELECT rc.env AS env, rc.entity_id AS entity_id, rc.cohort_date AS cohort_date
     FROM role_created AS rc
-    LEFT JOIN first_seen AS fs ON rc.env = fs.env AND rc.open_id = fs.open_id
+    LEFT JOIN first_seen AS fs ON rc.env = fs.env AND rc.owner_id = fs.open_id
     WHERE fs.first_srv != '' AND rc.first_srv != fs.first_srv
-)`, fDatabase, strings.Join(fsWhere, " AND "), fDatabase, strings.Join(evWhere, " AND "), strings.Join(having, " AND "))
+)`, fDatabase, strings.Join(where, " AND "), fDatabase, strings.Join(evWhere, " AND "), strings.Join(having, " AND "))
 		return cte, args
 	}
 
@@ -288,7 +300,7 @@ func (s *Service) GetRetentionCohortWithOptions(ctx context.Context, f Filter, s
 	followCTE, args := s.buildEntityFollowCTE(f, startDate, actEndStr, entityType, retentionType, args)
 
 	var sqlText string
-	if retentionType == RetentionPayingActive || retentionType == RetentionPayingRepurchase {
+	if isPayingRetention(retentionType) {
 		d0OrdWhere := []string{
 			"game_id = @game_id",
 			"payment_status = 1",
@@ -373,6 +385,27 @@ ORDER BY c.cohort_date ASC`, cohortCTE, followCTE, entityRetentionHorizonExprs()
 	return res, nil
 }
 
+func isPayingRetention(retentionType string) bool {
+	return retentionType == RetentionPayingActive || retentionType == RetentionPayingRepurchase
+}
+
+func buildRetentionBucketCTE(retentionType string) string {
+	// 与留存矩阵同口径：只有普通活跃留存保留 D0 无成功订单的主体。
+	join := "LEFT JOIN"
+	if isPayingRetention(retentionType) {
+		join = "INNER JOIN"
+	}
+	return fmt.Sprintf(`bucketed AS (
+    SELECT
+        c.env AS env,
+        c.entity_id AS entity_id,
+        c.cohort_date AS cohort_date,
+        %s AS bucket_key
+    FROM entity_cohort AS c
+    %s d0_pay AS p ON c.env = p.env AND c.entity_id = p.entity_id AND c.cohort_date = p.pay_date
+)`, payBucketSQLCase("coalesce(p.d0_cent, 0)"), join)
+}
+
 // GetRetentionByPayBucket 按 D0 当日累计充值 8 档分层统计留存率（仅对成熟分群加权）。
 func (s *Service) GetRetentionByPayBucket(ctx context.Context, f Filter, startDate, endDate, cohortType, entityType, retentionType string) (RetentionPayBucketResult, error) {
 	today := s.nowShanghai()
@@ -402,7 +435,6 @@ func (s *Service) GetRetentionByPayBucket(ctx context.Context, f Filter, startDa
 	}
 	d0OrdWhere, args = appendEnvFilter(d0OrdWhere, args, "env", f.Env)
 
-	bucketExpr := payBucketSQLCase("coalesce(p.d0_cent, 0)")
 	sqlText := fmt.Sprintf(`WITH
 %s,
 d0_pay AS (
@@ -415,15 +447,7 @@ d0_pay AS (
     WHERE %s
     GROUP BY env, entity_id, pay_date
 ),
-bucketed AS (
-    SELECT
-        c.env AS env,
-        c.entity_id AS entity_id,
-        c.cohort_date AS cohort_date,
-        %s AS bucket_key
-    FROM entity_cohort AS c
-    LEFT JOIN d0_pay AS p ON c.env = p.env AND c.entity_id = p.entity_id AND c.cohort_date = p.pay_date
-),
+%s,
 %s
 SELECT
     toString(c.cohort_date) AS cohort_date_str,
@@ -432,7 +456,7 @@ SELECT
     %s
 FROM bucketed AS c
 LEFT JOIN follow_events AS a ON c.env = a.env AND c.entity_id = a.entity_id
-GROUP BY c.cohort_date, c.bucket_key`, cohortCTE, entityCol, s.ch.Database(), strings.Join(d0OrdWhere, " AND "), bucketExpr, followCTE, entityRetentionHorizonExprs())
+GROUP BY c.cohort_date, c.bucket_key`, cohortCTE, entityCol, s.ch.Database(), strings.Join(d0OrdWhere, " AND "), buildRetentionBucketCTE(retentionType), followCTE, entityRetentionHorizonExprs())
 
 	qCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()

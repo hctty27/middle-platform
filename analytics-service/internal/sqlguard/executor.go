@@ -7,7 +7,6 @@ import (
 	"reflect"
 	"time"
 
-	"github.com/ClickHouse/clickhouse-go/v2"
 	"hitall.com/middle-platform/analytics-service/internal/ch"
 )
 
@@ -24,20 +23,40 @@ type QueryResult struct {
 
 // Executor 在 ClickHouse 只读语义视图上执行经过 6 道安全闸门校验的查询。
 type Executor struct {
-	client         *ch.Client
-	useDedicatedRO bool
-	maxRows        int
+	client  *ch.Client
+	maxRows int
 }
 
-func NewExecutor(client *ch.Client, useDedicatedRO bool, maxRows int) *Executor {
+func NewExecutor(ctx context.Context, client *ch.Client, maxRows int) (*Executor, error) {
+	var readonly uint8
+	if err := client.Conn().QueryRow(ctx, "SELECT toUInt8(getSetting('readonly'))").Scan(&readonly); err != nil {
+		return nil, err
+	}
+	if readonly != 1 {
+		return nil, fmt.Errorf("语义查询账号必须配置 readonly=1")
+	}
+	for _, table := range ch.RequiredTables {
+		var granted uint8
+		if err := client.Conn().QueryRow(ctx, "CHECK GRANT SELECT ON "+table).Scan(&granted); err != nil {
+			return nil, err
+		}
+		if granted != 0 {
+			return nil, fmt.Errorf("只读账号不得直接读取底表 %s", table)
+		}
+	}
+	for _, view := range AllowedViews {
+		rows, err := client.Conn().Query(ctx, "SELECT * FROM "+view+" LIMIT 0")
+		if err != nil {
+			return nil, fmt.Errorf("请检查 %s 的 SELECT 权限及 SQL SECURITY DEFINER: %w", view, err)
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+	}
 	if maxRows <= 0 {
 		maxRows = 500
 	}
-	return &Executor{
-		client:         client,
-		useDedicatedRO: useDedicatedRO,
-		maxRows:        maxRows,
-	}
+	return &Executor{client: client, maxRows: maxRows}, nil
 }
 
 // Execute 校验、重写并执行只读 SQL；所有异常均返回可回传模型自愈的明确说明。
@@ -45,9 +64,7 @@ func (e *Executor) Execute(ctx context.Context, rawSQL string, scope Scope) (Que
 	if e == nil || e.client == nil {
 		return QueryResult{}, fmt.Errorf("ClickHouse 只读查询执行器未初始化")
 	}
-	if scope.Database == "" {
-		scope.Database = e.client.Database()
-	}
+	scope.Database = e.client.Database()
 	executedSQL, displaySQL, err := ValidateAndRewrite(rawSQL, scope, e.maxRows)
 	if err != nil {
 		return QueryResult{OriginalSQL: rawSQL}, err
@@ -56,16 +73,6 @@ func (e *Executor) Execute(ctx context.Context, rawSQL string, scope Scope) (Que
 	started := time.Now()
 	qCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-
-	// Gate 5: 独立只读账号不重复设置 readonly（避免 ClickHouse 报 Cannot modify 'readonly' setting）。
-	if !e.useDedicatedRO {
-		qCtx = clickhouse.Context(qCtx, clickhouse.WithSettings(clickhouse.Settings{
-			"readonly":           1,
-			"max_execution_time": 15,
-			"max_rows_to_read":   5000000,
-			"max_memory_usage":   536870912,
-		}))
-	}
 
 	rows, err := e.client.Conn().Query(qCtx, executedSQL)
 	if err != nil {

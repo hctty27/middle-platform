@@ -43,20 +43,20 @@ func ParseExportReport(raw string) (string, error) {
 }
 
 type ExportParams struct {
-	Report     string
-	StartDate  string
-	EndDate    string
+	Report        string
+	StartDate     string
+	EndDate       string
 	CohortType    string
 	EntityType    string
 	RetentionType string
 	Granularity   string
 	StartMonth    string
-	EndMonth   string
-	MonthList  []string
-	Scope      string
-	ChurnDays  int
-	BucketSize int32
-	Search     string
+	EndMonth      string
+	MonthList     []string
+	Scope         string
+	ChurnDays     int
+	BucketSize    int32
+	Search        string
 }
 
 type ExportCSVSpec struct {
@@ -233,36 +233,7 @@ func (s *Service) BuildExportCSV(ctx context.Context, f Filter, p ExportParams) 
 		if err != nil {
 			return ExportCSVSpec{}, err
 		}
-		headers := []string{"商品ID", "商品名称", "订单次数", "次数占比(%)", "付费人数", "人数占比(%)", "人均次数", "充值金额(元)", "金额占比(%)", "均单(元)"}
-		if gran == ProductGranularityDaily {
-			headers = append([]string{"日期"}, headers...)
-		}
-		rows := make([][]string, 0, len(data.Rows)+1)
-		sumRow := []string{
-			"ALL", data.Summary.ProductName, fmtUint(data.Summary.PaidOrders), "100.00",
-			fmtUint(data.Summary.PayingUsers), "100.00", fmtFloat2(data.Summary.OrdersPerPayer),
-			fmtYuanFromCent(data.Summary.RevenueCent), "100.00", fmtFloat2(data.Summary.AvgOrderYuan),
-		}
-		if gran == ProductGranularityDaily {
-			sumRow = append([]string{"全盘汇总"}, sumRow...)
-		}
-		rows = append(rows, sumRow)
-		for _, r := range data.Rows {
-			row := []string{
-				sanitizeCSVText(r.ProductID), sanitizeCSVText(r.ProductName), fmtUint(r.PaidOrders), fmtFloat2(r.OrderSharePct),
-				fmtUint(r.PayingUsers), fmtFloat2(r.PayerSharePct), fmtFloat2(r.OrdersPerPayer),
-				fmtYuanFromCent(r.RevenueCent), fmtFloat2(r.RevenueSharePct), fmtFloat2(r.AvgOrderYuan),
-			}
-			if gran == ProductGranularityDaily {
-				row = append([]string{r.StatDate}, row...)
-			}
-			rows = append(rows, row)
-		}
-		return ExportCSVSpec{
-			Filename: fmt.Sprintf("revenue_products_%s_g%d_%s_%s_%s.csv", gran, f.GameID, p.StartDate, p.EndDate, stamp),
-			Headers:  headers,
-			Rows:     rows,
-		}, nil
+		return productExportCSV(data, f.GameID, stamp), nil
 
 	case ReportLTVCohort:
 		data, err := s.GetLTVCohort(ctx, f, p.StartDate, p.EndDate, p.CohortType)
@@ -465,5 +436,39 @@ func (s *Service) BuildExportCSV(ctx context.Context, f Filter, p ExportParams) 
 
 	default:
 		return ExportCSVSpec{}, badReq("不支持的 export report 类型")
+	}
+}
+
+func productExportCSV(data ProductRevenueResult, gameID int64, stamp string) ExportCSVSpec {
+	gran := data.Granularity
+	headers := []string{"商品ID", "商品名称", "订单次数", "次数占比(%)", "付费人数", "人数占比(%)", "人均次数", "充值金额(元)", "金额占比(%)", "均单(元)"}
+	if gran == ProductGranularityDaily {
+		headers = append([]string{"日期"}, headers...)
+	}
+	rows := make([][]string, 0, len(data.Rows)+1)
+	sumRow := []string{
+		"ALL", data.Summary.ProductName, fmtUint(data.Summary.PaidOrders), "100.00",
+		fmtUint(data.Summary.PayingUsers), "100.00", fmtFloat2(data.Summary.OrdersPerPayer),
+		fmtYuanFromCent(data.Summary.RevenueCent), "100.00", fmtFloat2(data.Summary.AvgOrderYuan),
+	}
+	if gran == ProductGranularityDaily {
+		sumRow = append([]string{"全盘汇总"}, sumRow...)
+	}
+	rows = append(rows, sumRow)
+	for _, r := range data.Rows {
+		row := []string{
+			sanitizeCSVText(r.ProductID), sanitizeCSVText(r.ProductName), fmtUint(r.PaidOrders), fmtFloat2(r.OrderSharePct),
+			fmtUint(r.PayingUsers), fmtFloat2(r.PayerSharePct), fmtFloat2(r.OrdersPerPayer),
+			fmtYuanFromCent(r.RevenueCent), fmtFloat2(r.RevenueSharePct), fmtFloat2(r.AvgOrderYuan),
+		}
+		if gran == ProductGranularityDaily {
+			row = append([]string{r.StatDate}, row...)
+		}
+		rows = append(rows, row)
+	}
+	return ExportCSVSpec{
+		Filename: fmt.Sprintf("revenue_products_%s_g%d_%s_%s_%s.csv", gran, gameID, data.StartDate, data.EndDate, stamp),
+		Headers:  headers,
+		Rows:     rows,
 	}
 }

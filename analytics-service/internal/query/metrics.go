@@ -391,8 +391,8 @@ var metricCatalog = []MetricDefinition{
 		ShortName:   "新户 ARPU",
 		Group:       "revenue",
 		Unit:        "yuan",
-		Formula:     "新增注册用户当日充值总额(元) / 当日新增注册账号数",
-		Description: "衡量新注册用户的首日平均变现能力（等同于新用户首日 LTV1）。",
+		Formula:     "各新增账号注册当日充值合计(元) / 新增注册账号数",
+		Description: "衡量新用户首日平均变现能力。多日汇总只计各账号注册当天的支付，不计后续充值。",
 	},
 	{
 		Key:         "new_reg_arppu",
@@ -400,8 +400,8 @@ var metricCatalog = []MetricDefinition{
 		ShortName:   "新户 ARPPU",
 		Group:       "revenue",
 		Unit:        "yuan",
-		Formula:     "新增注册用户当日充值总额(元) / 当日新增且当日付费账号数",
-		Description: "衡量首日产生付费的新用户平均充值贡献。",
+		Formula:     "各新增账号注册当日充值合计(元) / 注册当日付费的去重账号数",
+		Description: "衡量首日付费新用户的平均充值贡献。多日汇总不含注册次日及以后才付费的账号，也不计后续充值。",
 	},
 	{
 		Key:         "ret_10m_rate",
@@ -446,7 +446,7 @@ var metricCatalog = []MetricDefinition{
 		Group:       "retention",
 		Unit:        "percent",
 		Formula:     "按 D0 累计实付金额分为 8 档（0元 / 0.01-6 / 7-49 / 50-100 / 101-200 / 201-500 / 501-1000 / 1000+），统计各档位第 N 日留存率",
-		Description: "直观对比微氪、小R、中R、大R 的留存差异与流失节点。",
+		Description: "活跃留存包含未付费主体；付费活跃、付费复购留存仅统计 D0 有成功支付的主体。角色口径的新增注册只取账号首创角色。",
 	},
 	{
 		Key:         "product_revenue_share",
@@ -455,7 +455,8 @@ var metricCatalog = []MetricDefinition{
 		Group:       "revenue",
 		Unit:        "percent",
 		Formula:     "该商品实付金额(元) / 同周期（按日模式为当日）全盘实付总额(元) × 100%",
-		Description: "优先按 product_id 聚合（展示最新名称），兼容仅传名称与未上报商品。",
+		Description: "优先按 product_id 聚合（展示最新非空名称），兼容仅传名称与未上报商品。关键词不改变全盘分母，环图将未匹配项计入其他。",
+		Caveat:      "商品付费人数与全盘分母均按非空 open_id 去重，同一账号购买多种商品会在各商品分别计入。",
 	},
 }
 

@@ -1,14 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
+import { useReferenceQuery } from './useReferenceQuery'
 import { ElMessage } from 'element-plus'
 import { analyticsApi, extractErrorMessage } from '../../api/client'
 import type { ECOption } from '../../echarts'
-import type {
-  GlobalContextState,
-  OverviewDailyPayload,
-  OverviewRow,
-  OverviewSummaryPayload
-} from '../../types/analytics'
+import type { GlobalContextState, OverviewRow } from '../../types/analytics'
 import { formatDelta, formatInt, formatPercent, formatYuan, formatYuanFromCent, saveBlob } from '../../utils/format'
 import AnalyticsChart from '../AnalyticsChart.vue'
 
@@ -17,11 +13,15 @@ const props = defineProps<{
   authenticated: boolean
 }>()
 
-const loading = ref(false)
 const exporting = ref(false)
-const summaryData = ref<OverviewSummaryPayload | null>(null)
-const dailyData = ref<OverviewDailyPayload | null>(null)
-let seq = 0
+const { data, loading, error, reload } = useReferenceQuery(
+  props,
+  () => ({}),
+  filter => Promise.all([analyticsApi.getOverviewSummary(filter), analyticsApi.getOverviewDaily(filter)]),
+  err => extractErrorMessage(err, '加载核心大盘失败')
+)
+const summaryData = computed(() => data.value?.[0])
+const dailyData = computed(() => data.value?.[1])
 
 const rows = computed<OverviewRow[]>(() => dailyData.value?.rows ?? [])
 const summaryRow = computed<OverviewRow | null>(() => dailyData.value?.summary ?? summaryData.value?.current ?? null)
@@ -117,34 +117,6 @@ const chartOption = computed<ECOption | null>(() => {
   }
 })
 
-async function load() {
-  if (!props.authenticated || !props.ctx.gameId) return
-  const curSeq = ++seq
-  loading.value = true
-  try {
-    const filter = {
-      game_id: props.ctx.gameId,
-      env: props.ctx.env || undefined,
-      channel_app_ids: props.ctx.channelAppIds,
-      server_ids: props.ctx.serverIds,
-      start_date: props.ctx.dateRange[0],
-      end_date: props.ctx.dateRange[1]
-    }
-    const [sum, daily] = await Promise.all([
-      analyticsApi.getOverviewSummary(filter),
-      analyticsApi.getOverviewDaily(filter)
-    ])
-    if (curSeq !== seq) return
-    summaryData.value = sum
-    dailyData.value = daily
-  } catch (err) {
-    if (curSeq !== seq) return
-    ElMessage.error(extractErrorMessage(err, '加载核心大盘失败'))
-  } finally {
-    if (curSeq === seq) loading.value = false
-  }
-}
-
 async function handleExport() {
   if (!props.ctx.gameId) return
   exporting.value = true
@@ -167,18 +139,13 @@ async function handleExport() {
   }
 }
 
-watch(
-  () => [props.authenticated, props.ctx.gameId, props.ctx.env, props.ctx.channelAppIds.join(','), props.ctx.serverIds.join(','), props.ctx.dateRange[0], props.ctx.dateRange[1]],
-  () => { void load() },
-  { immediate: true }
-)
-
-defineExpose({ reload: load })
+defineExpose({ reload })
 </script>
 
 <template>
   <div style="display: flex; flex-direction: column; gap: 12px;">
-    <div class="aw-ledger">
+    <div v-if="error" class="aw-reference-error" role="alert">{{ error }}</div>
+    <div v-if="summaryData" class="aw-ledger">
       <div v-for="card in kpiCards" :key="card.label" class="aw-ledger-cell">
         <div class="aw-ledger-label">{{ card.label }}</div>
         <div class="aw-ledger-value">{{ card.value }}</div>

@@ -99,6 +99,8 @@ type orderAgg struct {
 	newPayingUsers    uint64
 	newRegPayingUsers uint64
 	newRegRevenueCent uint64
+	d0PayingUsers     uint64
+	d0RevenueCent     uint64
 }
 
 type onlineDailyAgg struct {
@@ -111,11 +113,18 @@ type shortRetAgg struct {
 	ret30m uint64
 }
 
-func finalizeOverviewRow(r *OverviewRow) {
+func finalizeOverviewRow(r *OverviewRow, ord orderAgg) {
+	r.RevenueCent = ord.revenueCent
+	r.PaidOrders = ord.paidOrders
+	r.PayingUsers = ord.payingUsers
+	r.NewPayingUsers = ord.newPayingUsers
+	r.NewRegPayingUsers = ord.newRegPayingUsers
+	r.NewRegRevenueCent = ord.newRegRevenueCent
 	r.EffectiveCreateRate = safePct(r.EffectiveCreate, r.NewReg)
 	r.NewRegPayRate = safePct(r.NewRegPayingUsers, r.NewReg)
-	r.NewRegARPU = safeYuanRatio(r.NewRegRevenueCent, r.NewReg)
-	r.NewRegARPPU = safeYuanRatio(r.NewRegRevenueCent, r.NewRegPayingUsers)
+	// 新注付费率和新注充值保留周期口径，首日均值只使用注册当天的支付。
+	r.NewRegARPU = safeYuanRatio(ord.d0RevenueCent, r.NewReg)
+	r.NewRegARPPU = safeYuanRatio(ord.d0RevenueCent, ord.d0PayingUsers)
 	r.Ret10mRate = safePct(r.Ret10mUsers, r.NewReg)
 	r.Ret30mRate = safePct(r.Ret30mUsers, r.NewReg)
 	r.PayRate = safePct(r.PayingUsers, r.DAU)
@@ -293,26 +302,20 @@ func (s *Service) GetOverviewDaily(ctx context.Context, f Filter, startDate, end
 		on := onMap[d]
 		sr := retMap[d]
 		row := OverviewRow{
-			StatDate:          d,
-			DAU:               act.dau,
-			NewReg:            regMap[d],
-			RollingReg:        act.rollingReg,
-			RollingDAU:        act.rollingDAU,
-			NewRoles:          roleMap[d],
-			EffectiveCreate:   act.effectiveCreate,
-			RevenueCent:       ord.revenueCent,
-			PaidOrders:        ord.paidOrders,
-			PayingUsers:       ord.payingUsers,
-			NewPayingUsers:    ord.newPayingUsers,
-			NewRegPayingUsers: ord.newRegPayingUsers,
-			NewRegRevenueCent: ord.newRegRevenueCent,
-			Ret10mUsers:       sr.ret10m,
-			Ret30mUsers:       sr.ret30m,
-			PCU:               on.pcu,
-			ACU:               on.acu,
-			TotalOnlineSec:    act.totalOnlineSec,
+			StatDate:        d,
+			DAU:             act.dau,
+			NewReg:          regMap[d],
+			RollingReg:      act.rollingReg,
+			RollingDAU:      act.rollingDAU,
+			NewRoles:        roleMap[d],
+			EffectiveCreate: act.effectiveCreate,
+			Ret10mUsers:     sr.ret10m,
+			Ret30mUsers:     sr.ret30m,
+			PCU:             on.pcu,
+			ACU:             on.acu,
+			TotalOnlineSec:  act.totalOnlineSec,
 		}
-		finalizeOverviewRow(&row)
+		finalizeOverviewRow(&row, ord)
 		rows = append(rows, row)
 	}
 
@@ -406,26 +409,20 @@ func (s *Service) queryPeriodSummary(ctx context.Context, f Filter, startDate, e
 	on := onMap["__total__"]
 	sr := retMap["__total__"]
 	row := OverviewRow{
-		StatDate:          "汇总",
-		DAU:               act.dau,
-		NewReg:            regMap["__total__"],
-		RollingReg:        act.rollingReg,
-		RollingDAU:        act.rollingDAU,
-		NewRoles:          roleMap["__total__"],
-		EffectiveCreate:   act.effectiveCreate,
-		RevenueCent:       ord.revenueCent,
-		PaidOrders:        ord.paidOrders,
-		PayingUsers:       ord.payingUsers,
-		NewPayingUsers:    ord.newPayingUsers,
-		NewRegPayingUsers: ord.newRegPayingUsers,
-		NewRegRevenueCent: ord.newRegRevenueCent,
-		Ret10mUsers:       sr.ret10m,
-		Ret30mUsers:       sr.ret30m,
-		PCU:               on.pcu,
-		ACU:               on.acu,
-		TotalOnlineSec:    act.totalOnlineSec,
+		StatDate:        "汇总",
+		DAU:             act.dau,
+		NewReg:          regMap["__total__"],
+		RollingReg:      act.rollingReg,
+		RollingDAU:      act.rollingDAU,
+		NewRoles:        roleMap["__total__"],
+		EffectiveCreate: act.effectiveCreate,
+		Ret10mUsers:     sr.ret10m,
+		Ret30mUsers:     sr.ret30m,
+		PCU:             on.pcu,
+		ACU:             on.acu,
+		TotalOnlineSec:  act.totalOnlineSec,
 	}
-	finalizeOverviewRow(&row)
+	finalizeOverviewRow(&row, ord)
 	return row, nil
 }
 
@@ -604,7 +601,7 @@ func (s *Service) queryNewRolesByDate(ctx context.Context, f Filter, startDate, 
 	return out, rows.Err()
 }
 
-func (s *Service) queryOrdersByDate(ctx context.Context, f Filter, startDate, endDate string, byDate bool) (map[string]orderAgg, error) {
+func buildOverviewOrdersSQL(database string, f Filter, startDate, endDate string, byDate bool) (string, []any) {
 	ordClauses := []string{
 		"o.game_id = @game_id",
 		"o.payment_status = 1",
@@ -625,13 +622,16 @@ func (s *Service) queryOrdersByDate(ctx context.Context, f Filter, startDate, en
 
 	bucketExpr := "'__total__'"
 	groupBy := ""
-	newPayCond := "o.open_id != '' AND fp.first_pay_time >= toDateTime('2000-01-01 00:00:00', 'Asia/Shanghai') AND toDate(fp.first_pay_time) >= toDate(@start_date) AND toDate(fp.first_pay_time) <= toDate(@end_date)"
-	newRegPayCond := "o.open_id != '' AND fs.first_reg_time >= toDateTime64('2000-01-01 00:00:00', 3, 'Asia/Shanghai') AND toDate(fs.first_reg_time) >= toDate(@start_date) AND toDate(fs.first_reg_time) <= toDate(@end_date)"
+	const validFirstPay = "o.open_id != '' AND fp.pay_time >= toDateTime('2000-01-01 00:00:00', 'Asia/Shanghai')"
+	const validReg = "o.open_id != '' AND fs.reg_time >= toDateTime64('2000-01-01 00:00:00', 3, 'Asia/Shanghai')"
+	const d0PayCond = validReg + " AND toDate(fs.reg_time) = toDate(assumeNotNull(o.paid_at))"
+	newPayCond := validFirstPay + " AND toDate(fp.pay_time) BETWEEN toDate(@start_date) AND toDate(@end_date)"
+	newRegPayCond := validReg + " AND toDate(fs.reg_time) BETWEEN toDate(@start_date) AND toDate(@end_date)"
 	if byDate {
 		bucketExpr = "toString(toDate(assumeNotNull(o.paid_at)))"
 		groupBy = "GROUP BY d"
-		newPayCond = "o.open_id != '' AND fp.first_pay_time >= toDateTime('2000-01-01 00:00:00', 'Asia/Shanghai') AND toDate(fp.first_pay_time) = toDate(assumeNotNull(o.paid_at))"
-		newRegPayCond = "o.open_id != '' AND fs.first_reg_time >= toDateTime64('2000-01-01 00:00:00', 3, 'Asia/Shanghai') AND toDate(fs.first_reg_time) = toDate(assumeNotNull(o.paid_at))"
+		newPayCond = validFirstPay + " AND toDate(fp.pay_time) = toDate(assumeNotNull(o.paid_at))"
+		newRegPayCond = d0PayCond
 	}
 
 	sqlText := fmt.Sprintf(`
@@ -642,16 +642,18 @@ func (s *Service) queryOrdersByDate(ctx context.Context, f Filter, startDate, en
 			toUInt64(uniqExactIf(o.open_id, o.open_id != '')) AS payers,
 			toUInt64(uniqExactIf(o.open_id, %s)) AS new_payers,
 			toUInt64(uniqExactIf(o.open_id, %s)) AS new_reg_payers,
-			toUInt64(sumIf(if(o.paid_amount_cent > 0, o.paid_amount_cent, o.amount_cent), %s)) AS new_reg_rev
-		FROM %s.dwd_game_order o FINAL
+			toUInt64(sumIf(if(o.paid_amount_cent > 0, o.paid_amount_cent, o.amount_cent), %s)) AS new_reg_rev,
+			toUInt64(uniqExactIf(o.open_id, %s)) AS d0_payers,
+			toUInt64(sumIf(if(o.paid_amount_cent > 0, o.paid_amount_cent, o.amount_cent), %s)) AS d0_rev
+		FROM %s.dwd_game_order AS o FINAL
 		LEFT JOIN (
-			SELECT env, open_id, min(first_pay_time) AS first_pay_time
+			SELECT env, open_id, min(first_pay_time) AS pay_time
 			FROM %s.dim_user_first_pay
 			WHERE %s
 			GROUP BY env, open_id
 		) fp ON o.env = fp.env AND o.open_id = fp.open_id
 		LEFT JOIN (
-			SELECT env, open_id, min(first_reg_time) AS first_reg_time
+			SELECT env, open_id, min(first_reg_time) AS reg_time
 			FROM %s.dim_user_first_seen
 			WHERE %s
 			GROUP BY env, open_id
@@ -662,13 +664,19 @@ func (s *Service) queryOrdersByDate(ctx context.Context, f Filter, startDate, en
 		newPayCond,
 		newRegPayCond,
 		newRegPayCond,
-		s.ch.Database(),
-		s.ch.Database(), strings.Join(dimClauses, " AND "),
-		s.ch.Database(), strings.Join(dimClauses, " AND "),
+		d0PayCond,
+		d0PayCond,
+		database,
+		database, strings.Join(dimClauses, " AND "),
+		database, strings.Join(dimClauses, " AND "),
 		strings.Join(ordClauses, " AND "),
 		groupBy,
 	)
+	return sqlText, args
+}
 
+func (s *Service) queryOrdersByDate(ctx context.Context, f Filter, startDate, endDate string, byDate bool) (map[string]orderAgg, error) {
+	sqlText, args := buildOverviewOrdersSQL(s.ch.Database(), f, startDate, endDate, byDate)
 	out := map[string]orderAgg{}
 	rows, err := s.ch.Conn().Query(ctx, sqlText, args...)
 	if err != nil {
@@ -678,7 +686,8 @@ func (s *Service) queryOrdersByDate(ctx context.Context, f Filter, startDate, en
 	for rows.Next() {
 		var d string
 		var agg orderAgg
-		if err := rows.Scan(&d, &agg.revenueCent, &agg.paidOrders, &agg.payingUsers, &agg.newPayingUsers, &agg.newRegPayingUsers, &agg.newRegRevenueCent); err != nil {
+		if err := rows.Scan(&d, &agg.revenueCent, &agg.paidOrders, &agg.payingUsers, &agg.newPayingUsers,
+			&agg.newRegPayingUsers, &agg.newRegRevenueCent, &agg.d0PayingUsers, &agg.d0RevenueCent); err != nil {
 			return nil, err
 		}
 		out[d] = agg

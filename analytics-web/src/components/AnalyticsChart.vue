@@ -26,7 +26,7 @@ async function ensureChart(): Promise<ECharts | null> {
   if (chart) return chart
   const mod = await import('../echarts')
   if (disposed || !elRef.value) return null
-  chart = mod.echarts.init(elRef.value)
+  chart ??= mod.echarts.init(elRef.value)
   return chart
 }
 
@@ -36,7 +36,7 @@ async function render() {
     return
   }
   const inst = await ensureChart()
-  if (!inst) return
+  if (!inst || disposed || props.empty || !props.option) return
   const raw = props.option
   const option: ECOption =
     raw.tooltip && !Array.isArray(raw.tooltip) && raw.tooltip.appendTo === undefined

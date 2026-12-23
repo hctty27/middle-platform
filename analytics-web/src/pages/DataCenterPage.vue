@@ -62,7 +62,7 @@ const reportOptions: Array<{ value: ExportReportType; label: string; desc: strin
   { value: 'revenue_products', label: '商品/礼包营收明细', desc: '支持汇总或按日导出，含次数/人数/金额占比' },
   { value: 'ltv_cohort', label: '累计 LTV 分群', desc: 'LTV1-LTV30 与累计充值' },
   { value: 'channel_revenue', label: '渠道营收汇总', desc: '渠道 DAU、新增、营收占比、付费率' },
-  { value: 'monthly_revenue', label: '月度营收趋势', desc: '按月与渠道包拆分营收指标' },
+  { value: 'monthly_revenue', label: '月度营收趋势', desc: '按所选日期覆盖的整月与渠道包拆分营收指标' },
   { value: 'behavior_levels', label: '等级分布与流失', desc: '等级段角色占比与流失率' },
   { value: 'behavior_stages', label: '关卡推进漏斗', desc: '按关卡编号统计到达与滞留' },
   { value: 'behavior_professions', label: '职业分布与付费', desc: '职业创角占比及付费表现' }
@@ -156,8 +156,9 @@ async function doExport() {
       channel_app_ids: props.ctx.channelAppIds,
       server_ids: props.ctx.serverIds,
       report: exportReport.value,
-      start_date: props.ctx.dateRange[0],
-      end_date: props.ctx.dateRange[1],
+      ...(exportReport.value === 'monthly_revenue'
+        ? { start_month: props.ctx.dateRange[0].slice(0, 7), end_month: props.ctx.dateRange[1].slice(0, 7) }
+        : { start_date: props.ctx.dateRange[0], end_date: props.ctx.dateRange[1] }),
       cohort_type: exportCohortType.value,
       entity_type: exportEntityType.value,
       retention_type: exportRetentionType.value,

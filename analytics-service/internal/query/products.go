@@ -3,7 +3,7 @@ package query
 import (
 	"context"
 	"fmt"
-	"math"
+	"sort"
 	"strings"
 	"time"
 
@@ -119,63 +119,45 @@ func finalizeProductRow(r *ProductRevenueRow, denomOrders, denomPayers, denomRev
 }
 
 func buildProductTopChart(sortedRows []ProductRevenueRow, totalOrders, totalRev uint64) ProductRevenueTopChart {
-	barLimit := productTopBarLimit
-	if len(sortedRows) < barLimit {
-		barLimit = len(sortedRows)
-	}
-	bar := make([]ProductChartSlice, 0, barLimit)
-	for i := 0; i < barLimit; i++ {
-		r := sortedRows[i]
-		bar = append(bar, ProductChartSlice{
+	bar := make([]ProductChartSlice, 0, productTopBarLimit)
+	pie := make([]ProductChartSlice, 0, productTopPieLimit+1)
+	var usedRev, usedOrders, matchedOrders uint64
+	for i, r := range sortedRows {
+		matchedOrders += r.PaidOrders
+		if i >= productTopBarLimit && i >= productTopPieLimit {
+			continue
+		}
+		item := ProductChartSlice{
 			Label:           r.ProductName,
 			ProductID:       r.ProductID,
 			RevenueCent:     r.RevenueCent,
 			RevenueSharePct: safePct(r.RevenueCent, totalRev),
 			PaidOrders:      r.PaidOrders,
 			OrderSharePct:   safePct(r.PaidOrders, totalOrders),
-		})
+		}
+		if i < productTopBarLimit {
+			bar = append(bar, item)
+		}
+		if i < productTopPieLimit {
+			pie = append(pie, item)
+			usedRev += r.RevenueCent
+			usedOrders += r.PaidOrders
+		}
 	}
 
-	pie := make([]ProductChartSlice, 0, productTopPieLimit+1)
-	if len(sortedRows) <= productTopPieLimit {
-		for _, r := range sortedRows {
-			pie = append(pie, ProductChartSlice{
-				Label:           r.ProductName,
-				ProductID:       r.ProductID,
-				RevenueCent:     r.RevenueCent,
-				RevenueSharePct: safePct(r.RevenueCent, totalRev),
-				PaidOrders:      r.PaidOrders,
-				OrderSharePct:   safePct(r.PaidOrders, totalOrders),
-			})
-		}
+	// 关键词只筛选明细，环图仍以全盘为分母。未匹配项数量未知时不标项数。
+	otherRev := totalRev - min(usedRev, totalRev)
+	otherOrders := totalOrders - min(usedOrders, totalOrders)
+	if otherRev == 0 && otherOrders == 0 {
 		return ProductRevenueTopChart{Bar: bar, Pie: pie}
 	}
-
-	var usedRev, usedOrders uint64
-	for i := 0; i < productTopPieLimit; i++ {
-		r := sortedRows[i]
-		usedRev += r.RevenueCent
-		usedOrders += r.PaidOrders
-		pie = append(pie, ProductChartSlice{
-			Label:           r.ProductName,
-			ProductID:       r.ProductID,
-			RevenueCent:     r.RevenueCent,
-			RevenueSharePct: safePct(r.RevenueCent, totalRev),
-			PaidOrders:      r.PaidOrders,
-			OrderSharePct:   safePct(r.PaidOrders, totalOrders),
-		})
-	}
-	otherCount := len(sortedRows) - productTopPieLimit
-	otherRev := uint64(0)
-	if totalRev > usedRev {
-		otherRev = totalRev - usedRev
-	}
-	otherOrders := uint64(0)
-	if totalOrders > usedOrders {
-		otherOrders = totalOrders - usedOrders
+	label, otherCount := "其他", 0
+	if matchedOrders == totalOrders && len(sortedRows) > len(pie) {
+		otherCount = len(sortedRows) - len(pie)
+		label = fmt.Sprintf("其他（%d项）", otherCount)
 	}
 	pie = append(pie, ProductChartSlice{
-		Label:           fmt.Sprintf("其他（%d项）", otherCount),
+		Label:           label,
 		RevenueCent:     otherRev,
 		RevenueSharePct: safePct(otherRev, totalRev),
 		PaidOrders:      otherOrders,
@@ -223,17 +205,85 @@ func (s *Service) productBaseClauses(f Filter, startDate, endDate string) ([]str
 	return clauses, args
 }
 
+// 汇总、每日分母及商品明细统一按非空 open_id 去重，与大盘保持一致。
+const productTotalsExpr = `toUInt64(count()) AS paid_orders,
+			toUInt64(uniqExactIf(open_id, open_id != '')) AS paying_users,
+			toUInt64(sum(if(paid_amount_cent > 0, paid_amount_cent, amount_cent))) AS revenue_cent`
+
+func buildProductRowsSQL(database, where, granularity, keyword, sortBy, sortOrder string) string {
+	dateExpr := "''"
+	if granularity == ProductGranularityDaily {
+		dateExpr = "toString(toDate(assumeNotNull(paid_at)))"
+	}
+	search := ""
+	if keyword != "" {
+		search = "WHERE positionCaseInsensitiveUTF8(display_name, @kw) > 0 OR positionCaseInsensitiveUTF8(pid, @kw) > 0"
+	}
+	return fmt.Sprintf(`
+		SELECT stat_date, product_key, pid, display_name, latest_name != '' AS has_name,
+			paid_orders, paying_users, revenue_cent
+		FROM (
+			SELECT
+				%s AS stat_date,
+				multiIf(product_id != '', concat('id:', product_id), product_name != '', concat('name:', product_name), 'unknown') AS product_key,
+				max(product_id) AS pid,
+				argMaxIf(product_name, tuple(assumeNotNull(paid_at), order_id), product_name != '') AS latest_name,
+				multiIf(latest_name != '', latest_name, pid != '', pid, '%s') AS display_name,
+				%s
+			FROM %s.dwd_game_order FINAL
+			WHERE %s
+			GROUP BY stat_date, product_key
+		)
+		%s
+		ORDER BY %s`, dateExpr, productUnknownLabel, productTotalsExpr, database, where, search, productOrderClause(granularity, sortBy, sortOrder))
+}
+
+// dailyProductTotals 使用与查询一致的商品键；StatDate 记录最近一次非空名称的日期。
+type dailyProductTotals map[string]ProductRevenueRow
+
+func (totals dailyProductTotals) add(key string, row ProductRevenueRow, hasName bool) {
+	cur, ok := totals[key]
+	if !ok {
+		cur.ProductID, cur.ProductName = row.ProductID, row.ProductName
+	}
+	if hasName && row.StatDate > cur.StatDate {
+		cur.ProductName, cur.StatDate = row.ProductName, row.StatDate
+	}
+	cur.PaidOrders += row.PaidOrders
+	cur.RevenueCent += row.RevenueCent
+	totals[key] = cur
+}
+
 // GetProductRevenue 查询商品/礼包（SKU）维度营收分析（汇总或按日）。
 func (s *Service) GetProductRevenue(ctx context.Context, f Filter, startDate, endDate, granularity, keyword, sortBy, sortOrder string, page, pageSize int) (ProductRevenueResult, error) {
-	if page < 1 {
-		page = 1
+	result, err := s.queryProductRevenue(ctx, f, startDate, endDate, granularity, keyword, sortBy, sortOrder)
+	if err != nil {
+		return ProductRevenueResult{}, err
 	}
+	return result.paginated(page, pageSize), nil
+}
+
+func (r ProductRevenueResult) paginated(page, pageSize int) ProductRevenueResult {
 	if pageSize < 1 {
 		pageSize = 20
 	}
-	if pageSize > 200 {
-		pageSize = 200
+	r.Page, r.PageSize = max(1, page), min(200, pageSize)
+	// 先校验页码再乘，避免超大页码导致偏移量溢出。
+	if r.Page-1 > len(r.Rows)/r.PageSize {
+		r.Rows = []ProductRevenueRow{}
+		return r
 	}
+	offset := (r.Page - 1) * r.PageSize
+	r.Rows = r.Rows[offset:min(offset+r.PageSize, len(r.Rows))]
+	return r
+}
+
+// GetAllProductRevenue 返回不分页全量商品/礼包营收行（供服务端 CSV 导出）。
+func (s *Service) GetAllProductRevenue(ctx context.Context, f Filter, startDate, endDate, granularity, keyword string) (ProductRevenueResult, error) {
+	return s.queryProductRevenue(ctx, f, startDate, endDate, granularity, keyword, ProductSortRevenue, ProductOrderDesc)
+}
+
+func (s *Service) queryProductRevenue(ctx context.Context, f Filter, startDate, endDate, granularity, keyword, sortBy, sortOrder string) (ProductRevenueResult, error) {
 	keyword = strings.TrimSpace(keyword)
 
 	qCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -241,13 +291,11 @@ func (s *Service) GetProductRevenue(ctx context.Context, f Filter, startDate, en
 
 	// 1. 查询全盘周期总计（用于精确跨商品付费人数去重 & 汇总模式占比分母）
 	baseClauses, baseArgs := s.productBaseClauses(f, startDate, endDate)
+	where := strings.Join(baseClauses, " AND ")
 	sumSQL := fmt.Sprintf(`
-		SELECT
-			toUInt64(count()) AS paid_orders,
-			toUInt64(uniqExactIf(tuple(env, open_id), open_id != '')) AS paying_users,
-			toUInt64(sum(if(paid_amount_cent > 0, paid_amount_cent, amount_cent))) AS revenue_cent
+		SELECT %s
 		FROM %s.dwd_game_order FINAL
-		WHERE %s`, s.ch.Database(), strings.Join(baseClauses, " AND "))
+		WHERE %s`, productTotalsExpr, s.ch.Database(), where)
 
 	var summary ProductRevenueRow
 	summary.ProductName = "全盘汇总(精确去重)"
@@ -267,12 +315,10 @@ func (s *Service) GetProductRevenue(ctx context.Context, f Filter, startDate, en
 		dSQL := fmt.Sprintf(`
 			SELECT
 				toString(toDate(assumeNotNull(paid_at))) AS d,
-				toUInt64(count()) AS paid_orders,
-				toUInt64(uniqExactIf(tuple(env, open_id), open_id != '')) AS paying_users,
-				toUInt64(sum(if(paid_amount_cent > 0, paid_amount_cent, amount_cent))) AS revenue_cent
+				%s
 			FROM %s.dwd_game_order FINAL
 			WHERE %s
-			GROUP BY d`, s.ch.Database(), strings.Join(baseClauses, " AND "))
+			GROUP BY d`, productTotalsExpr, s.ch.Database(), where)
 		dRows, err := s.ch.Conn().Query(qCtx, dSQL, baseArgs...)
 		if err != nil {
 			return ProductRevenueResult{}, fmt.Errorf("查询按日商品分母失败: %w", err)
@@ -294,71 +340,10 @@ func (s *Service) GetProductRevenue(ctx context.Context, f Filter, startDate, en
 	}
 
 	// 3. 查询商品分组聚合；优先按 product_id，其次 product_name，均空归为“未上报商品”
-	productKeyExpr := "multiIf(product_id != '', concat('id:', product_id), product_name != '', concat('name:', product_name), 'unknown')"
-	productIDExpr := "if(product_id != '', product_id, '')"
-	productNameExpr := fmt.Sprintf(
-		"multiIf(max(product_id) != '', if(argMaxIf(product_name, assumeNotNull(paid_at), product_name != '') != '', argMaxIf(product_name, assumeNotNull(paid_at), product_name != ''), max(product_id)), argMaxIf(product_name, assumeNotNull(paid_at), product_name != '') != '', argMaxIf(product_name, assumeNotNull(paid_at), product_name != ''), '%s')",
-		productUnknownLabel,
-	)
-
-	args := append([]any(nil), baseArgs...)
-	havingClause := ""
+	rowsSQL := buildProductRowsSQL(s.ch.Database(), where, granularity, keyword, sortBy, sortOrder)
+	args := baseArgs
 	if keyword != "" {
-		havingClause = "HAVING positionCaseInsensitiveUTF8(display_name, @kw) > 0 OR positionCaseInsensitiveUTF8(pid, @kw) > 0"
 		args = append(args, clickhouse.Named("kw", keyword))
-	}
-
-	orderBy := productOrderClause(granularity, sortBy, sortOrder)
-	var rowsSQL string
-	if granularity == ProductGranularityDaily {
-		rowsSQL = fmt.Sprintf(`
-			SELECT
-				stat_date,
-				pid,
-				display_name,
-				paid_orders,
-				paying_users,
-				revenue_cent
-			FROM (
-				SELECT
-					toString(toDate(assumeNotNull(paid_at))) AS stat_date,
-					%s AS product_key,
-					max(%s) AS pid,
-					%s AS display_name,
-					toUInt64(count()) AS paid_orders,
-					toUInt64(uniqExactIf(tuple(env, open_id), open_id != '')) AS paying_users,
-					toUInt64(sum(if(paid_amount_cent > 0, paid_amount_cent, amount_cent))) AS revenue_cent
-				FROM %s.dwd_game_order FINAL
-				WHERE %s
-				GROUP BY stat_date, product_key
-			)
-			%s
-			ORDER BY %s`, productKeyExpr, productIDExpr, productNameExpr, s.ch.Database(), strings.Join(baseClauses, " AND "),
-			strings.ReplaceAll(havingClause, "HAVING ", "WHERE "), orderBy)
-	} else {
-		rowsSQL = fmt.Sprintf(`
-			SELECT
-				'' AS stat_date,
-				pid,
-				display_name,
-				paid_orders,
-				paying_users,
-				revenue_cent
-			FROM (
-				SELECT
-					%s AS product_key,
-					max(%s) AS pid,
-					%s AS display_name,
-					toUInt64(count()) AS paid_orders,
-					toUInt64(uniqExactIf(tuple(env, open_id), open_id != '')) AS paying_users,
-					toUInt64(sum(if(paid_amount_cent > 0, paid_amount_cent, amount_cent))) AS revenue_cent
-				FROM %s.dwd_game_order FINAL
-				WHERE %s
-				GROUP BY product_key
-			)
-			%s
-			ORDER BY %s`, productKeyExpr, productIDExpr, productNameExpr, s.ch.Database(), strings.Join(baseClauses, " AND "),
-			strings.ReplaceAll(havingClause, "HAVING ", "WHERE "), orderBy)
 	}
 
 	rRows, err := s.ch.Conn().Query(qCtx, rowsSQL, args...)
@@ -368,12 +353,17 @@ func (s *Service) GetProductRevenue(ctx context.Context, f Filter, startDate, en
 	defer rRows.Close()
 
 	allRows := make([]ProductRevenueRow, 0, 64)
+	dailyTotals := dailyProductTotals{}
 	for rRows.Next() {
 		var row ProductRevenueRow
-		if err := rRows.Scan(&row.StatDate, &row.ProductID, &row.ProductName, &row.PaidOrders, &row.PayingUsers, &row.RevenueCent); err != nil {
+		var key string
+		var hasName uint8
+		if err := rRows.Scan(&row.StatDate, &key, &row.ProductID, &row.ProductName, &hasName,
+			&row.PaidOrders, &row.PayingUsers, &row.RevenueCent); err != nil {
 			return ProductRevenueResult{}, err
 		}
 		if granularity == ProductGranularityDaily {
+			dailyTotals.add(key, row, hasName != 0)
 			dt := dailyDenom[row.StatDate]
 			finalizeProductRow(&row, dt.orders, dt.payers, dt.rev)
 		} else {
@@ -386,45 +376,18 @@ func (s *Service) GetProductRevenue(ctx context.Context, f Filter, startDate, en
 	}
 
 	// 4. 构建图表数据（汇总模式直接用全量；按日模式另外按商品聚合 Top 8/10）
-	var topChart ProductRevenueTopChart
-	if granularity == ProductGranularitySummary {
-		chartRows := allRows
-		if sortBy != ProductSortRevenue || sortOrder != ProductOrderDesc {
-			chartRows = make([]ProductRevenueRow, len(allRows))
-			copy(chartRows, allRows)
-			sortProductRowsByRevenueDesc(chartRows)
-		}
-		topChart = buildProductTopChart(chartRows, summary.PaidOrders, summary.RevenueCent)
-	} else {
-		aggMap := map[string]ProductRevenueRow{}
-		for _, r := range allRows {
-			k := r.ProductID + "|" + r.ProductName
-			cur := aggMap[k]
-			cur.ProductID = r.ProductID
-			cur.ProductName = r.ProductName
-			cur.PaidOrders += r.PaidOrders
-			cur.RevenueCent += r.RevenueCent
-			aggMap[k] = cur
-		}
-		chartRows := make([]ProductRevenueRow, 0, len(aggMap))
-		for _, v := range aggMap {
+	chartRows := allRows
+	if granularity == ProductGranularityDaily {
+		chartRows = make([]ProductRevenueRow, 0, len(dailyTotals))
+		for _, v := range dailyTotals {
 			chartRows = append(chartRows, v)
 		}
 		sortProductRowsByRevenueDesc(chartRows)
-		topChart = buildProductTopChart(chartRows, summary.PaidOrders, summary.RevenueCent)
+	} else if sortBy != ProductSortRevenue || sortOrder != ProductOrderDesc {
+		chartRows = append([]ProductRevenueRow(nil), allRows...)
+		sortProductRowsByRevenueDesc(chartRows)
 	}
-
-	// 5. 分页切片
-	total := uint64(len(allRows))
-	offset := (page - 1) * pageSize
-	paged := []ProductRevenueRow{}
-	if offset < len(allRows) {
-		end := offset + pageSize
-		if end > len(allRows) {
-			end = len(allRows)
-		}
-		paged = allRows[offset:end]
-	}
+	topChart := buildProductTopChart(chartRows, summary.PaidOrders, summary.RevenueCent)
 
 	return ProductRevenueResult{
 		StartDate:   startDate,
@@ -433,28 +396,24 @@ func (s *Service) GetProductRevenue(ctx context.Context, f Filter, startDate, en
 		Keyword:     keyword,
 		SortBy:      sortBy,
 		SortOrder:   sortOrder,
-		Page:        page,
-		PageSize:    pageSize,
-		Total:       total,
+		Page:        1,
+		PageSize:    len(allRows),
+		Total:       uint64(len(allRows)),
 		Summary:     summary,
-		Rows:        paged,
+		Rows:        allRows,
 		TopChart:    topChart,
 	}, nil
 }
 
-// GetAllProductRevenue 返回不分页全量商品/礼包营收行（供服务端 CSV 导出）。
-func (s *Service) GetAllProductRevenue(ctx context.Context, f Filter, startDate, endDate, granularity, keyword string) (ProductRevenueResult, error) {
-	return s.GetProductRevenue(ctx, f, startDate, endDate, granularity, keyword, ProductSortRevenue, ProductOrderDesc, 1, math.MaxInt32/2)
-}
-
 func sortProductRowsByRevenueDesc(rows []ProductRevenueRow) {
-	for i := 1; i < len(rows); i++ {
-		cur := rows[i]
-		j := i - 1
-		for j >= 0 && (rows[j].RevenueCent < cur.RevenueCent || (rows[j].RevenueCent == cur.RevenueCent && rows[j].PaidOrders < cur.PaidOrders)) {
-			rows[j+1] = rows[j]
-			j--
+	sort.Slice(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		if a.RevenueCent != b.RevenueCent {
+			return a.RevenueCent > b.RevenueCent
 		}
-		rows[j+1] = cur
-	}
+		if a.ProductID != b.ProductID {
+			return a.ProductID < b.ProductID
+		}
+		return a.ProductName < b.ProductName
+	})
 }

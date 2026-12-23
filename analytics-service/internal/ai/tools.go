@@ -15,17 +15,18 @@ import (
 
 // ToolArtifact 保存每次真实工具执行的透明证据（供前端证据卡片、CSV 导出与 render_chart 绑定）。
 type ToolArtifact struct {
-	ArtifactID string           `json:"artifact_id"`
-	SourceType string           `json:"source_type"` // standard_api | semantic_sql
-	ToolName   string           `json:"tool_name"`
-	Title      string           `json:"title"`
-	SQL        string           `json:"sql,omitempty"`
-	Params     map[string]any   `json:"params,omitempty"`
-	Columns    []string         `json:"columns"`
-	Rows       []map[string]any `json:"rows"`
-	RowCount   int              `json:"row_count"`
-	Truncated  bool             `json:"truncated"`
-	DurationMs int64            `json:"duration_ms"`
+	ArtifactID  string           `json:"artifact_id"`
+	SourceType  string           `json:"source_type"` // standard_api | semantic_sql
+	ToolName    string           `json:"tool_name"`
+	Title       string           `json:"title"`
+	SQL         string           `json:"sql,omitempty"`
+	OriginalSQL string           `json:"original_sql,omitempty"`
+	Params      map[string]any   `json:"params,omitempty"`
+	Columns     []string         `json:"columns"`
+	Rows        []map[string]any `json:"rows"`
+	RowCount    int              `json:"row_count"`
+	Truncated   bool             `json:"truncated"`
+	DurationMs  int64            `json:"duration_ms"`
 }
 
 // ChartSpec 为 render_chart 校验真实字段与绑定真实数据后推送给前端的图表载荷。
@@ -762,7 +763,7 @@ func (s *Service) executeTool(
 
 	case "query_semantic_sql":
 		if s.sqlExec == nil {
-			return nil, nil, "", fmt.Errorf("只读 SQL 执行器未初始化")
+			return nil, nil, "", fmt.Errorf("自定义 SQL 未启用，请配置独立的 ClickHouse 只读账号")
 		}
 		var in struct {
 			Title string `json:"title"`
@@ -788,16 +789,17 @@ func (s *Service) executeTool(
 			}, nil, "", err
 		}
 		art := &ToolArtifact{
-			ArtifactID: nextArtifactID(),
-			SourceType: "semantic_sql",
-			ToolName:   name,
-			Title:      defaultStr(in.Title, "语义视图只读查询"),
-			SQL:        res.ExecutedSQL,
-			Columns:    res.Columns,
-			Rows:       res.Rows,
-			RowCount:   res.RowCount,
-			Truncated:  res.Truncated,
-			DurationMs: res.DurationMs,
+			ArtifactID:  nextArtifactID(),
+			SourceType:  "semantic_sql",
+			ToolName:    name,
+			Title:       defaultStr(in.Title, "语义视图只读查询"),
+			SQL:         res.ExecutedSQL,
+			OriginalSQL: in.SQL,
+			Columns:     res.Columns,
+			Rows:        res.Rows,
+			RowCount:    res.RowCount,
+			Truncated:   res.Truncated,
+			DurationMs:  res.DurationMs,
 		}
 		artifacts[art.ArtifactID] = art
 		return art, nil, mustJSON(map[string]any{
@@ -805,7 +807,7 @@ func (s *Service) executeTool(
 			"columns":     art.Columns,
 			"row_count":   art.RowCount,
 			"truncated":   art.Truncated,
-			"rows":        limitPreviewRows(art.Rows, 40),
+			"data_policy": "明细仅在本地证据卡展示，不提供行值；可按列名绑定图表，不能推测数值。",
 		}), nil
 
 	case "render_chart":

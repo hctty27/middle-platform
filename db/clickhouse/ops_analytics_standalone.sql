@@ -279,6 +279,7 @@ GROUP BY game_id, env, stat_date, channel_app_id, original_server_id, open_id;
 
 -- 1. 角色宽表视图
 CREATE OR REPLACE VIEW sdk_ops_analytics.v_roles
+DEFINER = CURRENT_USER SQL SECURITY DEFINER
 AS
 SELECT
     game_id,
@@ -304,6 +305,7 @@ GROUP BY game_id, env, role_id;
 
 -- 2. 成功充值订单明细视图
 CREATE OR REPLACE VIEW sdk_ops_analytics.v_orders
+DEFINER = CURRENT_USER SQL SECURITY DEFINER
 AS
 SELECT
     order_id,
@@ -331,6 +333,7 @@ WHERE payment_status = 1 AND paid_at IS NOT NULL;
 
 -- 3. 每日活跃汇总视图（按日期 x 渠道 x 创角服 x open_id）
 CREATE OR REPLACE VIEW sdk_ops_analytics.v_daily_activity
+DEFINER = CURRENT_USER SQL SECURITY DEFINER
 AS
 SELECT
     game_id,
@@ -354,6 +357,7 @@ GROUP BY game_id, env, stat_date, channel_app_id, original_server_id, open_id;
 
 -- 4. 开服记录视图
 CREATE OR REPLACE VIEW sdk_ops_analytics.v_server_open
+DEFINER = CURRENT_USER SQL SECURITY DEFINER
 AS
 SELECT
     game_id,
@@ -366,4 +370,3 @@ SELECT
     open_time,
     toDate(open_time) AS open_date
 FROM sdk_ops_analytics.dwd_server_open FINAL;
-

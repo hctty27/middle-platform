@@ -1,6 +1,13 @@
 import type { AiChartSpec } from '../api/aiClient'
 import type { ECOption } from '../echarts'
 
+// 未成熟的留存和 LTV 由接口返回 null，不能与真实的 0 混淆。
+function chartValue(value: unknown): number | null {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null
+  const number = Number(value)
+  return Number.isFinite(number) ? number : null
+}
+
 export function buildAiChartOption(spec: AiChartSpec): ECOption {
   const xData = spec.rows.map(r => String(r[spec.x_field] ?? ''))
   if (spec.chart_type === 'pie') {
@@ -14,10 +21,11 @@ export function buildAiChartOption(spec: AiChartSpec): ECOption {
         radius: ['42%', '68%'],
         center: ['50%', '43%'],
         label: { show: false },
-        data: spec.rows.slice(0, 12).map(r => ({
-          name: String(r[spec.x_field] ?? ''),
-          value: Number(r[yf] ?? 0)
-        }))
+        stillShowZeroSum: false,
+        data: spec.rows.flatMap((row, idx) => {
+          const value = chartValue(row[yf])
+          return value === null ? [] : [{ name: xData[idx], value }]
+        }).slice(0, 12)
       }]
     }
   }
@@ -43,7 +51,7 @@ export function buildAiChartOption(spec: AiChartSpec): ECOption {
       barMaxWidth: 26,
       smooth: 0.2,
       itemStyle: { color: palette[idx % palette.length] },
-      data: spec.rows.map(r => Number(r[yf] ?? 0))
+      data: spec.rows.map(r => chartValue(r[yf]))
     }))
   }
 }

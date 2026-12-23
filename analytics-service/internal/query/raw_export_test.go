@@ -16,10 +16,10 @@ func TestParseRawTableAndDateSpan(t *testing.T) {
 	if _, err := ParseRawTable("dwd_game_order"); err == nil {
 		t.Fatal("must reject raw physical table")
 	}
-	if err := validateRawDateSpan("2026-12-01", "2026-12-22"); err != nil {
+	if err := ValidateRawDateSpan("2026-12-01", "2026-12-22"); err != nil {
 		t.Fatalf("valid range rejected: %v", err)
 	}
-	if err := validateRawDateSpan("2026-01-01", "2026-06-01"); err == nil {
+	if err := ValidateRawDateSpan("2026-01-01", "2026-06-01"); err == nil {
 		t.Fatal("must reject > 90 day raw export")
 	}
 }

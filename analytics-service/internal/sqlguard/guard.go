@@ -272,7 +272,7 @@ func unquoteIdent(val string) string {
 
 func isAllowedDBPrefix(prefix, scopeDB string) bool {
 	p := strings.ToLower(unquoteIdent(prefix))
-	return p == strings.ToLower(scopeDB) || p == "sdk_ops_analytics"
+	return p == strings.ToLower(scopeDB)
 }
 
 func isAllowedGameID(scope Scope) bool {
@@ -290,69 +290,146 @@ func isAllowedGameID(scope Scope) bool {
 	return false
 }
 
-// extractCTENames 识别顶层及子查询中的 WITH cte AS (...) 名称集合。
-func extractCTENames(toks []token) map[string]bool {
-	ctes := map[string]bool{}
-	n := len(toks)
-	for i := 0; i < n; i++ {
-		if toks[i].kind != tokWord || toks[i].upper != "WITH" {
-			continue
-		}
-		depth := 0
-		j := i + 1
-		for j < n {
-			// 解析 `name AS (...)`
-			if depth == 0 && toks[j].kind == tokWord && j+2 < n &&
-				toks[j+1].kind == tokWord && toks[j+1].upper == "AS" &&
-				toks[j+2].kind == tokSymbol && toks[j+2].val == "(" {
-				ctes[strings.ToLower(unquoteIdent(toks[j].val))] = true
-				// 跳过括号内容
-				j += 2
-				p := 1
-				j++
-				for j < n && p > 0 {
-					if toks[j].kind == tokSymbol {
-						if toks[j].val == "(" {
-							p++
-						} else if toks[j].val == ")" {
-							p--
-						}
-					}
-					j++
-				}
-				if j < n && toks[j].kind == tokSymbol && toks[j].val == "," {
-					j++
-					continue
-				}
-				break
+// 只接受顶层、顺序定义的非递归 CTE。把已校验的定义展开为子查询，
+// 不依赖数据库对同名物理表、嵌套 WITH 或 UNION 分支的名称解析规则。
+func rewriteQuery(sql string, toks []token, db string, gameID int64) (string, error) {
+	ctes := make(map[string]string)
+	if toks[0].upper == "WITH" {
+		toks = toks[1:]
+		for {
+			if len(toks) < 5 || toks[0].kind != tokWord || toks[1].upper != "AS" || toks[2].val != "(" || toks[3].upper != "SELECT" {
+				return "", reject("WITH 仅支持 name AS (SELECT ...) 形式")
 			}
-			// 兼容 ClickHouse `WITH <expr> AS alias`
-			if depth == 0 && toks[j].kind == tokWord && toks[j].upper == "SELECT" {
-				break
+			name := toks[0].val
+			if name != unquoteIdent(name) || allowedViewSet[strings.ToLower(name)] || ctes[name] != "" {
+				return "", reject("CTE 名称重复、带引号或与语义视图冲突")
 			}
-			if toks[j].kind == tokSymbol {
-				if toks[j].val == "(" {
+			i, depth := 3, 1
+			for ; i < len(toks); i++ {
+				switch toks[i].val {
+				case "(":
 					depth++
-				} else if toks[j].val == ")" {
-					if depth == 0 {
-						break
-					}
+				case ")":
 					depth--
-				} else if toks[j].val == "," && depth == 0 {
-					j++
-					continue
+				}
+				if depth == 0 {
+					break
 				}
 			}
-			j++
+			if i+1 >= len(toks) {
+				return "", reject("CTE 缺少结束括号或主查询")
+			}
+			body, err := rewriteSelect(sql, toks[3:i], db, gameID, ctes)
+			if err != nil {
+				return "", err
+			}
+			ctes[name] = body
+			toks = toks[i+1:]
+			if toks[0].val != "," {
+				break
+			}
+			toks = toks[1:]
 		}
 	}
-	return ctes
+	return rewriteSelect(sql, toks, db, gameID, ctes)
 }
 
-type rewriteSpan struct {
-	start       int
-	end         int
-	replacement string
+func rewriteSelect(sql string, toks []token, db string, gameID int64, ctes map[string]string) (string, error) {
+	if len(toks) == 0 || toks[0].upper != "SELECT" {
+		return "", reject("缺少 SELECT 查询")
+	}
+	var b strings.Builder
+	cursor := toks[0].start
+	inFrom := []bool{false}
+	for i, tk := range toks {
+		depth := len(inFrom) - 1
+		switch tk.val {
+		case "(":
+			inFrom = append(inFrom, false)
+			continue
+		case ")":
+			if depth == 0 {
+				return "", reject("括号不匹配")
+			}
+			inFrom = inFrom[:depth]
+			continue
+		case ",":
+			if inFrom[depth] {
+				return "", reject("多表查询请使用显式 JOIN")
+			}
+		}
+		if tk.kind == tokWord && tk.val != unquoteIdent(tk.val) {
+			continue
+		}
+		switch tk.upper {
+		case "WITH":
+			return "", reject("不支持嵌套 WITH")
+		case "IN":
+			if i+1 >= len(toks) || toks[i+1].val != "(" {
+				return "", reject("IN 仅支持括号列表或子查询")
+			}
+		case "WHERE", "PREWHERE", "GROUP", "ORDER", "LIMIT", "HAVING", "UNION", "EXCEPT", "INTERSECT", "QUALIFY", "WINDOW":
+			inFrom[depth] = false
+		case "FROM", "JOIN":
+			inFrom[depth] = true
+			j := i + 1
+			if j >= len(toks) {
+				return "", reject("缺少表名")
+			}
+			if toks[j].val == "(" {
+				if j+1 >= len(toks) || toks[j+1].upper != "SELECT" {
+					return "", reject("表子查询必须以 SELECT 开头")
+				}
+				continue
+			}
+			start := toks[j].start
+			qualified := j+1 < len(toks) && toks[j+1].val == "."
+			if qualified {
+				if !isAllowedDBPrefix(toks[j].val, db) {
+					return "", reject("禁止访问非授权数据库")
+				}
+				j += 2
+			}
+			if j >= len(toks) || toks[j].kind != tokWord || start < cursor {
+				return "", reject("无法识别表引用")
+			}
+			name := toks[j].val
+			view := strings.ToLower(unquoteIdent(name))
+			var body string
+			if allowedViewSet[view] {
+				body = fmt.Sprintf("SELECT * FROM %s.%s WHERE game_id = %d", db, view, gameID)
+			} else if !qualified && ctes[name] != "" {
+				body = ctes[name]
+			} else {
+				return "", reject("仅允许查询语义只读视图（%s）", strings.Join(AllowedViews, ", "))
+			}
+			if j+1 < len(toks) && (toks[j+1].val == "(" || toks[j+1].val == ".") {
+				return "", reject("不支持表函数或多级表名")
+			}
+			alias := name
+			if j+1 < len(toks) && toks[j+1].kind == tokWord && !aliasStopKeywords[toks[j+1].upper] {
+				j++
+				if toks[j].upper == "AS" {
+					j++
+				}
+				if j >= len(toks) || toks[j].kind != tokWord {
+					return "", reject("缺少表别名")
+				}
+				alias = toks[j].val
+			}
+			b.WriteString(sql[cursor:start])
+			fmt.Fprintf(&b, "(%s) AS %s", body, alias)
+			if b.Len() > 65536 {
+				return "", reject("CTE 展开后过长")
+			}
+			cursor = toks[j].end
+		}
+	}
+	if len(inFrom) != 1 {
+		return "", reject("括号不匹配")
+	}
+	b.WriteString(sql[cursor:toks[len(toks)-1].end])
+	return b.String(), nil
 }
 
 // ValidateAndRewrite 执行 Gate 1~4：词法只读校验、表名白名单、强制 game_id 重写与外层 LIMIT 包裹。
@@ -419,109 +496,19 @@ func ValidateAndRewrite(rawSQL string, scope Scope, maxRows int) (executedSQL st
 		}
 	}
 
-	// Gate 2 & Gate 3: 识别 CTE，校验所有 FROM / JOIN 目标，并构造强制 game_id 重写片段
-	ctes := extractCTENames(toks)
-	var spans []rewriteSpan
-	n := len(toks)
-	foundViewRef := 0
-
-	for i := 0; i < n; i++ {
-		if toks[i].kind != tokWord {
-			continue
-		}
-		if toks[i].upper != "FROM" && toks[i].upper != "JOIN" {
-			continue
-		}
-		targetIdx := i + 1
-		if targetIdx >= n {
-			return "", "", reject("%s 后缺少表名或子查询", toks[i].upper)
-		}
-		// 跳过子查询
-		if toks[targetIdx].kind == tokSymbol && toks[targetIdx].val == "(" {
-			continue
-		}
-		// 兼容旧式逗号连接（如 FROM v_roles r, v_orders o）
-		for targetIdx < n {
-			if toks[targetIdx].kind == tokSymbol && toks[targetIdx].val == "(" {
-				break
-			}
-			if toks[targetIdx].kind != tokWord {
-				return "", "", reject("非法的 %s 目标: %s", toks[i].upper, toks[targetIdx].val)
-			}
-			firstName := toks[targetIdx].val
-			spanStart := toks[targetIdx].start
-			spanEnd := toks[targetIdx].end
-			afterIdx := targetIdx + 1
-			viewName := strings.ToLower(unquoteIdent(firstName))
-
-			// 处理 db.table 形式
-			if afterIdx+1 < n && toks[afterIdx].kind == tokSymbol && toks[afterIdx].val == "." && toks[afterIdx+1].kind == tokWord {
-				dbPrefix := firstName
-				if !isAllowedDBPrefix(dbPrefix, db) {
-					return "", "", reject("禁止访问非授权数据库 %s", dbPrefix)
-				}
-				viewName = strings.ToLower(unquoteIdent(toks[afterIdx+1].val))
-				spanEnd = toks[afterIdx+1].end
-				afterIdx += 2
-			}
-
-			// 表函数调用兜底拦截（如 FROM unknown_func(...)）
-			if afterIdx < n && toks[afterIdx].kind == tokSymbol && toks[afterIdx].val == "(" {
-				return "", "", reject("禁止在 %s/%s 中调用表函数 %s()", toks[i].upper, "JOIN", viewName)
-			}
-
-			if ctes[viewName] {
-				// CTE 引用直接放行
-			} else if allowedViewSet[viewName] {
-				foundViewRef++
-				// 判断是否已有显式别名（AS alias 或 alias）
-				alias := viewName
-				if afterIdx < n && toks[afterIdx].kind == tokWord {
-					if toks[afterIdx].upper == "AS" && afterIdx+1 < n && toks[afterIdx+1].kind == tokWord {
-						alias = toks[afterIdx+1].val
-						spanEnd = toks[afterIdx+1].end
-						afterIdx += 2
-					} else if !aliasStopKeywords[toks[afterIdx].upper] {
-						alias = toks[afterIdx].val
-						spanEnd = toks[afterIdx].end
-						afterIdx++
-					}
-				}
-				repl := fmt.Sprintf("(SELECT * FROM %s.%s WHERE game_id = %d) AS %s", db, viewName, scope.GameID, alias)
-				spans = append(spans, rewriteSpan{start: spanStart, end: spanEnd, replacement: repl})
-			} else {
-				return "", "", reject("仅允许查询语义只读视图（%s），拒绝访问 %s", strings.Join(AllowedViews, ", "), viewName)
-			}
-
-			// 只有 FROM 后紧跟逗号才继续检查下一张表
-			if toks[i].upper == "FROM" && afterIdx < n && toks[afterIdx].kind == tokSymbol && toks[afterIdx].val == "," {
-				targetIdx = afterIdx + 1
-				continue
-			}
-			break
-		}
-	}
-
-	if foundViewRef == 0 && len(ctes) == 0 {
-		// 允许无表常量 SELECT 1，但不允许访问未知对象
-	}
-
-	// 应用无注释的干净文本：从原始 trimmed 重写（去掉末尾分号）
-	cleanEnd := toks[len(toks)-1].end
-	var b strings.Builder
+	// 仅保留词法解析实际检查过的内容，避免数据库重新解释注释。
+	clean := []byte(trimmed)
 	cursor := 0
-	for _, sp := range spans {
-		if sp.start < cursor {
-			continue
+	for _, tk := range toks {
+		for i := cursor; i < tk.start; i++ {
+			clean[i] = ' '
 		}
-		b.WriteString(trimmed[cursor:sp.start])
-		b.WriteString(sp.replacement)
-		cursor = sp.end
+		cursor = tk.end
 	}
-	if cursor < cleanEnd {
-		b.WriteString(trimmed[cursor:cleanEnd])
+	rewritten, err := rewriteQuery(string(clean), toks, db, scope.GameID)
+	if err != nil {
+		return "", "", err
 	}
-	rewritten := strings.TrimSpace(b.String())
 
 	// Gate 4: 外层强制 LIMIT 包裹（避免内层未限制或恶意超大 LIMIT）
 	displaySQL = fmt.Sprintf("SELECT * FROM (\n%s\n) AS _ai_res LIMIT %s", rewritten, strconv.Itoa(maxRows))

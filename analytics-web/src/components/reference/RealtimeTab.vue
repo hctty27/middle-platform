@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { computed, ref } from 'vue'
+import { useReferenceQuery } from './useReferenceQuery'
 import { analyticsApi, extractErrorMessage } from '../../api/client'
 import type { ECOption } from '../../echarts'
-import type { GlobalContextState, RealtimeCompareType, RealtimeOverviewPayload, RealtimeTrendPayload } from '../../types/analytics'
+import type { GlobalContextState, RealtimeCompareType } from '../../types/analytics'
 import { formatDelta, formatInt, formatYuan, formatYuanFromCent, shanghaiDateString } from '../../utils/format'
 import AnalyticsChart from '../AnalyticsChart.vue'
 
@@ -11,10 +11,14 @@ const props = defineProps<{ ctx: GlobalContextState; authenticated: boolean }>()
 
 const date = ref(shanghaiDateString(0))
 const compare = ref<RealtimeCompareType>('yesterday')
-const loading = ref(false)
-const overview = ref<RealtimeOverviewPayload | null>(null)
-const trend = ref<RealtimeTrendPayload | null>(null)
-let seq = 0
+const { data, loading, error, reload } = useReferenceQuery(
+  props,
+  () => ({ date: date.value, compare: compare.value }),
+  filter => Promise.all([analyticsApi.getRealtimeOverview(filter), analyticsApi.getRealtimeTrend(filter)]),
+  err => extractErrorMessage(err, '加载实时监控失败')
+)
+const overview = computed(() => data.value?.[0])
+const trend = computed(() => data.value?.[1])
 
 const kpis = computed(() => {
   const t = overview.value?.today
@@ -44,30 +48,12 @@ const ccuOption = computed<ECOption | null>(() => {
   }
 })
 
-async function load() {
-  if (!props.authenticated || !props.ctx.gameId) return
-  const curSeq = ++seq
-  loading.value = true
-  try {
-    const base = { game_id: props.ctx.gameId, env: props.ctx.env || undefined, channel_app_ids: props.ctx.channelAppIds, server_ids: props.ctx.serverIds, date: date.value }
-    const [ov, tr] = await Promise.all([analyticsApi.getRealtimeOverview(base), analyticsApi.getRealtimeTrend({ ...base, compare: compare.value })])
-    if (curSeq !== seq) return
-    overview.value = ov
-    trend.value = tr
-  } catch (err) {
-    if (curSeq !== seq) return
-    ElMessage.error(extractErrorMessage(err, '加载实时监控失败'))
-  } finally {
-    if (curSeq === seq) loading.value = false
-  }
-}
-
-watch(() => [props.authenticated, props.ctx.gameId, props.ctx.env, props.ctx.channelAppIds.join(','), props.ctx.serverIds.join(','), date.value, compare.value], () => { void load() }, { immediate: true })
-defineExpose({ reload: load })
+defineExpose({ reload })
 </script>
 
 <template>
   <div style="display: flex; flex-direction: column; gap: 12px;">
+    <div v-if="error" class="aw-reference-error" role="alert">{{ error }}</div>
     <div class="aw-toolbar" style="justify-content: space-between;">
       <div class="aw-toolbar">
         <el-date-picker v-model="date" type="date" size="small" value-format="YYYY-MM-DD" :clearable="false" style="width: 140px;" />
@@ -82,13 +68,13 @@ defineExpose({ reload: load })
       </span>
     </div>
 
-    <div class="aw-ledger">
+    <div v-if="overview" class="aw-ledger">
       <div v-for="k in kpis" :key="k.label" class="aw-ledger-cell">
         <div class="aw-ledger-label">{{ k.label }}</div>
         <div class="aw-ledger-value">{{ k.value }}</div>
         <div class="aw-ledger-meta">
           <span>{{ k.sub }}</span>
-          <span class="aw-delta" :class="`is-${k.delta.tone}`">{{ k.delta.text }}</span>
+          <span v-if="compare !== 'none'" class="aw-delta" :class="`is-${k.delta.tone}`">{{ k.delta.text }}</span>
         </div>
       </div>
     </div>

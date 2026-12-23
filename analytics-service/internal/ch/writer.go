@@ -100,16 +100,27 @@ func (c *Client) InsertServerOpen(ctx context.Context, rows []ServerOpenRow) err
 	return batch.Send()
 }
 
+const orderColumns = `order_id, game_id, channel_app_id, appid, env, game_order_id, platform_order_no,
+		open_id, role_id, original_server_id, current_server_id, product_id, product_name,
+		amount_cent, paid_amount_cent, currency,
+		payment_status, notify_status, created_at, paid_at, updated_at`
+
+func (c *Client) VerifyOrderTarget(ctx context.Context) error {
+	rows, err := c.conn.Query(ctx, fmt.Sprintf("SELECT %s FROM %s.dwd_game_order LIMIT 0", orderColumns, c.database))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+	}
+	return rows.Err()
+}
+
 func (c *Client) InsertGameOrders(ctx context.Context, rows []GameOrderRow) error {
 	if len(rows) == 0 {
 		return nil
 	}
-	query := fmt.Sprintf(`INSERT INTO %s.dwd_game_order (
-		order_id, game_id, channel_app_id, appid, env, game_order_id, platform_order_no,
-		open_id, role_id, original_server_id, current_server_id, product_id, product_name,
-		amount_cent, paid_amount_cent, currency,
-		payment_status, notify_status, created_at, paid_at, updated_at
-	)`, c.database)
+	query := fmt.Sprintf(`INSERT INTO %s.dwd_game_order (%s)`, c.database, orderColumns)
 	batch, err := c.conn.PrepareBatch(syncInsertCtx(ctx), query)
 	if err != nil {
 		return err

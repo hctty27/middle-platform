@@ -136,10 +136,10 @@ func (s *Store) CreatePinned(ctx context.Context, card PinnedCard) (PinnedCard, 
 	if err != nil {
 		return PinnedCard{}, err
 	}
-	return s.GetPinned(ctx, card.OwnerSubject, uint64(id))
+	return s.GetPinned(ctx, card.OwnerSubject, card.GameID, uint64(id))
 }
 
-func (s *Store) GetPinned(ctx context.Context, owner string, id uint64) (PinnedCard, error) {
+func (s *Store) GetPinned(ctx context.Context, owner string, gameID int64, id uint64) (PinnedCard, error) {
 	if s == nil || s.db == nil {
 		return PinnedCard{}, ErrWorkspaceNotInitialized
 	}
@@ -148,7 +148,7 @@ func (s *Store) GetPinned(ctx context.Context, owner string, id uint64) (PinnedC
 	err := s.db.QueryRowContext(ctx, `
 		SELECT id, owner_subject, game_id, title, description, source_type, tool_name, query_payload, created_at, updated_at
 		FROM analytics_pinned_card
-		WHERE id = ? AND owner_subject = ?`, id, owner).
+		WHERE id = ? AND owner_subject = ? AND game_id = ?`, id, owner, gameID).
 		Scan(&c.ID, &c.OwnerSubject, &c.GameID, &c.Title, &c.Description, &c.SourceType, &c.ToolName, &payloadStr, &c.CreatedAt, &c.UpdatedAt)
 	if err != nil {
 		return PinnedCard{}, mapDBError(err)
@@ -159,11 +159,11 @@ func (s *Store) GetPinned(ctx context.Context, owner string, id uint64) (PinnedC
 	return c, nil
 }
 
-func (s *Store) DeletePinned(ctx context.Context, owner string, id uint64) error {
+func (s *Store) DeletePinned(ctx context.Context, owner string, gameID int64, id uint64) error {
 	if s == nil || s.db == nil {
 		return ErrWorkspaceNotInitialized
 	}
-	res, err := s.db.ExecContext(ctx, `DELETE FROM analytics_pinned_card WHERE id = ? AND owner_subject = ?`, id, owner)
+	res, err := s.db.ExecContext(ctx, `DELETE FROM analytics_pinned_card WHERE id = ? AND owner_subject = ? AND game_id = ?`, id, owner, gameID)
 	if err != nil {
 		return mapDBError(err)
 	}
@@ -199,7 +199,7 @@ func (s *Store) ListSessions(ctx context.Context, owner string, gameID int64) ([
 	return out, rows.Err()
 }
 
-func (s *Store) GetSession(ctx context.Context, owner, id string) (AISession, error) {
+func (s *Store) GetSession(ctx context.Context, owner string, gameID int64, id string) (AISession, error) {
 	if s == nil || s.db == nil {
 		return AISession{}, ErrWorkspaceNotInitialized
 	}
@@ -208,7 +208,7 @@ func (s *Store) GetSession(ctx context.Context, owner, id string) (AISession, er
 	err := s.db.QueryRowContext(ctx, `
 		SELECT id, owner_subject, game_id, title, context_json, messages_json, created_at, updated_at
 		FROM analytics_ai_session
-		WHERE id = ? AND owner_subject = ?`, id, owner).
+		WHERE id = ? AND owner_subject = ? AND game_id = ?`, id, owner, gameID).
 		Scan(&sess.ID, &sess.OwnerSubject, &sess.GameID, &sess.Title, &ctxStr, &msgStr, &sess.CreatedAt, &sess.UpdatedAt)
 	if err != nil {
 		return AISession{}, mapDBError(err)
@@ -245,20 +245,32 @@ func (s *Store) SaveSession(ctx context.Context, sess AISession) error {
 	}
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO analytics_ai_session (id, owner_subject, game_id, title, context_json, messages_json)
-		VALUES (?, ?, ?, ?, ?, ?)
-		ON DUPLICATE KEY UPDATE
-			title = IF(owner_subject = VALUES(owner_subject), VALUES(title), title),
-			context_json = IF(owner_subject = VALUES(owner_subject), VALUES(context_json), context_json),
-			messages_json = IF(owner_subject = VALUES(owner_subject), VALUES(messages_json), messages_json)`,
+		VALUES (?, ?, ?, ?, ?, ?)`,
 		sess.ID, sess.OwnerSubject, sess.GameID, title, ctxStr, msgStr)
-	return mapDBError(err)
+	var duplicate *mysql.MySQLError
+	if !errors.As(err, &duplicate) || duplicate.Number != 1062 {
+		return mapDBError(err)
+	}
+	const match = ` WHERE id = ? AND owner_subject = ? AND game_id = ?`
+	res, err := s.db.ExecContext(ctx, `UPDATE analytics_ai_session SET title = ?, context_json = ?, messages_json = ?`+match,
+		title, ctxStr, msgStr, sess.ID, sess.OwnerSubject, sess.GameID)
+	if err != nil {
+		return mapDBError(err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil || n > 0 {
+		return err
+	}
+	// MySQL 对相同内容的重复保存也可能返回零变更行。
+	var exists int
+	return mapDBError(s.db.QueryRowContext(ctx, `SELECT 1 FROM analytics_ai_session`+match, sess.ID, sess.OwnerSubject, sess.GameID).Scan(&exists))
 }
 
-func (s *Store) DeleteSession(ctx context.Context, owner, id string) error {
+func (s *Store) DeleteSession(ctx context.Context, owner string, gameID int64, id string) error {
 	if s == nil || s.db == nil {
 		return ErrWorkspaceNotInitialized
 	}
-	res, err := s.db.ExecContext(ctx, `DELETE FROM analytics_ai_session WHERE id = ? AND owner_subject = ?`, id, owner)
+	res, err := s.db.ExecContext(ctx, `DELETE FROM analytics_ai_session WHERE id = ? AND owner_subject = ? AND game_id = ?`, id, owner, gameID)
 	if err != nil {
 		return mapDBError(err)
 	}

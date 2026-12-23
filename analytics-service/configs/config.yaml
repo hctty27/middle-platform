@@ -12,7 +12,7 @@ database:
 clickhouse:
   # Native clickhouse:// DSN 指向独立分析库 sdk_ops_analytics（ANALYTICS_CLICKHOUSE_DSN 可覆盖）
   dsn: ""
-  # 可选：独立只读账号 DSN（ANALYTICS_CLICKHOUSE_RO_DSN 可覆盖）；留空则回退主连接并启用查询级 readonly=1
+  # 可选：独立只读账号 DSN（ANALYTICS_CLICKHOUSE_RO_DSN 可覆盖）；仅限 readonly=1 且仅授权四张语义视图，留空禁用自定义 SQL
   readOnlyDsn: ""
   maxOpenConns: 10
   maxIdleConns: 4
@@ -45,6 +45,9 @@ auth:
   adminSecret: ""
 
 workspace:
+  # 使用共享管理密钥时默认关闭持久化；开启后所有持钥者均可读写和删除同一游戏的历史和钉选。
+  # ANALYTICS_WORKSPACE_ALLOW_SHARED_HMAC 可覆盖。
+  allowSharedHmac: false
   # 可选：钉选看板与 AI 会话持久化独立可写 MySQL DSN（ANALYTICS_WORKSPACE_MYSQL_DSN 可覆盖）；留空复用 database.dsn
   dsn: ""
 

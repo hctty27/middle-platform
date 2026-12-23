@@ -1,15 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
+import { useReferenceQuery } from './useReferenceQuery'
 import { ElMessage } from 'element-plus'
 import { analyticsApi, extractErrorMessage } from '../../api/client'
 import type { ECOption } from '../../echarts'
-import type {
-  ChannelRevenuePayload,
-  GlobalContextState,
-  MonthlyRevenuePayload,
-  PayTierMode,
-  PayTiersPayload
-} from '../../types/analytics'
+import type { GlobalContextState, PayTierMode } from '../../types/analytics'
 import { formatInt, formatPercent, formatYuan, formatYuanFromCent, saveBlob } from '../../utils/format'
 import AnalyticsChart from '../AnalyticsChart.vue'
 import ProductsTab from './ProductsTab.vue'
@@ -19,12 +14,20 @@ const props = defineProps<{ ctx: GlobalContextState; authenticated: boolean }>()
 const subTab = ref<'channels' | 'tiers' | 'products' | 'monthly'>('channels')
 const tierMode = ref<PayTierMode>('order')
 const months = ref(6)
-const loading = ref(false)
-const channelData = ref<ChannelRevenuePayload | null>(null)
-const tierData = ref<PayTiersPayload | null>(null)
-const monthlyData = ref<MonthlyRevenuePayload | null>(null)
 const productsRef = ref<InstanceType<typeof ProductsTab> | null>(null)
-let seq = 0
+const { data, loading, error, reload } = useReferenceQuery(
+  props,
+  () => subTab.value === 'products' ? null : { tab: subTab.value, mode: tierMode.value, months: months.value },
+  async filter => {
+    if (filter.tab === 'channels') return { channels: await analyticsApi.getChannelRevenue(filter) }
+    if (filter.tab === 'tiers') return { tiers: await analyticsApi.getPayTiers(filter) }
+    return { monthly: await analyticsApi.getMonthlyRevenue(filter) }
+  },
+  err => extractErrorMessage(err, '加载营收分析失败')
+)
+const channelData = computed(() => data.value?.channels)
+const tierData = computed(() => data.value?.tiers)
+const monthlyData = computed(() => data.value?.monthly)
 
 const channelRows = computed(() => channelData.value ? [{ ...channelData.value.summary, channel_app_name: '全部渠道汇总' }, ...channelData.value.rows] : [])
 
@@ -39,29 +42,6 @@ const monthlyOption = computed<ECOption | null>(() => {
     series: [{ name: '月充值(元)', type: 'bar', barMaxWidth: 32, itemStyle: { color: '#1d4ed8', borderRadius: [3, 3, 0, 0] }, data: totals.map(t => Number((t.revenue_cent / 100).toFixed(2))) }]
   }
 })
-
-async function load() {
-  if (!props.authenticated || !props.ctx.gameId || subTab.value === 'products') return
-  const curSeq = ++seq
-  loading.value = true
-  try {
-    const base = { game_id: props.ctx.gameId, env: props.ctx.env || undefined, channel_app_ids: props.ctx.channelAppIds, server_ids: props.ctx.serverIds }
-    if (subTab.value === 'channels') {
-      const res = await analyticsApi.getChannelRevenue({ ...base, start_date: props.ctx.dateRange[0], end_date: props.ctx.dateRange[1] })
-      if (curSeq === seq) channelData.value = res
-    } else if (subTab.value === 'tiers') {
-      const res = await analyticsApi.getPayTiers({ ...base, start_date: props.ctx.dateRange[0], end_date: props.ctx.dateRange[1], mode: tierMode.value })
-      if (curSeq === seq) tierData.value = res
-    } else if (subTab.value === 'monthly') {
-      const res = await analyticsApi.getMonthlyRevenue({ ...base, months: months.value })
-      if (curSeq === seq) monthlyData.value = res
-    }
-  } catch (err) {
-    if (curSeq === seq) ElMessage.error(extractErrorMessage(err, '加载营收分析失败'))
-  } finally {
-    if (curSeq === seq) loading.value = false
-  }
-}
 
 async function exportCurrent() {
   if (!props.ctx.gameId) return
@@ -83,12 +63,12 @@ async function exportCurrent() {
   }
 }
 
-watch(() => [props.authenticated, props.ctx.gameId, props.ctx.env, props.ctx.channelAppIds.join(','), props.ctx.serverIds.join(','), props.ctx.dateRange[0], props.ctx.dateRange[1], subTab.value, tierMode.value, months.value], () => { void load() }, { immediate: true })
-defineExpose({ reload: () => subTab.value === 'products' ? productsRef.value?.reload() : load(), setSubTab: (t: 'channels' | 'tiers' | 'products' | 'monthly') => { subTab.value = t } })
+defineExpose({ reload: () => subTab.value === 'products' ? productsRef.value?.reload() : reload(), setSubTab: (t: 'channels' | 'tiers' | 'products' | 'monthly') => { subTab.value = t } })
 </script>
 
 <template>
   <div style="display: flex; flex-direction: column; gap: 12px;">
+    <div v-if="error" class="aw-reference-error" role="alert">{{ error }}</div>
     <div class="aw-toolbar" style="justify-content: space-between;">
       <div class="aw-tabs">
         <button type="button" class="aw-tab-btn" :class="{ 'is-active': subTab === 'channels' }" @click="subTab = 'channels'">渠道表现</button>

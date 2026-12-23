@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
+import { useReferenceQuery } from './useReferenceQuery'
 import { ElMessage } from 'element-plus'
 import { analyticsApi, extractErrorMessage } from '../../api/client'
 import type {
@@ -7,8 +8,6 @@ import type {
   EntityType,
   GlobalContextState,
   RetentionCell,
-  RetentionCohortPayload,
-  RetentionPayBucketPayload,
   RetentionType
 } from '../../types/analytics'
 import { formatInt, formatPercent, saveBlob } from '../../utils/format'
@@ -23,11 +22,22 @@ const entityType = ref<EntityType>('open_id')
 const retentionType = ref<RetentionType>('active')
 const cohortType = ref<CohortType>('new_reg')
 
-const loading = ref(false)
 const exporting = ref(false)
-const cohortData = ref<RetentionCohortPayload | null>(null)
-const bucketData = ref<RetentionPayBucketPayload | null>(null)
-let seq = 0
+const { data, loading, error, reload } = useReferenceQuery(
+  props,
+  () => ({
+    view: viewMode.value,
+    cohort_type: cohortType.value,
+    entity_type: entityType.value,
+    retention_type: retentionType.value
+  }),
+  async filter => filter.view === 'cohort'
+    ? { cohort: await analyticsApi.getRetentionCohort(filter) }
+    : { buckets: await analyticsApi.getRetentionPayBuckets(filter) },
+  err => extractErrorMessage(err, '加载留存分析失败')
+)
+const cohortData = computed(() => data.value?.cohort)
+const bucketData = computed(() => data.value?.buckets)
 
 const horizons = computed<number[]>(() =>
   (viewMode.value === 'cohort' ? cohortData.value?.horizons : bucketData.value?.horizons) ?? [1, 2, 3, 4, 5, 6, 7, 14, 30]
@@ -59,39 +69,6 @@ function getCell(cells: RetentionCell[], day: number): RetentionCell | undefined
   return cells.find(c => c.day === day)
 }
 
-async function load() {
-  if (!props.authenticated || !props.ctx.gameId) return
-  const curSeq = ++seq
-  loading.value = true
-  try {
-    const params = {
-      game_id: props.ctx.gameId,
-      env: props.ctx.env || undefined,
-      channel_app_ids: props.ctx.channelAppIds,
-      server_ids: props.ctx.serverIds,
-      start_date: props.ctx.dateRange[0],
-      end_date: props.ctx.dateRange[1],
-      cohort_type: cohortType.value,
-      entity_type: entityType.value,
-      retention_type: retentionType.value
-    }
-    if (viewMode.value === 'cohort') {
-      const res = await analyticsApi.getRetentionCohort(params)
-      if (curSeq !== seq) return
-      cohortData.value = res
-    } else {
-      const res = await analyticsApi.getRetentionPayBuckets(params)
-      if (curSeq !== seq) return
-      bucketData.value = res
-    }
-  } catch (err) {
-    if (curSeq !== seq) return
-    ElMessage.error(extractErrorMessage(err, '加载留存分析失败'))
-  } finally {
-    if (curSeq === seq) loading.value = false
-  }
-}
-
 async function handleExport() {
   if (!props.ctx.gameId) return
   exporting.value = true
@@ -117,29 +94,12 @@ async function handleExport() {
   }
 }
 
-watch(
-  () => [
-    props.authenticated,
-    props.ctx.gameId,
-    props.ctx.env,
-    props.ctx.channelAppIds.join(','),
-    props.ctx.serverIds.join(','),
-    props.ctx.dateRange[0],
-    props.ctx.dateRange[1],
-    viewMode.value,
-    entityType.value,
-    retentionType.value,
-    cohortType.value
-  ],
-  () => { void load() },
-  { immediate: true }
-)
-
-defineExpose({ reload: load })
+defineExpose({ reload })
 </script>
 
 <template>
   <div style="display: flex; flex-direction: column; gap: 12px;">
+    <div v-if="error" class="aw-reference-error" role="alert">{{ error }}</div>
     <section class="aw-panel">
       <div class="aw-panel-head" style="flex-wrap: wrap;">
         <div class="aw-toolbar">
