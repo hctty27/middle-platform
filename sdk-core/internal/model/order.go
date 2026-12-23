@@ -95,16 +95,40 @@ func equalOptional[T comparable](a, b *T) bool {
 	return a == nil && b == nil || a != nil && b != nil && *a == *b
 }
 
-// ValidProduct validates optional product_id and product_name fields.
-// Both may be omitted; if either is provided it must be a valid non-empty UTF-8 string without leading/trailing whitespace or control characters.
-func (r RegisterOrder) ValidProduct() bool {
-	if r.ProductID != nil && !validIdentityString(r.ProductID, 128) {
-		return false
+func normalizeProductField(value *string, maxRunes int) *string {
+	if value == nil || maxRunes <= 0 {
+		return nil
 	}
-	if r.ProductName != nil && !validIdentityString(r.ProductName, 256) {
-		return false
+	var b strings.Builder
+	b.Grow(len(*value))
+	for _, r := range *value {
+		switch {
+		case r == '\r' || r == '\n' || r == '\t':
+			b.WriteByte(' ')
+		case unicode.IsControl(r):
+			continue
+		default:
+			b.WriteRune(r)
+		}
 	}
-	return true
+	s := strings.TrimSpace(b.String())
+	if s == "" {
+		return nil
+	}
+	if utf8.RuneCountInString(s) > maxRunes {
+		s = strings.TrimSpace(string([]rune(s)[:maxRunes]))
+		if s == "" {
+			return nil
+		}
+	}
+	return &s
+}
+
+// NormalizedProduct cleans optional product_id and product_name fields for analytics storage
+// without rejecting orders: trims whitespace, replaces CR/LF/TAB with spaces, drops other
+// control characters, treats empty strings as nil, and truncates to match MySQL VARCHAR limits.
+func (r RegisterOrder) NormalizedProduct() (productID, productName *string) {
+	return normalizeProductField(r.ProductID, 128), normalizeProductField(r.ProductName, 256)
 }
 
 // SameProduct compares both presence and value for optional product fields.

@@ -104,7 +104,7 @@ public final class SdkClient {
      * @throws IOException 请求失败或登记结果未确认
      */
     public void registerOrder(String appId, String orderId, long amount, String attach) throws IOException {
-        registerOrderInternal(appId, orderId, amount, attach, null);
+        registerOrderInternal(appId, orderId, amount, attach, null, null);
     }
 
     /** 订单身份信息；新规范使用 openId、roleId、originalServerId 及可选 currentServerId。 */
@@ -168,17 +168,45 @@ public final class SdkClient {
         }
     }
 
+    /** 订单商品/礼包信息（可选）；null 或空字符串字段序列化时省略，其余值由中台统一清洗归一化。 */
+    public static final class OrderProduct {
+        private final String productId;
+        private final String productName;
+
+        public OrderProduct(String productId, String productName) {
+            this.productId = productId;
+            this.productName = productName;
+        }
+
+        public String getProductId() {
+            return productId;
+        }
+
+        public String getProductName() {
+            return productName;
+        }
+    }
+
     /** 登记订单并提供游戏身份；attach 仍用于原有路由。 */
     public void registerOrder(String appId, String orderId, long amount, String attach,
                               OrderIdentity identity) throws IOException {
         if (identity == null) {
             throw new IllegalArgumentException("订单身份不合法");
         }
-        registerOrderInternal(appId, orderId, amount, attach, identity);
+        registerOrderInternal(appId, orderId, amount, attach, identity, null);
+    }
+
+    /** 登记订单并提供游戏身份与可选商品/礼包信息；attach 仍用于原有路由。 */
+    public void registerOrder(String appId, String orderId, long amount, String attach,
+                              OrderIdentity identity, OrderProduct product) throws IOException {
+        if (identity == null) {
+            throw new IllegalArgumentException("订单身份不合法");
+        }
+        registerOrderInternal(appId, orderId, amount, attach, identity, product);
     }
 
     private void registerOrderInternal(String appId, String orderId, long amount, String attach,
-                                       OrderIdentity identity) throws IOException {
+                                       OrderIdentity identity, OrderProduct product) throws IOException {
         SdkValidation.requireOrderParams(orderId, amount, attach);
         String validAppId = SdkValidation.requireAppId(appId);
 
@@ -200,6 +228,14 @@ public final class SdkClient {
                 if (identity.openId != null && !identity.openId.trim().isEmpty()) {
                     body.put("open_id", identity.openId);
                 }
+            }
+        }
+        if (product != null) {
+            if (product.productId != null && !product.productId.isEmpty()) {
+                body.put("product_id", product.productId);
+            }
+            if (product.productName != null && !product.productName.isEmpty()) {
+                body.put("product_name", product.productName);
             }
         }
 

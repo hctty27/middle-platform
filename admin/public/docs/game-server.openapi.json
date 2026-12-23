@@ -857,6 +857,16 @@
             "x-noLeadingOrTrailingWhitespace": true,
             "x-rejectControlCharacters": true,
             "description": "可选；下单时当前区服 ID（合服可变）。若提供则须为非空有效 UTF-8 字符串，最多 128 UTF-8 字节，不得包含首尾空白或控制字符；只能与新规范字段一同提供。"
+          },
+          "product_id": {
+            "type": "string",
+            "x-maxChars": 128,
+            "description": "可选；商品/礼包 ID（用于订单详情与 SKU 营收分析，不加入发货通知）。中台自动清洗归一化（去首尾空白、换行/制表转空格、移除其余控制字符、空串视作未传、超长按字符截断至 128 字符），不因内容瑕疵拒单；缺失时省略，不得传 null。"
+          },
+          "product_name": {
+            "type": "string",
+            "x-maxChars": 256,
+            "description": "可选；商品/礼包名称（用于订单详情与 SKU 营收分析，不加入发货通知）。中台自动清洗归一化（去首尾空白、换行/制表转空格、移除其余控制字符、空串视作未传、超长按字符截断至 256 字符），不因内容瑕疵拒单；缺失时省略，不得传 null。"
           }
         },
         "allOf": [

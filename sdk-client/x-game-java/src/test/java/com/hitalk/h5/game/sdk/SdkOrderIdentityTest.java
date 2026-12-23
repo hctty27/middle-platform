@@ -62,6 +62,45 @@ public class SdkOrderIdentityTest {
             assertEquals("role-1", received.get().get("role_id"));
             assertEquals("s1", received.get().get("original_server_id"));
             assertEquals("s2", received.get().get("current_server_id"));
+            assertFalse(received.get().containsKey("product_id"));
+            assertFalse(received.get().containsKey("product_name"));
+
+            SdkClient.OrderIdentity identity = new SdkClient.OrderIdentity("open-1", "role-1", "s1", "s2");
+            client.registerOrder("110006", "G103", 600, attach, identity,
+                    new SdkClient.OrderProduct("pkg_128", "月卡 30元"));
+            assertEquals("pkg_128", received.get().get("product_id"));
+            assertEquals("月卡 30元", received.get().get("product_name"));
+
+            client.registerOrder("110006", "G104", 600, attach, identity,
+                    new SdkClient.OrderProduct("pkg_128", null));
+            assertEquals("pkg_128", received.get().get("product_id"));
+            assertFalse(received.get().containsKey("product_name"));
+
+            client.registerOrder("110006", "G105", 600, attach, identity,
+                    new SdkClient.OrderProduct(null, "月卡礼包"));
+            assertFalse(received.get().containsKey("product_id"));
+            assertEquals("月卡礼包", received.get().get("product_name"));
+
+            client.registerOrder("110006", "G106", 600, attach, identity, null);
+            assertFalse(received.get().containsKey("product_id"));
+            assertFalse(received.get().containsKey("product_name"));
+
+            client.registerOrder("110006", "G107", 600, attach, identity,
+                    new SdkClient.OrderProduct(null, null));
+            assertFalse(received.get().containsKey("product_id"));
+            assertFalse(received.get().containsKey("product_name"));
+
+            try {
+                client.registerOrder("110006", "G108", 600, attach, null,
+                        new SdkClient.OrderProduct("pkg_128", "月卡"));
+                fail("expected IllegalArgumentException for null identity");
+            } catch (IllegalArgumentException expected) {
+            }
+
+            client.registerOrder("110006", "G109", 600, attach, identity,
+                    new SdkClient.OrderProduct("", "  月卡\n礼包 "));
+            assertFalse(received.get().containsKey("product_id"));
+            assertEquals("  月卡\n礼包 ", received.get().get("product_name"));
 
             for (String[] bad : new String[][]{
                     {"", "r1", "s1", null},

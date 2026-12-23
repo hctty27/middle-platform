@@ -317,36 +317,38 @@ func TestReviewRegistrationUsesTestAndPreservesOriginalSignature(t *testing.T) {
 
 func TestRegisterProductValidationAndConflict(t *testing.T) {
 	str := func(s string) *string { return &s }
+	equalOpt := func(a, b *string) bool {
+		return a == nil && b == nil || a != nil && b != nil && *a == *b
+	}
 	tooLongID := strings.Repeat("p", 129)
-	tooLongName := strings.Repeat("n", 257)
+	truncID := strings.Repeat("p", 128)
+	tooLongName := strings.Repeat("礼", 260)
+	truncName := strings.Repeat("礼", 256)
 	for _, tc := range []struct {
-		name     string
-		id, prod *string
-		wantErr  error
+		name               string
+		id, prod           *string
+		wantID, wantProd   *string
 	}{
-		{"both omitted", nil, nil, nil},
-		{"both valid", str("pkg_30"), str("月卡 30元"), nil},
-		{"id only", str("pkg_30"), nil, nil},
-		{"name only", nil, str("月卡礼包"), nil},
-		{"empty id", str(""), str("月卡礼包"), ErrInvalidOrder},
-		{"trim space name", str("pkg_30"), str(" 月卡"), ErrInvalidOrder},
-		{"control char", str("pkg\n30"), nil, ErrInvalidOrder},
-		{"too long id", &tooLongID, nil, ErrInvalidOrder},
-		{"too long name", nil, &tooLongName, ErrInvalidOrder},
+		{"both omitted", nil, nil, nil, nil},
+		{"both valid", str("pkg_30"), str("月卡 30元"), str("pkg_30"), str("月卡 30元")},
+		{"id only", str("pkg_30"), nil, str("pkg_30"), nil},
+		{"name only", nil, str("月卡礼包"), nil, str("月卡礼包")},
+		{"empty id becomes nil", str(""), str("月卡礼包"), nil, str("月卡礼包")},
+		{"trim space name", str("pkg_30"), str("  \u3000月卡\t "), str("pkg_30"), str("月卡")},
+		{"control char cleaned", str("pkg\n30\x07"), str("超值\r\n礼包"), str("pkg 30"), str("超值  礼包")},
+		{"blank name becomes nil", str("pkg_30"), str(" \r\n\t "), str("pkg_30"), nil},
+		{"too long id truncated", &tooLongID, nil, &truncID, nil},
+		{"too long name truncated by rune", nil, &tooLongName, nil, &truncName},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, _, orders, _, verified, req := prepareRegistrationTest(t, nil)
 			req.ProductID, req.ProductName = tc.id, tc.prod
-			err := svc.Register(context.Background(), "prod", registrationTestAppID, req, verified)
-			if tc.wantErr == nil {
-				if err != nil {
-					t.Fatalf("unexpected error: %v", err)
-				}
-				if orders.registered.ProductID != tc.id || orders.registered.ProductName != tc.prod {
-					t.Fatalf("product fields not persisted: %+v", orders.registered)
-				}
-			} else if !errors.Is(err, tc.wantErr) {
-				t.Fatalf("got err=%v want=%v", err, tc.wantErr)
+			if err := svc.Register(context.Background(), "prod", registrationTestAppID, req, verified); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !equalOpt(orders.registered.ProductID, tc.wantID) || !equalOpt(orders.registered.ProductName, tc.wantProd) {
+				t.Fatalf("product mismatch: got=(%v,%v) want=(%v,%v)",
+					orders.registered.ProductID, orders.registered.ProductName, tc.wantID, tc.wantProd)
 			}
 		})
 	}
@@ -360,6 +362,7 @@ func TestRegisterProductValidationAndConflict(t *testing.T) {
 		match    bool
 	}{
 		{"same product", str("pkg_30"), str("月卡礼包"), true},
+		{"same product after normalize", str(" pkg_30 "), str("月卡礼包\n"), true},
 		{"changed id", str("pkg_68"), str("月卡礼包"), false},
 		{"changed name", str("pkg_30"), str("超值月卡"), false},
 		{"omitted product", nil, nil, false},

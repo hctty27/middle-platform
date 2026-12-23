@@ -257,20 +257,21 @@ func (s *OrderService) Register(ctx context.Context, env, appid string, req mode
 		logger.InfoContext(ctx, "订单登记已处理", attrs...)
 	}()
 	if !validEnv(env) || !orderIDPattern.MatchString(appid) ||
-		!orderIDPattern.MatchString(req.GameOrderID) || !req.ValidIdentity() || !req.ValidProduct() || req.Amount <= 0 ||
+		!orderIDPattern.MatchString(req.GameOrderID) || !req.ValidIdentity() || req.Amount <= 0 ||
 		req.Amount > 9007199254740991 || len(req.Attach) > 4096 ||
 		verified.AppID != appid || verified.Env != env ||
 		verified.App.Code != appid || verified.App.GameID <= 0 {
 		return ErrInvalidOrder
 	}
 	roleID, originalServerID, currentServerID, openID := req.NormalizedIdentity()
+	productID, productName := req.NormalizedProduct()
 	// 已存在订单的重试不依赖当前大区通知地址，避免配置变更破坏幂等。
 	stage = "find_order"
 	previous, lookupErr := s.Orders.Find(ctx, appid, req.GameOrderID)
 	if lookupErr == nil {
 		if previous.GameID != verified.App.GameID || !environment.Equivalent(previous.Env, env) || previous.Amount != req.Amount || previous.Attach != req.Attach ||
 			!previous.SameIdentity(roleID, originalServerID, currentServerID, openID) ||
-			!previous.SameProduct(req.ProductID, req.ProductName) {
+			!previous.SameProduct(productID, productName) {
 			return model.ErrOrderConflict
 		}
 		idempotent = true
@@ -300,7 +301,7 @@ func (s *OrderService) Register(ctx context.Context, env, appid string, req mode
 		AppID: appid, GameID: verified.App.GameID, Env: env, GameOrderID: req.GameOrderID,
 		Amount: req.Amount, Attach: req.Attach,
 		RoleID: roleID, OriginalServerID: originalServerID, CurrentServerID: currentServerID, OpenID: openID,
-		ProductID: req.ProductID, ProductName: req.ProductName,
+		ProductID: productID, ProductName: productName,
 		GameNotifyURL: url,
 	})
 }

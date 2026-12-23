@@ -256,10 +256,12 @@ Host: api.example.com
 <tr><td><code>role_id</code></td><td>string</td><td>新规范必填</td><td>角色 ID；非空，最大 128 UTF-8 字节，不得包含首尾空白或控制字符；须与 <code>open_id</code>、<code>original_server_id</code> 同传</td></tr>
 <tr><td><code>original_server_id</code></td><td>string</td><td>新规范必填</td><td>创角原始区服 ID（合服不变）；非空，最大 128 UTF-8 字节，不得包含首尾空白或控制字符</td></tr>
 <tr><td><code>current_server_id</code></td><td>string</td><td>否</td><td>下单时当前区服 ID（合服可变）；若提供则须非空，最大 128 UTF-8 字节，不得包含首尾空白或控制字符</td></tr>
+<tr><td><code>product_id</code></td><td>string</td><td>否</td><td>商品/礼包 ID（可选）；中台自动清洗归一化（去首尾空白、换行/制表转空格、移除其余控制字符、空串视作未传、超长按字符截断至 128 字符），不因内容瑕疵拒单</td></tr>
+<tr><td><code>product_name</code></td><td>string</td><td>否</td><td>商品/礼包名称（可选）；中台自动清洗归一化（去首尾空白、换行/制表转空格、移除其余控制字符、空串视作未传、超长按字符截断至 256 字符），不因内容瑕疵拒单</td></tr>
 <tr><td><code>user_id</code></td><td>integer / int64</td><td>兼容过渡</td><td>旧格式用户/角色 ID；必须与 <code>area_id</code> 同时提供且不得与新字段混传，范围 1–2147483647</td></tr>
 <tr><td><code>area_id</code></td><td>integer / int64</td><td>兼容过渡</td><td>旧格式下单渠道区服 ID；必须与 <code>user_id</code> 同时提供且不得与新字段混传，范围 1–2147483647</td></tr>
 </tbody></table></div>
-<p>新规范要求 <code>open_id</code>、<code>role_id</code>、<code>original_server_id</code> 同时提供（<code>current_server_id</code> 可选）；过渡期仍兼容旧格式 <code>user_id</code> + <code>area_id</code>（可选 <code>open_id</code>）或全部省略，禁止新旧字段混传。可选字段缺失时省略，不得传 <code>null</code>；这些身份字段仅用于订单详情展示和独立工作台的数据分析，不会加入发货通知。</p>
+<p>新规范要求 <code>open_id</code>、<code>role_id</code>、<code>original_server_id</code> 同时提供（<code>current_server_id</code> 可选）；过渡期仍兼容旧格式 <code>user_id</code> + <code>area_id</code>（可选 <code>open_id</code>）或全部省略，禁止新旧字段混传。<code>product_id</code> 与 <code>product_name</code> 彼此独立且均可选。可选字段缺失时省略，不得传 <code>null</code>；这些身份与商品字段仅用于订单详情展示和独立工作台的数据分析，不会加入发货通知。</p>
 <p>Body 最大 64 KiB；拒绝查询参数、重复字段、未知字段和 <code>null</code>。签名必须使用实际发送的原始 JSON 字节。</p>
 <h3>请求示例</h3><div class="codebox"><div class="codehead"><span>HTTP</span><button class="copy" type="button" aria-label="复制示例">复制</button></div><pre><code>POST /api/core/orders/test/110006 HTTP/1.1
 Host: api.example.com
@@ -269,13 +271,13 @@ x-timestamp: 1793700000
 x-nonce: 0123456789abcdef
 x-signature: &lt;使用 gameSecret 计算的 HMAC-SHA-256 小写签名&gt;
 
-{"game_order_id":"G100","amount":600,"attach":"roleId=1","open_id":"u1001","role_id":"r1001","original_server_id":"s1","current_server_id":"s1"}</code></pre></div>
+{"game_order_id":"G100","amount":600,"attach":"roleId=1","open_id":"u1001","role_id":"r1001","original_server_id":"s1","current_server_id":"s1","product_id":"pkg_30","product_name":"月卡礼包"}</code></pre></div>
 <h3>成功响应</h3><div class="codebox"><div class="codehead"><span>JSON</span><button class="copy" type="button" aria-label="复制示例">复制</button></div><pre><code>{
   "code": 0,
   "message": "success",
   "data": {"game_order_id":"G100","registration_status":"REGISTERED"}
 }</code></pre></div>
-<ul class="points"><li>同一 AppID 下相同参数重复登记为幂等成功；若环境、金额、attach 或身份字段（规范化后的 role_id、original_server_id、current_server_id、open_id）的存在状态或值不一致，返回 HTTP 409。</li><li>平台支付回调由 Core 接收，游戏端不要直接请求平台支付回调路由。</li></ul>
+<ul class="points"><li>同一 AppID 下相同参数重复登记为幂等成功；若环境、金额、attach、身份字段（规范化后的 role_id、original_server_id、current_server_id、open_id）或商品字段（product_id、product_name）的存在状态或值不一致，返回 HTTP 409。</li><li>平台支付回调由 Core 接收，游戏端不要直接请求平台支付回调路由。</li></ul>
 <div class="notice warn">不能把 <code>REGISTERED</code> 当成发货依据；只有收到支付成功后的发货通知才能发放道具或货币。</div></section><section id="g-delivery" class="section"><div class="section-title"><h2>接收充值发货通知</h2></div><div class="summary">SDK Core 向游戏的固定通知地址 POST</div><div class="route"><span class="verb post">POST</span><code>{region.config.payNotifyUrl}</code></div>
 <p>支付平台通知 Core 成功且订单允许自动发货或已人工确认后，Core 异步向登记时保存的 <code>payNotifyUrl</code> 发货。此地址由游戏方提供，不是中台固定 API 路径；配置 URL 必须为 HTTP/HTTPS，不得包含查询串或片段，最大 1024 字节。</p>
 <h3>请求 Header</h3><p>包含 <code>Content-Type: application/json</code>、<code>x-app-id</code>、<code>x-timestamp</code>、<code>x-nonce</code>、<code>x-signature</code>。签名使用 <code>gameSecret</code>，时间窗口为前后 5 分钟。</p>

@@ -32,13 +32,15 @@ SdkClient sdk = new SdkClient(config);
 
 ```java
 sdk.registerOrder(appId, gameOrderId, amount, attach,
-        new SdkClient.OrderIdentity(openId, roleId, originalServerId, currentServerId));
+        new SdkClient.OrderIdentity(openId, roleId, originalServerId, currentServerId),
+        new SdkClient.OrderProduct(productId, productName));
 String notifyUrl = sdk.paymentNotifyUrl(appId);
 ```
 
 - `amount` 单位为分（`1 <= amount <= 9007199254740991`），`attach` 不可为 `null`（UTF-8 编码不超过 4096 字节）。
-- 旧版四参数重载 `registerOrder(appId, gameOrderId, amount, attach)` 仍可使用，不发送身份字段；同一订单重试时须保持首次登记的身份字段不变。
+- 旧版四参数重载 `registerOrder(appId, gameOrderId, amount, attach)` 仍可使用，不发送身份与商品字段；五参数重载不发送商品字段；同一订单重试时须保持首次登记的身份字段与商品字段（存在性及值）不变。
 - 新规范 `OrderIdentity(openId, roleId, originalServerId)` / `OrderIdentity(openId, roleId, originalServerId, currentServerId)` 发送字符串 `open_id`、`role_id`、`original_server_id` 及可选 `current_server_id`（均非空、无首尾空白、无控制字符）。旧构造器 `OrderIdentity(int userId, int areaId, String openId)` 已标 `@Deprecated` 仅用于兼容老游戏服。
+- 可选商品信息 `OrderProduct(productId, productName)` 对应 `product_id` 与 `product_name`（均为可选字符串，`null` 或空串序列化时省略，不得传 `null`）：SDK 直接透传非空值，由中台统一清洗归一化（去首尾空白、换行/制表转空格、移除其余控制字符、空值视作未传、按字符截断至 `128` / `256` 字符），不会因商品文案异常拒单。传入 `product == null` 时省略两个字段。这两个字段仅用于订单详情与运营分析（SKU 营收），不加入发货通知。
 - 仅当服务端返回 HTTP 200、`code == 0` 且 `data.game_order_id` 一致、`data.registration_status == "REGISTERED"` 时正常返回，否则抛出 `SdkException`。
 
 ### 2. 普通事件上报、区服事件上报与订阅消息
