@@ -102,25 +102,30 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ops_analytics.* TO '<analytics_mysql_use
 FLUSH PRIVILEGES;
 ```
 
-### 2.3 ClickHouse 初始化 `ops_analytics` 与隔离账号
+### 2.3 ClickHouse 初始化 `ops_analytics` 与隔离账号（Docker Compose）
 
-单机实例执行 `db/clickhouse/ops_analytics_standalone.sql`；集群执行 `db/clickhouse/ops_analytics_replicated.sql`（已包含 `dwd_chat_message`、`product_id/product_name` 及全部 5 张 `SQL SECURITY DEFINER` 视图，**无需**再单独执行 `db/clickhouse/migrations/`）：
+单机实例执行 `db/clickhouse/ops_analytics_standalone.sql`；集群执行 `db/clickhouse/ops_analytics_replicated.sql`（已包含 `dwd_chat_message`、`product_id/product_name` 及全部 5 张 `SQL SECURITY DEFINER` 视图，**无需**再单独执行 `db/clickhouse/migrations/`）。
+
+使用 `docker compose exec -T` 直接调用容器内的 `clickhouse-client`（宿主机无需安装客户端，容器内也无需指定 `--host` / `--port`；若不进 compose 目录，也可改为 `docker exec -i <ch_container> clickhouse-client ...`）：
 
 ```bash
-clickhouse-client --host <ch-host> --port <ch-native-port> \
-  --user <ch_admin_user> --password '<STRONG_PASSWORD>' --multiquery \
-  < db/clickhouse/ops_analytics_standalone.sql
-```
+cd <clickhouse-compose-dir>
+read -rs -p 'ClickHouse admin password: ' CH_PASS; echo
 
-创建读写账号与**严格隐私隔离**的只读账号 `analytics_ro`：
+# 1) 初始化库、表、物化视图与 5 张 SQL SECURITY DEFINER 语义视图
+docker compose exec -T <ch_service> clickhouse-client \
+  --user <ch_admin_user> --password "$CH_PASS" --multiquery \
+  < /path/to/ops_analytics_standalone.sql
 
-```sql
--- 1) 读写账号（供 analytics-service 与 sdk-admin 使用）
+# 2) 创建读写账号与严格隐私隔离的只读账号 analytics_ro
+docker compose exec -T <ch_service> clickhouse-client \
+  --user <ch_admin_user> --password "$CH_PASS" --multiquery <<'SQL'
+-- 读写账号（供 analytics-service 与 sdk-admin 使用）
 CREATE USER IF NOT EXISTS analytics_rw IDENTIFIED BY '<STRONG_RW_PASSWORD>'
   DEFAULT DATABASE ops_analytics;
 GRANT SELECT, INSERT, ALTER, CREATE, DROP ON ops_analytics.* TO analytics_rw;
 
--- 2) 只读隔离账号（供 MCP / 监控语义 SQL 使用，严格仅限 5 张语义视图）
+-- 只读隔离账号（供 MCP / 监控语义 SQL 使用，严格仅限 5 张语义视图）
 CREATE USER IF NOT EXISTS analytics_ro IDENTIFIED BY '<STRONG_RO_PASSWORD>'
   DEFAULT DATABASE ops_analytics
   SETTINGS readonly = 1;
@@ -130,9 +135,15 @@ GRANT SELECT ON ops_analytics.v_orders TO analytics_ro;
 GRANT SELECT ON ops_analytics.v_daily_activity TO analytics_ro;
 GRANT SELECT ON ops_analytics.v_server_open TO analytics_ro;
 GRANT SELECT ON ops_analytics.v_server_online TO analytics_ro;
+SQL
+
+unset CH_PASS
 ```
 
-> **安全红线**：严禁授予 `analytics_ro` 对 `ops_analytics.dwd_chat_message` 或任何 `dwd_*` 明细底表的查询权限。
+> **Docker Compose 常见注意点**：
+> - 若执行 `CREATE USER` / `GRANT` 报权限不足（`access_management` 未开启），请在 Compose 中为管理员账号开启 `CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1`（或在挂载的 `users.d/*.xml` 中配置 `<access_management>1</access_management>`）。
+> - `docker compose exec -T` 仅用于人工运维命令；`analytics-service`、`sdk-admin` 和 `analytics-backfill` 仍通过宿主机映射的 ClickHouse **Native 端口**（常见为 `9000` 或 `19000`）连接。
+> - **安全红线**：严禁授予 `analytics_ro` 对 `ops_analytics.dwd_chat_message` 或任何 `dwd_*` 明细底表的查询权限。
 
 ### 2.4 NATS JetStream
 
@@ -324,9 +335,23 @@ sudo supervisorctl stop sdk-event-worker
 
 - [ ] **健康探针**：所有实例（`config-center` / `sdk-core` / `sdk-service` / `sdk-admin` / `analytics-service`）`/health/ready` 均返回 `200`。
 - [ ] **消费与同步**：`analytics-service` 日志显示 NATS 实时消费（`role_event` / `server_online` / `server_open` / `chat`）与 `orderSync` 正常推进且无持续错误。
-- [ ] **ClickHouse 隐私隔离**：使用 `analytics_ro` 验证：
-  - `SELECT count() FROM ops_analytics.dwd_chat_message` → **必须返回 403 / 权限拒绝**；
-  - `SELECT count() FROM ops_analytics.v_orders` → **返回正常行数（200）**。
+- [ ] **ClickHouse 隐私隔离**（使用 `analytics_ro` 在容器内验证）：
+  ```bash
+  cd <clickhouse-compose-dir>
+  read -rs -p 'analytics_ro password: ' CH_RO_PASS; echo
+
+  # 必须失败并返回权限拒绝（ACCESS_DENIED）
+  docker compose exec -T <ch_service> clickhouse-client \
+    --user analytics_ro --password "$CH_RO_PASS" \
+    --query "SELECT count() FROM ops_analytics.dwd_chat_message"
+
+  # 必须成功返回正常行数
+  docker compose exec -T <ch_service> clickhouse-client \
+    --user analytics_ro --password "$CH_RO_PASS" \
+    --query "SELECT count() FROM ops_analytics.v_orders"
+
+  unset CH_RO_PASS
+  ```
 - [ ] **中台管理端 `/admin/`**：已移除「事件记录」菜单与事件保存开关；聊天监控可查询历史+实时消息且无原始 JSON；请求 `/api/sdk/admin/event-records` 返回 `404`。
 - [ ] **运营分析台 `/analytics/`**：参考看板、监控中心、MCP 与数据中心均可正常加载与鉴权。
 
