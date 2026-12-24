@@ -204,14 +204,12 @@ CREATE TABLE sdk_event_definition (
  validation_mode VARCHAR(24) COLLATE utf8mb4_bin NOT NULL DEFAULT 'schema',
  ext_schema JSON NOT NULL,
  enabled TINYINT NOT NULL DEFAULT 1,
- default_archive TINYINT NOT NULL DEFAULT 0 COMMENT '新建渠道包时是否默认保存',
  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
  UNIQUE KEY uk_sdk_event_definition (event_scope,event_code),
  CHECK (event_scope IN ('game','server')),
  CHECK (validation_mode IN ('schema','legacy_role','legacy_server','legacy_chat')),
  CHECK (enabled IN (0,1)),
- CHECK (default_archive IN (0,1)),
  CHECK (JSON_TYPE(aliases)='ARRAY'),
  CHECK (JSON_TYPE(ext_schema)='OBJECT')
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='SDK事件定义';
@@ -402,16 +400,12 @@ CREATE TABLE sdk_chat_message (
  CONSTRAINT chk_chat_env CHECK (env IN ('test','prod'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- 新建渠道包默认保存事件
-UPDATE sdk_event_definition SET default_archive=1
-WHERE event_scope='game' AND event_code IN ('role_create','role_login','role_offline','role_chat');
-
 -- V0034: 方舟区服在线事件；先停止事件目录写入，保留已存在的自定义配置。
--- 依赖 V0030（Schema 校验）与 V0032（default_archive）。
+-- 依赖 V0030（Schema 校验）。
 START TRANSACTION;
 INSERT INTO sdk_event_definition
- (event_scope,event_code,event_name,aliases,validation_mode,ext_schema,enabled,default_archive)
-VALUES ('server','server_online','在线','[]','schema','{"type":"object","additionalProperties":false,"properties":{"server_id":{"type":"string","minLength":1,"maxLength":128,"x-trimmed":true},"server_name":{"type":"string","minLength":1,"maxLength":256,"x-trimmed":true},"online_count":{"type":"integer","minimum":0},"ios_online_count":{"type":"integer","minimum":0},"android_online_count":{"type":"integer","minimum":0},"pc_online_count":{"type":"integer","minimum":0},"h5_online_count":{"type":"integer","minimum":0},"other_online_count":{"type":"integer","minimum":0}},"required":["server_id","server_name","online_count"]}',1,0)
+ (event_scope,event_code,event_name,aliases,validation_mode,ext_schema,enabled)
+VALUES ('server','server_online','在线','[]','schema','{"type":"object","additionalProperties":false,"properties":{"server_id":{"type":"string","minLength":1,"maxLength":128,"x-trimmed":true},"server_name":{"type":"string","minLength":1,"maxLength":256,"x-trimmed":true},"online_count":{"type":"integer","minimum":0},"ios_online_count":{"type":"integer","minimum":0},"android_online_count":{"type":"integer","minimum":0},"pc_online_count":{"type":"integer","minimum":0},"h5_online_count":{"type":"integer","minimum":0},"other_online_count":{"type":"integer","minimum":0}},"required":["server_id","server_name","online_count"]}',1)
 ON DUPLICATE KEY UPDATE id=id;
 
 INSERT INTO sdk_platform_event_mapping (platform_id,definition_id,platform_event,mapping_config,enabled,version)
@@ -423,20 +417,20 @@ WHERE p.code='fangzhou' AND m.id IS NULL;
 COMMIT;
 
 -- V0040: 新增角色升级事件（role_level_up），默认仅归档不转发渠道。
--- 依赖 V0030（Schema 校验）与 V0032（default_archive）。
+-- 依赖 V0030（Schema 校验）。
 START TRANSACTION;
 INSERT INTO sdk_event_definition
- (event_scope,event_code,event_name,aliases,validation_mode,ext_schema,enabled,default_archive)
-VALUES ('game','role_level_up','角色升级','[]','schema','{"type":"object","additionalProperties":false,"properties":{"role":{"type":"object","additionalProperties":false,"properties":{"open_id":{"type":"string","x-non-blank":true},"role_id":{"type":"string","x-non-blank":true},"role_name":{"type":"string","x-non-blank":true},"original_server_id":{"type":"string","x-non-blank":true},"original_server_name":{"type":"string","x-non-blank":true},"role_level":{"type":"integer","minimum":0},"vip_level":{"type":"integer","minimum":0},"profession_id":{"type":"string"},"profession_name":{"type":"string"},"reincarnation_level":{"type":"integer","minimum":0},"recharge_total_cent":{"type":"integer","minimum":0},"ip":{"type":"string"},"current_server_id":{"type":"string"},"current_server_name":{"type":"string"}},"required":["open_id","role_id","role_name","original_server_id","original_server_name","role_level"]},"previous_level":{"type":"integer","minimum":0}},"required":["role"]}',1,1)
+ (event_scope,event_code,event_name,aliases,validation_mode,ext_schema,enabled)
+VALUES ('game','role_level_up','角色升级','[]','schema','{"type":"object","additionalProperties":false,"properties":{"role":{"type":"object","additionalProperties":false,"properties":{"open_id":{"type":"string","x-non-blank":true},"role_id":{"type":"string","x-non-blank":true},"role_name":{"type":"string","x-non-blank":true},"original_server_id":{"type":"string","x-non-blank":true},"original_server_name":{"type":"string","x-non-blank":true},"role_level":{"type":"integer","minimum":0},"vip_level":{"type":"integer","minimum":0},"profession_id":{"type":"string"},"profession_name":{"type":"string"},"reincarnation_level":{"type":"integer","minimum":0},"recharge_total_cent":{"type":"integer","minimum":0},"ip":{"type":"string"},"current_server_id":{"type":"string"},"current_server_name":{"type":"string"}},"required":["open_id","role_id","role_name","original_server_id","original_server_name","role_level"]},"previous_level":{"type":"integer","minimum":0}},"required":["role"]}',1)
 ON DUPLICATE KEY UPDATE id=id;
 COMMIT;
 
 -- V0042: 新增角色关卡通过事件（role_stage_pass），默认仅归档不转发渠道。
--- 依赖 V0030（Schema 校验）与 V0032（default_archive）。
+-- 依赖 V0030（Schema 校验）。
 START TRANSACTION;
 INSERT INTO sdk_event_definition
- (event_scope,event_code,event_name,aliases,validation_mode,ext_schema,enabled,default_archive)
-VALUES ('game','role_stage_pass','角色关卡通过','[]','schema','{"type":"object","additionalProperties":false,"properties":{"role":{"type":"object","additionalProperties":false,"properties":{"open_id":{"type":"string","x-non-blank":true},"role_id":{"type":"string","x-non-blank":true},"role_name":{"type":"string","x-non-blank":true},"original_server_id":{"type":"string","x-non-blank":true},"original_server_name":{"type":"string","x-non-blank":true},"role_level":{"type":"integer","minimum":0},"vip_level":{"type":"integer","minimum":0},"profession_id":{"type":"string"},"profession_name":{"type":"string"},"reincarnation_level":{"type":"integer","minimum":0},"recharge_total_cent":{"type":"integer","minimum":0},"ip":{"type":"string"},"current_server_id":{"type":"string"},"current_server_name":{"type":"string"}},"required":["open_id","role_id","role_name","original_server_id","original_server_name"]},"stage_id":{"type":"string","x-non-blank":true},"stage_name":{"type":"string","x-non-blank":true},"previous_stage_id":{"type":"string","x-non-blank":true}},"required":["role","stage_id"]}',1,1)
+ (event_scope,event_code,event_name,aliases,validation_mode,ext_schema,enabled)
+VALUES ('game','role_stage_pass','角色关卡通过','[]','schema','{"type":"object","additionalProperties":false,"properties":{"role":{"type":"object","additionalProperties":false,"properties":{"open_id":{"type":"string","x-non-blank":true},"role_id":{"type":"string","x-non-blank":true},"role_name":{"type":"string","x-non-blank":true},"original_server_id":{"type":"string","x-non-blank":true},"original_server_name":{"type":"string","x-non-blank":true},"role_level":{"type":"integer","minimum":0},"vip_level":{"type":"integer","minimum":0},"profession_id":{"type":"string"},"profession_name":{"type":"string"},"reincarnation_level":{"type":"integer","minimum":0},"recharge_total_cent":{"type":"integer","minimum":0},"ip":{"type":"string"},"current_server_id":{"type":"string"},"current_server_name":{"type":"string"}},"required":["open_id","role_id","role_name","original_server_id","original_server_name"]},"stage_id":{"type":"string","x-non-blank":true},"stage_name":{"type":"string","x-non-blank":true},"previous_stage_id":{"type":"string","x-non-blank":true}},"required":["role","stage_id"]}',1)
 ON DUPLICATE KEY UPDATE id=id;
 COMMIT;
 

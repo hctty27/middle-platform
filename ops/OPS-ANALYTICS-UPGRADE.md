@@ -390,7 +390,7 @@ WHERE JSON_CONTAINS_PATH(config, 'one', '$.eventArchive');
 ```
 
 4. 在 NATS 删除已排空的旧流 `SDK_EVENT_ARCHIVE` 与 `SDK_EVENT_ARCHIVE_DLQ`（**保留** `SDK_OPS_ANALYTICS` / `SDK_OPS_ANALYTICS_DLQ`）。
-5. `config_center.sdk_event_definition.default_archive` 列保留不动，无需执行删列 DDL。
+5. 可选：确认无需回滚后，执行 `sql/incremental/V0047__drop_default_archive.sql` 移除 `config_center.sdk_event_definition.default_archive` 列及其 `CHECK` 约束（历史增量 `V0032`/`V0034`/`V0039`/`V0040`/`V0042` 保持不变）。
 
 ---
 
