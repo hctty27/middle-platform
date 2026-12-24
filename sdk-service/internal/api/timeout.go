@@ -7,7 +7,10 @@ import (
 	"hitall.com/middle-platform/shared/bootstrap"
 )
 
-type RouterOptions struct{ RequestTimeout time.Duration }
+type RouterOptions struct {
+	RequestTimeout time.Duration
+	AdReward       AdRewarder
+}
 
 func RouterWithOptions(checker UserChecker, db Pinger, role RoleQuerier, server ServerQuerier,
 	control RoleController, events EventReporter, subscriptions SubscribeSender, options RouterOptions) http.Handler {

@@ -29,6 +29,7 @@ var fields = map[string][]Field{
 		{Key: "roleQueryUrl", Title: "角色查询地址", Description: "SDK Service 查询游戏角色的接口地址", Group: "用户与角色", Format: "uri", Order: 3},
 		{Key: "serverQueryUrl", Title: "区服查询地址", Description: "SDK Service 查询游戏区服的接口地址", Group: "区服接口", Format: "uri", Order: 4},
 		{Key: "roleControlUrl", Title: "封解禁地址", Description: "SDK Service 封号、解封、禁言、解禁言接口地址", Group: "用户与角色", Format: "uri", Order: 5},
+		{Key: "adRewardUrl", Title: "激励视频奖励地址", Description: "SDK Service 同步通知游戏服发放奖励，不支持查询串", Group: "广告配置", Format: "uri", Placeholder: "https://game.example.com/ad/reward", Order: 6},
 	},
 	"server_group": {},
 	"channel_app": {
@@ -55,6 +56,7 @@ var owners = func() map[string]string {
 var adapterNames = map[string]string{
 	"role_query":   "角色查询",
 	"server_query": "区服查询", "role_control": "封解禁",
+	"ad_reward": "激励视频奖励",
 }
 
 // Schema 返回字段描述；服务适配器和 features 分别支持其定义的开放字段。
@@ -101,7 +103,7 @@ func Schema(nodeType string) (map[string]any, bool) {
 		}
 		if field.Key == "serviceAdapters" {
 			nested := make(map[string]any, len(adapterNames))
-			order := map[string]int{"role_query": 2, "server_query": 3, "role_control": 4}
+			order := map[string]int{"role_query": 2, "server_query": 3, "role_control": 4, "ad_reward": 5}
 			for key, title := range adapterNames {
 				nested[key] = map[string]any{"type": "string", "title": title + "适配器",
 					"description": "不填写则使用 standard", "default": "standard",
@@ -207,6 +209,9 @@ func Validate(nodeType, raw string) error {
 			parsed, err := url.Parse(content)
 			if err != nil || parsed == nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
 				return fmt.Errorf("%s 必须是完整的 HTTP/HTTPS 地址", field.Key)
+			}
+			if field.Key == "adRewardUrl" && (parsed.User != nil || parsed.Fragment != "" || parsed.RawQuery != "" || parsed.ForceQuery) {
+				return fmt.Errorf("%s 不允许包含用户信息、查询串或片段", field.Key)
 			}
 		}
 	}

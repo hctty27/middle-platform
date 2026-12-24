@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"hitall.com/middle-platform/sdk-service/internal/adapter/adreward"
 	"hitall.com/middle-platform/sdk-service/internal/adapter/rolecontrol"
 	"hitall.com/middle-platform/sdk-service/internal/adapter/rolequery"
 	"hitall.com/middle-platform/sdk-service/internal/adapter/serverquery"
@@ -102,6 +103,14 @@ func Run(configPath string) error {
 	}
 	controller := &service.RoleControlService{Routes: routes, Adapters: controlRegistry}
 
+	rewardRegistry, err := adreward.NewRegistry(map[string]adreward.Adapter{
+		"standard": &adreward.Standard{Client: gameClient},
+	})
+	if err != nil {
+		return err
+	}
+	reward := &service.AdRewardService{Routes: routes, Adapters: rewardRegistry}
+
 	slowThreshold, _ := time.ParseDuration(cfg.Log.SlowThreshold)
 	publisher, err := platform.NewPublisherWithOptions(cfg.Platform.EventReportURL, cfg.Platform.SubscribeMessageURL, cfg.Platform.UserCheckURL, platform.PublisherOptions{
 		IsolateConnections: cfg.Platform.IsolateConnections,
@@ -143,7 +152,7 @@ func Run(configPath string) error {
 	}
 
 	requestTimeout, _ := time.ParseDuration(cfg.Server.RequestTimeout)
-	routerOptions := api.RouterOptions{RequestTimeout: requestTimeout}
+	routerOptions := api.RouterOptions{RequestTimeout: requestTimeout, AdReward: reward}
 	health := bootstrap.NewHealthState()
 	health.SetReady(true)
 	server := &http.Server{

@@ -123,6 +123,9 @@ func routerServices(checker UserChecker, db Pinger, role RoleQuerier, server Ser
 	if control != nil {
 		registerWithTimeout(mux, "POST /api/service/role/control/{env}", options.RequestTimeout, roleControlHandler(control))
 	}
+	if options.AdReward != nil {
+		registerWithTimeout(mux, "POST /api/service/ad/reward/{env}", options.RequestTimeout, adRewardHandler(options.AdReward))
+	}
 	if events != nil {
 		registerWithTimeout(mux, "POST /api/service/events/{env}", options.RequestTimeout, func(w http.ResponseWriter, r *http.Request) {
 			serveEventReport(w, r, events)

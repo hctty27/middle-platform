@@ -65,6 +65,7 @@ func (s *Store) VerifySchema(ctx context.Context) error {
 		{"role_query", "add_sdk_role_query.sql"},
 		{"server_query", "add_sdk_server_query.sql"},
 		{"role_control", "add_sdk_role_control.sql"},
+		{"ad_reward", "V0046__add_sdk_ad_reward.sql"},
 		{"event_report", "add_sdk_services.sql"},
 		{"subscribe_message", "add_sdk_subscribe_message.sql"},
 	} {
@@ -132,7 +133,7 @@ WHERE a.code=? AND a.status=1`
 // LookupService 按渠道 AppID、环境和服务代码查询启用状态、密钥与转发地址。
 // 不回退到其他环境，防止跨环境读取密钥和业务路由。
 func (s *Store) LookupService(ctx context.Context, appID, env, serviceCode string) (model.Target, error) {
-	if serviceCode != "role_query" && serviceCode != "server_query" && serviceCode != "role_control" &&
+	if serviceCode != "role_query" && serviceCode != "server_query" && serviceCode != "role_control" && serviceCode != "ad_reward" &&
 		serviceCode != "event_report" && serviceCode != "subscribe_message" {
 		return model.Target{}, model.ErrInvalidConfig
 	}
@@ -169,6 +170,7 @@ func (s *Store) LookupService(ctx context.Context, appID, env, serviceCode strin
 		RoleQueryURL   string `json:"roleQueryUrl"`
 		ServerQueryURL string `json:"serverQueryUrl"`
 		RoleControlURL string `json:"roleControlUrl"`
+		AdRewardURL    string `json:"adRewardUrl"`
 	}
 	if json.Unmarshal(appJSON, &app) != nil || json.Unmarshal(gameJSON, &game) != nil ||
 		json.Unmarshal(regionJSON, &region) != nil {
@@ -190,6 +192,8 @@ func (s *Store) LookupService(ctx context.Context, appID, env, serviceCode strin
 		targetURL = strings.TrimSpace(region.ServerQueryURL)
 	case "role_control":
 		targetURL = strings.TrimSpace(region.RoleControlURL)
+	case "ad_reward":
+		targetURL = strings.TrimSpace(region.AdRewardURL)
 	}
 	u, err := url.Parse(targetURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") ||
@@ -203,6 +207,8 @@ func (s *Store) LookupService(ctx context.Context, appID, env, serviceCode strin
 		result.ServerQueryURL = targetURL
 	case "role_control":
 		result.RoleControlURL = targetURL
+	case "ad_reward":
+		result.AdRewardURL = targetURL
 	}
 	return result, nil
 }

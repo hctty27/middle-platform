@@ -645,6 +645,59 @@
         }
       },
       "x-callback-url-source": "region.config.roleControlUrl"
+    },
+    "adReward": {
+      "post": {
+        "tags": [
+          "中台 → 游戏"
+        ],
+        "operationId": "notifyAdReward",
+        "summary": "激励视频发放奖励",
+        "description": "完整 URL 由 region.config.adRewardUrl 配置。Body 最大 8 KiB。中台不自动重试；超时后结果未知，游戏端应实现幂等。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XAppIdService"
+          },
+          {
+            "$ref": "#/components/parameters/XTimestamp"
+          },
+          {
+            "$ref": "#/components/parameters/XNonce"
+          },
+          {
+            "$ref": "#/components/parameters/XSignature"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AdRewardRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "必须返回 code=0、message 字符串、data=null。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdRewardResponse"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "游戏端拒绝或参数错误。"
+          },
+          "5XX": {
+            "description": "游戏端错误或超时。"
+          }
+        }
+      },
+      "x-callback-url-source": "region.config.adRewardUrl"
     }
   },
   "components": {
@@ -2540,6 +2593,44 @@
             }
           }
         ]
+      },
+      "AdRewardRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "open_id",
+          "ad_unit_id"
+        ],
+        "properties": {
+          "open_id": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "ad_unit_id": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "log_id": {
+            "oneOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "server_id": {
+            "type": "string"
+          },
+          "ext": {
+            "type": "string"
+          }
+        }
+      },
+      "AdRewardResponse": {
+        "$ref": "#/components/schemas/RoleControlResponse"
       }
     }
   },
@@ -2558,7 +2649,7 @@
     ]
   },
   "x-implementation-notes": [
-    "订单、用户核验、角色查询、区服查询和封解禁拒绝未知字段及重复字段。",
+    "订单、用户核验、角色查询、区服查询、封解禁和激励视频奖励拒绝未知字段及重复字段。",
     "事件 ext 按事件配置或内置旧协议校验；订阅消息 Body 不由中台逐项校验平台字段。",
     "x-maxBytes 表示 UTF-8 字节上限；JSON Schema maxLength 按 Unicode 字符计数。",
     "订单登记新规范要求 open_id、role_id、original_server_id 同时提供（均为非空 UTF-8 字符串，无首尾空白及控制字符；open_id 最多 256 字节，role_id/original_server_id 最多 128 字节），current_server_id 可选（若提供则同规则）。过渡期仍兼容旧格式 user_id、area_id 成对提供（均为 1–2147483647 的正整数，可选 open_id）或全部省略；禁止新旧字段混传，缺失时省略，不能传 null；身份字段不进入发货通知。"

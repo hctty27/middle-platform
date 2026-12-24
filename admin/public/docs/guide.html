@@ -69,7 +69,7 @@ blockquote{margin:18px 0;padding:13px 17px;background:var(--subtle);border-left:
 
 游戏/客户端 ──SDK 配置、订单─────────&gt; sdk-core ───&gt; 权威 MySQL
 平台 ──支付回调──────────────────────&gt; sdk-core ───&gt; 游戏发货通知
-平台 ──查询、封解禁────────────────────&gt; sdk-service ──适配器──&gt; 游戏接口
+平台 ──查询、封解禁、激励视频奖励────────────────────&gt; sdk-service ──适配器──&gt; 游戏接口
 游戏 ──用户核验、事件上报、订阅消息────&gt; sdk-service ───────────&gt; 平台
                                                └──────────────&gt; 权威 MySQL（只读）</code></pre></div>
 <ul>
@@ -77,7 +77,7 @@ blockquote{margin:18px 0;padding:13px 17px;background:var(--subtle);border-left:
 <li><code>config-center-access</code>：可选独立接入服务，缓存三级节点，不存储渠道应用，也不向权威库写入。</li>
 <li><code>sdk-core</code>：公开 SDK 配置查询、订单登记、支付回调与异步发货 Worker。</li>
 <li><code>sdk-admin</code>：独立管理 SDK 节点配置、渠道包、服务开关和订单查询、补偿调度。</li>
-<li><code>sdk-service</code>：处理平台发起的角色/区服查询和封解禁，以及游戏发起的用户核验、事件上报和订阅消息；游戏侧调用支持默认和定制适配器，业务数据不在此服务落库。</li>
+<li><code>sdk-service</code>：处理平台发起的角色/区服查询、封解禁和激励视频奖励，以及游戏发起的用户核验、事件上报和订阅消息；游戏侧调用支持默认和定制适配器，业务数据不在此服务落库。</li>
 <li><code>admin</code>：Vue 3 管理界面，管理后台以密钥解锁，管理请求始终使用 <code>adminAuth</code> 签名；生产仍须使用 TLS 与受保护的管理网关。</li>
 </ul>
 <h2 id="architecture-2">配置数据模型</h2>
@@ -107,7 +107,7 @@ blockquote{margin:18px 0;padding:13px 17px;background:var(--subtle);border-left:
 <p>部署方案见 <a href="#production">生产运维</a>；已有性能测试结果及验收边界见 <a href="load-test.html">SDK 中台压测阶段报告</a>。</p>
 <h2 id="architecture-5">SDK 业务与密钥边界</h2>
 <ul>
-<li><code>sdk_service</code> 管理已实现功能的全局开关，<code>sdk_service_channel</code> 按服务、渠道包、环境唯一绑定；当前功能包括 <code>event_report</code>、<code>subscribe_message</code>、<code>role_query</code>、<code>server_query</code> 和 <code>role_control</code>。</li>
+<li><code>sdk_service</code> 管理已实现功能的全局开关，<code>sdk_service_channel</code> 按服务、渠道包、环境唯一绑定；当前功能包括 <code>event_report</code>、<code>subscribe_message</code>、<code>role_query</code>、<code>server_query</code>、<code>role_control</code> 和 <code>ad_reward</code>。</li>
 <li>游戏侧用 <code>sdk_node_config(game).config.gameSecret</code> 验签，平台侧用 <code>sdk_channel_app.config.appSecret</code> 验签；两套签名密钥不能混用。</li>
 <li>配置同步按 <code>config_subscriber.code</code> 识别接入端，每条订阅记录保存唯一的 <code>signing_secret</code>；接入端使用匹配的 <code>subscriber.code</code> / <code>subscriber.secret</code>。同一密钥用于配置拉取、本地只读接口和 Webhook，且与 <code>adminAuth.secret</code> 完全独立。</li>
 <li>订单登记与支付回调具有持久化处理和异步发货补偿，游戏必须幂等；渠道事件目前同步转发、不入库、不自动重试；用户核验不缓存、不落库、不自动重试。</li>
@@ -120,7 +120,7 @@ blockquote{margin:18px 0;padding:13px 17px;background:var(--subtle);border-left:
 <ul>
 <li><code>sdk-core</code>：负责配置查询、订单登记、支付回调和游戏发货通知。</li>
 <li><code>sdk-admin</code>：负责 SDK 节点配置、渠道包、服务开关和订单管理。</li>
-<li><code>sdk-service</code>：承担平台 → 游戏的查询/封解禁，以及游戏 → 平台的用户核验/事件上报/订阅消息推送。</li>
+<li><code>sdk-service</code>：承担平台 → 游戏的查询/封解禁/激励视频奖励，以及游戏 → 平台的用户核验/事件上报/订阅消息推送。</li>
 <li>事件上报迁移后统一入口为 <code>POST /api/service/events/{env}</code>，订阅消息为 <code>POST /api/service/subscribe/{env}</code>；不保留 Core 旧事件入口。</li>
 <li>两类平台上报均沿用 <code>sdk_service</code> 全局开关和 <code>sdk_service_channel</code> 渠道环境开关，无新建业务数据表。</li>
 </ul>
@@ -138,7 +138,7 @@ blockquote{margin:18px 0;padding:13px 17px;background:var(--subtle);border-left:
 <h2 id="database-1">核心约定</h2>
 <p><strong>所有建表和升级都由管理员人工执行 SQL。</strong> 四个 Go 服务不会在启动时执行 DDL；只校验实际表结构。SQL 随 Linux 发布包一起交付，也可从源码中获取：</p>
 <p>五个 Go 服务（<code>config-center</code>、<code>config-center-access</code>、<code>sdk-core</code>、<code>sdk-service</code>、<code>sdk-admin</code>）统一设置 DB 驱动 <code>ParseTime=true</code>、<code>Loc=UTC</code>，每条 MySQL 连接的会话 <code>time_zone='+00:00'</code>；各自连接池与连接、读写超时配置保持不变。所有业务时间列统一为 <code>DATETIME(0)</code>，SQL 当前时间使用 <code>UTC_TIMESTAMP()</code>。已有库分别执行 V0019（<code>config_center</code>）和 V0020（<code>config_access</code>）；迁移先截断历史小数秒，再降低字段精度，不四舍五入。V0016、V0017 是历史毫秒迁移，不再是最终精度。接口格式以<a href="index.html#s-intro">权威接口文档的内部时间约定</a>为准，发布与历史边界见<a href="#production-11">内部 UTC 与秒级时间升级</a>。</p>
-<div class="table-scroll"><table><thead><tr><th scope="col">场景</th><th scope="col">手工执行的 SQL</th></tr></thead><tbody><tr><td>新建空的 <code>config_center</code></td><td><code>sql/full/config_center.sql</code></td></tr><tr><td>新建空的 <code>config_access</code></td><td><code>sql/full/config_access.sql</code></td></tr><tr><td>已有库缺少订单表</td><td><code>sql/incremental/V0001__add_game_order.sql</code></td></tr><tr><td>已有库缺少 SDK 服务表</td><td><code>sql/incremental/V0002__add_sdk_services.sql</code></td></tr><tr><td>旧通用服务绑定表迁移（特定旧结构）</td><td><code>sql/incremental/V0003__migrate_sdk_service_channel.sql</code></td></tr><tr><td>历史脚本：旧版核验用户信息目录（新版本不要执行）</td><td><code>sql/incremental/V0004__add_sdk_user_check.sql</code></td></tr><tr><td>已有服务表缺少角色查询目录</td><td><code>sql/incremental/V0005__add_sdk_role_query.sql</code></td></tr><tr><td>已有服务表缺少区服查询目录</td><td><code>sql/incremental/V0006__add_sdk_server_query.sql</code></td></tr><tr><td>已有服务表缺少封禁与解禁目录</td><td><code>sql/incremental/V0007__add_sdk_role_control.sql</code></td></tr><tr><td>已有服务表缺少订阅消息目录</td><td><code>sql/incremental/V0008__add_sdk_subscribe_message.sql</code></td></tr><tr><td>旧版本 SDK 专属配置迁移（需停服备份）</td><td><code>sql/incremental/V0009__migrate_sdk_node_config.sql</code></td></tr><tr><td>SDK 迁移验证完成后的旧字段清理</td><td><code>sql/incremental/V0010__cleanup_legacy_sdk_fields.sql</code></td></tr><tr><td>已有游戏节点缺少运营地区字段</td><td><code>sql/incremental/V0011__add_game_market_type.sql</code></td></tr><tr><td>将订阅者 Webhook 密钥升级为双向同步签名密钥</td><td><code>sql/incremental/V0012__rename_webhook_secret_to_signing_secret.sql</code></td></tr><tr><td>历史迁移：config_center 时间列收成毫秒（最终秒级精度由 V0019 统一）</td><td><code>sql/incremental/V0016__config_center_millisecond_timestamps.sql</code></td></tr><tr><td>历史迁移：config_access 时间列收成毫秒（最终秒级精度由 V0020 统一）</td><td><code>sql/incremental/V0017__config_access_millisecond_timestamps.sql</code></td></tr><tr><td>已有 config_access 缺少游戏运营地区</td><td><code>sql/incremental/V0018__add_config_access_game_market_type.sql</code></td></tr><tr><td>config_center 时间列统一为秒级</td><td><code>sql/incremental/V0019__config_center_second_timestamps.sql</code></td></tr><tr><td>config_access 时间列统一为秒级</td><td><code>sql/incremental/V0020__config_access_second_timestamps.sql</code></td></tr><tr><td>订单管理查询索引（已有 config_center 库）</td><td><code>sql/incremental/V0021__config_center_order_admin_indexes.sql</code></td></tr><tr><td>历史升级：已有 config_center 支持测试提审大区类型</td><td><code>sql/incremental/V0022__config_center_test_review_region_type.sql</code></td></tr><tr><td>历史升级：已有 config_access 副本支持测试提审大区类型</td><td><code>sql/incremental/V0023__config_access_test_review_region_type.sql</code></td></tr><tr><td>已有 config_center 合并提审到测试</td><td><code>sql/incremental/V0026__config_center_test_prod.sql</code></td></tr><tr><td>已有 config_access 副本合并提审到测试</td><td><code>sql/incremental/V0027__config_access_test_prod.sql</code></td></tr><tr><td>渠道包金额校验、订单实付金额及历史回填</td><td><code>sql/incremental/V0035__channel_amount_check.sql</code></td></tr><tr><td>待人工发货及禁止发货状态</td><td><code>sql/incremental/V0036__manual_payment_fulfillment.sql</code></td></tr><tr><td>新增角色升级标准事件 <code>role_level_up</code>（默认仅归档不转发，并为存量渠道包补齐归档配置）</td><td><code>sql/incremental/V0040__role_level_up_event.sql</code></td></tr><tr><td>订单身份字段规范化第一步（扩列 <code>role_id</code> / <code>original_server_id</code> / <code>current_server_id</code> 并回填，滚动升级新版服务前执行）</td><td><code>sql/incremental/V0041__game_order_identity_expand.sql</code></td></tr><tr><td>新增角色关卡通过标准事件 <code>role_stage_pass</code>（默认仅归档不转发，并为存量渠道包补齐归档配置）</td><td><code>sql/incremental/V0042__role_stage_pass_event.sql</code></td></tr><tr><td>订单身份字段规范化第二步（兜底回填并删除旧列 <code>user_id</code> / <code>area_id</code>，全部实例切换至新版后执行）</td><td><code>sql/incremental/V0043__game_order_identity_drop_legacy.sql</code></td></tr></tbody></table></div>
+<div class="table-scroll"><table><thead><tr><th scope="col">场景</th><th scope="col">手工执行的 SQL</th></tr></thead><tbody><tr><td>新建空的 <code>config_center</code></td><td><code>sql/full/config_center.sql</code></td></tr><tr><td>新建空的 <code>config_access</code></td><td><code>sql/full/config_access.sql</code></td></tr><tr><td>已有库缺少订单表</td><td><code>sql/incremental/V0001__add_game_order.sql</code></td></tr><tr><td>已有库缺少 SDK 服务表</td><td><code>sql/incremental/V0002__add_sdk_services.sql</code></td></tr><tr><td>旧通用服务绑定表迁移（特定旧结构）</td><td><code>sql/incremental/V0003__migrate_sdk_service_channel.sql</code></td></tr><tr><td>历史脚本：旧版核验用户信息目录（新版本不要执行）</td><td><code>sql/incremental/V0004__add_sdk_user_check.sql</code></td></tr><tr><td>已有服务表缺少角色查询目录</td><td><code>sql/incremental/V0005__add_sdk_role_query.sql</code></td></tr><tr><td>已有服务表缺少区服查询目录</td><td><code>sql/incremental/V0006__add_sdk_server_query.sql</code></td></tr><tr><td>已有服务表缺少封禁与解禁目录</td><td><code>sql/incremental/V0007__add_sdk_role_control.sql</code></td></tr><tr><td>已有服务表缺少激励视频奖励目录</td><td><code>sql/incremental/V0046__add_sdk_ad_reward.sql</code>（升级 sdk-service 前执行）</td></tr><tr><td>已有服务表缺少订阅消息目录</td><td><code>sql/incremental/V0008__add_sdk_subscribe_message.sql</code></td></tr><tr><td>旧版本 SDK 专属配置迁移（需停服备份）</td><td><code>sql/incremental/V0009__migrate_sdk_node_config.sql</code></td></tr><tr><td>SDK 迁移验证完成后的旧字段清理</td><td><code>sql/incremental/V0010__cleanup_legacy_sdk_fields.sql</code></td></tr><tr><td>已有游戏节点缺少运营地区字段</td><td><code>sql/incremental/V0011__add_game_market_type.sql</code></td></tr><tr><td>将订阅者 Webhook 密钥升级为双向同步签名密钥</td><td><code>sql/incremental/V0012__rename_webhook_secret_to_signing_secret.sql</code></td></tr><tr><td>历史迁移：config_center 时间列收成毫秒（最终秒级精度由 V0019 统一）</td><td><code>sql/incremental/V0016__config_center_millisecond_timestamps.sql</code></td></tr><tr><td>历史迁移：config_access 时间列收成毫秒（最终秒级精度由 V0020 统一）</td><td><code>sql/incremental/V0017__config_access_millisecond_timestamps.sql</code></td></tr><tr><td>已有 config_access 缺少游戏运营地区</td><td><code>sql/incremental/V0018__add_config_access_game_market_type.sql</code></td></tr><tr><td>config_center 时间列统一为秒级</td><td><code>sql/incremental/V0019__config_center_second_timestamps.sql</code></td></tr><tr><td>config_access 时间列统一为秒级</td><td><code>sql/incremental/V0020__config_access_second_timestamps.sql</code></td></tr><tr><td>订单管理查询索引（已有 config_center 库）</td><td><code>sql/incremental/V0021__config_center_order_admin_indexes.sql</code></td></tr><tr><td>历史升级：已有 config_center 支持测试提审大区类型</td><td><code>sql/incremental/V0022__config_center_test_review_region_type.sql</code></td></tr><tr><td>历史升级：已有 config_access 副本支持测试提审大区类型</td><td><code>sql/incremental/V0023__config_access_test_review_region_type.sql</code></td></tr><tr><td>已有 config_center 合并提审到测试</td><td><code>sql/incremental/V0026__config_center_test_prod.sql</code></td></tr><tr><td>已有 config_access 副本合并提审到测试</td><td><code>sql/incremental/V0027__config_access_test_prod.sql</code></td></tr><tr><td>渠道包金额校验、订单实付金额及历史回填</td><td><code>sql/incremental/V0035__channel_amount_check.sql</code></td></tr><tr><td>待人工发货及禁止发货状态</td><td><code>sql/incremental/V0036__manual_payment_fulfillment.sql</code></td></tr><tr><td>新增角色升级标准事件 <code>role_level_up</code>（默认仅归档不转发，并为存量渠道包补齐归档配置）</td><td><code>sql/incremental/V0040__role_level_up_event.sql</code></td></tr><tr><td>订单身份字段规范化第一步（扩列 <code>role_id</code> / <code>original_server_id</code> / <code>current_server_id</code> 并回填，滚动升级新版服务前执行）</td><td><code>sql/incremental/V0041__game_order_identity_expand.sql</code></td></tr><tr><td>新增角色关卡通过标准事件 <code>role_stage_pass</code>（默认仅归档不转发，并为存量渠道包补齐归档配置）</td><td><code>sql/incremental/V0042__role_stage_pass_event.sql</code></td></tr><tr><td>订单身份字段规范化第二步（兜底回填并删除旧列 <code>user_id</code> / <code>area_id</code>，全部实例切换至新版后执行）</td><td><code>sql/incremental/V0043__game_order_identity_drop_legacy.sql</code></td></tr></tbody></table></div>
 <p>本次合并提审到测试前，备份权威库与副本库并检查测试/提审绑定及服务开关冲突。停止全部旧实例后执行 V0026；可选副本执行 V0027。DDL 会隐式提交，不允许直接混合滚动升级。新库只执行全量 SQL；迁移后校验同步快照和外部 review 兼容。详见仓库 ops/REVIEW-ENVIRONMENT-MIGRATION.md。</p>
 <p>订单管理索引仅在确认缺失时于低峰手工执行 V0021；上线前用 EXPLAIN ANALYZE 与混合负载评估写入成本。管理查询每实例最多 2 个在途，预算 3 秒，统计缓存 60 秒；统计超时不影响业务接口。不得对已有配置数据的库再次执行 <code>db/full/</code> 中的全量 SQL。执行前备份，确认 MySQL 8.0+、目标库名称、当前表结构及 SQL 内容。初始化 SQL 不包含 <code>DROP TABLE</code>。已有库应先核对当前表定义、备份及 SQL 内容，切勿在结构不明的库上盲目执行初始化或增量 SQL。</p>
 <p>支付功能升级时，先备份 config_center，确认 V0035 是否已执行；未执行则先执行 V0035，再执行最终版 V0036。先完成迁移再更新 SDK Core、SDK Admin 与 admin 管理页。避免旧版 Core 与新版混合处理人工状态；确认旧实例退出后再开放人工操作。</p>
@@ -177,14 +177,14 @@ SELECT COUNT(*) FROM config_center.config_node;</code></pre></div>
 <li><code>config_revision</code>、<code>config_node_change_log</code>：同步游标和变更日志</li>
 <li><code>config_subscriber</code>、<code>config_subscriber_delivery_state</code>：接入端身份、唯一的 <code>signing_secret</code> 与 Webhook 投递状态</li>
 <li><code>game_order</code>：SDK Core 充值订单、支付状态、通知租约和补偿</li>
-<li><code>sdk_service</code>：SDK 功能目录与全局开关，新库初始化预置已实现的 <code>event_report</code>、<code>subscribe_message</code>、<code>role_query</code>、<code>server_query</code>、<code>role_control</code>，不包含 <code>scope_type</code>、<code>sort_order</code></li>
+<li><code>sdk_service</code>：SDK 功能目录与全局开关，新库初始化预置已实现的 <code>event_report</code>、<code>subscribe_message</code>、<code>role_query</code>、<code>server_query</code>、<code>role_control</code>、<code>ad_reward</code>，不包含 <code>scope_type</code>、<code>sort_order</code></li>
 <li><code>sdk_service_channel</code>：按 <code>service_id + channel_app_id + env</code> 唯一的渠道包服务绑定</li>
 </ul>
 <p><code>config_center</code> 的配置表与订单表使用同一个数据库。SDK Core 只使用一个 <code>database.dsn</code> 连接池；建议配置表只授予 SELECT、订单表授予 SELECT/INSERT/UPDATE，运行账号不授予 DDL。</p>
 <h2 id="database-5">SDK 功能配置与数据安全</h2>
 <ul>
 <li><code>sdk_service_channel</code> 使用 <code>(service_id, channel_app_id, env)</code> 唯一约束，<code>env</code> 只能是 <code>prod/test</code>。</li>
-<li><code>event_report</code>、<code>subscribe_message</code>、<code>role_query</code>、<code>server_query</code> 与 <code>role_control</code> 均要求服务全局开关、渠道包环境开关同时启用；无渠道环境绑定即默认关闭。</li>
+<li><code>event_report</code>、<code>subscribe_message</code>、<code>role_query</code>、<code>server_query</code>、<code>role_control</code> 与 <code>ad_reward</code> 均要求服务全局开关、渠道包环境开关同时启用；无渠道环境绑定即默认关闭。</li>
 <li><code>sdk_service_channel.config</code> 为 JSON 对象；当前事件上报不使用事件级规则，不持久化和自动重试。</li>
 <li>SDK Admin 的管理接口为 <code>GET /api/sdk/admin/services</code>、<code>PUT /api/sdk/admin/services/{id}</code> 和渠道包 <code>/api/sdk/admin/channel-apps/{id}/services</code> 系列，详见 <a href="index.html#a-sdk-start">管理接口</a>。</li>
 <li>充值订单和发货通知不依赖功能开关。</li>
@@ -199,7 +199,7 @@ SELECT COUNT(*) FROM config_center.config_node;</code></pre></div>
 <li>在维护窗口停止旧版本 <code>config-center</code>、所有 <code>sdk-core-*</code>、<code>sdk-service</code> 与管理端写操作；备份 <code>config_center</code> 并核对真实字段。</li>
 <li><strong>已有库</strong>执行 <code>db/incremental/V0009__migrate_sdk_node_config.sql</code>。该脚本创建 <code>sdk_node_config</code>、复制已知的游戏/大区 SDK 字段，并将 <code>config_channel_app</code> 改名为 <code>sdk_channel_app</code>。保留旧 <code>config_node.config</code> JSON 供比较，禁止对已经迁移的库重复执行。</li>
 <li>对比游戏密钥、适配器、五类回调地址、渠道包数量/ID、环境绑定及功能开关，检查是否存在未归类的自定义 SDK 字段。确认没有遗漏后再升级二进制与前端。</li>
-<li>同时切换 <code>config-center</code>、全部 <code>sdk-core</code>、<code>sdk-service</code>，不能保留混合新旧版本；Nginx 新增对 <code>/api/sdk/admin/</code> 的保护。验证配置查询、订单登记/回调/发货、角色与区服查询、封解禁、事件与订阅消息。</li>
+<li>同时切换 <code>config-center</code>、全部 <code>sdk-core</code>、<code>sdk-service</code>，不能保留混合新旧版本；Nginx 新增对 <code>/api/sdk/admin/</code> 的保护。验证配置查询、订单登记/回调/发货、角色与区服查询、封解禁、激励视频奖励、事件与订阅消息。</li>
 <li>验证通过后，在单独维护窗口人工执行 <code>db/incremental/V0010__cleanup_legacy_sdk_fields.sql</code>。清理后校验配置快照和日志不再包含 SDK 密钥。不得通过自动启动逻辑执行 DDL。</li>
 </ol>
 <p><strong>注意</strong>：MySQL DDL 隐式提交，迁移脚本不是单事务；重命名表前应确认目标表不存在，失败时人工核对已执行步骤。仅对已知 SDK 字段自动搬迁，未知自定义键需人工识别及处理。密钥迁移不可输出明文到 CI 或审计日志。</p></article>
@@ -368,6 +368,7 @@ admin/                     # -SkipFrontend 时不存在</code></pre></div>
 <li>已有 <code>config_center</code> 仅缺少订单表：<code>sql/incremental/V0001__add_game_order.sql</code>。</li>
 <li>已有权威库但没有 SDK 服务表：<code>sql/incremental/V0002__add_sdk_services.sql</code>（仅表确实不存在时执行）。</li>
 <li>升级前先核查旧版用户核验配置的语义及 V0014 执行记录：尚未执行 V0014 的旧库可能保留旧语义，须先备份并确认清理影响后执行 <code>sql/incremental/V0014__remove_user_check_service.sql</code>，再执行 <code>sql/incremental/V0015__restore_user_check_service.sql</code>；已执行过 V0014 的库不要重跑，直接执行 V0015。V0014 会永久删除旧目录和所有绑定，已删除的绑定需从备份恢复或重新配置；V0015 不覆盖已有目录和绑定。</li>
+<li>升级 SDK Service 前，存量库手工执行 <code>sql/incremental/V0046__add_sdk_ad_reward.sql</code>，新增激励视频奖励服务（全局默认关闭）。先配置大区 <code>adRewardUrl</code>，核对渠道环境开关后再启用全局开关。</li>
 <li>已有服务表但缺少角色查询、区服查询或封解禁目录：分别手工执行 <code>sql/incremental/V0005__add_sdk_role_query.sql</code>、<code>sql/incremental/V0006__add_sdk_server_query.sql</code>、<code>sql/incremental/V0007__add_sdk_role_control.sql</code>，在部署新版 sdk-service 前完成。</li>
 <li>已有服务表但缺少订阅消息目录：手动执行 <code>sql/incremental/V0008__add_sdk_subscribe_message.sql</code>，在部署新版 sdk-service 前完成。</li>
 <li>已有旧版订阅者表（含 <code>webhook_secret</code>）的 <code>config_center</code>：备份后先检查并确保每条密钥唯一、32–255 字节且无首尾空格，再执行 <code>sql/incremental/V0012__rename_webhook_secret_to_signing_secret.sql</code>。该脚本将旧 Webhook 密钥列改为双向同步签名密钥并添加唯一索引；重复密钥会导致迁移失败，短密钥会导致新版服务拒绝启动。</li>
@@ -423,7 +424,7 @@ sudo supervisorctl tail -f config-center:config-center-1</code></pre></div>
 <h2 id="production-5">5. Nginx 网关与访问边界</h2>
 <p>以下示例按后端内部路由 <code>/api/...</code> 转发。若公网使用 <code>/sdk/api/...</code>，需在 Nginx 明确移除 <code>/sdk</code> 前缀后再交给后端，避免出现双重前缀。</p>
 <ul>
-<li>对外业务域名：<code>/api/core/</code> 转发到 SDK Core 多实例；<code>/api/service/</code> 转发到 SDK Service（平台核验/查询/封解禁和游戏事件/订阅消息）。</li>
+<li>对外业务域名：<code>/api/core/</code> 转发到 SDK Core 多实例；<code>/api/service/</code> 转发到 SDK Service（平台核验/查询/封解禁/激励视频奖励和游戏事件/订阅消息）。</li>
 <li>管理域名或受保护内网：<code>/api/config/</code> 转发到配置中心，后台静态页来自 <code>admin/</code>；对管理和同步路径设置白名单/认证。</li>
 <li><code>/internal/config/callback</code> 只允许配置中心从可信网络访问接入端；验证 HMAC 和时间窗口并不能替代网络边界。</li>
 </ul>
@@ -452,7 +453,7 @@ location ^~ /api/service/ {
   sdkServiceApiBaseUrl: &#39;/api/service&#39;,
   sdkAdminApiBaseUrl: &#39;/api/sdk&#39;
 }</code></pre></div>
-<p>注意：此文件是浏览器能读取的公开配置，不要加入密码、访问令牌或 Webhook 密钥。<code>apiBaseUrl</code> 指向配置中心，<code>sdkApiBaseUrl</code> 指向 SDK Core，<code>sdkServiceApiBaseUrl</code> 指向 SDK Service。发行平台模拟页面会调用 SDK Service 的核验/查询/封解禁接口，以及 SDK Core 的支付回调接口；默认使用同源路径，避免浏览器跨域。管理页面只可通过内网/受认证的独立网关访问，不得通过公开 SDK 网关访问 <code>/api/sdk/admin/</code>。</p>
+<p>注意：此文件是浏览器能读取的公开配置，不要加入密码、访问令牌或 Webhook 密钥。<code>apiBaseUrl</code> 指向配置中心，<code>sdkApiBaseUrl</code> 指向 SDK Core，<code>sdkServiceApiBaseUrl</code> 指向 SDK Service。发行平台模拟页面会调用 SDK Service 的核验/查询/封解禁/激励视频奖励接口，以及 SDK Core 的支付回调接口；默认使用同源路径，避免浏览器跨域。管理页面只可通过内网/受认证的独立网关访问，不得通过公开 SDK 网关访问 <code>/api/sdk/admin/</code>。</p>
 <p>为了确保更新 <code>admin/</code> 静态资源时不覆盖生产配置，建议在正式服务器将配置长期保存于 <code>/data/middle-platform/config/admin.js</code>：</p>
 <div class="code-card"><div class="code-header"><span>bash</span><button class="copy-btn" type="button" aria-label="复制代码">复制</button></div><pre><code class="language-bash">cp -n /data/middle-platform/admin/config.js /data/middle-platform/config/admin.js
 vi /data/middle-platform/config/admin.js</code></pre></div>

@@ -58,7 +58,7 @@ func validateChannelFeatures(raw json.RawMessage) error {
 var sdkOwned = map[string]string{
 	"gameSecret": "game", "serviceAdapters": "game", "eventArchive": "channel_app",
 	"payNotifyUrl": "region", "userCheckUrl": "region",
-	"roleQueryUrl": "region", "serverQueryUrl": "region", "roleControlUrl": "region",
+	"roleQueryUrl": "region", "serverQueryUrl": "region", "roleControlUrl": "region", "adRewardUrl": "region",
 }
 
 // Schema 返回 JSON Schema 2020-12 格式，允许额外业务字段。

@@ -34,6 +34,7 @@ type Target struct {
 	RoleQueryURL       string
 	ServerQueryURL     string
 	RoleControlURL     string
+	AdRewardURL        string
 	AdapterName        string
 	EventReportChannel string
 	AppSecret          string

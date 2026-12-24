@@ -2,7 +2,7 @@
 
 > **已废弃（2026-12-23）**：`sdk_event_archive`、`eventArchive` / `defaultArchive` 保存开关及 `sdk-event-worker` 进程已下线。所有已启用的游戏事件、区服事件与 `role_chat` 统一经 `SDK_OPS_ANALYTICS` 由 `analytics-service` 结构化写入 ClickHouse `ops_analytics`（含 `dwd_chat_message`，无 `raw_data`）；历史数据通过 `analytics-backfill -source archive|chat` 幂等迁移。
 
-直接只读访问共享权威库 `config_center`。承担平台 → 游戏的角色查询、区服查询、封禁/解禁，以及游戏 → 平台的用户核验、事件上报与订阅消息推送。业务请求不落库、不自动重试。
+直接只读访问共享权威库 `config_center`。承担平台 → 游戏的角色查询、区服查询、封禁/解禁、激励视频奖励，以及游戏 → 平台的用户核验、事件上报与订阅消息推送。业务请求不落库、不自动重试。
 
 ## 业务入口
 
@@ -12,12 +12,15 @@
 | POST | `/api/service/role/query/{env}` | 平台 → 游戏 |
 | POST | `/api/service/server/query/{env}` | 平台 → 游戏 |
 | POST | `/api/service/role/control/{env}` | 平台 → 游戏 |
+| POST | `/api/service/ad/reward/{env}` | 平台 → 游戏 |
 | POST | `/api/service/events/{env}` | 游戏 → 平台 |
 | POST | `/api/service/subscribe/{env}` | 游戏 → 平台 |
 
+升级前先执行 [V0046](../db/incremental/V0046__add_sdk_ad_reward.sql)，启动检查要求存在 `ad_reward` 目录。全局默认关闭，不补开存量渠道；新渠道仍沿用默认绑定。配置大区 `adRewardUrl` 后再按需启用。平台签名暂沿用封解禁规则，正式启用前需发行方确认。`open_id` 和 `ad_unit_id` 必填，`server_id`、`ext` 可选字符串，`log_id` 可选字符串或非负整数。仅游戏 HTTP 200 且 `code=0`、`message` 为字符串、`data=null` 时应答成功；游戏负责发奖幂等。
+
 AppID 来自请求头 `x-app-id`。游戏节点的 `gameSecret`、`serviceAdapters` 和大区的业务回调 URL 位于 `sdk_node_config`，由 SDK Core 管理，不在配置中心基础节点 JSON 中配置；渠道包的平台密钥来自 `sdk_channel_app.config.appSecret`。
 
-角色查询、区服查询和封解禁均默认使用内置 `standard` 适配器，无需额外配置。只有特殊游戏需要在对应游戏 SDK 节点配置中显式选择已注册适配器。新建渠道包会为当前目录中的所有服务预置开启测试和正式环境开关；存量渠道包不变，缺少渠道环境开关记录仍按关闭处理。全局开关优先，密钥、区服组和业务回调仍需按服务要求配置。用户核验仅在全局和渠道环境开关均开启时执行平台核验，否则仍校验游戏请求签名，但跳过平台核验并直接返回成功。
+角色查询、区服查询、封解禁和激励视频奖励均默认使用内置 `standard` 适配器，无需额外配置。只有特殊游戏需要在对应游戏 SDK 节点配置中显式选择已注册适配器。新建渠道包会为当前目录中的所有服务预置开启测试和正式环境开关；存量渠道包不变，缺少渠道环境开关记录仍按关闭处理。全局开关优先，密钥、区服组和业务回调仍需按服务要求配置。用户核验仅在全局和渠道环境开关均开启时执行平台核验，否则仍校验游戏请求签名，但跳过平台核验并直接返回成功。
 
 游戏与中台之间的用户核验、事件、订阅及游戏业务回调使用 HMAC-SHA-256，绑定方法、编码路径、AppID、时间戳、nonce 和原始请求体；平台方向仍使用其现有协议。游戏回调 URL 不允许查询串。代理不得改写签名路径；时间窗口不等于 nonce 防重放。
 

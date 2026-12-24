@@ -191,7 +191,8 @@ INSERT INTO sdk_service (code,name,description,enabled) VALUES
 ('role_query','角色查询','平台实时查询游戏角色信息',1),
 ('server_query','区服查询','平台实时分页查询游戏区服信息',1),
 ('role_control','封禁与解禁','平台封号、解封、禁言、解禁言统一操作',1),
-('subscribe_message','订阅消息推送','游戏经 SDK Service 向平台发送订阅消息',1);
+('subscribe_message','订阅消息推送','游戏经 SDK Service 向平台发送订阅消息',1),
+('ad_reward','激励视频发放奖励','平台确认激励视频观看后同步通知游戏服发放奖励',0);
 
 -- 事件配置目录；不存储游戏事件或投递记录。先备份，人工执行，服务不建表。
 CREATE TABLE sdk_event_definition (

@@ -9,8 +9,6 @@ import (
 	"hitall.com/middle-platform/sdk-service/internal/model"
 )
 
-const maxControlResponseBytes = 16 * 1024
-
 type HTTPDoer = transport.HTTPDoer
 
 type Standard struct {
@@ -25,20 +23,7 @@ func (a *Standard) Execute(ctx context.Context, target model.Target, input model
 	if err != nil {
 		return fmt.Errorf("%w: 序列化封解禁请求失败: %v", model.ErrInvalidConfig, err)
 	}
-	raw, err := transport.PostJSON(ctx, a.Client, target.RoleControlURL, target, payload, maxControlResponseBytes)
-	if err != nil {
-		return err
-	}
-	var output struct {
-		Code    *int            `json:"code"`
-		Message *string         `json:"message"`
-		Data    json.RawMessage `json:"data"`
-	}
-	if json.Unmarshal(raw, &output) != nil || output.Code == nil || *output.Code != 0 ||
-		output.Message == nil || string(output.Data) != "null" {
-		return fmt.Errorf("%w: 游戏封解禁返回失败或响应不符合标准协议", model.ErrUpstream)
-	}
-	return nil
+	return transport.PostAck(ctx, a.Client, target.RoleControlURL, target, payload)
 }
 
 var _ Adapter = (*Standard)(nil)
