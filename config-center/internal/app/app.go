@@ -108,6 +108,13 @@ func Run(configPath string) error {
 		dispatcher.Run(workerCtx)
 	}()
 
+	metricsServer, metricsErr := logging.StartPrivateMetrics(server)
+	if metricsErr != nil {
+		return metricsErr
+	}
+	if metricsServer != nil {
+		defer metricsServer.Close()
+	}
 	errCh := make(chan error, 1)
 	go func() {
 		slog.Info("配置中心已启动", "address", address, "revision", revision)

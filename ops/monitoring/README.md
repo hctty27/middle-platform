@@ -37,7 +37,60 @@ curl -fsSG http://127.0.0.1:9090/api/v1/query --data-urlencode 'query=up{job="mi
 
 `configure` 为一次性配置生成任务，退出码 0 表示成功。正常运行的常驻服务应显示 healthy。等两个采集周期后逐项确认 up 为 1，再查看管理后台的系统监控。飞书健康检查仅检查本地进程，实际通知请用测试群验证。
 
-### 两台业务机和独立监控机
+### 方案 A：内网 HTTPS 直采（无需 Nginx 或 SSH）
+
+下例用 10.0.0.11 代表业务机，10.0.0.12 代表同时运行 Prometheus 和 analytics-service 的业务机。将 IP 换成实际内网地址。原业务地址和进程数保持不变。未设置 MP_METRICS_IP 时沿用原采集模式。设置后业务端口关闭 /metrics，每个进程独立监听本机内网 IP，端口为原端口加 10000，只处理 GET /metrics。来源检查使用 TCP 对端地址。使用单独网络命名空间或多网卡时须核实实际出口 IP。
+
+1. 两机先安装含独立监听的新包，保留现网配置，暂不开 WAL。检查 18201、18202、18211、18212、18221–18224、18231，以及分析机 18251、19443 无占用。防火墙仅允许监控机访问采集端口，仅允许业务机访问 19443。Prometheus 9090 保持回环监听。
+2. 两机分别执行下方证书脚本，把 IP 换成本机地址。证书有效期 365 天，提前安排轮换。已有内部 CA 时也可提供含本机 IP SAN 的服务端证书链。私钥仅本机进程用户可读。用可信文件传输或手动复制公开的 PEM 证书，独立核对 SHA256 指纹。不要复制私钥。
+3. 监控机 /data/monitoring/trust/metrics-ca.pem 按顺序拼接两机公开证书（使用内部 CA 时放根 CA）。业务机 /etc/middle-platform/metrics/dashboard-ca.pem 只放监控机的公开证书或其 CA。证书轮换时先在信任文件加入新证书，重建 Prometheus，再滚动切换服务端证书并移除旧证书。
+
+```bash
+bash private-cert.sh 10.0.0.12
+# 在监控机，假定已核对并保存业务机公开证书为 /root/app.crt
+cd /data/monitoring
+install -d -m 755 trust
+cat /root/app.crt /etc/middle-platform/metrics/host.crt > trust/metrics-ca.pem
+chmod 644 trust/metrics-ca.pem
+```
+
+将以下环境变量追加到各 program 的同一行 environment，保留原有地址、INSTANCE_ID 和 MP_METRICS_TOKEN。监控机将 MP_METRICS_IP 改为 10.0.0.12。两边 MP_METRICS_ALLOW_IP 都填监控机 IP。证书、来源、令牌或端口不符合要求会阻止启用独立监听的进程启动。Supervisor 配置含令牌，应限制到 0600，避免输出配置内容。
+
+```ini
+MP_METRICS_IP="10.0.0.11",MP_METRICS_ALLOW_IP="10.0.0.12",MP_TLS_CERT="/etc/middle-platform/metrics/host.crt",MP_TLS_KEY="/etc/middle-platform/metrics/host.key"
+```
+
+仅两个 sdk-admin 追加下列对应配置。用 openssl rand -hex 32 单独生成一个看板令牌，在两机安全配置相同值，不得复用采集令牌。远端后台仍通过已有签名接口访问，只转发 now、trend、alerts 三种视图。19443 仅提供 GET /internal/dashboard，监控机 sdk-admin 下线期间远端看板也会暂时不可用。
+
+```ini
+# 监控机 sdk-admin
+MP_PROMETHEUS_URL="http://127.0.0.1:9090",MP_DASHBOARD_LISTEN="10.0.0.12:19443",MP_DASHBOARD_ALLOW_IP="10.0.0.11",MP_DASHBOARD_TOKEN="<独立看板令牌>"
+# 业务机 sdk-admin
+MP_DASHBOARD_REMOTE="10.0.0.12:19443",MP_DASHBOARD_CA="/etc/middle-platform/metrics/dashboard-ca.pem",MP_DASHBOARD_TOKEN="<同一看板令牌>"
+```
+
+Supervisor 的 reread 只检查变更。先将一台机器摘流，再按变更组 update，验证健康检查后恢复流量，再处理下一台。单实例分析服务单独安排更新，观察消费积压。不要两机同时更新全部进程。回退前先移除独立监听和看板相关变量，恢复之前的采集配置。仅 restart 不会载入更新后的 Supervisor 配置。
+
+更新监控目录中的 configure.py 和 docker-compose.yml（替换此前本机手工补丁），保留 .env、原令牌和命名卷。修改 .env 的三个字段，填写原业务端口，保持每实例标签为 IP:业务端口。此例共 19 个目标，8251 对应 18251。若分阶段过渡，同机未切换实例可暂列在 MP_LOCAL_PORTS。同一实例只配一次。
+
+```dotenv
+MP_LOCAL_PORTS=
+MP_REMOTE_TARGETS=
+MP_DIRECT_TARGETS="10.0.0.11=8201,8202,8211,8212,8221,8222,8223,8224,8231 10.0.0.12=8201,8202,8211,8212,8221,8222,8223,8224,8231,8251"
+```
+
+```bash
+docker compose config -q && docker compose up -d --force-recreate
+docker compose logs configure
+# 等待至少 30 秒，预期 count 和 sum 均为 19
+for op in count sum; do
+  curl -fsSG http://127.0.0.1:9090/api/v1/query --data-urlencode "query=$op(up{job=\"middle-platform\"})"
+done
+```
+
+两台后台分别检查系统监控的当前指标、趋势和告警。若失败，核实 CA 文件权限、IP SAN、令牌一致性和监控机 sdk-admin 状态。
+
+### 方案 B：两台业务机和独立监控机（Nginx）
 
 例如监控机部署了单实例 analytics-service，两台业务机各有 2 / 2 / 4 / 1 个主服务实例。每台业务机按 [采集代理模板](metrics-nginx.conf.example) 配置 Nginx，替换内网 IP、域名、证书及来源白名单。只允许监控机访问 9443，使用证书与主机名匹配、容器信任的 HTTPS 域名。Go 服务仍只监听回环。按实际安装的服务收窄模板端口白名单。
 

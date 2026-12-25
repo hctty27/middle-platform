@@ -19,6 +19,14 @@ const dashboardTrend = `{__name__=~"mp_dashboard_(traffic|ingest|published|accep
 const dashboardAlerts = `ALERTS{alertname=~"MP.*",alertstate="firing"}`
 
 func systemMonitor(w http.ResponseWriter, r *http.Request) {
+	if os.Getenv("MP_DASHBOARD_REMOTE") != "" {
+		readRemoteDashboard(w, r)
+		return
+	}
+	localDashboard(w, r)
+}
+
+func localDashboard(w http.ResponseWriter, r *http.Request) {
 	base,err := url.Parse(strings.TrimRight(os.Getenv("MP_PROMETHEUS_URL"),"/"))
 	if err != nil || base.Host == "" || (base.Scheme != "http" && base.Scheme != "https") ||
 		base.User != nil || base.RawQuery != "" || base.Fragment != "" {

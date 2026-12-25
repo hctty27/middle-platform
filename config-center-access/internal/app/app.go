@@ -80,6 +80,13 @@ func Run(configPath string) error {
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
+	metricsServer, metricsErr := logging.StartPrivateMetrics(server)
+	if metricsErr != nil {
+		return metricsErr
+	}
+	if metricsServer != nil {
+		defer metricsServer.Close()
+	}
 	errCh := make(chan error, 1)
 	go func() {
 		slog.Info("配置接入服务已启动", "address", cfg.Address, "center", cfg.CenterURL)

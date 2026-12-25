@@ -225,6 +225,15 @@ func Run(configPath string) error {
 		IdleTimeout:       60 * time.Second,
 	}
 
+	metricsServer, metricsErr := logging.StartPrivateMetrics(server)
+	if metricsErr != nil {
+		stopWorkers()
+		wg.Wait()
+		return metricsErr
+	}
+	if metricsServer != nil {
+		defer metricsServer.Close()
+	}
 	errCh := make(chan error, 1)
 	go func() {
 		slog.Info("Analytics Service 已启动",
