@@ -43,6 +43,18 @@ sed -e 's/10\.0\.0\.11/127.0.0.2/g' -e 's/10\.0\.0\.10/127.0.0.1/g' \
 sed -e 's/10\.0\.0\.1[01]/127.0.0.1/g' -e "s/REPLACE_WITH_PRIVATE_QUERY_TOKEN/$query_token/" \
   -e 's@monitor.fullchain.pem@test.crt@g' -e 's@monitor.key@test.key@g' \
   query-nginx.conf.example > "$testdir/query.conf"
+mkdir -p trust
+bash private-cert.sh 127.0.0.2 "$testdir/direct"
+cp "$testdir/direct/host.crt" trust/metrics-ca.pem
+chmod 644 trust/metrics-ca.pem
+cat > "$testdir/direct.conf" <<'EOF'
+server {
+    listen 127.0.0.2:18251 ssl;
+    ssl_certificate /etc/nginx/tls/direct/host.crt;
+    ssl_certificate_key /etc/nginx/tls/direct/host.key;
+    location = /metrics { proxy_pass http://127.0.0.1:8221; }
+}
+EOF
 docker run -d --network host --name "$COMPOSE_PROJECT_NAME-nginx" \
   -v "$testdir:/etc/nginx/tls:ro" -v "$testdir:/etc/nginx/conf.d:ro" nginx:1.28-alpine
 cat > "$testdir/override.yml" <<EOF
@@ -84,3 +96,20 @@ sleep 1
 ts=$(date +%s)
 docker compose restart prometheus
 curl -fsS --retry 15 --retry-delay 2 --retry-all-errors "http://127.0.0.1:9090/api/v1/query?query=mp_compose_probe&time=$ts" | grep -q '"42"'
+
+# Direct mode must trust the mounted CA independently of the proxy test override.
+docker compose down
+unset COMPOSE_FILE
+export MP_REMOTE_TARGETS='' MP_LOCAL_PORTS='' MP_DIRECT_TARGETS='127.0.0.2=8251'
+docker compose up -d
+docker compose exec -T prometheus promtool check config /generated/prometheus.yml
+for i in {1..35}; do
+  if curl -fsS 'http://127.0.0.1:9090/api/v1/targets' | python3 -c '
+import json,sys
+targets = json.load(sys.stdin)["data"]["activeTargets"]
+sys.exit(not any(r["scrapeUrl"]=="https://127.0.0.2:18251/metrics" and
+    r["labels"]["instance"]=="127.0.0.2:8251" and r["labels"]["service"]=="analytics-service"
+    and r["health"]=="up" for r in targets))'; then exit 0; fi
+  sleep 2
+done
+exit 1

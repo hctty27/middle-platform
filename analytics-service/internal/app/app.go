@@ -227,6 +227,8 @@ func Run(configPath string) error {
 
 	metricsServer, metricsErr := logging.StartPrivateMetrics(server)
 	if metricsErr != nil {
+		stopWorkers()
+		wg.Wait()
 		return metricsErr
 	}
 	if metricsServer != nil {
