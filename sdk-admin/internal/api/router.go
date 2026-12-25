@@ -33,7 +33,6 @@ func Router(db *sql.DB, secret string) http.Handler {
 func RouterWithArchive(db *sql.DB, secret string, archive *sql.DB, chatSyncEpoch, notice string) http.Handler {
  mux := http.NewServeMux()
  registerAdminRoutes(mux, db)
- mux.HandleFunc("GET /api/sdk/admin/system/monitor", systemMonitor)
  registerEventAdminRoutes(mux, db)
  registerAdminOrderRoutes(mux, db)
  registerChatRecordRoutes(mux, db, archive, chatSyncEpoch, notice)

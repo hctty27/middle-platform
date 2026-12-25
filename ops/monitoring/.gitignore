@@ -1,8 +1,0 @@
-.env
-.env.*
-!.env.example
-*.token
-__pycache__/
-data/
-trust/
-*.key

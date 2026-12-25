@@ -46,20 +46,10 @@ func Run(configPath string) error {
  health.SetReady(true)
  server := &http.Server{
   Addr: cfg.Server.Address,
-  Handler: logging.HTTPMetrics(cfg.Log, db, nil, health.Middleware(api.RouterWithArchive(db, cfg.AdminAuth.Secret, archive, cfg.Archive.ChatSyncEpoch, cfg.Archive.BackfillNotice))),
+  Handler: logging.HTTP(cfg.Log, health.Middleware(api.RouterWithArchive(db, cfg.AdminAuth.Secret, archive, cfg.Archive.ChatSyncEpoch, cfg.Archive.BackfillNotice))),
   ReadHeaderTimeout: 5*time.Second, ReadTimeout: 10*time.Second,
   WriteTimeout: 15*time.Second, IdleTimeout: 60*time.Second,
  }
- metricsServer, metricsErr := logging.StartPrivateMetrics(server)
- if metricsErr != nil {
-  return metricsErr
- }
- if metricsServer != nil {
-  defer metricsServer.Close()
- }
- dashboard, dashboardErr := api.StartDashboard()
- if dashboardErr != nil { return dashboardErr }
- if dashboard != nil { defer dashboard.Close() }
  errCh := make(chan error, 1)
  go func() {
   slog.Info("SDK Admin 已启动", "address", cfg.Server.Address)

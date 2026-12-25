@@ -48,7 +48,6 @@ type NATSConsumer struct {
 	js            nats.JetStreamContext
 	sub           *nats.Subscription
 
-	ackErrors, dlqErrors, confirmed atomic.Uint64
 	healthy             atomic.Bool
 	received            atomic.Uint64
 	roleWritten         atomic.Uint64
@@ -420,7 +419,7 @@ func (c *NATSConsumer) flushGroup(ctx context.Context, kind string, count int, w
 	}
 	counter.Add(uint64(count))
 	for _, m := range msgs {
-		if err := m.AckSync(); err != nil { c.ackErrors.Add(1) } else { c.confirmed.Add(1) }
+		_ = m.AckSync()
 	}
 }
 
@@ -438,11 +437,10 @@ func (c *NATSConsumer) sendToDLQAndAck(ctx context.Context, m *nats.Msg, reason,
 	_, err := c.js.PublishMsg(dlqMsg, nats.Context(pCtx))
 	cancel()
 	if err != nil {
-		c.dlqErrors.Add(1)
 		slog.Warn("写入运营分析死信队列失败，保留原消息重试", "reason", reason, "error", err.Error())
 		_ = m.NakWithDelay(5 * time.Second)
 		return
 	}
 	c.dlqCount.Add(1)
-	if err := m.AckSync(); err != nil { c.ackErrors.Add(1) }
+	_ = m.AckSync()
 }
