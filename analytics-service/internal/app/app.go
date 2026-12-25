@@ -190,11 +190,21 @@ func Run(configPath string) error {
 		monEngine.Run(workerCtx)
 	}()
 
+	eventMetrics := func() map[string]float64 {
+		m := natsConsumer.Metrics()
+		s := orderSyncer.Stats()
+		if s.Enabled {
+			m["order_synced_total"] = float64(s.TotalSynced)
+			m["order_errors_total"] = float64(s.SyncErrors)
+			m["order_last_sync_seconds"] = float64(max(int64(0),s.LastSyncAt.Unix()))
+		}
+		return m
+	}
 	health := bootstrap.NewHealthState()
 	health.SetReady(true)
 	server := &http.Server{
 		Addr: cfg.Server.Address,
-		Handler: logging.HTTP(cfg.Log, health.Middleware(api.Router(authenticator, api.StatusProvider{
+		Handler: logging.HTTPMetrics(cfg.Log, db, eventMetrics, health.Middleware(api.Router(authenticator, api.StatusProvider{
 			AuthMode:        authenticator.Mode(),
 			NATSCons:        natsConsumer,
 			OrderSync:       orderSyncer,

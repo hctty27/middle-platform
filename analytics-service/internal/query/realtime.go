@@ -438,7 +438,7 @@ func (s *Service) queryActivityMini(ctx context.Context, f Filter, dateStr strin
 				open_id,
 				max(has_effective_create) AS has_eff,
 				sum(online_duration_sec) AS dur_sec
-			FROM %s.dwd_user_daily_activity
+			FROM %s.v_daily_activity
 			WHERE %s
 			GROUP BY env, open_id
 		)`, s.ch.Database(), strings.Join(clauses, " AND "))

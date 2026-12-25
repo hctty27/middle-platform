@@ -1,0 +1,90 @@
+groups:
+  - name: middle-platform
+    rules:
+      - record: mp_dashboard_cpu
+        expr: 100 * rate(mp_cpu_seconds_total{job="middle-platform"}[2m])
+      - record: mp_dashboard_qps
+        expr: sum by (instance,service) (rate(mp_http_duration_seconds_count{job="middle-platform"}[2m]))
+      - record: mp_dashboard_route_qps
+        expr: sum by (route) (rate(mp_http_duration_seconds_count{job="middle-platform"}[2m]))
+      - record: mp_dashboard_route_errors
+        expr: sum by (route) (rate(mp_http_5xx_total{job="middle-platform"}[2m]))
+      - record: mp_dashboard_route_p99
+        expr: histogram_quantile(0.99,sum by (le,route) (rate(mp_http_duration_seconds_bucket{job="middle-platform"}[2m])))
+      - record: mp_dashboard_p99
+        expr: histogram_quantile(0.99,sum by (le,instance,service) (rate(mp_http_duration_seconds_bucket{job="middle-platform"}[2m])))
+      - record: mp_dashboard_traffic
+        expr: sum(mp_dashboard_qps)
+      - record: mp_dashboard_ingest
+        expr: sum(rate(mp_ingest_written_total{job="middle-platform"}[2m]))
+      - record: mp_dashboard_published
+        expr: sum(rate(mp_events_acked_total{job="middle-platform"}[2m]))
+      - record: mp_dashboard_accepted
+        expr: sum(rate(mp_events_accepted_total{job="middle-platform"}[2m]))
+      - record: mp_dashboard_backlog
+        expr: sum(mp_wal_pending{job="middle-platform"})
+      - alert: MPInstanceDown
+        expr: up{job=~"middle-platform|mp-infra"} == 0
+        for: 30s
+        labels: {severity: critical}
+        annotations: {summary: "实例无法采集，请检查进程、网络和采集凭据"}
+      - alert: MPEventRejected
+        expr: increase(mp_events_rejected_total{job="middle-platform"}[2m]) > 0
+        labels: {severity: critical}
+        annotations: {summary: "事件未入队或未及时确认"}
+      - alert: MPPublishFailed
+        expr: increase(mp_events_failed_total{job="middle-platform"}[2m]) > 0
+        labels: {severity: critical}
+        annotations: {summary: "内存队列投递失败"}
+      - alert: MPWALError
+        expr: increase(mp_wal_errors_total{job="middle-platform"}[2m]) > 0
+        labels: {severity: critical}
+        annotations: {summary: "本地 WAL 读写错误"}
+      - alert: MPAckFailed
+        expr: increase(mp_ingest_ack_errors_total{job="middle-platform"}[2m]) > 0
+        labels: {severity: critical}
+        annotations: {summary: "消费确认失败"}
+      - alert: MPDeadLetterFailed
+        expr: increase(mp_ingest_dlq_errors_total{job="middle-platform"}[2m]) > 0
+        labels: {severity: critical}
+        annotations: {summary: "死信投递失败"}
+      - alert: MPDeadLetter
+        expr: increase(mp_ingest_dlq_total{job="middle-platform"}[2m]) > 0
+        labels: {severity: critical}
+        annotations: {summary: "出现新死信"}
+      - alert: MPWALWarning
+        expr: mp_wal_bytes / mp_wal_capacity_bytes > 0.7
+        labels: {severity: warning}
+        annotations: {summary: "WAL 占用超过 70%"}
+      - alert: MPWALCritical
+        expr: mp_wal_bytes / mp_wal_capacity_bytes > 0.9
+        labels: {severity: critical}
+        annotations: {summary: "WAL 占用超过 90%"}
+      - alert: MPNATSOffline
+        expr: mp_nats_connected == 0 or mp_nats_consumer_info_ok == 0 or (increase(mp_wal_retries_total[1m]) > 0 and mp_wal_oldest_seconds > 30)
+        for: 30s
+        labels: {severity: critical}
+        annotations: {summary: "消息代理连接或投递持续异常"}
+      - alert: MPBacklog
+        expr: mp_wal_oldest_seconds > 60 or mp_nats_oldest_seconds > 60
+        labels: {severity: warning}
+        annotations: {summary: "最早未确认消息已等待超过 60 秒"}
+      - alert: MPClickHouseWriteFailure
+        expr: increase(mp_ingest_write_errors_total[2m]) > 0
+        labels: {severity: critical}
+        annotations: {summary: "ClickHouse 批量写入失败"}
+      - alert: MPOrderSyncStalled
+        expr: time() - mp_order_last_sync_seconds > 60 and increase(mp_order_errors_total[2m]) > 0
+        for: 30s
+        labels: {severity: critical}
+        annotations: {summary: "订单同步持续失败"}
+      - alert: MPHTTP5xx
+        expr: mp_dashboard_route_errors / mp_dashboard_route_qps > 0.01
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "接口 5xx 比例连续 5 分钟超过 1%"}
+      - alert: MPDBPoolBusy
+        expr: mp_db_in_use / (mp_db_max > 0) > 0.8
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "数据库连接池占用持续超过 80%"}

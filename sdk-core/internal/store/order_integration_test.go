@@ -10,7 +10,7 @@ import (
 
 	"database/sql"
 
-	_ "github.com/go-sql-driver/mysql"
+	"github.com/go-sql-driver/mysql"
 	"hitall.com/middle-platform/sdk-core/internal/model"
 )
 
@@ -34,30 +34,7 @@ func TestOrderStoreLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.ExecContext(context.Background(), "DROP TABLE IF EXISTS game_order")
-	schema, err := os.ReadFile(filepath.Join("..", "..", "..", "db", "incremental", "V0001__add_game_order.sql"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = db.ExecContext(ctx, string(schema)); err != nil {
-		t.Fatal(err)
-	}
-	for _, mig := range []string{
-		"V0025__config_center_order_identity.sql",
-		"V0041__game_order_identity_expand.sql",
-		"V0043__game_order_identity_drop_legacy.sql",
-	} {
-		migration, err := os.ReadFile(filepath.Join("..", "..", "..", "db", "incremental", mig))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err = db.ExecContext(ctx, string(migration)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err = db.ExecContext(ctx, "ALTER TABLE game_order ADD COLUMN paid_amount BIGINT UNSIGNED DEFAULT NULL"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = db.ExecContext(ctx, "ALTER TABLE game_order DROP CHECK chk_order_notify, ADD CONSTRAINT chk_order_notify CHECK (notify_status IN (0,1,2,3,4))"); err != nil { t.Fatal(err) }
+	applyOrderTestSchema(t, ctx, dsn)
 	repo := NewOrderStore(db)
 	roleID, origServerID, currServerID, openID := "role-2147483647", "s1", "s2", "openid"
 	source := model.Order{
@@ -189,5 +166,47 @@ func TestOrderStoreLifecycle(t *testing.T) {
 	}
 	if noMore != nil {
 		t.Fatal("successful notification retried")
+	}
+}
+
+// Only the isolated fixture loader may execute multi-statement migration files.
+// The order stores keep the original connection settings.
+func applyOrderTestSchema(t *testing.T, ctx context.Context, dsn string) {
+	t.Helper()
+	cfg, err := mysql.ParseDSN(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.MultiStatements = true
+	connector, err := mysql.NewConnector(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := sql.OpenDB(connector)
+	defer db.Close()
+
+	for _, name := range []string{
+		"V0001__add_game_order.sql",
+		"V0025__config_center_order_identity.sql",
+		"V0041__game_order_identity_expand.sql",
+		"V0043__game_order_identity_drop_legacy.sql",
+		"V0045__game_order_product.sql",
+	} {
+		script, err := os.ReadFile(filepath.Join("..", "..", "..", "db", "incremental", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ExecContext(ctx, string(script)); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	for _, stmt := range []string{
+		"ALTER TABLE game_order ADD COLUMN paid_amount BIGINT UNSIGNED DEFAULT NULL",
+		"ALTER TABLE game_order DROP CHECK chk_order_notify",
+		"ALTER TABLE game_order ADD CONSTRAINT chk_order_notify CHECK (notify_status IN (0,1,2,3,4))",
+	} {
+		if _, err := db.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

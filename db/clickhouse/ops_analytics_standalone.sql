@@ -372,21 +372,22 @@ AS
 SELECT
     game_id,
     env,
-    stat_date,
+    toDate(event_time) AS stat_date,
     channel_app_id,
     original_server_id,
     open_id,
-    max(has_create) AS has_create,
-    max(has_effective_create) AS has_effective_create,
-    max(has_login) AS has_login,
-    max(has_active) AS has_active,
-    sum(dwd_user_daily_activity.login_count) AS login_count,
-    sum(dwd_user_daily_activity.online_duration_sec) AS online_duration_sec,
+    max(toUInt8(event_type = 'role_create')) AS has_create,
+    max(toUInt8(event_type = 'role_create_effective')) AS has_effective_create,
+    max(toUInt8(event_type = 'role_login')) AS has_login,
+    max(toUInt8(event_type = 'role_active')) AS has_active,
+    countIf(event_type = 'role_login') AS login_count,
+    sum(toUInt64(e.online_duration_sec)) AS online_duration_sec,
     round(online_duration_sec / 60.0, 2) AS online_minutes,
-    max(dwd_user_daily_activity.max_role_level) AS max_role_level,
-    max(dwd_user_daily_activity.max_stage_num) AS max_stage_num,
-    uniqMerge(role_ids) AS active_role_count
-FROM ops_analytics.dwd_user_daily_activity
+    max(role_level) AS max_role_level,
+    max(stage_num) AS max_stage_num,
+    uniq(role_id) AS active_role_count
+FROM ops_analytics.dwd_role_event AS e FINAL
+WHERE open_id != ''
 GROUP BY game_id, env, stat_date, channel_app_id, original_server_id, open_id;
 
 -- 4. 开服记录视图

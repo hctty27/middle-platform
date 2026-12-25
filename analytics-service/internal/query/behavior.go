@@ -217,7 +217,7 @@ func (s *Service) GetOnlineDuration(ctx context.Context, f Filter, startDate, en
         open_id AS u_open_id,
         sum(online_duration_sec) AS day_sec,
         sum(login_count) AS day_logins
-    FROM %s.dwd_user_daily_activity
+    FROM %s.v_daily_activity
     WHERE %s
     GROUP BY env, stat_date, open_id
 )`, s.ch.Database(), strings.Join(where, " AND "))
@@ -1045,7 +1045,7 @@ GROUP BY p_id`, roleCTE, s.ch.Database(), strings.Join(ordWhere, " AND "))
 		sqlText := fmt.Sprintf(`SELECT
     profession_id AS p_id,
     argMaxIf(profession_name, event_time, profession_name != '') AS p_name
-FROM %s.dwd_role_event
+FROM %s.dwd_role_event FINAL
 WHERE %s
 GROUP BY p_id
 LIMIT 500`, s.ch.Database(), strings.Join(where, " AND "))

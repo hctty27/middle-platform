@@ -4,6 +4,8 @@ package settings
 import (
 	"errors"
 	"os"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -21,8 +23,25 @@ type Database struct {
 	ConnMaxLifetime string `yaml:"-"`
 }
 
+type WAL struct {
+	Enabled bool `yaml:"enabled"`
+	Directory string `yaml:"directory"`
+	MaxBytes int64 `yaml:"maxBytes"`
+	SegmentBytes int64 `yaml:"segmentBytes"`
+	SyncInterval string `yaml:"syncInterval"`
+	BatchSize int `yaml:"batchSize"`
+}
+
+type Publisher struct {
+	Workers int `yaml:"workers"`
+	RetryInitial string `yaml:"retryInitial"`
+	RetryMax string `yaml:"retryMax"`
+}
+
 // Analytics 定义运营分析与聊天事件的 NATS JetStream 发布配置。
 type Analytics struct {
+	WAL WAL `yaml:"wal"`
+	Publisher Publisher `yaml:"publisher"`
 	Enabled        bool   `yaml:"enabled"`
 	URL            string `yaml:"url"`
 	Stream         string `yaml:"stream"`
@@ -71,6 +90,8 @@ func Load(path string) (Config, error) {
 	cfg.Platform.IsolateConnections = true
 	cfg.Platform.MaxIdlePerHost = 32
 	cfg.Analytics = Analytics{
+		WAL: WAL{MaxBytes: 5<<30, SegmentBytes: 64<<20, SyncInterval:"5ms", BatchSize:256},
+		Publisher: Publisher{Workers:4, RetryInitial:"1s", RetryMax:"30s"},
 		Stream: opsanalytics.DefaultStream, SubjectPrefix: opsanalytics.DefaultSubjectPrefix,
 		MaxAge: "0s", MaxBytes: 5 * 1024 * 1024 * 1024,
 		MaxMessages: 10_000_000, Replicas: 1,
@@ -117,6 +138,9 @@ func Load(path string) (Config, error) {
 	if d, err := time.ParseDuration(cfg.Database.ConnMaxLifetime); err != nil || d <= 0 {
 		return Config{}, errors.New("数据库连接生存时间不合法")
 	}
+	if err := resolveWALDirectory(&cfg.Analytics.WAL, os.Getenv("SDK_ANALYTICS_WAL_DIR"), os.Getenv("INSTANCE_ID")); err != nil {
+		return Config{}, err
+	}
 	if err := validateAnalytics(cfg.Analytics); err != nil {
 		return Config{}, err
 	}
@@ -135,6 +159,20 @@ func Load(path string) (Config, error) {
 
 
 func validateAnalytics(cfg Analytics) error {
+	if w := cfg.WAL; w.Enabled {
+		interval, e := time.ParseDuration(w.SyncInterval)
+		initial, e1 := time.ParseDuration(cfg.Publisher.RetryInitial)
+		limit, e2 := time.ParseDuration(cfg.Publisher.RetryMax)
+		if !cfg.Enabled || !filepath.IsAbs(w.Directory) || filepath.Dir(w.Directory) == w.Directory ||
+			w.SegmentBytes < 1<<20 || w.SegmentBytes > 1<<30 || w.MaxBytes < 2*w.SegmentBytes || w.MaxBytes > 1<<40 ||
+			w.BatchSize < 1 || w.BatchSize > 512 || e != nil || interval <= 0 || interval > 50*time.Millisecond {
+			return errors.New("WAL 需要启用 analytics、独立绝对路径和合法容量及刷盘参数")
+		}
+		if cfg.Publisher.Workers < 1 || cfg.Publisher.Workers > 32 || e1 != nil || e2 != nil ||
+			initial < 10*time.Millisecond || limit < initial || limit > 5*time.Minute {
+			return errors.New("analytics.publisher 并发或重试参数不合法")
+		}
+	}
 	if !opsanalytics.ValidStreamName(cfg.Stream) || !opsanalytics.ValidSubjectPrefix(cfg.SubjectPrefix) {
 		return errors.New("analytics stream 或 subjectPrefix 配置不合法")
 	}
@@ -164,4 +202,25 @@ func validateAnalytics(cfg Analytics) error {
 		return nil
 	}
 	return opsanalytics.ValidateNATSURL(cfg.URL)
+}
+
+var walInstanceName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
+
+func resolveWALDirectory(w *WAL, override, instance string) error {
+	if override != "" {
+		w.Directory = override
+	}
+	if !w.Enabled {
+		return nil
+	}
+	if w.Directory == "" {
+		if !walInstanceName.MatchString(instance) {
+			return errors.New("WAL 需要独立目录或有效的 INSTANCE_ID（字母、数字、下划线和短横线）")
+		}
+		w.Directory = filepath.Join("/data/middle-platform/data", instance, "wal")
+	}
+	if filepath.Clean(w.Directory) == string(filepath.Separator) {
+		return errors.New("WAL 目录不能指向根目录")
+	}
+	return nil
 }

@@ -1,0 +1,54 @@
+name: Event reliability
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'sdk-service/**'
+      - 'sdk-admin/**'
+      - 'analytics-service/**'
+      - 'shared/**'
+      - 'ops/monitoring/**'
+      - '.github/workflows/event-reliability.yml'
+permissions:
+  contents: read
+jobs:
+  reliability:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.3'
+          cache-dependency-path: '**/go.sum'
+      - name: Build and test event producers, consumers and management APIs
+        run: |
+          set -eu
+          go build ./sdk-service/... ./analytics-service/... ./sdk-admin/...
+          go test -race -timeout=3m ./shared/logging ./sdk-service/internal/opsanalytics ./sdk-service/internal/settings ./analytics-service/internal/ingest ./sdk-admin/internal/api
+          go test -run '^$' -bench '^BenchmarkWAL$' -benchtime=2s ./sdk-service/internal/opsanalytics
+  monitoring:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - run: node --experimental-strip-types --test admin/tests/system-monitor.mjs
+      - run: python3 -B ops/monitoring/test_feishu.py
+      - name: Validate monitoring rules
+        run: |
+          docker run --rm --entrypoint /bin/promtool -v "$PWD/ops/monitoring:/monitor:ro" prom/prometheus:v3.5.0 check rules /monitor/middle-platform.rules.yml
+          docker run --rm --entrypoint /bin/amtool -v "$PWD/ops/monitoring:/monitor:ro" prom/alertmanager:v0.28.1 check-config /monitor/alertmanager.yml
+      - name: Replay duplicates on disposable ClickHouse
+        run: |
+          cat db/clickhouse/ops_analytics_standalone.sql ops/monitoring/test_replay.sql | docker run --rm -i --entrypoint clickhouse clickhouse/clickhouse-server:26.8 local --multiquery
+  compose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Verify Linux Compose startup, authenticated scrape, routing and persistence
+        working-directory: ops/monitoring
+        run: bash compose-smoke.sh

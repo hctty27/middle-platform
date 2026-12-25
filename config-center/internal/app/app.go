@@ -91,7 +91,7 @@ func Run(configPath string) error {
 	handler = health.Middleware(handler)
 	server := &http.Server{
 		Addr:              address,
-		Handler:           logging.HTTP(cfg.Log, handler),
+		Handler:           logging.HTTPMetrics(cfg.Log, db, nil, handler),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      60 * time.Second,

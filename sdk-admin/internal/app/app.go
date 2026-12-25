@@ -46,7 +46,7 @@ func Run(configPath string) error {
  health.SetReady(true)
  server := &http.Server{
   Addr: cfg.Server.Address,
-  Handler: logging.HTTP(cfg.Log, health.Middleware(api.RouterWithArchive(db, cfg.AdminAuth.Secret, archive, cfg.Archive.ChatSyncEpoch, cfg.Archive.BackfillNotice))),
+  Handler: logging.HTTPMetrics(cfg.Log, db, nil, health.Middleware(api.RouterWithArchive(db, cfg.AdminAuth.Secret, archive, cfg.Archive.ChatSyncEpoch, cfg.Archive.BackfillNotice))),
   ReadHeaderTimeout: 5*time.Second, ReadTimeout: 10*time.Second,
   WriteTimeout: 15*time.Second, IdleTimeout: 60*time.Second,
  }

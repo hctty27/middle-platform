@@ -6,13 +6,13 @@ on:
     paths:
       - 'sdk-service/**'
       - 'shared/**'
-      - 'db/incremental/V0031__create_sdk_event_archive.sql'
+      - 'analytics-service/internal/ingest/**'
       - '.github/workflows/sdk-service.yml'
   pull_request:
     paths:
       - 'sdk-service/**'
       - 'shared/**'
-      - 'db/incremental/V0031__create_sdk_event_archive.sql'
+      - 'analytics-service/internal/ingest/**'
       - 'config-center/db/sql/**'
       - '.github/workflows/sdk-service.yml'
   workflow_dispatch:
@@ -46,19 +46,13 @@ jobs:
           go test -race -count=1 ./...
           go vet ./...
           go build -buildvcs=false ./cmd/sdk-service
-          go build -buildvcs=false ./cmd/sdk-event-worker
-      - name: JetStream and config_center MySQL integration
+      - name: WAL replay after single-node JetStream outage
         working-directory: sdk-service
         run: |
           set -euo pipefail
-          cleanup() {
-            docker rm -f sdk-archive-ci-nats sdk-archive-ci-mysql >/dev/null 2>&1 || true
-          }
-          trap cleanup EXIT
-          docker run -d --name sdk-archive-ci-nats -p 127.0.0.1:14222:4222 nats:2.11 -js
-          docker run -d --name sdk-archive-ci-mysql -p 127.0.0.1:13306:3306 \
-            -e MYSQL_ROOT_PASSWORD=archive-ci-only -e MYSQL_DATABASE=config_center mysql:8.4
-          SDK_ARCHIVE_E2E=1 go test -race -count=1 -timeout=3m ./internal/eventarchive -run '^TestArchiveJetStreamMySQLIntegration$'
+          trap 'docker rm -f sdk-wal-ci-nats >/dev/null 2>&1 || true' EXIT
+          docker run -d --name sdk-wal-ci-nats -p 127.0.0.1:14222:4222 nats:2.11 -js -sd /tmp/nats-js
+          SDK_WAL_DOCKER_TEST=single go test -race -count=1 -timeout=3m ./internal/opsanalytics -run '^TestWALJetStreamIntegration$'
 
       - name: Authenticated three-node JetStream failover integration
         working-directory: sdk-service
@@ -66,7 +60,7 @@ jobs:
           set -euo pipefail
           config_dir=$(mktemp -d)
           cleanup() {
-            docker rm -f sdk-archive-r3-nats1 sdk-archive-r3-nats2 sdk-archive-r3-nats3 >/dev/null 2>&1 || true
+            docker rm -f sdk-wal-r3-nats1 sdk-wal-r3-nats2 sdk-wal-r3-nats3 >/dev/null 2>&1 || true
             rm -rf "$config_dir"
           }
           trap cleanup EXIT
@@ -74,7 +68,7 @@ jobs:
             client=$((14230 + i))
             route=$((15230 + i))
             cat > "$config_dir/nats$i.conf" <<EOF
-          server_name: "sdk-archive-r3-nats$i"
+          server_name: "sdk-wal-r3-nats$i"
           listen: "127.0.0.1:$client"
           client_advertise: "127.0.0.1:$client"
           authorization { user: "ci-archive", password: "ci-only" }
@@ -84,7 +78,7 @@ jobs:
             max_file_store: 64MB
           }
           cluster {
-            name: "sdk-archive-r3-ci"
+            name: "sdk-wal-r3-ci"
             listen: "127.0.0.1:$route"
             routes: [
           EOF
@@ -95,8 +89,8 @@ jobs:
             done
             printf '  ]\n}\n' >> "$config_dir/nats$i.conf"
             chmod 644 "$config_dir/nats$i.conf"
-            docker run -d --network host --name "sdk-archive-r3-nats$i" \
+            docker run -d --network host --name "sdk-wal-r3-nats$i" \
               -v "$config_dir/nats$i.conf:/etc/nats/cluster.conf:ro" \
               nats:2.11 -c /etc/nats/cluster.conf
           done
-          SDK_ARCHIVE_R3_E2E=1 go test -race -count=1 -timeout=3m ./internal/eventarchive -run '^TestArchiveR3FailoverIntegration$'
+          SDK_WAL_DOCKER_TEST=cluster go test -race -count=1 -timeout=3m ./internal/opsanalytics -run '^TestWALJetStreamIntegration$'

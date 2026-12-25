@@ -464,30 +464,37 @@ CREATE DATABASE manual_seconds_access CHARACTER SET utf8mb4 COLLATE utf8mb4_0900
     online_migration = source("db/incremental/V0034__server_online_event.sql")
     mysql(database="manual_event_upgrade", script=online_migration)
     mysql(database="manual_event_upgrade", script=online_migration)
-    mysql(database="manual_fresh", script=online_migration)
     level_up_migration = source("db/incremental/V0040__role_level_up_event.sql")
     mysql(database="manual_event_upgrade", script=level_up_migration)
     mysql(database="manual_event_upgrade", script=level_up_migration)
-    mysql(database="manual_fresh", script=level_up_migration)
     stage_pass_migration = source("db/incremental/V0042__role_stage_pass_event.sql")
     mysql(database="manual_event_upgrade", script=stage_pass_migration)
     mysql(database="manual_event_upgrade", script=stage_pass_migration)
-    mysql(database="manual_fresh", script=stage_pass_migration)
+    # V0034–V0042 依赖旧字段，只在历史库上重放。全量库已是 V0047 之后的结构。
+    assert_sql("""SELECT COUNT(*) FROM manual_event_upgrade.sdk_event_definition
+      WHERE (event_code='server_online' AND default_archive=0)
+         OR (event_code IN ('role_level_up','role_stage_pass') AND default_archive=1)""", "3")
+    cleanup_archive = source("db/incremental/V0047__drop_default_archive.sql")
+    mysql(database="manual_event_upgrade", script=cleanup_archive)
+    mysql(database="manual_event_upgrade", script=cleanup_archive)
+    assert_sql("""SELECT COUNT(*) FROM information_schema.columns
+      WHERE table_schema IN ('manual_fresh','manual_event_upgrade')
+        AND table_name='sdk_event_definition' AND column_name='default_archive'""", "0")
     for database in ("manual_fresh", "manual_event_upgrade"):
         assert_sql(f"""SELECT COUNT(*) FROM {database}.sdk_event_definition
-          WHERE event_scope='server' AND event_code='server_online' AND default_archive=0
+          WHERE event_scope='server' AND event_code='server_online'
           AND JSON_LENGTH(ext_schema,'$.required')=3
           AND JSON_CONTAINS(JSON_EXTRACT(ext_schema,'$.required'),JSON_QUOTE('online_count'))=1
           AND JSON_CONTAINS_PATH(ext_schema,'one','$.properties.profession_id','$.properties.profession_name')=0""", "1")
         assert_sql(f"""SELECT COUNT(*) FROM {database}.sdk_event_definition
-          WHERE event_scope='game' AND event_code='role_level_up' AND default_archive=1
+          WHERE event_scope='game' AND event_code='role_level_up'
           AND JSON_LENGTH(ext_schema,'$.required')=1
           AND JSON_CONTAINS(JSON_EXTRACT(ext_schema,'$.required'),JSON_QUOTE('role'))=1
           AND JSON_CONTAINS(JSON_EXTRACT(ext_schema,'$.properties.role.required'),JSON_QUOTE('role_level'))=1
           AND JSON_CONTAINS_PATH(ext_schema,'one','$.properties.previous_level')=1
           AND JSON_CONTAINS_PATH(ext_schema,'one','$.properties.family','$.properties.combat_power')=0""", "1")
         assert_sql(f"""SELECT COUNT(*) FROM {database}.sdk_event_definition
-          WHERE event_scope='game' AND event_code='role_stage_pass' AND default_archive=1
+          WHERE event_scope='game' AND event_code='role_stage_pass'
           AND JSON_LENGTH(ext_schema,'$.required')=2
           AND JSON_CONTAINS(JSON_EXTRACT(ext_schema,'$.required'),JSON_QUOTE('role'))=1
           AND JSON_CONTAINS(JSON_EXTRACT(ext_schema,'$.required'),JSON_QUOTE('stage_id'))=1
