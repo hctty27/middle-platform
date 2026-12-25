@@ -44,3 +44,11 @@ jobs:
       - name: Replay duplicates on disposable ClickHouse
         run: |
           cat db/clickhouse/ops_analytics_standalone.sql ops/monitoring/test_replay.sql | docker run --rm -i --entrypoint clickhouse clickhouse/clickhouse-server:26.8 local --multiquery
+  compose:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Verify Linux Compose startup, authenticated scrape, routing and persistence
+        working-directory: ops/monitoring
+        run: bash compose-smoke.sh

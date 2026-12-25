@@ -26,7 +26,7 @@ log:
   level: info
   accessEnabled: false
 
-# 开启 WAL 前将每个进程的 SDK_ANALYTICS_WAL_DIR 指向独立的持久化目录（Linux，0700）。
+# Linux 0700 独占目录，优先级 SDK_ANALYTICS_WAL_DIR > directory > /data/middle-platform/data/<INSTANCE_ID>/wal。
 # 生产环境已有 analytics 段时请合并。NATS 地址可由 SDK_ANALYTICS_URL 注入。
 analytics:
   enabled: false

@@ -30,9 +30,15 @@ class Receiver(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def do_GET(self):
+        self.send_response(204 if self.path == "/health" else 404)
+        self.end_headers()
+
     def do_POST(self):
         if self.path != "/alerts":
             return self.send_error(404)
+        if not os.getenv("FEISHU_WEBHOOK"):
+            return self.send_error(503)
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if not 0 < length <= 512 * 1024:
@@ -51,7 +57,7 @@ class Receiver(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    url = urlsplit(os.environ["FEISHU_WEBHOOK"])
-    if url.scheme != "https" or url.netloc != "open.feishu.cn" or not url.path.startswith("/open-apis/bot/v2/hook/"):
+    url = urlsplit(os.getenv("FEISHU_WEBHOOK", ""))
+    if url.geturl() and (url.scheme != "https" or url.netloc != "open.feishu.cn" or not url.path.startswith("/open-apis/bot/v2/hook/")):
         raise SystemExit("Invalid Feishu webhook URL")
     ThreadingHTTPServer(("127.0.0.1", 9097), Receiver).serve_forever()

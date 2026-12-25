@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -137,8 +138,8 @@ func Load(path string) (Config, error) {
 	if d, err := time.ParseDuration(cfg.Database.ConnMaxLifetime); err != nil || d <= 0 {
 		return Config{}, errors.New("数据库连接生存时间不合法")
 	}
-	if dir := os.Getenv("SDK_ANALYTICS_WAL_DIR"); dir != "" {
-		cfg.Analytics.WAL.Directory = dir
+	if err := resolveWALDirectory(&cfg.Analytics.WAL, os.Getenv("SDK_ANALYTICS_WAL_DIR"), os.Getenv("INSTANCE_ID")); err != nil {
+		return Config{}, err
 	}
 	if err := validateAnalytics(cfg.Analytics); err != nil {
 		return Config{}, err
@@ -201,4 +202,25 @@ func validateAnalytics(cfg Analytics) error {
 		return nil
 	}
 	return opsanalytics.ValidateNATSURL(cfg.URL)
+}
+
+var walInstanceName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
+
+func resolveWALDirectory(w *WAL, override, instance string) error {
+	if override != "" {
+		w.Directory = override
+	}
+	if !w.Enabled {
+		return nil
+	}
+	if w.Directory == "" {
+		if !walInstanceName.MatchString(instance) {
+			return errors.New("WAL 需要独立目录或有效的 INSTANCE_ID（字母、数字、下划线和短横线）")
+		}
+		w.Directory = filepath.Join("/data/middle-platform/data", instance, "wal")
+	}
+	if filepath.Clean(w.Directory) == string(filepath.Separator) {
+		return errors.New("WAL 目录不能指向根目录")
+	}
+	return nil
 }
