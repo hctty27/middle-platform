@@ -25,3 +25,19 @@ platform:
 log:
   level: info
   accessEnabled: false
+
+# 开启 WAL 前将每个进程的 SDK_ANALYTICS_WAL_DIR 指向独立的持久化目录（Linux，0700）。
+# 生产环境已有 analytics 段时请合并。NATS 地址可由 SDK_ANALYTICS_URL 注入。
+analytics:
+  enabled: false
+  wal:
+    enabled: false
+    directory: ""
+    maxBytes: 5368709120
+    segmentBytes: 67108864
+    syncInterval: 5ms
+    batchSize: 256
+  publisher:
+    workers: 4
+    retryInitial: 1s
+    retryMax: 30s

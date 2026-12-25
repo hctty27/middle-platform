@@ -203,8 +203,9 @@ func validateStream(info *nats.StreamInfo, cfg settings.Analytics, filter string
 	return nil
 }
 
-// AsyncPublisher 通过有界内存队列向 SDK_OPS_ANALYTICS 异步投递结构化分析事件。
+// AsyncPublisher 通过持久化或内存队列向 SDK_OPS_ANALYTICS 异步投递结构化分析事件。
 type AsyncPublisher struct {
+	wal           *journal
 	mu            sync.RWMutex
 	closed        bool
 	roleSubject   string
@@ -233,6 +234,13 @@ func NewAsync(ctx context.Context, cfg settings.Analytics) (*AsyncPublisher, err
 		initCtx, cancel := context.WithTimeout(c, connectTimeout+publishTimeout)
 		defer cancel()
 		return connectSink(initCtx, cfg)
+	}
+	if cfg.WAL.Enabled {
+		initial, err := startupConnect(ctx)
+		if err != nil { return nil, err }
+		pub, err := startJournal(cfg, initial, reconnect)
+		if err != nil { initial.close() }
+		return pub, err
 	}
 	return startAsync(ctx, cfg.SubjectPrefix, queueCapacity, workerCount, time.Second, startupConnect, reconnect)
 }
@@ -283,7 +291,7 @@ func newAsyncWithInitial(prefix string, capacity, workers int, delay time.Durati
 	return a
 }
 
-// PublishRole 校验并异步入队一条角色分析事件，绝不阻塞 HTTP 请求。
+// PublishRole 校验并异步入队一条角色分析事件，WAL 模式等待本地批量刷盘。
 func (a *AsyncPublisher) PublishRole(_ context.Context, msg contract.RoleMessage) error {
 	if len(msg.Ext) > maxRawExtSize {
 		a.rejected.Add(1)
@@ -368,6 +376,11 @@ func (a *AsyncPublisher) enqueue(item queuedItem) error {
 		a.rejected.Add(1)
 		return ErrQueueClosed
 	}
+	if a.wal != nil {
+		err := a.wal.submit(item)
+		if err == nil { a.accepted.Add(1) } else { a.rejected.Add(1) }
+		return err
+	}
 	select {
 	case a.queue <- item:
 		a.accepted.Add(1)
@@ -446,7 +459,7 @@ func (a *AsyncPublisher) Shutdown(ctx context.Context) {
 	a.mu.Lock()
 	if !a.closed {
 		a.closed = true
-		close(a.queue)
+		if a.wal != nil { close(a.wal.input) } else { close(a.queue) }
 	}
 	a.mu.Unlock()
 	select {
@@ -454,6 +467,10 @@ func (a *AsyncPublisher) Shutdown(ctx context.Context) {
 	case <-ctx.Done():
 	}
 	a.cancel()
+	if a.wal != nil {
+		slog.Info("运营分析 WAL 停止", "pending",a.wal.pending.Load(),"recovered",a.wal.recovered.Load(),"rejected",a.rejected.Load())
+		return
+	}
 	accepted, published, failed := a.accepted.Load(), a.published.Load(), a.failed.Load()
 	var unconfirmed uint64
 	if accepted > published+failed {
