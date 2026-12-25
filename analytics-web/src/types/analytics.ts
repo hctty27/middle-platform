@@ -63,6 +63,7 @@ export interface OverviewRow {
   stat_date: string
   dau: number
   new_reg: number
+  old_active: number
   rolling_reg: number
   rolling_dau: number
   new_roles: number
@@ -74,6 +75,7 @@ export interface OverviewRow {
   new_paying_users: number
   new_reg_paying_users: number
   new_reg_revenue_cent: number
+  old_revenue_cent: number
   new_reg_pay_rate: number
   new_reg_arpu: number
   new_reg_arppu: number
@@ -93,6 +95,7 @@ export interface OverviewRow {
 export interface OverviewDeltas {
   dau: number | null
   new_reg: number | null
+  old_active: number | null
   rolling_reg: number | null
   new_roles: number | null
   effective_create: number | null
@@ -101,6 +104,9 @@ export interface OverviewDeltas {
   paid_orders: number | null
   paying_users: number | null
   new_paying_users: number | null
+  new_reg_paying_users: number | null
+  new_reg_revenue_cent: number | null
+  old_revenue_cent: number | null
   new_reg_pay_rate: number | null
   new_reg_arpu: number | null
   new_reg_arppu: number | null
@@ -119,6 +125,7 @@ export interface OverviewSummaryPayload {
   end_date: string
   prev_start_date: string
   prev_end_date: string
+  entity_type?: EntityType
   current: OverviewRow
   previous: OverviewRow
   deltas: OverviewDeltas
@@ -128,6 +135,7 @@ export interface OverviewSummaryPayload {
 export interface OverviewDailyPayload {
   start_date: string
   end_date: string
+  entity_type?: EntityType
   summary: OverviewRow
   rows: OverviewRow[]
   channel_filter_note?: string
@@ -248,6 +256,7 @@ export type ExportReportType =
   | 'retention_cohort'
   | 'retention_pay_buckets'
   | 'ltv_cohort'
+  | 'ltv_pay_buckets'
   | 'channel_revenue'
   | 'monthly_revenue'
   | 'revenue_products'
@@ -256,7 +265,7 @@ export type ExportReportType =
   | 'behavior_professions'
 
 export type RawTableType = 'v_roles' | 'v_orders' | 'v_daily_activity' | 'v_server_open'
-export type RealtimeCompareType = 'yesterday' | '7d_ago' | 'none'
+export type RealtimeCompareType = 'yesterday' | '7d_ago' | 'none' | (string & {})
 export type PayTierMode = 'order' | 'user'
 export type BehaviorScope = 'created' | 'active'
 
@@ -306,6 +315,8 @@ export interface RealtimeTrendPayload {
   date: string
   compare_date: string
   ccu_series: Array<{ slot: string; current: number | null; compare: number | null }>
+  revenue_5m_series?: Array<{ slot: string; current: number | null; compare: number | null }>
+  new_reg_5m_series?: Array<{ slot: string; current: number | null; compare: number | null }>
 }
 
 export interface LTVCell {
@@ -313,6 +324,7 @@ export interface LTVCell {
   revenue_cent: number
   base: number
   ltv_yuan: number | null
+  multiple: number | null
   matured: boolean
 }
 
@@ -321,6 +333,7 @@ export interface LTVCohortRow {
   cohort_size: number
   paying_users: number
   pay_rate: number
+  d0_revenue_cent: number
   cells: LTVCell[]
   total: LTVCell
 }
@@ -329,9 +342,32 @@ export interface LTVCohortPayload {
   start_date: string
   end_date: string
   cohort_type: CohortType
+  entity_type?: EntityType
   horizons: number[]
   summary: LTVCohortRow
   rows: LTVCohortRow[]
+}
+
+export interface LTVPayBucketRow {
+  bucket_key: string
+  bucket_label: string
+  cohort_size: number
+  share_pct: number
+  paying_users: number
+  pay_rate: number
+  d0_revenue_cent: number
+  cells: LTVCell[]
+  total: LTVCell
+}
+
+export interface LTVPayBucketPayload {
+  start_date: string
+  end_date: string
+  cohort_type: CohortType
+  entity_type: EntityType
+  horizons: number[]
+  summary: LTVPayBucketRow
+  rows: LTVPayBucketRow[]
 }
 
 export interface ChannelRevenueRow {

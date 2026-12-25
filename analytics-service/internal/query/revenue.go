@@ -247,7 +247,7 @@ func (s *Service) GetChannelRevenue(ctx context.Context, f Filter, startDate, en
 	wg.Add(4)
 	go func() {
 		defer wg.Done()
-		row, err := s.queryPeriodSummary(qCtx, f, startDate, endDate)
+		row, err := s.queryPeriodSummary(qCtx, f, startDate, endDate, EntityOpenID)
 		if err != nil {
 			errOnce.Do(func() { firstErr = err; cancel() })
 			return

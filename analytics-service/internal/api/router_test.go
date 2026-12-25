@@ -100,7 +100,7 @@ func TestMetaMetricsAndValidationEndpoints(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode metrics failed: %v", err)
 	}
-	if len(body.Data.Metrics) != 48 || body.Data.Timezone != "Asia/Shanghai" {
+	if len(body.Data.Metrics) != 53 || body.Data.Timezone != "Asia/Shanghai" {
 		t.Fatalf("unexpected metrics payload: count=%d tz=%s", len(body.Data.Metrics), body.Data.Timezone)
 	}
 
@@ -109,6 +109,9 @@ func TestMetaMetricsAndValidationEndpoints(t *testing.T) {
 		"/api/analytics/v1/realtime/trend?game_id=1&date=2026-13-01",
 		"/api/analytics/v1/overview/daily?game_id=1&start_date=2026-12-22&end_date=2026-12-01",
 		"/api/analytics/v1/overview/summary?game_id=bad",
+		"/api/analytics/v1/overview/daily?game_id=1&entity_type=device_id",
+		"/api/analytics/v1/ltv/cohort?game_id=1&entity_type=bad",
+		"/api/analytics/v1/ltv/pay-buckets?game_id=1&cohort_type=invalid",
 	}
 	for i, u := range badURLs {
 		rec = httptest.NewRecorder()

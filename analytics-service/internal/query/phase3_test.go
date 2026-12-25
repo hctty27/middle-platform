@@ -121,12 +121,64 @@ func TestBuildLTVResultWeightedAndMaturity(t *testing.T) {
 	if !ltv2.Matured || ltv2.RevenueCent != 2500 || ltv2.Base != 100 || ltv2.LTVYuan == nil || *ltv2.LTVYuan != 0.25 {
 		t.Fatalf("unexpected LTV2 summary: %+v", ltv2)
 	}
-	// Total: (2500+500)/100/200 = 0.15
-	if !res.Summary.Total.Matured || res.Summary.Total.LTVYuan == nil || *res.Summary.Total.LTVYuan != 0.15 {
+	// Horizon count aligned to legacy 2.0 (1..30 + 45..600 = 43)
+	if len(res.Horizons) != 43 || res.Horizons[len(res.Horizons)-1] != 600 {
+		t.Fatalf("expected 43 horizons ending at 600, got len=%d last=%d", len(res.Horizons), res.Horizons[len(res.Horizons)-1])
+	}
+	// Multiples: LTV1 summary=1.00, LTV2 summary=2500/1000=2.50 (matured-aligned D0!), Total=3000/1500=2.00
+	if ltv1.Multiple == nil || *ltv1.Multiple != 1.0 {
+		t.Fatalf("unexpected LTV1 summary multiple: %+v", ltv1)
+	}
+	if ltv2.Multiple == nil || *ltv2.Multiple != 2.5 {
+		t.Fatalf("unexpected LTV2 summary multiple (want 2.50): %+v", ltv2)
+	}
+	// Total: (2500+500)/100/200 = 0.15, multiple = 3000/1500 = 2.00
+	if !res.Summary.Total.Matured || res.Summary.Total.LTVYuan == nil || *res.Summary.Total.LTVYuan != 0.15 || res.Summary.Total.Multiple == nil || *res.Summary.Total.Multiple != 2.0 {
 		t.Fatalf("unexpected total LTV summary: %+v", res.Summary.Total)
+	}
+	if res.Summary.D0RevenueCent != 1500 {
+		t.Fatalf("expected D0RevenueCent 1500, got %d", res.Summary.D0RevenueCent)
 	}
 	if res.Summary.PayRate != 7.5 {
 		t.Fatalf("expected PayRate 7.5, got %v", res.Summary.PayRate)
+	}
+}
+
+func TestBuildLTVPayBucketResultMultiplesAndUnpaid(t *testing.T) {
+	today := time.Date(2026, 12, 10, 12, 0, 0, 0, ch.ShanghaiLoc)
+	raw := []ltvBucketRawRow{
+		{
+			cohortDate: "2026-12-09", bucketKey: "unpaid", cohortSize: 80, payingUsers: 2,
+			revByDay: map[int]uint64{1: 0, 2: 400}, totalRev: 400,
+		},
+		{
+			cohortDate: "2026-12-09", bucketKey: "0_6", cohortSize: 20, payingUsers: 20,
+			revByDay: map[int]uint64{1: 1000, 2: 2100}, totalRev: 2100,
+		},
+		{
+			cohortDate: "2026-12-10", bucketKey: "0_6", cohortSize: 10, payingUsers: 10,
+			revByDay: map[int]uint64{1: 500, 2: 9999}, totalRev: 500,
+		},
+	}
+	res := buildLTVPayBucketResult("2026-12-09", "2026-12-10", CohortNewReg, EntityOpenID, today, raw)
+	if len(res.Rows) != 8 {
+		t.Fatalf("expected 8 pay buckets, got %d", len(res.Rows))
+	}
+	unpaid := res.Rows[0]
+	if unpaid.BucketKey != "unpaid" || unpaid.D0RevenueCent != 0 {
+		t.Fatalf("unexpected unpaid row: %+v", unpaid)
+	}
+	if unpaid.Cells[1].LTVYuan == nil || *unpaid.Cells[1].LTVYuan != 0.05 || unpaid.Cells[1].Multiple != nil {
+		t.Fatalf("unpaid bucket LTV2 should show 0.05 yuan and nil multiple, got %+v", unpaid.Cells[1])
+	}
+	b06 := res.Rows[1]
+	// b06 LTV2 matured only on 12-09: rev=2100, d0=1000 -> multiple=2.10, ltv=2100/100/20=1.05
+	if b06.Cells[1].LTVYuan == nil || *b06.Cells[1].LTVYuan != 1.05 || b06.Cells[1].Multiple == nil || *b06.Cells[1].Multiple != 2.1 {
+		t.Fatalf("unexpected 0_6 LTV2 cell: %+v", b06.Cells[1])
+	}
+	// Summary LTV2 matured only on 12-09: rev=(400+2100)=2500, d0=(0+1000)=1000 -> multiple=2.50
+	if res.Summary.Cells[1].Multiple == nil || *res.Summary.Cells[1].Multiple != 2.5 {
+		t.Fatalf("unexpected summary LTV2 multiple: %+v", res.Summary.Cells[1])
 	}
 }
 

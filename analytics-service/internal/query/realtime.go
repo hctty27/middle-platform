@@ -95,6 +95,8 @@ type RealtimeTrend struct {
 	CompareDate       string             `json:"compare_date"`
 	CompareType       string             `json:"compare_type"`
 	CCUSeries         []CCUTrendPoint    `json:"ccu_series"`
+	Revenue5mSeries   []CCUTrendPoint    `json:"revenue_5m_series"`
+	NewReg5mSeries    []CCUTrendPoint    `json:"new_reg_5m_series"`
 	HourlySeries      []HourlyTrendPoint `json:"hourly_series"`
 	ChannelFilterNote string             `json:"channel_filter_note,omitempty"`
 }
@@ -133,7 +135,10 @@ func realtimeCompareDate(dateStr, compareType string) (string, error) {
 	case "none":
 		return "", nil
 	default:
-		return "", badReq("compare 参数仅支持 yesterday、7d_ago 或 none")
+		if dt, err := time.ParseInLocation("2006-01-02", compareType, ch.ShanghaiLoc); err == nil && dt.Format("2006-01-02") == compareType {
+			return compareType, nil
+		}
+		return "", badReq("compare 参数仅支持 yesterday、7d_ago、none 或 YYYY-MM-DD 日期")
 	}
 }
 
@@ -711,12 +716,13 @@ func (s *Service) GetRealtimeTrend(ctx context.Context, f Filter, dateStr, compa
 	defer cancel()
 
 	var (
-		ccuMap   map[string]map[int]uint64
-		regMap   map[string]map[int]uint64
-		orderMap map[string]map[int]orderMini
-		firstErr error
-		errOnce  sync.Once
-		wg       sync.WaitGroup
+		ccuMap     map[string]map[int]uint64
+		reg5mMap   map[string]map[int]uint64
+		rev5mMap   map[string]map[int]uint64
+		orderMap   map[string]map[int]orderMini
+		firstErr   error
+		errOnce    sync.Once
+		wg         sync.WaitGroup
 	)
 	run := func(fn func() error) {
 		wg.Add(1)
@@ -740,11 +746,19 @@ func (s *Service) GetRealtimeTrend(ctx context.Context, f Filter, dateStr, compa
 		return nil
 	})
 	run(func() error {
-		m, err := s.queryHourlyNewReg(qCtx, f, dates)
+		m, err := s.queryNewRegSlots(qCtx, f, dates)
 		if err != nil {
 			return err
 		}
-		regMap = m
+		reg5mMap = m
+		return nil
+	})
+	run(func() error {
+		m, err := s.queryRevenueSlots(qCtx, f, dates)
+		if err != nil {
+			return err
+		}
+		rev5mMap = m
 		return nil
 	})
 	run(func() error {
@@ -761,20 +775,37 @@ func (s *Service) GetRealtimeTrend(ctx context.Context, f Filter, dateStr, compa
 		return RealtimeTrend{}, firstErr
 	}
 
-	ccuSeries := make([]CCUTrendPoint, 288)
-	for i := 0; i < 288; i++ {
-		hh := (i * 5) / 60
-		mm := (i * 5) % 60
-		pt := CCUTrendPoint{Slot: fmt.Sprintf("%02d:%02d", hh, mm)}
-		if !isToday || i <= currentMaxSlot {
-			v := ccuMap[dateStr][i]
-			pt.Current = &v
+	buildSlotSeries := func(src map[string]map[int]uint64) []CCUTrendPoint {
+		out := make([]CCUTrendPoint, 288)
+		for i := 0; i < 288; i++ {
+			hh := (i * 5) / 60
+			mm := (i * 5) % 60
+			pt := CCUTrendPoint{Slot: fmt.Sprintf("%02d:%02d", hh, mm)}
+			if !isToday || i <= currentMaxSlot {
+				v := src[dateStr][i]
+				pt.Current = &v
+			}
+			if compareDate != "" {
+				v := src[compareDate][i]
+				pt.Compare = &v
+			}
+			out[i] = pt
 		}
-		if compareDate != "" {
-			v := ccuMap[compareDate][i]
-			pt.Compare = &v
+		return out
+	}
+
+	ccuSeries := buildSlotSeries(ccuMap)
+	revenue5mSeries := buildSlotSeries(rev5mMap)
+	newReg5mSeries := buildSlotSeries(reg5mMap)
+
+	// 由 5 分钟新增注册槽直接汇总出 24 小时注册，避免重复扫描 dim_user_first_seen。
+	regMap := map[string]map[int]uint64{}
+	for d, slots := range reg5mMap {
+		hourly := map[int]uint64{}
+		for slotIdx, v := range slots {
+			hourly[slotIdx/12] += v
 		}
-		ccuSeries[i] = pt
+		regMap[d] = hourly
 	}
 
 	hourlySeries := make([]HourlyTrendPoint, 24)
@@ -806,6 +837,8 @@ func (s *Service) GetRealtimeTrend(ctx context.Context, f Filter, dateStr, compa
 		CompareDate:       compareDate,
 		CompareType:       compareType,
 		CCUSeries:         ccuSeries,
+		Revenue5mSeries:   revenue5mSeries,
+		NewReg5mSeries:    newReg5mSeries,
 		HourlySeries:      hourlySeries,
 		ChannelFilterNote: channelNote(f),
 	}, nil
@@ -859,7 +892,7 @@ func (s *Service) queryCCUSlots(ctx context.Context, f Filter, dates []string) (
 	return out, rows.Err()
 }
 
-func (s *Service) queryHourlyNewReg(ctx context.Context, f Filter, dates []string) (map[string]map[int]uint64, error) {
+func (s *Service) queryNewRegSlots(ctx context.Context, f Filter, dates []string) (map[string]map[int]uint64, error) {
 	innerClauses := []string{"game_id = @game_id"}
 	args := []any{clickhouse.Named("game_id", f.GameID)}
 	innerClauses, args = appendEnvFilter(innerClauses, args, "env", f.Env)
@@ -877,7 +910,7 @@ func (s *Service) queryHourlyNewReg(ctx context.Context, f Filter, dates []strin
 	sqlText := fmt.Sprintf(`
 		SELECT
 			toString(toDate(reg_time)) AS d,
-			toInt32(toHour(reg_time)) AS hr,
+			toInt32(toHour(reg_time) * 12 + intDiv(toMinute(reg_time), 5)) AS slot_idx,
 			toUInt64(count()) AS cnt
 		FROM (
 			SELECT
@@ -891,25 +924,79 @@ func (s *Service) queryHourlyNewReg(ctx context.Context, f Filter, dates []strin
 			GROUP BY env, open_id
 			HAVING %s
 		)
-		GROUP BY d, hr`, s.ch.Database(), strings.Join(innerClauses, " AND "), strings.Join(having, " AND "))
+		GROUP BY d, slot_idx`, s.ch.Database(), strings.Join(innerClauses, " AND "), strings.Join(having, " AND "))
 
 	out := map[string]map[int]uint64{}
 	rows, err := s.ch.Conn().Query(ctx, sqlText, args...)
 	if err != nil {
-		return nil, fmt.Errorf("查询分时新增注册失败: %w", err)
+		return nil, fmt.Errorf("查询 5 分钟新增注册失败: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var d string
-		var hr int32
+		var idx int32
 		var val uint64
-		if err := rows.Scan(&d, &hr, &val); err != nil {
+		if err := rows.Scan(&d, &idx, &val); err != nil {
 			return nil, err
+		}
+		if idx < 0 || idx >= 288 {
+			continue
 		}
 		if out[d] == nil {
 			out[d] = map[int]uint64{}
 		}
-		out[d][int(hr)] = val
+		out[d][int(idx)] = val
+	}
+	return out, rows.Err()
+}
+
+func (s *Service) queryRevenueSlots(ctx context.Context, f Filter, dates []string) (map[string]map[int]uint64, error) {
+	dateClauses := make([]string, len(dates))
+	args := []any{clickhouse.Named("game_id", f.GameID)}
+	for i, d := range dates {
+		p := fmt.Sprintf("dt_%d", i)
+		dateClauses[i] = fmt.Sprintf("toDate(@%s)", p)
+		args = append(args, clickhouse.Named(p, d))
+	}
+	clauses := []string{
+		"game_id = @game_id",
+		"payment_status = 1",
+		"paid_at IS NOT NULL",
+		fmt.Sprintf("toDate(assumeNotNull(paid_at)) IN (%s)", strings.Join(dateClauses, ", ")),
+	}
+	clauses, args = appendEnvFilter(clauses, args, "env", f.Env)
+	clauses, args = appendInt64SliceFilter(clauses, args, "channel_app_id", "ch", f.ChannelAppIDs)
+	clauses, args = appendStringSliceFilter(clauses, args, "original_server_id", "srv", f.ServerIDs)
+
+	sqlText := fmt.Sprintf(`
+		SELECT
+			toString(toDate(assumeNotNull(paid_at))) AS d,
+			toInt32(toHour(assumeNotNull(paid_at)) * 12 + intDiv(toMinute(assumeNotNull(paid_at)), 5)) AS slot_idx,
+			toUInt64(sum(if(paid_amount_cent > 0, paid_amount_cent, amount_cent))) AS rev
+		FROM %s.dwd_game_order FINAL
+		WHERE %s
+		GROUP BY d, slot_idx`, s.ch.Database(), strings.Join(clauses, " AND "))
+
+	out := map[string]map[int]uint64{}
+	rows, err := s.ch.Conn().Query(ctx, sqlText, args...)
+	if err != nil {
+		return nil, fmt.Errorf("查询 5 分钟充值曲线失败: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d string
+		var idx int32
+		var val uint64
+		if err := rows.Scan(&d, &idx, &val); err != nil {
+			return nil, err
+		}
+		if idx < 0 || idx >= 288 {
+			continue
+		}
+		if out[d] == nil {
+			out[d] = map[int]uint64{}
+		}
+		out[d][int(idx)] = val
 	}
 	return out, rows.Err()
 }

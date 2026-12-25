@@ -607,6 +607,33 @@
   margin-top: 1px;
 }
 
+/* LTV dual-line value + multiple cell */
+.aw-ltv-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  padding: 4px 7px;
+  border-radius: var(--aw-radius-sm);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+}
+
+.aw-ltv-val {
+  font-weight: 500;
+}
+
+.aw-ltv-mul {
+  font-size: 10.5px;
+  color: var(--aw-accent);
+  font-weight: 500;
+  margin-top: 1px;
+}
+
+.aw-ltv-mul.is-empty {
+  color: #94a3b8;
+  font-weight: 400;
+}
+
 .aw-share-wrap {
   display: flex;
   align-items: center;

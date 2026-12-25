@@ -38,6 +38,7 @@ const { data, loading, error, reload } = useReferenceQuery(
 )
 const cohortData = computed(() => data.value?.cohort)
 const bucketData = computed(() => data.value?.buckets)
+const isRoleMode = computed(() => entityType.value === 'role_id')
 
 const horizons = computed<number[]>(() =>
   (viewMode.value === 'cohort' ? cohortData.value?.horizons : bucketData.value?.horizons) ?? [1, 2, 3, 4, 5, 6, 7, 14, 30]
@@ -100,6 +101,22 @@ defineExpose({ reload })
 <template>
   <div class="aw-fill-col">
     <div v-if="error" class="aw-reference-error" role="alert" style="flex-shrink: 0;">{{ error }}</div>
+
+    <div class="aw-toolbar" style="justify-content: space-between; flex-shrink: 0;">
+      <div class="aw-toolbar" style="gap: 10px;">
+        <el-radio-group v-model="entityType" size="small">
+          <el-radio-button value="open_id">按账号 (open_id)</el-radio-button>
+          <el-radio-button value="role_id">按角色 (role_id)</el-radio-button>
+        </el-radio-group>
+        <span style="font-size: 12px; color: var(--aw-ink-3);">
+          {{ isRoleMode
+            ? '当前按角色维度统计 · 新增注册取账号首创角色，滚服/全部创角按角色归属'
+            : '当前默认按账号注册维度统计（与核心大盘/LTV一致）· 付费分层按 D0 首日累计实付分 8 档' }}
+        </span>
+      </div>
+      <el-button size="small" :loading="exporting" @click="handleExport">导出 CSV</el-button>
+    </div>
+
     <section class="aw-panel aw-panel--compact aw-panel-fill">
       <div class="aw-panel-head" style="flex-wrap: wrap;">
         <div class="aw-toolbar">
@@ -107,10 +124,6 @@ defineExpose({ reload })
             <button type="button" class="aw-tab-btn" :class="{ 'is-active': viewMode === 'cohort' }" @click="viewMode = 'cohort'">日期热力矩阵</button>
             <button type="button" class="aw-tab-btn" :class="{ 'is-active': viewMode === 'pay_buckets' }" @click="viewMode = 'pay_buckets'">付费区间分层留存</button>
           </div>
-          <el-radio-group v-model="entityType" size="small">
-            <el-radio-button value="open_id">按账号 (open_id)</el-radio-button>
-            <el-radio-button value="role_id">按角色 (role_id)</el-radio-button>
-          </el-radio-group>
           <el-radio-group v-model="retentionType" size="small">
             <el-radio-button value="active">活跃留存</el-radio-button>
             <el-radio-button value="paying_active">付费用户活跃留存</el-radio-button>
@@ -122,7 +135,6 @@ defineExpose({ reload })
             <el-option value="rolling_reg" label="滚服创角" />
           </el-select>
         </div>
-        <el-button size="small" :loading="exporting" @click="handleExport">导出 CSV</el-button>
       </div>
 
       <div class="aw-panel-body aw-table-fill">

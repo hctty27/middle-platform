@@ -55,7 +55,7 @@ func TestPhase4Parsers(t *testing.T) {
 	}
 
 	for _, r := range []string{
-		ReportOverviewDaily, ReportRetentionCohort, ReportLTVCohort,
+		ReportOverviewDaily, ReportRetentionCohort, ReportRetentionPayBuckets, ReportLTVCohort, ReportLTVPayBuckets,
 		ReportChannelRevenue, ReportMonthlyRevenue,
 		ReportBehaviorLevels, ReportBehaviorStages, ReportBehaviorProfessions,
 	} {

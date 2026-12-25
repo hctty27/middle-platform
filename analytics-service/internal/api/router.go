@@ -289,7 +289,12 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		data, err := status.Query.GetOverviewSummary(r.Context(), f, startDate, endDate)
+		entityType, err := query.ParseEntityType(q.Get("entity_type"))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		data, err := status.Query.GetOverviewSummaryWithOptions(r.Context(), f, startDate, endDate, entityType)
 		if err != nil {
 			writeErr(w, r, err)
 			return
@@ -317,7 +322,12 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		data, err := status.Query.GetOverviewDaily(r.Context(), f, startDate, endDate)
+		entityType, err := query.ParseEntityType(q.Get("entity_type"))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		data, err := status.Query.GetOverviewDailyWithOptions(r.Context(), f, startDate, endDate, entityType)
 		if err != nil {
 			writeErr(w, r, err)
 			return
@@ -454,7 +464,7 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 		writeOK(w, data)
 	})
 
-	// 累计 LTV 分群矩阵
+	// 累计 LTV 分群矩阵（含 LTV1..LTV600 与相对首日付费倍数）
 	mux.HandleFunc("GET /api/analytics/v1/ltv/cohort", func(w http.ResponseWriter, r *http.Request) {
 		if !requireQuery(w) {
 			return
@@ -479,7 +489,50 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		data, err := status.Query.GetLTVCohort(r.Context(), f, startDate, endDate, cohortType)
+		entityType, err := query.ParseEntityType(q.Get("entity_type"))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		data, err := status.Query.GetLTVCohortWithOptions(r.Context(), f, startDate, endDate, cohortType, entityType)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		writeOK(w, data)
+	})
+
+	// 累计 LTV 付费区间分层（按 D0 首日累计实付金额 8 档分层，含 LTV 值与倍数）
+	mux.HandleFunc("GET /api/analytics/v1/ltv/pay-buckets", func(w http.ResponseWriter, r *http.Request) {
+		if !requireQuery(w) {
+			return
+		}
+		q := r.URL.Query()
+		f, err := query.ParseFilter(q, true)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		if err := query.CheckGameAccess(principalFrom(r), f.GameID); err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		startDate, endDate, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 14, time.Now().In(ch.ShanghaiLoc))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		cohortType, err := query.ParseCohortType(q.Get("cohort_type"))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		entityType, err := query.ParseEntityType(q.Get("entity_type"))
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		data, err := status.Query.GetLTVByPayBucket(r.Context(), f, startDate, endDate, cohortType, entityType)
 		if err != nil {
 			writeErr(w, r, err)
 			return
@@ -768,7 +821,19 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 				return
 			}
 			ep.StartMonth, ep.EndMonth, ep.StartDate, ep.EndDate, ep.MonthList = sm, em, sd, ed, ml
-		case query.ReportRetentionCohort, query.ReportRetentionPayBuckets, query.ReportLTVCohort:
+		case query.ReportOverviewDaily:
+			sd, ed, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 14, now)
+			if err != nil {
+				writeErr(w, r, err)
+				return
+			}
+			et, err := query.ParseEntityType(q.Get("entity_type"))
+			if err != nil {
+				writeErr(w, r, err)
+				return
+			}
+			ep.StartDate, ep.EndDate, ep.EntityType = sd, ed, et
+		case query.ReportRetentionCohort, query.ReportRetentionPayBuckets, query.ReportLTVCohort, query.ReportLTVPayBuckets:
 			sd, ed, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 14, now)
 			if err != nil {
 				writeErr(w, r, err)

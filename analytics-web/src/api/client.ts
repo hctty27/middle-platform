@@ -14,6 +14,7 @@ import type {
   IngestStatusPayload,
   LevelDistributionPayload,
   LTVCohortPayload,
+  LTVPayBucketPayload,
   MetricCatalogPayload,
   MonthlyRevenuePayload,
   OnlineDurationPayload,
@@ -120,13 +121,23 @@ export const analyticsApi = {
     unwrap<RealtimeTrendPayload>(client.get('/v1/realtime/trend', {
       params: { ...buildFilterParams(filter), date: filter.date, compare: filter.compare }
     })),
-  getOverviewSummary: (filter: CommonFilter & { start_date: string; end_date: string }) =>
+  getOverviewSummary: (filter: CommonFilter & { start_date: string; end_date: string; entity_type?: EntityType }) =>
     unwrap<OverviewSummaryPayload>(client.get('/v1/overview/summary', {
-      params: { ...buildFilterParams(filter), start_date: filter.start_date, end_date: filter.end_date }
+      params: {
+        ...buildFilterParams(filter),
+        start_date: filter.start_date,
+        end_date: filter.end_date,
+        ...(filter.entity_type ? { entity_type: filter.entity_type } : {})
+      }
     })),
-  getOverviewDaily: (filter: CommonFilter & { start_date: string; end_date: string }) =>
+  getOverviewDaily: (filter: CommonFilter & { start_date: string; end_date: string; entity_type?: EntityType }) =>
     unwrap<OverviewDailyPayload>(client.get('/v1/overview/daily', {
-      params: { ...buildFilterParams(filter), start_date: filter.start_date, end_date: filter.end_date }
+      params: {
+        ...buildFilterParams(filter),
+        start_date: filter.start_date,
+        end_date: filter.end_date,
+        ...(filter.entity_type ? { entity_type: filter.entity_type } : {})
+      }
     })),
   getRetentionCohort: (filter: CommonFilter & {
     start_date: string
@@ -160,9 +171,25 @@ export const analyticsApi = {
       retention_type: filter.retention_type
     }
   })),
-  getLtvCohort: (filter: CommonFilter & { start_date: string; end_date: string; cohort_type: CohortType }) =>
+  getLtvCohort: (filter: CommonFilter & { start_date: string; end_date: string; cohort_type: CohortType; entity_type?: EntityType }) =>
     unwrap<LTVCohortPayload>(client.get('/v1/ltv/cohort', {
-      params: { ...buildFilterParams(filter), start_date: filter.start_date, end_date: filter.end_date, cohort_type: filter.cohort_type }
+      params: {
+        ...buildFilterParams(filter),
+        start_date: filter.start_date,
+        end_date: filter.end_date,
+        cohort_type: filter.cohort_type,
+        ...(filter.entity_type ? { entity_type: filter.entity_type } : {})
+      }
+    })),
+  getLtvPayBuckets: (filter: CommonFilter & { start_date: string; end_date: string; cohort_type: CohortType; entity_type: EntityType }) =>
+    unwrap<LTVPayBucketPayload>(client.get('/v1/ltv/pay-buckets', {
+      params: {
+        ...buildFilterParams(filter),
+        start_date: filter.start_date,
+        end_date: filter.end_date,
+        cohort_type: filter.cohort_type,
+        entity_type: filter.entity_type
+      }
     })),
   getChannelRevenue: (filter: CommonFilter & { start_date: string; end_date: string }) =>
     unwrap<ChannelRevenuePayload>(client.get('/v1/revenue/channels', {

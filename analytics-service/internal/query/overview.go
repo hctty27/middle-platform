@@ -14,6 +14,7 @@ type OverviewRow struct {
 	StatDate            string  `json:"stat_date"`
 	DAU                 uint64  `json:"dau"`
 	NewReg              uint64  `json:"new_reg"`
+	OldActive           uint64  `json:"old_active"`
 	RollingReg          uint64  `json:"rolling_reg"`
 	RollingDAU          uint64  `json:"rolling_dau"`
 	NewRoles            uint64  `json:"new_roles"`
@@ -25,6 +26,7 @@ type OverviewRow struct {
 	NewPayingUsers      uint64  `json:"new_paying_users"`
 	NewRegPayingUsers   uint64  `json:"new_reg_paying_users"`
 	NewRegRevenueCent   uint64  `json:"new_reg_revenue_cent"`
+	OldRevenueCent      uint64  `json:"old_revenue_cent"`
 	NewRegPayRate       float64 `json:"new_reg_pay_rate"`
 	NewRegARPU          float64 `json:"new_reg_arpu"`
 	NewRegARPPU         float64 `json:"new_reg_arppu"`
@@ -44,6 +46,7 @@ type OverviewRow struct {
 type OverviewDeltas struct {
 	DAU                 *float64 `json:"dau"`
 	NewReg              *float64 `json:"new_reg"`
+	OldActive           *float64 `json:"old_active"`
 	RollingReg          *float64 `json:"rolling_reg"`
 	NewRoles            *float64 `json:"new_roles"`
 	EffectiveCreate     *float64 `json:"effective_create"`
@@ -52,6 +55,9 @@ type OverviewDeltas struct {
 	PaidOrders          *float64 `json:"paid_orders"`
 	PayingUsers         *float64 `json:"paying_users"`
 	NewPayingUsers      *float64 `json:"new_paying_users"`
+	NewRegPayingUsers   *float64 `json:"new_reg_paying_users"`
+	NewRegRevenueCent   *float64 `json:"new_reg_revenue_cent"`
+	OldRevenueCent      *float64 `json:"old_revenue_cent"`
 	NewRegPayRate       *float64 `json:"new_reg_pay_rate"`
 	NewRegARPU          *float64 `json:"new_reg_arpu"`
 	NewRegARPPU         *float64 `json:"new_reg_arppu"`
@@ -70,6 +76,7 @@ type OverviewSummaryResult struct {
 	EndDate           string         `json:"end_date"`
 	PrevStartDate     string         `json:"prev_start_date"`
 	PrevEndDate       string         `json:"prev_end_date"`
+	EntityType        string         `json:"entity_type"`
 	Current           OverviewRow    `json:"current"`
 	Previous          OverviewRow    `json:"previous"`
 	Deltas            OverviewDeltas `json:"deltas"`
@@ -79,6 +86,7 @@ type OverviewSummaryResult struct {
 type OverviewDailyResult struct {
 	StartDate         string        `json:"start_date"`
 	EndDate           string        `json:"end_date"`
+	EntityType        string        `json:"entity_type"`
 	Summary           OverviewRow   `json:"summary"`
 	Rows              []OverviewRow `json:"rows"`
 	ChannelFilterNote string        `json:"channel_filter_note,omitempty"`
@@ -86,6 +94,7 @@ type OverviewDailyResult struct {
 
 type activityAgg struct {
 	dau             uint64
+	oldActive       uint64
 	effectiveCreate uint64
 	rollingReg      uint64
 	rollingDAU      uint64
@@ -118,13 +127,19 @@ func finalizeOverviewRow(r *OverviewRow, ord orderAgg) {
 	r.PaidOrders = ord.paidOrders
 	r.PayingUsers = ord.payingUsers
 	r.NewPayingUsers = ord.newPayingUsers
-	r.NewRegPayingUsers = ord.newRegPayingUsers
-	r.NewRegRevenueCent = ord.newRegRevenueCent
+	// 统一新用户首日（D0）充值口径：无论单日还是多日汇总，均只计各主体注册/创角当日的支付，
+	// 保证汇总行新户充值 = 每日新户充值之和，且与新户付费率 / ARPU / ARPPU 严格对账。
+	d0Payers := ord.d0PayingUsers
+	d0Rev := ord.d0RevenueCent
+	r.NewRegPayingUsers = d0Payers
+	r.NewRegRevenueCent = d0Rev
+	if r.RevenueCent >= d0Rev {
+		r.OldRevenueCent = r.RevenueCent - d0Rev
+	}
 	r.EffectiveCreateRate = safePct(r.EffectiveCreate, r.NewReg)
-	r.NewRegPayRate = safePct(r.NewRegPayingUsers, r.NewReg)
-	// 新注付费率和新注充值保留周期口径，首日均值只使用注册当天的支付。
-	r.NewRegARPU = safeYuanRatio(ord.d0RevenueCent, r.NewReg)
-	r.NewRegARPPU = safeYuanRatio(ord.d0RevenueCent, ord.d0PayingUsers)
+	r.NewRegPayRate = safePct(d0Payers, r.NewReg)
+	r.NewRegARPU = safeYuanRatio(d0Rev, r.NewReg)
+	r.NewRegARPPU = safeYuanRatio(d0Rev, d0Payers)
 	r.Ret10mRate = safePct(r.Ret10mUsers, r.NewReg)
 	r.Ret30mRate = safePct(r.Ret30mUsers, r.NewReg)
 	r.PayRate = safePct(r.PayingUsers, r.DAU)
@@ -133,8 +148,21 @@ func finalizeOverviewRow(r *OverviewRow, ord orderAgg) {
 	r.AvgOnlineMinutes = safeMinutes(r.TotalOnlineSec, r.DAU)
 }
 
-// GetOverviewSummary 返回当前周期精确去重汇总及上一等长周期环比。
+func normalizeOverviewEntityType(entityType string) string {
+	if entityType == EntityRoleID {
+		return EntityRoleID
+	}
+	return EntityOpenID
+}
+
+// GetOverviewSummary 返回当前周期精确去重汇总及上一等长周期环比（默认按账号 open_id）。
 func (s *Service) GetOverviewSummary(ctx context.Context, f Filter, startDate, endDate string) (OverviewSummaryResult, error) {
+	return s.GetOverviewSummaryWithOptions(ctx, f, startDate, endDate, EntityOpenID)
+}
+
+// GetOverviewSummaryWithOptions 返回支持账号/角色主体切换的周期精确去重汇总及上一等长周期环比。
+func (s *Service) GetOverviewSummaryWithOptions(ctx context.Context, f Filter, startDate, endDate, entityType string) (OverviewSummaryResult, error) {
+	entityType = normalizeOverviewEntityType(entityType)
 	prevStart, prevEnd := prevDateRange(startDate, endDate)
 
 	qCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -150,7 +178,7 @@ func (s *Service) GetOverviewSummary(ctx context.Context, f Filter, startDate, e
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		row, err := s.queryPeriodSummary(qCtx, f, startDate, endDate)
+		row, err := s.queryPeriodSummary(qCtx, f, startDate, endDate, entityType)
 		if err != nil {
 			errOnce.Do(func() { firstErr = err; cancel() })
 			return
@@ -159,7 +187,7 @@ func (s *Service) GetOverviewSummary(ctx context.Context, f Filter, startDate, e
 	}()
 	go func() {
 		defer wg.Done()
-		row, err := s.queryPeriodSummary(qCtx, f, prevStart, prevEnd)
+		row, err := s.queryPeriodSummary(qCtx, f, prevStart, prevEnd, entityType)
 		if err != nil {
 			errOnce.Do(func() { firstErr = err; cancel() })
 			return
@@ -176,11 +204,13 @@ func (s *Service) GetOverviewSummary(ctx context.Context, f Filter, startDate, e
 		EndDate:       endDate,
 		PrevStartDate: prevStart,
 		PrevEndDate:   prevEnd,
+		EntityType:    entityType,
 		Current:       curr,
 		Previous:      prev,
 		Deltas: OverviewDeltas{
 			DAU:                 calcDeltaPct(float64(curr.DAU), float64(prev.DAU)),
 			NewReg:              calcDeltaPct(float64(curr.NewReg), float64(prev.NewReg)),
+			OldActive:           calcDeltaPct(float64(curr.OldActive), float64(prev.OldActive)),
 			RollingReg:          calcDeltaPct(float64(curr.RollingReg), float64(prev.RollingReg)),
 			NewRoles:            calcDeltaPct(float64(curr.NewRoles), float64(prev.NewRoles)),
 			EffectiveCreate:     calcDeltaPct(float64(curr.EffectiveCreate), float64(prev.EffectiveCreate)),
@@ -189,6 +219,9 @@ func (s *Service) GetOverviewSummary(ctx context.Context, f Filter, startDate, e
 			PaidOrders:          calcDeltaPct(float64(curr.PaidOrders), float64(prev.PaidOrders)),
 			PayingUsers:         calcDeltaPct(float64(curr.PayingUsers), float64(prev.PayingUsers)),
 			NewPayingUsers:      calcDeltaPct(float64(curr.NewPayingUsers), float64(prev.NewPayingUsers)),
+			NewRegPayingUsers:   calcDeltaPct(float64(curr.NewRegPayingUsers), float64(prev.NewRegPayingUsers)),
+			NewRegRevenueCent:   calcDeltaPct(float64(curr.NewRegRevenueCent), float64(prev.NewRegRevenueCent)),
+			OldRevenueCent:      calcDeltaPct(float64(curr.OldRevenueCent), float64(prev.OldRevenueCent)),
 			NewRegPayRate:       calcDeltaPct(curr.NewRegPayRate, prev.NewRegPayRate),
 			NewRegARPU:          calcDeltaPct(curr.NewRegARPU, prev.NewRegARPU),
 			NewRegARPPU:         calcDeltaPct(curr.NewRegARPPU, prev.NewRegARPPU),
@@ -205,8 +238,14 @@ func (s *Service) GetOverviewSummary(ctx context.Context, f Filter, startDate, e
 	}, nil
 }
 
-// GetOverviewDaily 返回补齐日期后的核心日报表与精确去重合计行。
+// GetOverviewDaily 返回补齐日期后的核心日报表与精确去重合计行（默认按账号 open_id）。
 func (s *Service) GetOverviewDaily(ctx context.Context, f Filter, startDate, endDate string) (OverviewDailyResult, error) {
+	return s.GetOverviewDailyWithOptions(ctx, f, startDate, endDate, EntityOpenID)
+}
+
+// GetOverviewDailyWithOptions 返回支持账号/角色主体切换的核心日报表与精确去重合计行。
+func (s *Service) GetOverviewDailyWithOptions(ctx context.Context, f Filter, startDate, endDate, entityType string) (OverviewDailyResult, error) {
+	entityType = normalizeOverviewEntityType(entityType)
 	qCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 
@@ -233,7 +272,7 @@ func (s *Service) GetOverviewDaily(ctx context.Context, f Filter, startDate, end
 	}
 
 	run(func() error {
-		r, err := s.queryPeriodSummary(qCtx, f, startDate, endDate)
+		r, err := s.queryPeriodSummary(qCtx, f, startDate, endDate, entityType)
 		if err != nil {
 			return err
 		}
@@ -241,21 +280,23 @@ func (s *Service) GetOverviewDaily(ctx context.Context, f Filter, startDate, end
 		return nil
 	})
 	run(func() error {
-		m, err := s.queryActivityByDate(qCtx, f, startDate, endDate, true)
+		m, err := s.queryActivityByDate(qCtx, f, startDate, endDate, entityType, true)
 		if err != nil {
 			return err
 		}
 		actMap = m
 		return nil
 	})
-	run(func() error {
-		m, err := s.queryNewRegByDate(qCtx, f, startDate, endDate, true)
-		if err != nil {
-			return err
-		}
-		regMap = m
-		return nil
-	})
+	if entityType == EntityOpenID {
+		run(func() error {
+			m, err := s.queryNewRegByDate(qCtx, f, startDate, endDate, true)
+			if err != nil {
+				return err
+			}
+			regMap = m
+			return nil
+		})
+	}
 	run(func() error {
 		m, err := s.queryNewRolesByDate(qCtx, f, startDate, endDate, true)
 		if err != nil {
@@ -265,7 +306,7 @@ func (s *Service) GetOverviewDaily(ctx context.Context, f Filter, startDate, end
 		return nil
 	})
 	run(func() error {
-		m, err := s.queryOrdersByDate(qCtx, f, startDate, endDate, true)
+		m, err := s.queryOrdersByDate(qCtx, f, startDate, endDate, entityType, true)
 		if err != nil {
 			return err
 		}
@@ -281,7 +322,7 @@ func (s *Service) GetOverviewDaily(ctx context.Context, f Filter, startDate, end
 		return nil
 	})
 	run(func() error {
-		m, err := s.queryNewRegShortRetention(qCtx, f, startDate, endDate, true)
+		m, err := s.queryNewRegShortRetention(qCtx, f, startDate, endDate, entityType, true)
 		if err != nil {
 			return err
 		}
@@ -292,6 +333,9 @@ func (s *Service) GetOverviewDaily(ctx context.Context, f Filter, startDate, end
 	wg.Wait()
 	if firstErr != nil {
 		return OverviewDailyResult{}, firstErr
+	}
+	if entityType == EntityRoleID {
+		regMap = roleMap
 	}
 
 	dates := listDates(startDate, endDate)
@@ -305,6 +349,7 @@ func (s *Service) GetOverviewDaily(ctx context.Context, f Filter, startDate, end
 			StatDate:        d,
 			DAU:             act.dau,
 			NewReg:          regMap[d],
+			OldActive:       act.oldActive,
 			RollingReg:      act.rollingReg,
 			RollingDAU:      act.rollingDAU,
 			NewRoles:        roleMap[d],
@@ -322,13 +367,14 @@ func (s *Service) GetOverviewDaily(ctx context.Context, f Filter, startDate, end
 	return OverviewDailyResult{
 		StartDate:         startDate,
 		EndDate:           endDate,
+		EntityType:        entityType,
 		Summary:           summary,
 		Rows:              rows,
 		ChannelFilterNote: channelNote(f),
 	}, nil
 }
 
-func (s *Service) queryPeriodSummary(ctx context.Context, f Filter, startDate, endDate string) (OverviewRow, error) {
+func (s *Service) queryPeriodSummary(ctx context.Context, f Filter, startDate, endDate, entityType string) (OverviewRow, error) {
 	var (
 		actMap   map[string]activityAgg
 		regMap   map[string]uint64
@@ -351,21 +397,23 @@ func (s *Service) queryPeriodSummary(ctx context.Context, f Filter, startDate, e
 	}
 
 	run(func() error {
-		m, err := s.queryActivityByDate(ctx, f, startDate, endDate, false)
+		m, err := s.queryActivityByDate(ctx, f, startDate, endDate, entityType, false)
 		if err != nil {
 			return err
 		}
 		actMap = m
 		return nil
 	})
-	run(func() error {
-		m, err := s.queryNewRegByDate(ctx, f, startDate, endDate, false)
-		if err != nil {
-			return err
-		}
-		regMap = m
-		return nil
-	})
+	if entityType == EntityOpenID {
+		run(func() error {
+			m, err := s.queryNewRegByDate(ctx, f, startDate, endDate, false)
+			if err != nil {
+				return err
+			}
+			regMap = m
+			return nil
+		})
+	}
 	run(func() error {
 		m, err := s.queryNewRolesByDate(ctx, f, startDate, endDate, false)
 		if err != nil {
@@ -375,7 +423,7 @@ func (s *Service) queryPeriodSummary(ctx context.Context, f Filter, startDate, e
 		return nil
 	})
 	run(func() error {
-		m, err := s.queryOrdersByDate(ctx, f, startDate, endDate, false)
+		m, err := s.queryOrdersByDate(ctx, f, startDate, endDate, entityType, false)
 		if err != nil {
 			return err
 		}
@@ -391,7 +439,7 @@ func (s *Service) queryPeriodSummary(ctx context.Context, f Filter, startDate, e
 		return nil
 	})
 	run(func() error {
-		m, err := s.queryNewRegShortRetention(ctx, f, startDate, endDate, false)
+		m, err := s.queryNewRegShortRetention(ctx, f, startDate, endDate, entityType, false)
 		if err != nil {
 			return err
 		}
@@ -403,6 +451,9 @@ func (s *Service) queryPeriodSummary(ctx context.Context, f Filter, startDate, e
 	if firstErr != nil {
 		return OverviewRow{}, firstErr
 	}
+	if entityType == EntityRoleID {
+		regMap = roleMap
+	}
 
 	act := actMap["__total__"]
 	ord := ordMap["__total__"]
@@ -412,6 +463,7 @@ func (s *Service) queryPeriodSummary(ctx context.Context, f Filter, startDate, e
 		StatDate:        "汇总",
 		DAU:             act.dau,
 		NewReg:          regMap["__total__"],
+		OldActive:       act.oldActive,
 		RollingReg:      act.rollingReg,
 		RollingDAU:      act.rollingDAU,
 		NewRoles:        roleMap["__total__"],
@@ -426,7 +478,10 @@ func (s *Service) queryPeriodSummary(ctx context.Context, f Filter, startDate, e
 	return row, nil
 }
 
-func (s *Service) queryActivityByDate(ctx context.Context, f Filter, startDate, endDate string, byDate bool) (map[string]activityAgg, error) {
+func (s *Service) queryActivityByDate(ctx context.Context, f Filter, startDate, endDate, entityType string, byDate bool) (map[string]activityAgg, error) {
+	if entityType == EntityRoleID {
+		return s.queryRoleActivityByDate(ctx, f, startDate, endDate, byDate)
+	}
 	actClauses := []string{
 		"game_id = @game_id",
 		"stat_date >= toDate(@start_date)",
@@ -445,15 +500,18 @@ func (s *Service) queryActivityByDate(ctx context.Context, f Filter, startDate, 
 
 	bucketExpr := "'__total__'"
 	groupBy := ""
+	oldCond := "(fs.first_reg_time < toDateTime64('2000-01-01 00:00:00', 3, 'Asia/Shanghai') OR toDate(fs.first_reg_time) < toDate(@start_date))"
 	if byDate {
 		bucketExpr = "toString(a.stat_date)"
 		groupBy = "GROUP BY d"
+		oldCond = "(fs.first_reg_time < toDateTime64('2000-01-01 00:00:00', 3, 'Asia/Shanghai') OR toDate(fs.first_reg_time) < a.stat_date)"
 	}
 
 	sqlText := fmt.Sprintf(`
 		SELECT
 			%s AS d,
 			toUInt64(uniqExact(a.open_id)) AS dau,
+			toUInt64(uniqExactIf(a.open_id, %s)) AS old_active,
 			toUInt64(uniqExactIf(a.open_id, a.has_eff > 0)) AS effective_create,
 			toUInt64(uniqExactIf(a.open_id, a.has_create_m > 0 AND fs.first_srv != '' AND a.original_server_id != fs.first_srv)) AS rolling_reg,
 			toUInt64(uniqExactIf(a.open_id, fs.first_srv != '' AND a.original_server_id != fs.first_srv)) AS rolling_dau,
@@ -475,12 +533,13 @@ func (s *Service) queryActivityByDate(ctx context.Context, f Filter, startDate, 
 			SELECT
 				env,
 				open_id,
+				min(first_reg_time) AS first_reg_time,
 				argMinMerge(first_server_id) AS first_srv
 			FROM %s.dim_user_first_seen
 			WHERE %s
 			GROUP BY env, open_id
 		) fs ON a.env = fs.env AND a.open_id = fs.open_id
-		%s`, bucketExpr, s.ch.Database(), strings.Join(actClauses, " AND "), s.ch.Database(), strings.Join(fsClauses, " AND "), groupBy)
+		%s`, bucketExpr, oldCond, s.ch.Database(), strings.Join(actClauses, " AND "), s.ch.Database(), strings.Join(fsClauses, " AND "), groupBy)
 
 	out := map[string]activityAgg{}
 	rows, err := s.ch.Conn().Query(ctx, sqlText, args...)
@@ -491,7 +550,94 @@ func (s *Service) queryActivityByDate(ctx context.Context, f Filter, startDate, 
 	for rows.Next() {
 		var d string
 		var agg activityAgg
-		if err := rows.Scan(&d, &agg.dau, &agg.effectiveCreate, &agg.rollingReg, &agg.rollingDAU, &agg.totalOnlineSec); err != nil {
+		if err := rows.Scan(&d, &agg.dau, &agg.oldActive, &agg.effectiveCreate, &agg.rollingReg, &agg.rollingDAU, &agg.totalOnlineSec); err != nil {
+			return nil, err
+		}
+		out[d] = agg
+	}
+	return out, rows.Err()
+}
+
+func (s *Service) queryRoleActivityByDate(ctx context.Context, f Filter, startDate, endDate string, byDate bool) (map[string]activityAgg, error) {
+	evClauses := []string{
+		"game_id = @game_id",
+		"role_id != ''",
+		"toDate(event_time) >= toDate(@start_date)",
+		"toDate(event_time) <= toDate(@end_date)",
+	}
+	fsClauses := []string{"game_id = @game_id"}
+	args := []any{
+		clickhouse.Named("game_id", f.GameID),
+		clickhouse.Named("start_date", startDate),
+		clickhouse.Named("end_date", endDate),
+	}
+	evClauses, args = appendEnvFilter(evClauses, args, "env", f.Env)
+	fsClauses, _ = appendEnvFilter(fsClauses, nil, "env", f.Env)
+	evClauses, args = appendInt64SliceFilter(evClauses, args, "channel_app_id", "ch", f.ChannelAppIDs)
+	evClauses, args = appendStringSliceFilter(evClauses, args, "original_server_id", "srv", f.ServerIDs)
+
+	bucketExpr := "'__total__'"
+	groupBy := ""
+	oldCond := "(rp.role_created_at < toDateTime64('2000-01-01 00:00:00', 3, 'Asia/Shanghai') OR toDate(rp.role_created_at) < toDate(@start_date))"
+	if byDate {
+		bucketExpr = "toString(a.stat_date)"
+		groupBy = "GROUP BY d"
+		oldCond = "(rp.role_created_at < toDateTime64('2000-01-01 00:00:00', 3, 'Asia/Shanghai') OR toDate(rp.role_created_at) < a.stat_date)"
+	}
+
+	sqlText := fmt.Sprintf(`
+		SELECT
+			%s AS d,
+			toUInt64(uniqExact(a.role_id)) AS dau,
+			toUInt64(uniqExactIf(a.role_id, %s)) AS old_active,
+			toUInt64(uniqExactIf(a.role_id, a.has_eff > 0)) AS effective_create,
+			toUInt64(uniqExactIf(a.role_id, a.has_create_m > 0 AND fs.first_srv != '' AND a.original_server_id != fs.first_srv)) AS rolling_reg,
+			toUInt64(uniqExactIf(a.role_id, fs.first_srv != '' AND a.original_server_id != fs.first_srv)) AS rolling_dau,
+			toUInt64(sum(a.dur_sec)) AS total_online_sec
+		FROM (
+			SELECT
+				env,
+				toDate(event_time) AS stat_date,
+				original_server_id,
+				open_id,
+				role_id,
+				max(toUInt8(event_type = 'role_create')) AS has_create_m,
+				max(toUInt8(event_type = 'role_create_effective')) AS has_eff,
+				sum(toUInt64(online_duration_sec)) AS dur_sec
+			FROM %s.dwd_role_event
+			WHERE %s
+			GROUP BY env, stat_date, original_server_id, open_id, role_id
+		) a
+		LEFT JOIN (
+			SELECT
+				env,
+				open_id,
+				argMinMerge(first_server_id) AS first_srv
+			FROM %s.dim_user_first_seen
+			WHERE %s
+			GROUP BY env, open_id
+		) fs ON a.env = fs.env AND a.open_id = fs.open_id
+		LEFT JOIN (
+			SELECT
+				env,
+				role_id,
+				min(created_at) AS role_created_at
+			FROM %s.dim_role_profile
+			WHERE %s
+			GROUP BY env, role_id
+		) rp ON a.env = rp.env AND a.role_id = rp.role_id
+		%s`, bucketExpr, oldCond, s.ch.Database(), strings.Join(evClauses, " AND "), s.ch.Database(), strings.Join(fsClauses, " AND "), s.ch.Database(), strings.Join(fsClauses, " AND "), groupBy)
+
+	out := map[string]activityAgg{}
+	rows, err := s.ch.Conn().Query(ctx, sqlText, args...)
+	if err != nil {
+		return nil, fmt.Errorf("查询大盘角色活跃汇总失败: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d string
+		var agg activityAgg
+		if err := rows.Scan(&d, &agg.dau, &agg.oldActive, &agg.effectiveCreate, &agg.rollingReg, &agg.rollingDAU, &agg.totalOnlineSec); err != nil {
 			return nil, err
 		}
 		out[d] = agg
@@ -602,6 +748,11 @@ func (s *Service) queryNewRolesByDate(ctx context.Context, f Filter, startDate, 
 }
 
 func buildOverviewOrdersSQL(database string, f Filter, startDate, endDate string, byDate bool) (string, []any) {
+	return buildOverviewOrdersSQLWithEntity(database, f, startDate, endDate, EntityOpenID, byDate)
+}
+
+func buildOverviewOrdersSQLWithEntity(database string, f Filter, startDate, endDate, entityType string, byDate bool) (string, []any) {
+	entityType = normalizeOverviewEntityType(entityType)
 	ordClauses := []string{
 		"o.game_id = @game_id",
 		"o.payment_status = 1",
@@ -620,63 +771,83 @@ func buildOverviewOrdersSQL(database string, f Filter, startDate, endDate string
 	ordClauses, args = appendInt64SliceFilter(ordClauses, args, "o.channel_app_id", "ch", f.ChannelAppIDs)
 	ordClauses, args = appendStringSliceFilter(ordClauses, args, "o.original_server_id", "srv", f.ServerIDs)
 
+	entityCol := "open_id"
+	fpSubquery := fmt.Sprintf(`
+			SELECT env, open_id AS entity_id, min(first_pay_time) AS pay_time
+			FROM %s.dim_user_first_pay
+			WHERE %s
+			GROUP BY env, open_id`, database, strings.Join(dimClauses, " AND "))
+	fsSubquery := fmt.Sprintf(`
+			SELECT env, open_id AS entity_id, min(first_reg_time) AS reg_time
+			FROM %s.dim_user_first_seen
+			WHERE %s
+			GROUP BY env, open_id`, database, strings.Join(dimClauses, " AND "))
+
+	if entityType == EntityRoleID {
+		entityCol = "role_id"
+		fpClauses := append(append([]string{}, dimClauses...), "payment_status = 1", "paid_at IS NOT NULL", "role_id != ''")
+		fpSubquery = fmt.Sprintf(`
+			SELECT env, role_id AS entity_id, min(assumeNotNull(paid_at)) AS pay_time
+			FROM %s.dwd_game_order FINAL
+			WHERE %s
+			GROUP BY env, role_id`, database, strings.Join(fpClauses, " AND "))
+		fsSubquery = fmt.Sprintf(`
+			SELECT env, role_id AS entity_id, min(created_at) AS reg_time
+			FROM %s.dim_role_profile
+			WHERE %s
+			GROUP BY env, role_id`, database, strings.Join(dimClauses, " AND "))
+	}
+
 	bucketExpr := "'__total__'"
 	groupBy := ""
-	const validFirstPay = "o.open_id != '' AND fp.pay_time >= toDateTime('2000-01-01 00:00:00', 'Asia/Shanghai')"
-	const validReg = "o.open_id != '' AND fs.reg_time >= toDateTime64('2000-01-01 00:00:00', 3, 'Asia/Shanghai')"
-	const d0PayCond = validReg + " AND toDate(fs.reg_time) = toDate(assumeNotNull(o.paid_at))"
+	validFirstPay := fmt.Sprintf("o.%s != '' AND fp.pay_time >= toDateTime('2000-01-01 00:00:00', 'Asia/Shanghai')", entityCol)
+	validReg := fmt.Sprintf("o.%s != '' AND fs.reg_time >= toDateTime64('2000-01-01 00:00:00', 3, 'Asia/Shanghai')", entityCol)
+	d0PayCond := validReg + " AND toDate(fs.reg_time) = toDate(assumeNotNull(o.paid_at))"
 	newPayCond := validFirstPay + " AND toDate(fp.pay_time) BETWEEN toDate(@start_date) AND toDate(@end_date)"
-	newRegPayCond := validReg + " AND toDate(fs.reg_time) BETWEEN toDate(@start_date) AND toDate(@end_date)"
 	if byDate {
 		bucketExpr = "toString(toDate(assumeNotNull(o.paid_at)))"
 		groupBy = "GROUP BY d"
 		newPayCond = validFirstPay + " AND toDate(fp.pay_time) = toDate(assumeNotNull(o.paid_at))"
-		newRegPayCond = d0PayCond
 	}
+	// 新用户首日充值与付费人数统一按注册/创角当日（D0）支付口径计算，确保单日与多日汇总严格闭环。
+	newRegPayCond := d0PayCond
 
 	sqlText := fmt.Sprintf(`
 		SELECT
 			%s AS d,
 			toUInt64(sum(if(o.paid_amount_cent > 0, o.paid_amount_cent, o.amount_cent))) AS rev,
 			toUInt64(count()) AS ord_cnt,
-			toUInt64(uniqExactIf(o.open_id, o.open_id != '')) AS payers,
-			toUInt64(uniqExactIf(o.open_id, %s)) AS new_payers,
-			toUInt64(uniqExactIf(o.open_id, %s)) AS new_reg_payers,
+			toUInt64(uniqExactIf(o.%s, o.%s != '')) AS payers,
+			toUInt64(uniqExactIf(o.%s, %s)) AS new_payers,
+			toUInt64(uniqExactIf(o.%s, %s)) AS new_reg_payers,
 			toUInt64(sumIf(if(o.paid_amount_cent > 0, o.paid_amount_cent, o.amount_cent), %s)) AS new_reg_rev,
-			toUInt64(uniqExactIf(o.open_id, %s)) AS d0_payers,
+			toUInt64(uniqExactIf(o.%s, %s)) AS d0_payers,
 			toUInt64(sumIf(if(o.paid_amount_cent > 0, o.paid_amount_cent, o.amount_cent), %s)) AS d0_rev
 		FROM %s.dwd_game_order AS o FINAL
-		LEFT JOIN (
-			SELECT env, open_id, min(first_pay_time) AS pay_time
-			FROM %s.dim_user_first_pay
-			WHERE %s
-			GROUP BY env, open_id
-		) fp ON o.env = fp.env AND o.open_id = fp.open_id
-		LEFT JOIN (
-			SELECT env, open_id, min(first_reg_time) AS reg_time
-			FROM %s.dim_user_first_seen
-			WHERE %s
-			GROUP BY env, open_id
-		) fs ON o.env = fs.env AND o.open_id = fs.open_id
+		LEFT JOIN (%s
+		) fp ON o.env = fp.env AND o.%s = fp.entity_id
+		LEFT JOIN (%s
+		) fs ON o.env = fs.env AND o.%s = fs.entity_id
 		WHERE %s
 		%s`,
 		bucketExpr,
-		newPayCond,
+		entityCol, entityCol,
+		entityCol, newPayCond,
+		entityCol, newRegPayCond,
 		newRegPayCond,
-		newRegPayCond,
-		d0PayCond,
+		entityCol, d0PayCond,
 		d0PayCond,
 		database,
-		database, strings.Join(dimClauses, " AND "),
-		database, strings.Join(dimClauses, " AND "),
+		fpSubquery, entityCol,
+		fsSubquery, entityCol,
 		strings.Join(ordClauses, " AND "),
 		groupBy,
 	)
 	return sqlText, args
 }
 
-func (s *Service) queryOrdersByDate(ctx context.Context, f Filter, startDate, endDate string, byDate bool) (map[string]orderAgg, error) {
-	sqlText, args := buildOverviewOrdersSQL(s.ch.Database(), f, startDate, endDate, byDate)
+func (s *Service) queryOrdersByDate(ctx context.Context, f Filter, startDate, endDate, entityType string, byDate bool) (map[string]orderAgg, error) {
+	sqlText, args := buildOverviewOrdersSQLWithEntity(s.ch.Database(), f, startDate, endDate, entityType, byDate)
 	out := map[string]orderAgg{}
 	rows, err := s.ch.Conn().Query(ctx, sqlText, args...)
 	if err != nil {
@@ -750,7 +921,10 @@ func (s *Service) queryOnlineByDate(ctx context.Context, f Filter, startDate, en
 }
 
 // queryNewRegShortRetention 按创角当日（D0）累计在线时长 >= 600s / 1800s 统计 10 分钟 / 30 分钟留存人数。
-func (s *Service) queryNewRegShortRetention(ctx context.Context, f Filter, startDate, endDate string, byDate bool) (map[string]shortRetAgg, error) {
+func (s *Service) queryNewRegShortRetention(ctx context.Context, f Filter, startDate, endDate, entityType string, byDate bool) (map[string]shortRetAgg, error) {
+	if entityType == EntityRoleID {
+		return s.queryRoleShortRetention(ctx, f, startDate, endDate, byDate)
+	}
 	innerClauses := []string{"game_id = @game_id"}
 	actClauses := []string{
 		"game_id = @game_id",
@@ -813,6 +987,81 @@ func (s *Service) queryNewRegShortRetention(ctx context.Context, f Filter, start
 	rows, err := s.ch.Conn().Query(ctx, sqlText, args...)
 	if err != nil {
 		return nil, fmt.Errorf("查询大盘短时留存失败: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var d string
+		var agg shortRetAgg
+		if err := rows.Scan(&d, &agg.ret10m, &agg.ret30m); err != nil {
+			return nil, err
+		}
+		out[d] = agg
+	}
+	return out, rows.Err()
+}
+
+func (s *Service) queryRoleShortRetention(ctx context.Context, f Filter, startDate, endDate string, byDate bool) (map[string]shortRetAgg, error) {
+	createClauses := []string{
+		"game_id = @game_id",
+		"event_type = 'role_create'",
+		"role_id != ''",
+		"toDate(event_time) >= toDate(@start_date)",
+		"toDate(event_time) <= toDate(@end_date)",
+	}
+	actClauses := []string{
+		"game_id = @game_id",
+		"role_id != ''",
+		"toDate(event_time) >= toDate(@start_date)",
+		"toDate(event_time) <= toDate(@end_date)",
+	}
+	args := []any{
+		clickhouse.Named("game_id", f.GameID),
+		clickhouse.Named("start_date", startDate),
+		clickhouse.Named("end_date", endDate),
+	}
+	createClauses, args = appendEnvFilter(createClauses, args, "env", f.Env)
+	actClauses, _ = appendEnvFilter(actClauses, nil, "env", f.Env)
+	createClauses, args = appendInt64SliceFilter(createClauses, args, "channel_app_id", "ch", f.ChannelAppIDs)
+	createClauses, args = appendStringSliceFilter(createClauses, args, "original_server_id", "srv", f.ServerIDs)
+
+	bucketExpr := "'__total__'"
+	groupBy := ""
+	if byDate {
+		bucketExpr = "toString(fs.reg_date)"
+		groupBy = "GROUP BY d"
+	}
+
+	sqlText := fmt.Sprintf(`
+		SELECT
+			%s AS d,
+			toUInt64(uniqExactIf(tuple(fs.env, fs.role_id), coalesce(a.d0_sec, 0) >= 600)) AS ret_10m,
+			toUInt64(uniqExactIf(tuple(fs.env, fs.role_id), coalesce(a.d0_sec, 0) >= 1800)) AS ret_30m
+		FROM (
+			SELECT
+				env,
+				role_id,
+				toDate(min(event_time)) AS reg_date
+			FROM %s.dwd_role_event
+			WHERE %s
+			GROUP BY env, role_id
+		) fs
+		LEFT JOIN (
+			SELECT
+				env,
+				role_id,
+				toDate(event_time) AS stat_date,
+				sum(toUInt64(online_duration_sec)) AS d0_sec
+			FROM %s.dwd_role_event
+			WHERE %s
+			GROUP BY env, role_id, stat_date
+		) a ON fs.env = a.env AND fs.role_id = a.role_id AND fs.reg_date = a.stat_date
+		%s`, bucketExpr, s.ch.Database(), strings.Join(createClauses, " AND "),
+		s.ch.Database(), strings.Join(actClauses, " AND "), groupBy)
+
+	out := map[string]shortRetAgg{}
+	rows, err := s.ch.Conn().Query(ctx, sqlText, args...)
+	if err != nil {
+		return nil, fmt.Errorf("查询大盘角色短时留存失败: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {

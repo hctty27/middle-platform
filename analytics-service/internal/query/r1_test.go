@@ -83,8 +83,8 @@ func TestFinalizeOverviewNewUserMetrics(t *testing.T) {
 		revenueCent:       100000,
 	}
 	finalizeOverviewRow(&row, ord)
-	if row.NewRegPayRate != 24 || row.NewRegPayingUsers != 24 || row.NewRegRevenueCent != 80000 {
-		t.Fatalf("period metrics changed: %+v", row)
+	if row.NewRegPayRate != 20 || row.NewRegPayingUsers != 20 || row.NewRegRevenueCent != 60000 || row.OldRevenueCent != 40000 {
+		t.Fatalf("unified D0 metrics mismatch: %+v", row)
 	}
 	if row.NewRegARPU != 6 {
 		t.Fatalf("NewRegARPU = %v, want 6", row.NewRegARPU)
@@ -131,22 +131,24 @@ func TestRetentionBucketD0Membership(t *testing.T) {
 }
 
 func TestOverviewD0RevenueAndPayers(t *testing.T) {
-	for _, byDate := range []bool{true, false} {
-		query, _ := buildOverviewOrdersSQL("db", Filter{GameID: 1}, "2026-12-01", "2026-12-10", byDate)
-		for _, col := range []string{"d0_payers", "d0_rev", "new_reg_payers", "new_reg_rev"} {
-			condition := "toDate(fs.reg_time) = toDate(assumeNotNull(o.paid_at))"
-			if !byDate && strings.HasPrefix(col, "new_reg_") {
-				condition = "toDate(fs.reg_time) BETWEEN toDate(@start_date) AND toDate(@end_date)"
+	for _, entityType := range []string{EntityOpenID, EntityRoleID} {
+		for _, byDate := range []bool{true, false} {
+			query, _ := buildOverviewOrdersSQLWithEntity("db", Filter{GameID: 1}, "2026-12-01", "2026-12-10", entityType, byDate)
+			for _, col := range []string{"d0_payers", "d0_rev", "new_reg_payers", "new_reg_rev"} {
+				condition := "toDate(fs.reg_time) = toDate(assumeNotNull(o.paid_at))"
+				if !strings.Contains(query, condition+")) AS "+col) {
+					t.Fatalf("entity=%s byDate=%t: incorrect condition for %s: %s", entityType, byDate, col, query)
+				}
 			}
-			if !strings.Contains(query, condition+")) AS "+col) {
-				t.Fatalf("byDate=%t: incorrect condition for %s: %s", byDate, col, query)
+			if entityType == EntityRoleID && !strings.Contains(query, "dim_role_profile") {
+				t.Fatalf("role entity must use dim_role_profile: %s", query)
 			}
 		}
 	}
 	row := OverviewRow{NewReg: 10}
 	finalizeOverviewRow(&row, orderAgg{newRegPayingUsers: 1, newRegRevenueCent: 500})
-	if row.NewRegARPU != 0 || row.NewRegARPPU != 0 || row.NewRegPayRate != 10 {
-		t.Fatalf("only post-registration payments: %+v", row)
+	if row.NewRegARPU != 0 || row.NewRegARPPU != 0 || row.NewRegPayRate != 0 || row.NewRegRevenueCent != 0 {
+		t.Fatalf("only post-registration payments should be excluded from D0 metrics: %+v", row)
 	}
 }
 

@@ -18,6 +18,11 @@ export function formatPercent(value: number | null | undefined, digits = 2): str
   return `${n.toFixed(digits)}%`
 }
 
+export function formatMultiple(value: number | null | undefined, digits = 2): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return '—'
+  return `${value.toFixed(digits)}x`
+}
+
 export interface DeltaBadge {
   text: string
   tone: 'up' | 'down' | 'flat' | 'na'

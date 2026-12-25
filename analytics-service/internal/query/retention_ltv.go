@@ -18,7 +18,12 @@ const (
 
 var (
 	retentionHorizons = []int{1, 2, 3, 4, 5, 6, 7, 14, 30}
-	ltvHorizons       = []int{1, 2, 3, 4, 5, 6, 7, 14, 30}
+	ltvHorizons       = []int{
+		1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
+		11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
+		21, 22, 23, 24, 25, 26, 27, 28, 29, 30,
+		45, 60, 90, 120, 150, 180, 240, 300, 360, 420, 480, 540, 600,
+	}
 )
 
 // ParseCohortType 解析并校验留存/LTV 分群口径。
@@ -65,25 +70,50 @@ type LTVCell struct {
 	RevenueCent uint64   `json:"revenue_cent"`
 	Base        uint64   `json:"base"`
 	LTVYuan     *float64 `json:"ltv_yuan"`
+	Multiple    *float64 `json:"multiple"`
 	Matured     bool     `json:"matured"`
 }
 
 type LTVCohortRow struct {
-	CohortDate  string    `json:"cohort_date"`
-	CohortSize  uint64    `json:"cohort_size"`
-	PayingUsers uint64    `json:"paying_users"`
-	PayRate     float64   `json:"pay_rate"`
-	Cells       []LTVCell `json:"cells"`
-	Total       LTVCell   `json:"total"`
+	CohortDate    string    `json:"cohort_date"`
+	CohortSize    uint64    `json:"cohort_size"`
+	PayingUsers   uint64    `json:"paying_users"`
+	PayRate       float64   `json:"pay_rate"`
+	D0RevenueCent uint64    `json:"d0_revenue_cent"`
+	Cells         []LTVCell `json:"cells"`
+	Total         LTVCell   `json:"total"`
 }
 
 type LTVCohortResult struct {
 	StartDate  string         `json:"start_date"`
 	EndDate    string         `json:"end_date"`
 	CohortType string         `json:"cohort_type"`
+	EntityType string         `json:"entity_type"`
 	Horizons   []int          `json:"horizons"`
 	Summary    LTVCohortRow   `json:"summary"`
 	Rows       []LTVCohortRow `json:"rows"`
+}
+
+type LTVPayBucketRow struct {
+	BucketKey     string    `json:"bucket_key"`
+	BucketLabel   string    `json:"bucket_label"`
+	CohortSize    uint64    `json:"cohort_size"`
+	SharePct      float64   `json:"share_pct"`
+	PayingUsers   uint64    `json:"paying_users"`
+	PayRate       float64   `json:"pay_rate"`
+	D0RevenueCent uint64    `json:"d0_revenue_cent"`
+	Cells         []LTVCell `json:"cells"`
+	Total         LTVCell   `json:"total"`
+}
+
+type LTVPayBucketResult struct {
+	StartDate  string            `json:"start_date"`
+	EndDate    string            `json:"end_date"`
+	CohortType string            `json:"cohort_type"`
+	EntityType string            `json:"entity_type"`
+	Horizons   []int             `json:"horizons"`
+	Summary    LTVPayBucketRow   `json:"summary"`
+	Rows       []LTVPayBucketRow `json:"rows"`
 }
 
 // buildCohortCTE 构建按 (env, open_id, cohort_date) 归属的分群 CTE（不含前导 WITH）。
@@ -277,6 +307,14 @@ func buildRetentionResult(startDate, endDate, cohortType string, today time.Time
 	}
 }
 
+func safeMultiple(cumCent, d0Cent uint64) *float64 {
+	if d0Cent == 0 {
+		return nil
+	}
+	v := round2(float64(cumCent) / float64(d0Cent))
+	return &v
+}
+
 func buildLTVResult(startDate, endDate, cohortType string, today time.Time, raw map[string]ltvRawRow) LTVCohortResult {
 	dates := listDates(startDate, endDate)
 	todayDay := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, ch.ShanghaiLoc)
@@ -284,21 +322,29 @@ func buildLTVResult(startDate, endDate, cohortType string, today time.Time, raw 
 	rows := make([]LTVCohortRow, 0, len(dates))
 	sumRev := make([]uint64, len(ltvHorizons))
 	sumBase := make([]uint64, len(ltvHorizons))
+	sumD0Rev := make([]uint64, len(ltvHorizons))
 	anyMatured := make([]bool, len(ltvHorizons))
 
 	var (
 		totalCohort   uint64
 		totalPayers   uint64
+		totalD0All    uint64
 		totalRevSum   uint64
 		totalBaseSum  uint64
+		totalD0RevSum uint64
 		totalAnyMat   bool
 	)
 
 	for _, ds := range dates {
 		dt, _ := time.ParseInLocation("2006-01-02", ds, ch.ShanghaiLoc)
 		rr := raw[ds]
+		d0Rev := uint64(0)
+		if rr.revByDay != nil {
+			d0Rev = rr.revByDay[1]
+		}
 		totalCohort += rr.cohortSize
 		totalPayers += rr.payingUsers
+		totalD0All += d0Rev
 
 		cells := make([]LTVCell, len(ltvHorizons))
 		for i, d := range ltvHorizons {
@@ -318,10 +364,12 @@ func buildLTVResult(startDate, endDate, cohortType string, today time.Time, raw 
 				RevenueCent: rev,
 				Base:        rr.cohortSize,
 				LTVYuan:     &val,
+				Multiple:    safeMultiple(rev, d0Rev),
 				Matured:     true,
 			}
 			sumRev[i] += rev
 			sumBase[i] += rr.cohortSize
+			sumD0Rev[i] += d0Rev
 			anyMatured[i] = true
 		}
 
@@ -334,20 +382,23 @@ func buildLTVResult(startDate, endDate, cohortType string, today time.Time, raw 
 				RevenueCent: rr.totalRev,
 				Base:        rr.cohortSize,
 				LTVYuan:     &val,
+				Multiple:    safeMultiple(rr.totalRev, d0Rev),
 				Matured:     true,
 			}
 			totalRevSum += rr.totalRev
 			totalBaseSum += rr.cohortSize
+			totalD0RevSum += d0Rev
 			totalAnyMat = true
 		}
 
 		rows = append(rows, LTVCohortRow{
-			CohortDate:  ds,
-			CohortSize:  rr.cohortSize,
-			PayingUsers: rr.payingUsers,
-			PayRate:     safePct(rr.payingUsers, rr.cohortSize),
-			Cells:       cells,
-			Total:       totalCell,
+			CohortDate:    ds,
+			CohortSize:    rr.cohortSize,
+			PayingUsers:   rr.payingUsers,
+			PayRate:       safePct(rr.payingUsers, rr.cohortSize),
+			D0RevenueCent: d0Rev,
+			Cells:         cells,
+			Total:         totalCell,
 		})
 	}
 
@@ -363,6 +414,7 @@ func buildLTVResult(startDate, endDate, cohortType string, today time.Time, raw 
 			RevenueCent: sumRev[i],
 			Base:        sumBase[i],
 			LTVYuan:     &val,
+			Multiple:    safeMultiple(sumRev[i], sumD0Rev[i]),
 			Matured:     true,
 		}
 	}
@@ -375,6 +427,7 @@ func buildLTVResult(startDate, endDate, cohortType string, today time.Time, raw 
 			RevenueCent: totalRevSum,
 			Base:        totalBaseSum,
 			LTVYuan:     &val,
+			Multiple:    safeMultiple(totalRevSum, totalD0RevSum),
 			Matured:     true,
 		}
 	}
@@ -383,16 +436,156 @@ func buildLTVResult(startDate, endDate, cohortType string, today time.Time, raw 
 		StartDate:  startDate,
 		EndDate:    endDate,
 		CohortType: cohortType,
+		EntityType: EntityOpenID,
 		Horizons:   append([]int(nil), ltvHorizons...),
 		Summary: LTVCohortRow{
-			CohortDate:  "汇总",
-			CohortSize:  totalCohort,
-			PayingUsers: totalPayers,
-			PayRate:     safePct(totalPayers, totalCohort),
-			Cells:       summaryCells,
-			Total:       summaryTotal,
+			CohortDate:    "汇总",
+			CohortSize:    totalCohort,
+			PayingUsers:   totalPayers,
+			PayRate:       safePct(totalPayers, totalCohort),
+			D0RevenueCent: totalD0All,
+			Cells:         summaryCells,
+			Total:         summaryTotal,
 		},
 		Rows: rows,
+	}
+}
+
+type ltvBucketRawRow struct {
+	cohortDate  string
+	bucketKey   string
+	cohortSize  uint64
+	payingUsers uint64
+	revByDay    map[int]uint64
+	totalRev    uint64
+}
+
+func buildLTVPayBucketResult(startDate, endDate, cohortType, entityType string, today time.Time, raw []ltvBucketRawRow) LTVPayBucketResult {
+	todayDay := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, ch.ShanghaiLoc)
+	n := len(ltvHorizons)
+
+	type bucketAgg struct {
+		cohortSize   uint64
+		payingUsers  uint64
+		d0RevAll     uint64
+		sumRev       []uint64
+		sumBase      []uint64
+		sumD0Rev     []uint64
+		anyMat       []bool
+		totalRevSum  uint64
+		totalBaseSum uint64
+		totalD0Sum   uint64
+		totalAnyMat  bool
+	}
+	newAgg := func() *bucketAgg {
+		return &bucketAgg{
+			sumRev:   make([]uint64, n),
+			sumBase:  make([]uint64, n),
+			sumD0Rev: make([]uint64, n),
+			anyMat:   make([]bool, n),
+		}
+	}
+
+	aggs := make(map[string]*bucketAgg, len(RetentionPayBuckets))
+	for _, def := range RetentionPayBuckets {
+		aggs[def.Key] = newAgg()
+	}
+	totalAgg := newAgg()
+
+	accumulate := func(ba *bucketAgg, dt time.Time, r ltvBucketRawRow, d0Rev uint64) {
+		ba.cohortSize += r.cohortSize
+		ba.payingUsers += r.payingUsers
+		ba.d0RevAll += d0Rev
+		for i, d := range ltvHorizons {
+			if !dt.AddDate(0, 0, d-1).After(todayDay) {
+				ba.sumRev[i] += r.revByDay[d]
+				ba.sumBase[i] += r.cohortSize
+				ba.sumD0Rev[i] += d0Rev
+				ba.anyMat[i] = true
+			}
+		}
+		if !dt.After(todayDay) {
+			ba.totalRevSum += r.totalRev
+			ba.totalBaseSum += r.cohortSize
+			ba.totalD0Sum += d0Rev
+			ba.totalAnyMat = true
+		}
+	}
+
+	for _, r := range raw {
+		dt, err := time.ParseInLocation("2006-01-02", r.cohortDate, ch.ShanghaiLoc)
+		if err != nil {
+			continue
+		}
+		d0Rev := uint64(0)
+		if r.revByDay != nil {
+			d0Rev = r.revByDay[1]
+		}
+		ba := aggs[r.bucketKey]
+		if ba == nil {
+			ba = newAgg()
+			aggs[r.bucketKey] = ba
+		}
+		accumulate(ba, dt, r, d0Rev)
+		accumulate(totalAgg, dt, r, d0Rev)
+	}
+
+	buildRow := func(key, label string, ba *bucketAgg, sharePct float64) LTVPayBucketRow {
+		cells := make([]LTVCell, n)
+		for i, d := range ltvHorizons {
+			if !ba.anyMat[i] {
+				cells[i] = LTVCell{Day: d, Matured: false}
+				continue
+			}
+			val := safeYuanRatio(ba.sumRev[i], ba.sumBase[i])
+			cells[i] = LTVCell{
+				Day:         d,
+				RevenueCent: ba.sumRev[i],
+				Base:        ba.sumBase[i],
+				LTVYuan:     &val,
+				Multiple:    safeMultiple(ba.sumRev[i], ba.sumD0Rev[i]),
+				Matured:     true,
+			}
+		}
+		var tot LTVCell
+		if ba.totalAnyMat {
+			val := safeYuanRatio(ba.totalRevSum, ba.totalBaseSum)
+			tot = LTVCell{
+				Day:         0,
+				RevenueCent: ba.totalRevSum,
+				Base:        ba.totalBaseSum,
+				LTVYuan:     &val,
+				Multiple:    safeMultiple(ba.totalRevSum, ba.totalD0Sum),
+				Matured:     true,
+			}
+		}
+		return LTVPayBucketRow{
+			BucketKey:     key,
+			BucketLabel:   label,
+			CohortSize:    ba.cohortSize,
+			SharePct:      sharePct,
+			PayingUsers:   ba.payingUsers,
+			PayRate:       safePct(ba.payingUsers, ba.cohortSize),
+			D0RevenueCent: ba.d0RevAll,
+			Cells:         cells,
+			Total:         tot,
+		}
+	}
+
+	outRows := make([]LTVPayBucketRow, 0, len(RetentionPayBuckets))
+	for _, def := range RetentionPayBuckets {
+		ba := aggs[def.Key]
+		outRows = append(outRows, buildRow(def.Key, def.Label, ba, safePct(ba.cohortSize, totalAgg.cohortSize)))
+	}
+
+	return LTVPayBucketResult{
+		StartDate:  startDate,
+		EndDate:    endDate,
+		CohortType: cohortType,
+		EntityType: entityType,
+		Horizons:   append([]int(nil), ltvHorizons...),
+		Summary:    buildRow("all", "合计(加权)", totalAgg, 100.0),
+		Rows:       outRows,
 	}
 }
 
@@ -472,16 +665,27 @@ ORDER BY c.cohort_date ASC`, cohortCTE, s.ch.Database(), strings.Join(actWhere, 
 	return buildRetentionResult(startDate, endDate, cohortType, today, raw), nil
 }
 
-// GetLTVCohort 返回分群累计 LTV 矩阵（D1..D30 为 D0..D(N-1) 累计，含累计 LTV 及付费转化）。
+// GetLTVCohort 返回分群累计 LTV 矩阵（默认按账号 open_id，支持 LTV1..LTV600 及倍数）。
 func (s *Service) GetLTVCohort(ctx context.Context, f Filter, startDate, endDate, cohortType string) (LTVCohortResult, error) {
+	return s.GetLTVCohortWithOptions(ctx, f, startDate, endDate, cohortType, EntityOpenID)
+}
+
+// GetLTVCohortWithOptions 返回支持账号/角色主体口径的分群累计 LTV 矩阵（含 LTV 值与相对首日付费倍数）。
+func (s *Service) GetLTVCohortWithOptions(ctx context.Context, f Filter, startDate, endDate, cohortType, entityType string) (LTVCohortResult, error) {
+	entityType = normalizeOverviewEntityType(entityType)
 	today := s.nowShanghai()
-	cohortCTE, args := buildCohortCTE(s.ch.Database(), f, startDate, endDate, cohortType)
+	entityCol := "open_id"
+	if entityType == EntityRoleID {
+		entityCol = "role_id"
+	}
+
+	cohortCTE, args := buildEntityCohortCTE(s.ch.Database(), f, startDate, endDate, cohortType, entityType)
 
 	ordWhere := []string{
 		"game_id = @game_id",
 		"payment_status = 1",
 		"paid_at IS NOT NULL",
-		"open_id != ''",
+		entityCol + " != ''",
 		"toDate(assumeNotNull(paid_at)) >= toDate(@start_date)",
 	}
 	ordWhere, args = appendEnvFilter(ordWhere, args, "env", f.Env)
@@ -491,25 +695,25 @@ func (s *Service) GetLTVCohort(ctx context.Context, f Filter, startDate, endDate
 daily_orders AS (
     SELECT
         env,
-        open_id,
+        %s AS entity_id,
         toDate(assumeNotNull(paid_at)) AS pay_date,
         sum(if(paid_amount_cent > 0, paid_amount_cent, amount_cent)) AS rev_cent
     FROM %s.dwd_game_order FINAL
     WHERE %s
-    GROUP BY env, open_id, pay_date
+    GROUP BY env, entity_id, pay_date
 )
 SELECT
     toString(c.cohort_date) AS cohort_date_str,
-    uniqExact(tuple(c.env, c.open_id)) AS cohort_size,
-    uniqExactIf(tuple(c.env, c.open_id), o.pay_date >= toDate('2000-01-01') AND o.pay_date >= c.cohort_date) AS cohort_payers,
+    uniqExact(tuple(c.env, c.entity_id)) AS cohort_size,
+    uniqExactIf(tuple(c.env, c.entity_id), o.pay_date >= toDate('2000-01-01') AND o.pay_date >= c.cohort_date) AS cohort_payers,
     %s,
     sumIf(o.rev_cent, o.pay_date >= toDate('2000-01-01') AND dateDiff('day', c.cohort_date, o.pay_date) >= 0) AS ltv_total_cent
-FROM cohort AS c
-LEFT JOIN daily_orders AS o ON c.env = o.env AND c.open_id = o.open_id
+FROM entity_cohort AS c
+LEFT JOIN daily_orders AS o ON c.env = o.env AND c.entity_id = o.entity_id
 GROUP BY c.cohort_date
-ORDER BY c.cohort_date ASC`, cohortCTE, s.ch.Database(), strings.Join(ordWhere, " AND "), ltvHorizonExprs())
+ORDER BY c.cohort_date ASC`, cohortCTE, entityCol, s.ch.Database(), strings.Join(ordWhere, " AND "), ltvHorizonExprs())
 
-	qCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	qCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 
 	rows, err := s.ch.Conn().Query(qCtx, sqlText, args...)
@@ -524,15 +728,17 @@ ORDER BY c.cohort_date ASC`, cohortCTE, s.ch.Database(), strings.Join(ordWhere, 
 			dateStr      string
 			cohortSize   uint64
 			payingUsers  uint64
-			ltvVals      [9]uint64
 			ltvTotalCent uint64
 		)
-		if err := rows.Scan(
-			&dateStr, &cohortSize, &payingUsers,
-			&ltvVals[0], &ltvVals[1], &ltvVals[2], &ltvVals[3], &ltvVals[4],
-			&ltvVals[5], &ltvVals[6], &ltvVals[7], &ltvVals[8],
-			&ltvTotalCent,
-		); err != nil {
+		ltvVals := make([]uint64, len(ltvHorizons))
+		dest := make([]any, 0, len(ltvHorizons)+4)
+		dest = append(dest, &dateStr, &cohortSize, &payingUsers)
+		for i := range ltvVals {
+			dest = append(dest, &ltvVals[i])
+		}
+		dest = append(dest, &ltvTotalCent)
+
+		if err := rows.Scan(dest...); err != nil {
 			return LTVCohortResult{}, fmt.Errorf("扫描 LTV 分群失败: %w", err)
 		}
 		m := make(map[int]uint64, len(ltvHorizons))
@@ -550,5 +756,113 @@ ORDER BY c.cohort_date ASC`, cohortCTE, s.ch.Database(), strings.Join(ordWhere, 
 		return LTVCohortResult{}, fmt.Errorf("读取 LTV 分群失败: %w", err)
 	}
 
-	return buildLTVResult(startDate, endDate, cohortType, today, raw), nil
+	res := buildLTVResult(startDate, endDate, cohortType, today, raw)
+	res.EntityType = entityType
+	return res, nil
+}
+
+// GetLTVByPayBucket 按 D0 首日累计实付金额 8 档分层统计累计 LTV 与相对首日付费倍数（与留存分层同口径）。
+func (s *Service) GetLTVByPayBucket(ctx context.Context, f Filter, startDate, endDate, cohortType, entityType string) (LTVPayBucketResult, error) {
+	entityType = normalizeOverviewEntityType(entityType)
+	today := s.nowShanghai()
+	entityCol := "open_id"
+	if entityType == EntityRoleID {
+		entityCol = "role_id"
+	}
+
+	cohortCTE, args := buildEntityCohortCTE(s.ch.Database(), f, startDate, endDate, cohortType, entityType)
+
+	ordWhere := []string{
+		"game_id = @game_id",
+		"payment_status = 1",
+		"paid_at IS NOT NULL",
+		entityCol + " != ''",
+		"toDate(assumeNotNull(paid_at)) >= toDate(@start_date)",
+	}
+	ordWhere, args = appendEnvFilter(ordWhere, args, "env", f.Env)
+
+	sqlText := fmt.Sprintf(`WITH
+%s,
+daily_orders AS (
+    SELECT
+        env,
+        %s AS entity_id,
+        toDate(assumeNotNull(paid_at)) AS pay_date,
+        toUInt64(sum(if(paid_amount_cent > 0, paid_amount_cent, amount_cent))) AS rev_cent
+    FROM %s.dwd_game_order FINAL
+    WHERE %s
+    GROUP BY env, entity_id, pay_date
+),
+bucketed AS (
+    SELECT
+        c.env AS env,
+        c.entity_id AS entity_id,
+        c.cohort_date AS cohort_date,
+        %s AS bucket_key
+    FROM entity_cohort AS c
+    LEFT JOIN daily_orders AS p ON c.env = p.env AND c.entity_id = p.entity_id AND c.cohort_date = p.pay_date
+)
+SELECT
+    toString(c.cohort_date) AS cohort_date_str,
+    c.bucket_key AS bucket_key,
+    uniqExact(tuple(c.env, c.entity_id)) AS cohort_size,
+    uniqExactIf(tuple(c.env, c.entity_id), o.pay_date >= toDate('2000-01-01') AND o.pay_date >= c.cohort_date) AS cohort_payers,
+    %s,
+    sumIf(o.rev_cent, o.pay_date >= toDate('2000-01-01') AND dateDiff('day', c.cohort_date, o.pay_date) >= 0) AS ltv_total_cent
+FROM bucketed AS c
+LEFT JOIN daily_orders AS o ON c.env = o.env AND c.entity_id = o.entity_id
+GROUP BY c.cohort_date, c.bucket_key`,
+		cohortCTE,
+		entityCol, s.ch.Database(), strings.Join(ordWhere, " AND "),
+		payBucketSQLCase("coalesce(p.rev_cent, 0)"),
+		ltvHorizonExprs(),
+	)
+
+	qCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+
+	rows, err := s.ch.Conn().Query(qCtx, sqlText, args...)
+	if err != nil {
+		return LTVPayBucketResult{}, fmt.Errorf("查询付费区间 LTV 失败: %w", err)
+	}
+	defer rows.Close()
+
+	raw := make([]ltvBucketRawRow, 0, 64)
+	for rows.Next() {
+		var (
+			dateStr      string
+			bucketKey    string
+			cohortSize   uint64
+			payingUsers  uint64
+			ltvTotalCent uint64
+		)
+		ltvVals := make([]uint64, len(ltvHorizons))
+		dest := make([]any, 0, len(ltvHorizons)+5)
+		dest = append(dest, &dateStr, &bucketKey, &cohortSize, &payingUsers)
+		for i := range ltvVals {
+			dest = append(dest, &ltvVals[i])
+		}
+		dest = append(dest, &ltvTotalCent)
+
+		if err := rows.Scan(dest...); err != nil {
+			return LTVPayBucketResult{}, fmt.Errorf("扫描付费区间 LTV 失败: %w", err)
+		}
+		m := make(map[int]uint64, len(ltvHorizons))
+		for i, d := range ltvHorizons {
+			m[d] = ltvVals[i]
+		}
+		raw = append(raw, ltvBucketRawRow{
+			cohortDate:  dateStr,
+			bucketKey:   bucketKey,
+			cohortSize:  cohortSize,
+			payingUsers: payingUsers,
+			revByDay:    m,
+			totalRev:    ltvTotalCent,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return LTVPayBucketResult{}, fmt.Errorf("读取付费区间 LTV 失败: %w", err)
+	}
+
+	return buildLTVPayBucketResult(startDate, endDate, cohortType, entityType, today, raw), nil
 }

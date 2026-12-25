@@ -15,6 +15,7 @@ const (
 	ReportRetentionCohort     = "retention_cohort"
 	ReportRetentionPayBuckets = "retention_pay_buckets"
 	ReportLTVCohort           = "ltv_cohort"
+	ReportLTVPayBuckets       = "ltv_pay_buckets"
 	ReportRevenueProducts     = "revenue_products"
 	ReportChannelRevenue      = "channel_revenue"
 	ReportMonthlyRevenue      = "monthly_revenue"
@@ -30,6 +31,7 @@ func ParseExportReport(raw string) (string, error) {
 		ReportRetentionCohort,
 		ReportRetentionPayBuckets,
 		ReportLTVCohort,
+		ReportLTVPayBuckets,
 		ReportRevenueProducts,
 		ReportChannelRevenue,
 		ReportMonthlyRevenue,
@@ -115,21 +117,26 @@ func (s *Service) BuildExportCSV(ctx context.Context, f Filter, p ExportParams) 
 
 	switch p.Report {
 	case ReportOverviewDaily:
-		data, err := s.GetOverviewDaily(ctx, f, p.StartDate, p.EndDate)
+		et := normalizeOverviewEntityType(p.EntityType)
+		data, err := s.GetOverviewDailyWithOptions(ctx, f, p.StartDate, p.EndDate, et)
 		if err != nil {
 			return ExportCSVSpec{}, err
 		}
+		entityLabel := "账号"
+		if et == EntityRoleID {
+			entityLabel = "角色"
+		}
 		headers := []string{
-			"日期", "活跃账号数(DAU)", "新增注册", "滚服新增", "滚服活跃", "新增角色数",
-			"有效创角数", "有效创角率(%)", "充值金额(元)", "付费订单数", "付费账号数",
-			"新增付费账号数", "新注付费账号数", "新注充值(元)", "新注付费率(%)", "新注ARPU(元)", "新注ARPPU(元)", "10分钟留存率(%)", "30分钟留存率(%)",
+			"日期", "活跃" + entityLabel + "数(DAU)", "新增" + entityLabel, "去新活跃", "滚服新增", "滚服活跃", "新增角色数",
+			"有效创角数", "有效创角率(%)", "充值金额(元)", "付费订单数", "付费" + entityLabel + "数",
+			"新增付费" + entityLabel + "数", "新户首日付费" + entityLabel + "数", "新户首日充值(元)", "去新付费(元)", "新户付费率(%)", "新户ARPU(元)", "新户ARPPU(元)", "10分钟留存率(%)", "30分钟留存率(%)",
 			"付费率(%)", "ARPU(元)", "ARPPU(元)", "PCU", "ACU", "人均在线(分钟)",
 		}
 		appendRow := func(r OverviewRow) []string {
 			return []string{
-				r.StatDate, fmtUint(r.DAU), fmtUint(r.NewReg), fmtUint(r.RollingReg), fmtUint(r.RollingDAU), fmtUint(r.NewRoles),
+				r.StatDate, fmtUint(r.DAU), fmtUint(r.NewReg), fmtUint(r.OldActive), fmtUint(r.RollingReg), fmtUint(r.RollingDAU), fmtUint(r.NewRoles),
 				fmtUint(r.EffectiveCreate), fmtFloat2(r.EffectiveCreateRate), fmtYuanFromCent(r.RevenueCent), fmtUint(r.PaidOrders), fmtUint(r.PayingUsers),
-				fmtUint(r.NewPayingUsers), fmtUint(r.NewRegPayingUsers), fmtYuanFromCent(r.NewRegRevenueCent), fmtFloat2(r.NewRegPayRate), fmtFloat2(r.NewRegARPU), fmtFloat2(r.NewRegARPPU), fmtFloat2(r.Ret10mRate), fmtFloat2(r.Ret30mRate),
+				fmtUint(r.NewPayingUsers), fmtUint(r.NewRegPayingUsers), fmtYuanFromCent(r.NewRegRevenueCent), fmtYuanFromCent(r.OldRevenueCent), fmtFloat2(r.NewRegPayRate), fmtFloat2(r.NewRegARPU), fmtFloat2(r.NewRegARPPU), fmtFloat2(r.Ret10mRate), fmtFloat2(r.Ret30mRate),
 				fmtFloat2(r.PayRate), fmtFloat2(r.ARPU), fmtFloat2(r.ARPPU), fmtUint(r.PCU), fmtUint(r.ACU), fmtFloat2(r.AvgOnlineMinutes),
 			}
 		}
@@ -141,7 +148,7 @@ func (s *Service) BuildExportCSV(ctx context.Context, f Filter, p ExportParams) 
 			rows = append(rows, appendRow(r))
 		}
 		return ExportCSVSpec{
-			Filename: fmt.Sprintf("overview_daily_g%d_%s_%s_%s.csv", f.GameID, p.StartDate, p.EndDate, stamp),
+			Filename: fmt.Sprintf("overview_daily_%s_g%d_%s_%s_%s.csv", et, f.GameID, p.StartDate, p.EndDate, stamp),
 			Headers:  headers,
 			Rows:     rows,
 		}, nil
@@ -236,29 +243,40 @@ func (s *Service) BuildExportCSV(ctx context.Context, f Filter, p ExportParams) 
 		return productExportCSV(data, f.GameID, stamp), nil
 
 	case ReportLTVCohort:
-		data, err := s.GetLTVCohort(ctx, f, p.StartDate, p.EndDate, p.CohortType)
+		et := normalizeOverviewEntityType(p.EntityType)
+		data, err := s.GetLTVCohortWithOptions(ctx, f, p.StartDate, p.EndDate, p.CohortType, et)
 		if err != nil {
 			return ExportCSVSpec{}, err
 		}
-		headers := []string{"分群日期", "分群规模", "付费账号数", "分群付费率(%)"}
-		for _, d := range data.Horizons {
-			headers = append(headers, fmt.Sprintf("LTV%d(元)", d))
+		entityLabel := "账号"
+		if et == EntityRoleID {
+			entityLabel = "角色"
 		}
-		headers = append(headers, "累计LTV(元)", "累计充值(元)")
+		headers := []string{"分群日期", "分群规模", "付费" + entityLabel + "数", "分群付费率(%)", "首日充值(元)"}
+		for _, d := range data.Horizons {
+			headers = append(headers, fmt.Sprintf("LTV%d(元)", d), fmt.Sprintf("LTV%d倍数", d))
+		}
+		headers = append(headers, "累计LTV(元)", "累计倍数", "累计充值(元)")
+		fmtMul := func(m *float64) string {
+			if m == nil {
+				return ""
+			}
+			return fmtFloat2(*m) + "x"
+		}
 		buildRow := func(r LTVCohortRow, label string) []string {
-			row := []string{label, fmtUint(r.CohortSize), fmtUint(r.PayingUsers), fmtFloat2(r.PayRate)}
+			row := []string{label, fmtUint(r.CohortSize), fmtUint(r.PayingUsers), fmtFloat2(r.PayRate), fmtYuanFromCent(r.D0RevenueCent)}
 			for _, c := range r.Cells {
 				if c.Matured && c.LTVYuan != nil {
-					row = append(row, fmtFloat2(*c.LTVYuan))
+					row = append(row, fmtFloat2(*c.LTVYuan), fmtMul(c.Multiple))
 				} else {
-					row = append(row, "")
+					row = append(row, "", "")
 				}
 			}
 			totVal := ""
 			if r.Total.LTVYuan != nil {
 				totVal = fmtFloat2(*r.Total.LTVYuan)
 			}
-			row = append(row, totVal, fmtYuanFromCent(r.Total.RevenueCent))
+			row = append(row, totVal, fmtMul(r.Total.Multiple), fmtYuanFromCent(r.Total.RevenueCent))
 			return row
 		}
 		rows := make([][]string, 0, len(data.Rows)+1)
@@ -267,7 +285,51 @@ func (s *Service) BuildExportCSV(ctx context.Context, f Filter, p ExportParams) 
 			rows = append(rows, buildRow(r, r.CohortDate))
 		}
 		return ExportCSVSpec{
-			Filename: fmt.Sprintf("ltv_%s_g%d_%s_%s_%s.csv", p.CohortType, f.GameID, p.StartDate, p.EndDate, stamp),
+			Filename: fmt.Sprintf("ltv_%s_%s_g%d_%s_%s_%s.csv", p.CohortType, et, f.GameID, p.StartDate, p.EndDate, stamp),
+			Headers:  headers,
+			Rows:     rows,
+		}, nil
+
+	case ReportLTVPayBuckets:
+		et := normalizeOverviewEntityType(p.EntityType)
+		data, err := s.GetLTVByPayBucket(ctx, f, p.StartDate, p.EndDate, p.CohortType, et)
+		if err != nil {
+			return ExportCSVSpec{}, err
+		}
+		headers := []string{"D0付费区间", "分群规模", "人数占比(%)", "首日充值(元)"}
+		for _, d := range data.Horizons {
+			headers = append(headers, fmt.Sprintf("LTV%d(元)", d), fmt.Sprintf("LTV%d倍数", d))
+		}
+		headers = append(headers, "累计LTV(元)", "累计倍数", "累计充值(元)")
+		fmtMul := func(m *float64) string {
+			if m == nil {
+				return ""
+			}
+			return fmtFloat2(*m) + "x"
+		}
+		buildBucketRow := func(r LTVPayBucketRow) []string {
+			row := []string{r.BucketLabel, fmtUint(r.CohortSize), fmtFloat2(r.SharePct), fmtYuanFromCent(r.D0RevenueCent)}
+			for _, c := range r.Cells {
+				if c.Matured && c.LTVYuan != nil {
+					row = append(row, fmtFloat2(*c.LTVYuan), fmtMul(c.Multiple))
+				} else {
+					row = append(row, "", "")
+				}
+			}
+			totVal := ""
+			if r.Total.LTVYuan != nil {
+				totVal = fmtFloat2(*r.Total.LTVYuan)
+			}
+			row = append(row, totVal, fmtMul(r.Total.Multiple), fmtYuanFromCent(r.Total.RevenueCent))
+			return row
+		}
+		rows := make([][]string, 0, len(data.Rows)+1)
+		rows = append(rows, buildBucketRow(data.Summary))
+		for _, r := range data.Rows {
+			rows = append(rows, buildBucketRow(r))
+		}
+		return ExportCSVSpec{
+			Filename: fmt.Sprintf("ltv_pay_buckets_%s_%s_g%d_%s_%s_%s.csv", p.CohortType, et, f.GameID, p.StartDate, p.EndDate, stamp),
 			Headers:  headers,
 			Rows:     rows,
 		}, nil
