@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -39,32 +38,7 @@ func TestConcurrentNotifyClaims(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer first.ExecContext(context.Background(), "DROP TABLE IF EXISTS game_order")
-	schema, err := os.ReadFile(filepath.Join("..", "..", "..", "db", "incremental", "V0001__add_game_order.sql"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = first.ExecContext(ctx, string(schema)); err != nil {
-		t.Fatal(err)
-	}
-
-	for _, mig := range []string{
-		"V0025__config_center_order_identity.sql",
-		"V0041__game_order_identity_expand.sql",
-		"V0043__game_order_identity_drop_legacy.sql",
-	} {
-		migration, err := os.ReadFile(filepath.Join("..", "..", "..", "db", "incremental", mig))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err = first.ExecContext(ctx, string(migration)); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	if _, err = first.ExecContext(ctx, "ALTER TABLE game_order ADD COLUMN paid_amount BIGINT UNSIGNED DEFAULT NULL"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = first.ExecContext(ctx, "ALTER TABLE game_order DROP CHECK chk_order_notify, ADD CONSTRAINT chk_order_notify CHECK (notify_status IN (0,1,2,3,4))"); err != nil { t.Fatal(err) }
+	applyOrderTestSchema(t, ctx, dsn)
 	stores := []*OrderStore{NewOrderStore(first), NewOrderStore(second)}
 	// Concurrent inserts exercise the unique-key duplicate path on both stores.
 	roleID, origServerID, currServerID, openID := "role-1", "s1", "s2", "openid"
