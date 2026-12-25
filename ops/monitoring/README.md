@@ -8,10 +8,10 @@
 
 ### 首次启动
 
-将本目录整体复制到监控机的 `/data/middle-platform/monitoring`，包含隐藏文件。首次部署时执行以下命令。不要在已有 .env 的目录重新生成令牌。
+将 `ops/monitoring/` 下的所有文件（含隐藏文件）复制到监控机的 `/data/monitoring/`，确保 Compose 文件路径为 `/data/monitoring/docker-compose.yml`。首次部署时执行以下命令。不要在已有 .env 的目录重新生成令牌。
 
 ```bash
-cd /data/middle-platform/monitoring
+cd /data/monitoring
 docker compose version
 umask 077
 if [ ! -e .env ]; then
