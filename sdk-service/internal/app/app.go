@@ -131,7 +131,6 @@ func Run(configPath string) error {
 		slog.Warn("检测到已废弃的 eventArchive 配置段，已忽略，可安全从 YAML 移除")
 	}
 	var analyticsPub service.AnalyticsPublisher
-	var eventMetrics func() map[string]float64
 	if cfg.Analytics.Enabled {
 		analyticsCtx, finishAnalytics := context.WithTimeout(stopCtx, 15*time.Second)
 		ap, err := opsanalytics.NewAsync(analyticsCtx, cfg.Analytics)
@@ -146,7 +145,6 @@ func Run(configPath string) error {
 			ap.Shutdown(ctx)
 		}()
 		analyticsPub = ap
-		eventMetrics = ap.Metrics
 	}
 	outbound := &service.OutboundService{
 		Routes: routes, ServerEventRoutes: repository, Sender: publisher,
@@ -159,7 +157,7 @@ func Run(configPath string) error {
 	health.SetReady(true)
 	server := &http.Server{
 		Addr: cfg.Server.Address,
-		Handler: logging.HTTPMetrics(cfg.Log, db, eventMetrics, health.Middleware(api.RouterWithOptions(
+		Handler: logging.HTTP(cfg.Log, health.Middleware(api.RouterWithOptions(
 			checker, db, roleQuerier, serverQuerier, controller, outbound, outbound, routerOptions,
 		))),
 		ReadHeaderTimeout: 5 * time.Second,
@@ -168,13 +166,6 @@ func Run(configPath string) error {
 		IdleTimeout:       60 * time.Second,
 	}
 
-	metricsServer, metricsErr := logging.StartPrivateMetrics(server)
-	if metricsErr != nil {
-		return metricsErr
-	}
-	if metricsServer != nil {
-		defer metricsServer.Close()
-	}
 	errCh := make(chan error, 1)
 	go func() {
 		slog.Info("SDK Service 已启动", "address", cfg.Server.Address)

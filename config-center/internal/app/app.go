@@ -91,7 +91,7 @@ func Run(configPath string) error {
 	handler = health.Middleware(handler)
 	server := &http.Server{
 		Addr:              address,
-		Handler:           logging.HTTPMetrics(cfg.Log, db, nil, handler),
+		Handler:           logging.HTTP(cfg.Log, handler),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      60 * time.Second,
@@ -108,13 +108,6 @@ func Run(configPath string) error {
 		dispatcher.Run(workerCtx)
 	}()
 
-	metricsServer, metricsErr := logging.StartPrivateMetrics(server)
-	if metricsErr != nil {
-		return metricsErr
-	}
-	if metricsServer != nil {
-		defer metricsServer.Close()
-	}
 	errCh := make(chan error, 1)
 	go func() {
 		slog.Info("配置中心已启动", "address", address, "revision", revision)

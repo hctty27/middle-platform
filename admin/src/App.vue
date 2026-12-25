@@ -9,7 +9,6 @@ import { currentGameId, focusNodeId, games, gamesLoading, loadGames } from './ap
 import { gameMarketLabels } from './features/nodes/types'
 import NavIcon from './components/NavIcon.vue'
 import ConfigWorkspace from './ConfigWorkspace.vue'
-import SystemMonitor from './features/monitor/SystemMonitor.vue'
 import GameOverview from './features/dashboard/GameOverview.vue'
 import ChannelAppPage from './features/nodes/ChannelAppPage.vue'
 import SDKServicePage from './features/services/SDKServicePage.vue'
@@ -20,8 +19,8 @@ import SubscriberPage from './features/subscribers/SubscriberPage.vue'
 import OrderPage from './features/orders/OrderPage.vue'
 import PlatformSimulatorPage from './features/platform/PlatformSimulatorPage.vue'
 
-type Page = 'monitor' | 'overview' | 'nodes' | 'channel_apps' | 'sdk_node_config' | 'sdk_services' | 'event_catalog' | 'chat_monitor' | 'orders' | 'subscribers' | 'platform_simulator' | 'about'
-const pageSet: Page[] = ['monitor', 'overview', 'nodes', 'channel_apps', 'sdk_node_config', 'sdk_services', 'event_catalog', 'chat_monitor', 'orders', 'subscribers', 'platform_simulator', 'about']
+type Page = 'overview' | 'nodes' | 'channel_apps' | 'sdk_node_config' | 'sdk_services' | 'event_catalog' | 'chat_monitor' | 'orders' | 'subscribers' | 'platform_simulator' | 'about'
+const pageSet: Page[] = ['overview', 'nodes', 'channel_apps', 'sdk_node_config', 'sdk_services', 'event_catalog', 'chat_monitor', 'orders', 'subscribers', 'platform_simulator', 'about']
 const panelPages: Page[] = [
   'nodes', 'channel_apps', 'sdk_node_config', 'sdk_services', 'event_catalog', 'orders', 'subscribers'
 ]
@@ -29,7 +28,7 @@ const navigation = ref<Page>('overview')
 const sdkFocusNodeId = ref<number | null>(null)
 const sidebarCollapsed = ref(false)
 const titles: Record<Page, string> = {
-  monitor: '系统监控', overview: '工作台', nodes: '配置管理', channel_apps: '渠道应用', sdk_node_config: 'SDK 配置', sdk_services: '服务管理', event_catalog: '事件管理', chat_monitor: '聊天监控', orders: '订单管理',
+  overview: '工作台', nodes: '配置管理', channel_apps: '渠道应用', sdk_node_config: 'SDK 配置', sdk_services: '服务管理', event_catalog: '事件管理', chat_monitor: '聊天监控', orders: '订单管理',
   subscribers: '接入同步', platform_simulator: '发行平台模拟', about: '系统说明'
 }
 const currentTitle = computed(() => titles[navigation.value])
@@ -177,9 +176,6 @@ onUnmounted(() => {
           <span class="nav-symbol"><NavIcon name="platform_simulator" /></span><span v-if="!sidebarCollapsed">发行平台模拟</span>
         </button>
         <div v-if="!sidebarCollapsed" class="group-title">系统与文档</div>
-        <button class="nav-item" title="系统监控" :class="{ active: navigation === 'monitor' }" @click="navigate('monitor')">
-          <span class="nav-symbol"><NavIcon name="overview" /></span><span v-if="!sidebarCollapsed">系统监控</span>
-        </button>
         <button class="nav-item" title="系统说明" :class="{ active: navigation === 'about' }" @click="navigate('about')">
           <span class="nav-symbol"><NavIcon name="about" /></span><span v-if="!sidebarCollapsed">系统说明</span>
         </button>
@@ -205,7 +201,7 @@ onUnmounted(() => {
           <strong>{{ currentTitle }}</strong>
         </div>
         <div class="top-right">
-          <div v-if="navigation !== 'monitor'" class="topbar-game-group">
+          <div class="topbar-game-group">
             <span class="topbar-game-label">当前游戏</span>
             <el-select :model-value="currentGameId" @change="switchGame" :loading="gamesLoading" filterable placeholder="选择游戏"
                        class="topbar-game-switcher" name="admin-game-switcher" autocomplete="off">
@@ -219,7 +215,6 @@ onUnmounted(() => {
         </div>
       </header>
       <div class="page-content">
-        <SystemMonitor v-if="navigation === 'monitor'" />
         <GameOverview v-if="navigation === 'overview'" :game-id="currentGameId" @navigate="navigate" />
         <div v-show="navigation === 'nodes'" class="workspace-shell">
           <ConfigWorkspace :game-id="currentGameId" @changed="refreshAll" @open-sdk-config="openSDKConfig" />

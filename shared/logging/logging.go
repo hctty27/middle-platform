@@ -211,10 +211,6 @@ func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // HTTP 统一生成或校验 Request ID，记录状态码和耗时，捕获 panic；访问日志使用实际请求路径，不记录 URL 查询串或请求体。
 func HTTP(c Config, next http.Handler) http.Handler {
-	return httpLogged(c,next,nil)
-}
-
-func httpLogged(c Config, next http.Handler, metrics *httpMetrics) http.Handler {
 	threshold, _ := time.ParseDuration(c.SlowThreshold)
 	// HTTP 成功访问日志仅由 accessEnabled 控制，不在中间件中做采样。
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -241,7 +237,6 @@ func httpLogged(c Config, next http.Handler, metrics *httpMetrics) http.Handler 
 				writer.status = http.StatusOK
 			}
 			elapsed := time.Since(start)
-			if metrics != nil { metrics.observe(r.URL.Path, writer.status, elapsed) }
 			slow := elapsed >= threshold
 			if !c.AccessEnabled && writer.status < 400 && !slow {
 				return

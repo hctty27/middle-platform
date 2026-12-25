@@ -50,9 +50,8 @@ type journal struct {
 	file *os.File // writer only
 	seq uint64
 	offset int64 // reader only
-	used, pending, oldest atomic.Int64
+	used, pending atomic.Int64
 	errors, retries, recovered atomic.Uint64
-	lastAck atomic.Int64
 	broken atomic.Bool
 }
 
@@ -167,7 +166,7 @@ func (j *journal) restore(name string, tail bool) error {
 	if len(j.segments) == 0 { s.size = j.offset }
 	if s.size > info.Size() { return errCorrupt }
 	for s.size < info.Size() {
-		r, end, err := readFrame(f,s.size)
+		_, end, err := readFrame(f,s.size)
 		if err == io.EOF && tail {
 			// Only an incomplete, uncommitted suffix may be discarded.
 			if err := f.Truncate(s.size); err != nil { return err }
@@ -175,7 +174,7 @@ func (j *journal) restore(name string, tail bool) error {
 			break
 		}
 		if err != nil { return err }
-		if j.pending.Add(1) == 1 { j.oldest.Store(r.At) }
+		j.pending.Add(1)
 		j.recovered.Add(1)
 		s.size = end
 	}
@@ -266,7 +265,7 @@ func (j *journal) appendBatch(batch []request) error {
 	}
 	s.size += n
 	j.used.Add(n)
-	if j.pending.Add(int64(len(batch))) == int64(len(batch)) { j.oldest.Store(time.Now().UnixMilli()) }
+	j.pending.Add(int64(len(batch)))
 	j.signal()
 	return nil
 }
@@ -305,7 +304,7 @@ func (a *AsyncPublisher) sendLoop(ctx context.Context, cfg settings.Publisher, j
 			if s == nil { s, err = connect(ctx) }
 			if err == nil && s != nil && s.publish(ctx,job.item) == nil {
 				a.published.Add(1)
-				a.wal.lastAck.Store(time.Now().Unix())
+
 				job.done <- struct{}{}
 				break
 			}
@@ -327,7 +326,7 @@ func (j *journal) deliver(ctx context.Context, jobs chan<- delivery, s *segment,
 	for pos < end && n < j.cfg.BatchSize && pos-start < 1<<20 {
 		r, next, err := readFrame(f,pos)
 		if err != nil { return err }
-		if n == 0 { j.oldest.Store(r.At) }
+
 		select {
 		case jobs <- delivery{queuedItem{subject:r.Subject,eventID:r.ID,payload:r.Payload},done}:
 		case <-ctx.Done(): return ctx.Err()

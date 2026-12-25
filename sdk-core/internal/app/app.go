@@ -125,7 +125,7 @@ func Run(configPath string) error {
 	health.SetReady(true)
 	server := &http.Server{
 		Addr: cfg.Server.Address,
-		Handler: logging.HTTPMetrics(cfg.Log, db, nil, health.Middleware(
+		Handler: logging.HTTP(cfg.Log, health.Middleware(
 			api.RouterWithOptions(service.NewConfigService(publicReader), db, routerOptions, orders),
 		)),
 		ReadHeaderTimeout: 5 * time.Second,
@@ -134,13 +134,6 @@ func Run(configPath string) error {
 		IdleTimeout:       60 * time.Second,
 	}
 
-	metricsServer, metricsErr := logging.StartPrivateMetrics(server)
-	if metricsErr != nil {
-		return metricsErr
-	}
-	if metricsServer != nil {
-		defer metricsServer.Close()
-	}
 	errCh := make(chan error, 1)
 	go func() {
 		slog.Info("SDK Core 已启动", "address", cfg.Server.Address)

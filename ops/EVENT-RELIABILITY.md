@@ -1,0 +1,40 @@
+# 运营分析事件可靠性上线手册
+
+默认关闭 WAL。先在隔离测试环境验证，再逐实例上线。
+
+## 1. 先看数据口径
+
+- 采集范围仍由 shared/opsanalytics 定义。区服上报在分发给各渠道之前采集一次。发送重试仅向分析主题发布，不能调用发行平台，也不改变订单发货。
+- 同一次中台受理生成的 ID 随 WAL 和 Nats-Msg-Id 复用。投递语义为至少一次。客户端重新发起一次 HTTP 请求仍可能生成新 ID，不能把两次相同参数视作同一次业务事件。
+- 本地队列使用 Linux 本地持久化文件系统，单目录单进程。进程退出时只回收已确认段，最后一段保留到下一次轮换。检查点约每秒更新，异常退出可能重放最近已确认记录。落盘文件包含聊天正文，要求专用 0700 目录、受控磁盘和受限备份。
+- 平台转发优先。磁盘写满、损坏、队列满或等待超过 250ms 时，记录异常并继续原业务。超时的写入可能稍后成功。已损坏的完整记录会阻止恢复，先备份目录再介入，不能直接清目录。进程重启时仍要求 NATS 和 Stream 检查通过。主机或磁盘永久丢失时，尚未投递的本地事件无法自动恢复。
+
+## 2. 预发布检查与灰度顺序
+
+1. 记录现网同流量下的接口 P99、5xx、磁盘 fsync 延迟、事件接收率和入库速率。先发布新版，暂不开启 WAL。每台机器预留四个实例的完整磁盘预算、文件系统及日志空间。按峰值事件率 × 平均帧长度 × 预期故障秒数估算容量，默认每实例 5 GiB。
+2. 备份现有 SHOW CREATE TABLE ops_analytics.v_daily_activity 输出，核对 dwd_role_event 历史覆盖和时区。以原视图定义账号执行 db/clickhouse/ops_analytics_replay_safe.sql，使用 db/clickhouse/check_event_replay.sql 对账。新库已经在全量建表脚本中包含相同定义。登录次数、在线时长从去重明细实时重算，不删除旧物化表。原汇总底表仍可能多计，外部报表也应改读 v_daily_activity。若历史明细不完整，先补齐再切换。对有代表性的大盘、跨月留存和在线时长查询测试耗时、峰值内存与扫描行数。
+3. 记录 JetStream 的 ConsumerInfo、配置和积压。升级 analytics-service 时，它会校验过滤主题和显式 ACK，并将该 durable 的 broker MaxDeliver 更新为 -1。需 ConsumerInfo 和更新权限。应用仍按 nats.maxDeliver 转死信，只有 DLQ 写入确认后才 ACK 原消息，死信流满时会继续重试。检查消费和 DLQ 速率，按异常类别修复并人工核对后补发，禁止直接清空流。补发保留原事件 ID，检查去重窗口和重复统计。
+4. 发布各服务及 admin 前端。先在一台 sdk-service 启用 WAL，观察后再逐实例摘流、重启、验证 Ready。已有配置文件采用严格字段校验，先上支持 WAL 的二进制，再启用新字段。仓库 Supervisor 模板已设置 INSTANCE_ID，开启 WAL 后默认使用 `/data/middle-platform/data/<INSTANCE_ID>/wal`，如 /data/middle-platform/data/sdk-service-1/wal。进程需有目录创建权限。显式 SDK_ANALYTICS_WAL_DIR 优先于 YAML directory，两者都优先于自动目录。每个实例必须保持 ID 稳定、唯一，已有积压时不要改目录，不允许跨实例共用，禁止放到翻版时替换的发布目录。保留原有 analytics.url、stream、replicas 等。下列项合入原 analytics 段，发布超时仍在 analytics.publishTimeout。
+
+```yaml
+analytics:
+  enabled: true
+  publishTimeout: 500ms
+  wal:
+    enabled: true
+    maxBytes: 5368709120
+    segmentBytes: 67108864
+    syncInterval: 5ms
+    batchSize: 256
+  publisher:
+    workers: 4
+    retryInitial: 1s
+    retryMax: 30s
+```
+
+## 3. 验收与回滚
+
+- 在仓库根目录运行 go test -race ./sdk-service/internal/opsanalytics ./sdk-service/internal/settings ./shared/logging ./sdk-admin/internal/api ./analytics-service/internal/ingest。用 go test -run '^$' -bench BenchmarkWAL -benchtime=10s ./sdk-service/internal/opsanalytics 在目标磁盘实测。前端在 admin 目录执行 npm ci 和 npm run build。
+- 在隔离测试流中断开 NATS，确认本地积压增长、平台请求仍能完成。强制终止测试进程，恢复 NATS 后重启，按原 ID 核对补发并确认积压归零。用隔离目录的小容量上限测试拒绝与错误日志，禁止写满宿主磁盘。
+- 停止测试 ClickHouse，验证延迟重投、DLQ 及错误日志。重复写入一条登录和一条离线记录，核对指定日期的重算值。先在隔离环境执行 db/clickhouse/tests/test_replay.sql，确认日志无事件正文。
+- 回退时先摘流、等待 WAL 待确认数为零并正常停止，保留原目录及配置；积压未清时保持新版本排空。旧版本启动前移除新增的 wal、publisher 配置。若需恢复旧的 broker 上限，在停止新消费者后按变更前保存的 ConsumerInfo 处理。回滚查询代码后再还原旧视图。
