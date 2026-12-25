@@ -1,0 +1,29 @@
+name: Event reliability
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'sdk-service/**'
+      - 'sdk-admin/**'
+      - 'analytics-service/**'
+      - 'shared/**'
+      - 'ops/monitoring/**'
+      - '.github/workflows/event-reliability.yml'
+permissions:
+  contents: read
+jobs:
+  reliability:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.3'
+          cache-dependency-path: '**/go.sum'
+      - name: Build and test event producers, consumers and management APIs
+        run: |
+          set -eu
+          go build ./sdk-service/... ./analytics-service/... ./sdk-admin/...
+          go test -race -timeout=3m ./shared/logging ./sdk-service/internal/opsanalytics ./sdk-service/internal/settings ./analytics-service/internal/ingest ./sdk-admin/internal/api
+          go test -run '^$' -bench '^BenchmarkWAL$' -benchtime=2s ./sdk-service/internal/opsanalytics
