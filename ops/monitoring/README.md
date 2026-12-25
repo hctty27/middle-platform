@@ -2,6 +2,68 @@
 
 本目录是手工部署模板。先在测试环境执行，避免把测试消息、机器人或临时密钥放进正式环境。默认不启用 WAL，不对外开放指标采集。数据库脚本、监控组件和生产配置都不会由应用自动发布。
 
+## Linux 监控机快速部署
+
+业务进程继续由 Supervisor 管理。监控机使用 Docker Engine 与 Docker Compose V2，在 Linux host 网络运行。Prometheus、Alertmanager、飞书接收器分别只监听本机 9090、9093、9097。先确认端口空闲，不要同时启动原生版。Prometheus 和 Alertmanager 数据使用独立命名卷，默认保留 15 天，Prometheus 数据块上限 15GB，另给 WAL、临时文件和日志留空间。
+
+### 首次启动
+
+将本目录整体复制到监控机的 `/data/middle-platform/monitoring`，包含隐藏文件。首次部署时执行以下命令。不要在已有 .env 的目录重新生成令牌。
+
+```bash
+cd /data/middle-platform/monitoring
+docker compose version
+umask 077
+if [ ! -e .env ]; then
+  sed "s/^MP_METRICS_TOKEN=.*/MP_METRICS_TOKEN=$(openssl rand -hex 32)/" .env.example > .env
+fi
+chmod 600 .env
+vi .env
+```
+
+1. 在需要采集的 Go 进程环境中设置相同的 `MP_METRICS_TOKEN`。仅通过受限配置注入，避免打印到终端日志、提交到 Git 或传给前端。每台业务机按分组滚动更新，Supervisor 环境变量变化需要重新读取配置，普通 restart 不会自动加载新配置。
+2. 同机部署时，`MP_LOCAL_PORTS` 只保留实际运行的端口。SDK Admin 设置 `MP_PROMETHEUS_URL=http://127.0.0.1:9090`。监控机完全独立时把 `MP_LOCAL_PORTS=` 留空，并按下一节填写远端目标。每个采集实例都要有独立的地址和端口。
+3. 飞书可选。填写 `FEISHU_WEBHOOK` 和机器人启用签名时的 `FEISHU_SECRET`。地址留空时告警仍可在后台查看，Alertmanager 使用空接收器，不会实际发送。可选的本机 Node Exporter 按 .env.example 同时启用两个配置项，它使用宿主 PID 和只读根目录，默认关闭。
+
+```bash
+docker compose config -q
+docker compose up -d
+docker compose ps -a
+curl -fsS http://127.0.0.1:9090/-/ready
+curl -fsS http://127.0.0.1:9093/-/ready
+curl -fsS http://127.0.0.1:9097/health
+curl -fsSG http://127.0.0.1:9090/api/v1/query --data-urlencode 'query=up{job="middle-platform"}'
+```
+
+`configure` 为一次性配置生成任务，退出码 0 表示成功。正常运行的常驻服务应显示 healthy。等两个采集周期后逐项确认 up 为 1，再查看管理后台的系统监控。飞书健康检查仅检查本地进程，实际通知请用测试群验证。
+
+### 两台业务机和独立监控机
+
+例如监控机部署了单实例 analytics-service，两台业务机各有 2 / 2 / 4 / 1 个主服务实例。每台业务机按 [采集代理模板](metrics-nginx.conf.example) 配置 Nginx，替换内网 IP、域名、证书及来源白名单。只允许监控机访问 9443，使用证书与主机名匹配、容器信任的 HTTPS 域名。Go 服务仍只监听回环。按实际安装的服务收窄模板端口白名单。
+
+```dotenv
+MP_LOCAL_PORTS=8241
+MP_REMOTE_TARGETS="app1.example.com:9443=8201,8202,8211,8212,8221,8222,8223,8224,8231 app2.example.com:9443=8201,8202,8211,8212,8221,8222,8223,8224,8231"
+```
+
+远端采集 URL 如 `https://app1.example.com:9443/metrics/8221`，实例标签为 `app1.example.com:8221`。不要使用负载均衡域名轮询多个实例，避免不同进程计数混在一起。
+
+当 SDK Admin 在远端时，在监控机按 [查询代理模板](query-nginx.conf.example) 单独配置 HTTPS 9444，替换模板中的占位令牌，只放行业务机内网来源。各 SDK Admin 配置 `MP_PROMETHEUS_URL=https://monitor.example.com:9444` 和单独的 `MP_PROMETHEUS_TOKEN`。查询令牌不要复用采集令牌。仅授权可信管理服务访问查询代理，不能开放到公网。两套 Nginx 配置均需先 nginx -t 再平滑 reload。
+
+### 升级和排障
+
+Compose 由 configure.py 生成 Prometheus 配置，独立安装使用的 prometheus.yml 不参与生成。告警规则与独立安装共用 middle-platform.rules.yml。修改 .env、规则或镜像后按下列步骤更新，保留命名卷。普通 restart 不会重新加载 .env。
+
+```bash
+docker compose config -q
+docker compose up -d --build --force-recreate
+docker compose logs --tail=80 configure prometheus alertmanager feishu
+docker compose exec -T prometheus promtool check config /generated/prometheus.yml
+docker compose exec -T alertmanager amtool check-config /generated/alertmanager.yml
+```
+
+恢复旧配置和镜像版本后重新创建即可回退。停止服务使用 `docker compose down`，不要加 `-v`，否则会删除历史监控数据。不要在正式服运行 compose-smoke.sh，它只供一次性 GitHub Runner 使用。
+
 ## 1. 先看数据口径
 
 - 采集范围仍由 shared/opsanalytics 定义。区服上报在分发给各渠道之前采集一次。发送重试仅向分析主题发布，不能调用发行平台，也不改变订单发货。
@@ -15,7 +77,7 @@
 1. 记录现网同流量下的接口 P99、5xx、磁盘 fsync 延迟、事件接收率和入库速率。先仅启用指标，不开启 WAL。每台机器预留四个实例的完整磁盘预算、文件系统及日志空间。按峰值事件率 × 平均帧长度 × 预期故障秒数估算容量，默认每实例 5 GiB。
 2. 备份现有 SHOW CREATE TABLE ops_analytics.v_daily_activity 输出，核对 dwd_role_event 历史覆盖和时区。以原视图定义账号执行 db/clickhouse/ops_analytics_replay_safe.sql，使用 db/clickhouse/check_event_replay.sql 对账。新库已经在全量建表脚本中包含相同定义。登录次数、在线时长从去重明细实时重算，不删除旧物化表。原汇总底表仍可能多计，外部报表也应改读 v_daily_activity。若历史明细不完整，先补齐再切换。对有代表性的大盘、跨月留存和在线时长查询测试耗时、峰值内存与扫描行数。
 3. 记录 JetStream 的 ConsumerInfo、配置和积压。升级 analytics-service 时，它会校验过滤主题和显式 ACK，并将该 durable 的 broker MaxDeliver 更新为 -1。需 ConsumerInfo 和更新权限。应用仍按 nats.maxDeliver 转死信，只有 DLQ 写入确认后才 ACK 原消息，死信流满时会继续重试。检查消费和 DLQ 速率，按异常类别修复并人工核对后补发，禁止直接清空流。补发保留原事件 ID，检查去重窗口和重复统计。
-4. 发布各服务及 admin 前端。先在一台 sdk-service 启用 WAL，观察后再逐实例摘流、重启、验证 Ready。已有配置文件采用严格字段校验，先上支持 WAL 的二进制，再启用新字段。按实例设置 SDK_ANALYTICS_WAL_DIR，如 /data/middle-platform/data/sdk-service-1/wal，不允许跨实例共用，禁止放到翻版时替换的发布目录。保留原有 analytics.url、stream、replicas 等。下列项合入原 analytics 段，发布超时仍在 analytics.publishTimeout。
+4. 发布各服务及 admin 前端。先在一台 sdk-service 启用 WAL，观察后再逐实例摘流、重启、验证 Ready。已有配置文件采用严格字段校验，先上支持 WAL 的二进制，再启用新字段。仓库 Supervisor 模板已设置 INSTANCE_ID，开启 WAL 后默认使用 `/data/middle-platform/data/<INSTANCE_ID>/wal`，如 /data/middle-platform/data/sdk-service-1/wal。进程需有目录创建权限。显式 SDK_ANALYTICS_WAL_DIR 优先于 YAML directory，两者都优先于自动目录。每个实例必须保持 ID 稳定、唯一，已有积压时不要改目录，不允许跨实例共用，禁止放到翻版时替换的发布目录。保留原有 analytics.url、stream、replicas 等。下列项合入原 analytics 段，发布超时仍在 analytics.publishTimeout。
 
 ```yaml
 analytics:
@@ -33,7 +95,7 @@ analytics:
     retryMax: 30s
 ```
 
-## 3. 采集、展示、通知
+## 3. 非 Compose 部署的采集、展示、通知
 
 1. 各 Go 服务配置 MP_METRICS_TOKEN，随机令牌至少 32 字节。Prometheus 对应 credentials_file 中只放令牌正文，限制文件权限。通过内网 GET /metrics 携带 Bearer 认证，公网 Nginx 不开放此路径。跨机采集使用受保护的网络和 TLS。按实际安装情况填写 prometheus.yml 的地址和服务标签，对未部署的实例移除目标。
 2. 将本目录 prometheus.yml 和 middle-platform.rules.yml 合并到监控机配置，确认相对路径和凭据文件可读。将 alertmanager.yml 合入 Alertmanager，启动前分别运行 promtool check config、promtool check rules 和 amtool check-config。仅在对应服务正常采集后启用通知。可选的主机和数据库 exporter 目标已放在注释中，未启用时页面展示应用连接池和消费端指标。

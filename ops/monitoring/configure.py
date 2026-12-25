@@ -23,10 +23,10 @@ def config(env):
         if not 1 <= int(host.split(":")[1]) <= 65535:
             raise ValueError("invalid metrics port")
         for port in ports.split(","):
-            if port not in SERVICES or (host, port) in seen:
+            name = host.split(":")[0].lower() + ":" + port
+            if port not in SERVICES or name in seen:
                 raise ValueError("unknown or duplicated service port")
-            seen.add((host, port))
-            name = host.split(":")[0] + ":" + port
+            seen.add(name)
             targets.append({
                 "targets": [host if remote else name],
                 "labels": {
