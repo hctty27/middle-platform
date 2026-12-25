@@ -24,7 +24,7 @@ jobs:
       - name: Build and test event producers, consumers and management APIs
         run: |
           set -eu
-          go build ./sdk-service/... ./analytics-service/... ./sdk-admin/...
+          go build ./config-center/... ./config-center-access/... ./sdk-core/... ./sdk-service/... ./analytics-service/... ./sdk-admin/...
           go test -race -timeout=3m ./shared/logging ./sdk-service/internal/opsanalytics ./sdk-service/internal/settings ./analytics-service/internal/ingest ./sdk-admin/internal/api
           go test -run '^$' -bench '^BenchmarkWAL$' -benchtime=2s ./sdk-service/internal/opsanalytics
   monitoring:

@@ -16,6 +16,7 @@ services:
     environment:
       MP_METRICS_TOKEN: ${MP_METRICS_TOKEN:?Set MP_METRICS_TOKEN in .env}
       MP_LOCAL_PORTS: ${MP_LOCAL_PORTS-8201,8202,8211,8212,8221,8222,8223,8224,8231,8241}
+      MP_DIRECT_TARGETS: ${MP_DIRECT_TARGETS:-}
       MP_REMOTE_TARGETS: ${MP_REMOTE_TARGETS:-}
       MP_NODE_TARGETS: ${MP_NODE_TARGETS:-}
       FEISHU_WEBHOOK: ${FEISHU_WEBHOOK:-}
@@ -41,6 +42,7 @@ services:
     volumes:
       - config:/generated:ro
       - metrics:/prometheus
+      - ./trust:/trust:ro
     healthcheck:
       test: ["CMD", "/bin/promtool", "check", "ready", "--url=http://127.0.0.1:9090"]
       interval: 15s

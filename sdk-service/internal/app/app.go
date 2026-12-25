@@ -168,6 +168,13 @@ func Run(configPath string) error {
 		IdleTimeout:       60 * time.Second,
 	}
 
+	metricsServer, metricsErr := logging.StartPrivateMetrics(server)
+	if metricsErr != nil {
+		return metricsErr
+	}
+	if metricsServer != nil {
+		defer metricsServer.Close()
+	}
 	errCh := make(chan error, 1)
 	go func() {
 		slog.Info("SDK Service 已启动", "address", cfg.Server.Address)
