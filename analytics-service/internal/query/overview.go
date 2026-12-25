@@ -525,7 +525,7 @@ func (s *Service) queryActivityByDate(ctx context.Context, f Filter, startDate, 
 				max(has_create) AS has_create_m,
 				max(has_effective_create) AS has_eff,
 				sum(online_duration_sec) AS dur_sec
-			FROM %s.dwd_user_daily_activity
+			FROM %s.v_daily_activity
 			WHERE %s
 			GROUP BY env, stat_date, original_server_id, open_id
 		) a
@@ -604,7 +604,7 @@ func (s *Service) queryRoleActivityByDate(ctx context.Context, f Filter, startDa
 				max(toUInt8(event_type = 'role_create')) AS has_create_m,
 				max(toUInt8(event_type = 'role_create_effective')) AS has_eff,
 				sum(toUInt64(online_duration_sec)) AS dur_sec
-			FROM %s.dwd_role_event
+			FROM %s.dwd_role_event FINAL
 			WHERE %s
 			GROUP BY env, stat_date, original_server_id, open_id, role_id
 		) a
@@ -726,7 +726,7 @@ func (s *Service) queryNewRolesByDate(ctx context.Context, f Filter, startDate, 
 
 	sqlText := fmt.Sprintf(`
 		SELECT %s AS d, toUInt64(uniqExactIf(role_id, role_id != '')) AS cnt
-		FROM %s.dwd_role_event
+		FROM %s.dwd_role_event FINAL
 		WHERE %s
 		%s`, bucketExpr, s.ch.Database(), strings.Join(clauses, " AND "), groupBy)
 
@@ -976,7 +976,7 @@ func (s *Service) queryNewRegShortRetention(ctx context.Context, f Filter, start
 				open_id,
 				stat_date,
 				sum(online_duration_sec) AS d0_sec
-			FROM %s.dwd_user_daily_activity
+			FROM %s.v_daily_activity
 			WHERE %s
 			GROUP BY env, open_id, stat_date
 		) a ON fs.env = a.env AND fs.open_id = a.open_id AND fs.reg_date = a.stat_date
@@ -1041,7 +1041,7 @@ func (s *Service) queryRoleShortRetention(ctx context.Context, f Filter, startDa
 				env,
 				role_id,
 				toDate(min(event_time)) AS reg_date
-			FROM %s.dwd_role_event
+			FROM %s.dwd_role_event FINAL
 			WHERE %s
 			GROUP BY env, role_id
 		) fs
@@ -1051,7 +1051,7 @@ func (s *Service) queryRoleShortRetention(ctx context.Context, f Filter, startDa
 				role_id,
 				toDate(event_time) AS stat_date,
 				sum(toUInt64(online_duration_sec)) AS d0_sec
-			FROM %s.dwd_role_event
+			FROM %s.dwd_role_event FINAL
 			WHERE %s
 			GROUP BY env, role_id, stat_date
 		) a ON fs.env = a.env AND fs.role_id = a.role_id AND fs.reg_date = a.stat_date

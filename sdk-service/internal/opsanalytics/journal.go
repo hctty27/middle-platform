@@ -58,6 +58,7 @@ type journal struct {
 
 const headerSize = 12
 var errCorrupt = errors.New("事件 WAL 记录损坏")
+var errWALTimeout = errors.New("WAL 持久化确认超时，结果未知")
 
 func frame(item queuedItem) ([]byte, error) {
 	b, err := json.Marshal(record{item.subject, item.eventID, item.payload, time.Now().UnixMilli()})
@@ -89,6 +90,11 @@ func readFrame(f *os.File, off int64) (record, int64, error) {
 func openJournal(cfg settings.Analytics) (*journal, error) {
 	w := cfg.WAL
 	if err := os.MkdirAll(w.Directory, 0700); err != nil { return nil, err }
+	parent, err := os.Open(filepath.Dir(w.Directory))
+	if err != nil { return nil, err }
+	err = parent.Sync()
+	parent.Close()
+	if err != nil { return nil, err }
 	dir, err := os.Open(w.Directory)
 	if err != nil { return nil, err }
 	ok := false
@@ -113,6 +119,11 @@ func openJournal(cfg settings.Analytics) (*journal, error) {
 	meta := filepath.Join(w.Directory, "stream")
 	prev, err := os.ReadFile(meta)
 	if err != nil && !os.IsNotExist(err) { return nil, err }
+	if len(names) == 0 {
+		// If an operator moved a drained queue, a stale checkpoint must
+		// never skip the beginning of a new sequence.
+		if err := os.Remove(filepath.Join(w.Directory,"cursor")); err != nil && !os.IsNotExist(err) { return nil,err }
+	}
 	if string(prev) != key {
 		if len(names) != 0 { return nil, errors.New("积压 WAL 与运营分析流不匹配") }
 		if err := j.replace("stream", key); err != nil { return nil, err }
@@ -184,7 +195,7 @@ func (j *journal) submit(item queuedItem) error {
 	select {
 	case err := <-req.done: return err
 	case <-time.After(250*time.Millisecond):
-		return errors.New("WAL 持久化确认超时，结果未知")
+		return errWALTimeout
 	}
 }
 

@@ -48,6 +48,7 @@ type NATSConsumer struct {
 	js            nats.JetStreamContext
 	sub           *nats.Subscription
 
+	ackErrors, dlqErrors, confirmed atomic.Uint64
 	healthy             atomic.Bool
 	received            atomic.Uint64
 	roleWritten         atomic.Uint64
@@ -72,7 +73,7 @@ func NewNATSConsumer(cfg settings.NATS, writer AnalyticsWriter) *NATSConsumer {
 func (c *NATSConsumer) Stats() NATSStats {
 	st := NATSStats{
 		Enabled:             c.cfg.Enabled,
-		Healthy:             c.healthy.Load(),
+		Healthy:             c.healthy.Load() && (!c.cfg.Enabled || (c.conn != nil && c.conn.IsConnected())),
 		Received:            c.received.Load(),
 		RoleWritten:         c.roleWritten.Load(),
 		ServerOnlineWritten: c.serverOnlineWritten.Load(),
@@ -147,19 +148,35 @@ func (c *NATSConsumer) Init(ctx context.Context) error {
 		conn.Close()
 		return fmt.Errorf("检查死信 Stream %s 失败: %w", c.cfg.DLQStream, err)
 	}
-	if _, err := js.AddConsumer(c.cfg.Stream, &nats.ConsumerConfig{
-		Durable:       c.cfg.Durable,
-		AckPolicy:     nats.AckExplicitPolicy,
-		AckWait:       ackWait,
-		MaxDeliver:    c.cfg.MaxDeliver,
-		MaxAckPending: 20_000,
-		FilterSubject: filter,
-		ReplayPolicy:  nats.ReplayInstantPolicy,
-	}, nats.Context(ctx)); err != nil && !errors.Is(err, nats.ErrConsumerNameAlreadyInUse) {
-		// Allow existing durable consumer with matching name.
-		if _, infoErr := js.ConsumerInfo(c.cfg.Stream, c.cfg.Durable, nats.Context(ctx)); infoErr != nil {
+	// The application moves poison records to DLQ after cfg.MaxDeliver.
+	// Leave delivery unlimited at the broker so a failed DLQ publish on the
+	// last attempt cannot strand an unacknowledged work-queue message.
+	info, err := js.ConsumerInfo(c.cfg.Stream, c.cfg.Durable, nats.Context(ctx))
+	if errors.Is(err, nats.ErrConsumerNotFound) {
+		info, err = js.AddConsumer(c.cfg.Stream, &nats.ConsumerConfig{
+			Durable:       c.cfg.Durable,
+			AckPolicy:     nats.AckExplicitPolicy,
+			AckWait:       ackWait,
+			MaxDeliver:    -1,
+			MaxAckPending: 20_000,
+			FilterSubject: filter,
+			ReplayPolicy:  nats.ReplayInstantPolicy,
+		}, nats.Context(ctx))
+	}
+	if err != nil || info == nil {
+		conn.Close()
+		return fmt.Errorf("检查运营分析消费者 %s 失败: %w", c.cfg.Durable, err)
+	}
+	current := info.Config
+	if current.FilterSubject != filter || current.AckPolicy != nats.AckExplicitPolicy || current.DeliverSubject != "" {
+		conn.Close()
+		return errors.New("运营分析消费者的订阅范围或确认模式不匹配")
+	}
+	if current.MaxDeliver != -1 {
+		current.MaxDeliver = -1
+		if _, err := js.UpdateConsumer(c.cfg.Stream, &current, nats.Context(ctx)); err != nil {
 			conn.Close()
-			return fmt.Errorf("创建 Pull Consumer %s 失败: %w", c.cfg.Durable, err)
+			return fmt.Errorf("更新消费者重投上限失败，请核对 JetStream 管理权限: %w", err)
 		}
 	}
 	sub, err := js.PullSubscribe(filter, c.cfg.Durable, nats.Bind(c.cfg.Stream, c.cfg.Durable))
@@ -403,7 +420,7 @@ func (c *NATSConsumer) flushGroup(ctx context.Context, kind string, count int, w
 	}
 	counter.Add(uint64(count))
 	for _, m := range msgs {
-		_ = m.AckSync()
+		if err := m.AckSync(); err != nil { c.ackErrors.Add(1) } else { c.confirmed.Add(1) }
 	}
 }
 
@@ -421,10 +438,11 @@ func (c *NATSConsumer) sendToDLQAndAck(ctx context.Context, m *nats.Msg, reason,
 	_, err := c.js.PublishMsg(dlqMsg, nats.Context(pCtx))
 	cancel()
 	if err != nil {
+		c.dlqErrors.Add(1)
 		slog.Warn("写入运营分析死信队列失败，保留原消息重试", "reason", reason, "error", err.Error())
 		_ = m.NakWithDelay(5 * time.Second)
 		return
 	}
 	c.dlqCount.Add(1)
-	_ = m.AckSync()
+	if err := m.AckSync(); err != nil { c.ackErrors.Add(1) }
 }

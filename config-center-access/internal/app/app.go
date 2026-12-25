@@ -76,7 +76,7 @@ func Run(configPath string) error {
 	health.SetReady(true)
 	server := &http.Server{
 		Addr:              cfg.Address,
-		Handler:           logging.HTTP(cfg.Log, health.Middleware(api.Router(replica, trigger, cfg.SubscriberCode, cfg.SubscriberSecret))),
+		Handler:           logging.HTTPMetrics(cfg.Log, db, nil, health.Middleware(api.Router(replica, trigger, cfg.SubscriberCode, cfg.SubscriberSecret))),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

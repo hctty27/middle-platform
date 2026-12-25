@@ -125,7 +125,7 @@ func Run(configPath string) error {
 	health.SetReady(true)
 	server := &http.Server{
 		Addr: cfg.Server.Address,
-		Handler: logging.HTTP(cfg.Log, health.Middleware(
+		Handler: logging.HTTPMetrics(cfg.Log, db, nil, health.Middleware(
 			api.RouterWithOptions(service.NewConfigService(publicReader), db, routerOptions, orders),
 		)),
 		ReadHeaderTimeout: 5 * time.Second,
