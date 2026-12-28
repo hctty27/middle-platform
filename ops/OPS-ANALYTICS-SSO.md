@@ -21,13 +21,13 @@
 ## 2. 数据库和服务
 
 1. 在独立的 **MySQL `ops_analytics`** 上执行 [全量幂等建表脚本](../db/full/ops_analytics.sql)。新旧库均用同一个文件，发布包对应 `sql/full/ops_analytics.sql`，不走 `config_center` 的版本序列。新增 `analytics_user`、`analytics_user_game`、`analytics_auth_session`、`analytics_sso_event`、`analytics_auth_audit`，不覆盖原有数据。服务账号需该库的 SELECT、INSERT、UPDATE、DELETE。
-2. 按 [原升级流程](OPS-ANALYTICS-UPGRADE.md) 先发布新版前后端并保留运行时配置。后端 [示例](../analytics-service/configs/config.yaml) 可与旧 YAML 兼容。通过服务进程的受限环境注入以下变量，**不要写进前端、仓库、启动命令或日志**。Supervisor 需要确保实际子进程能读取更新的环境。
+2. 按 [原升级流程](OPS-ANALYTICS-UPGRADE.md) 先发布新版前后端并保留运行时配置。后端 [示例](../analytics-service/configs/config.yaml) 可与旧 YAML 兼容。优先通过服务进程的受限环境注入凭据，并确保 Supervisor 子进程能读取。也可在服务器 `/data/middle-platform/config/analytics-service.yaml` 的 `auth.sso` 下填写带引号的 `appSecret`，限制文件和备份仅服务账号及必要运维人员可读。**不要将密钥写进前端、仓库、启动命令或日志**。旧版后端不识别 `appSecret`，回退到旧版前须删除该字段并按原方式注入密钥。
 
 | 环境变量 | 配置 |
 | --- | --- |
 | `ANALYTICS_DB_DSN` | 独立分析库，或在 `analyticsDb.dsn` 配置；SSO 不允许回退到业务配置库 |
 | `ANALYTICS_AUTH_MODE` | `sso`，也可改后端 `auth.mode`；环境变量优先 |
-| `ANALYTICS_SSO_APP_SECRET` | 必填，仅由服务端环境注入签名密钥 |
+| `ANALYTICS_SSO_APP_SECRET` | 签名密钥必填。非空环境变量优先；未设置、为空或仅含空白时读取 `auth.sso.appSecret`，两处都没有有效值则拒绝启动 |
 | `ANALYTICS_SSO_APP_CODE` | 可选，默认 `ops-analytics` |
 | `ANALYTICS_SSO_BOOTSTRAP_ADMIN_IDS` | 首次启用时必须提供尚未注册的管理员数字 ID，多个用英文逗号分隔；也可用 `auth.sso.bootstrapAdminIds` 数组 |
 | `ANALYTICS_SSO_LOGIN_URL` | 可选，平台提供的主动登录地址，留空使用门户 |

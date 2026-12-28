@@ -15,7 +15,7 @@ type SSO struct {
 	BaseURL           string        `yaml:"baseUrl"`
 	LoginURL          string        `yaml:"loginUrl"`
 	AppCode           string        `yaml:"appCode"`
-	AppSecret         string        `yaml:"-"`
+	AppSecret         string        `yaml:"appSecret" json:"-"`
 	BootstrapAdminIDs []int64       `yaml:"bootstrapAdminIds"`
 	RequestTimeout    time.Duration `yaml:"requestTimeout"`
 	Expire            time.Duration `yaml:"expire"`
@@ -28,7 +28,9 @@ func defaultSSO() SSO {
 
 func (s *SSO) applyEnv() error {
 	bootstrap.OverrideString("ANALYTICS_SSO_APP_CODE", &s.AppCode)
-	bootstrap.OverrideString("ANALYTICS_SSO_APP_SECRET", &s.AppSecret)
+	if secret := os.Getenv("ANALYTICS_SSO_APP_SECRET"); strings.TrimSpace(secret) != "" {
+		s.AppSecret = secret
+	}
 	bootstrap.OverrideString("ANALYTICS_SSO_LOGIN_URL", &s.LoginURL)
 	if raw, ok := os.LookupEnv("ANALYTICS_SSO_BOOTSTRAP_ADMIN_IDS"); ok {
 		s.BootstrapAdminIDs = nil
@@ -47,8 +49,11 @@ func (s *SSO) applyEnv() error {
 }
 
 func (s SSO) validate() error {
-	if strings.TrimSpace(s.AppCode) == "" || strings.TrimSpace(s.AppSecret) == "" {
-		return errors.New("SSO 需要 appCode 和环境变量 ANALYTICS_SSO_APP_SECRET")
+	if strings.TrimSpace(s.AppCode) == "" {
+		return errors.New("SSO 需要配置 auth.sso.appCode")
+	}
+	if strings.TrimSpace(s.AppSecret) == "" {
+		return errors.New("SSO 需要配置 auth.sso.appSecret 或环境变量 ANALYTICS_SSO_APP_SECRET")
 	}
 	base, err := url.Parse(s.BaseURL)
 	if err != nil || base.Scheme != "https" || base.Hostname() == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {

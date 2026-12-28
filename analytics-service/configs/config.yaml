@@ -1,5 +1,5 @@
 # Copy to /data/middle-platform/config/analytics-service.yaml.
-# 真实凭据请通过环境变量注入，严禁提交至仓库。
+# 真实凭据优先通过环境变量注入，严禁提交至仓库。
 server:
   address: "127.0.0.1:8241"
 
@@ -47,12 +47,13 @@ orderSync:
   reconcileLookback: "24h"
 
 auth:
-  # hmac 和 sso 互斥。启用 sso 前初始化运营分析库，通过 ANALYTICS_SSO_APP_SECRET 注入密钥。
+  # hmac 和 sso 互斥。启用 sso 前初始化运营分析库。
   mode: "hmac"
   adminSecret: ""
   sso:
     baseUrl: "https://sso.szjtnet.com"
     appCode: "ops-analytics"
+    appSecret: ""  # 仅在服务器受限配置文件中填写；非空 ANALYTICS_SSO_APP_SECRET 优先
     loginUrl: ""  # 留空跳转 SSO 门户；主动登录 URL 可用 {STATE} 占位
     bootstrapAdminIds: []  # 仅在首次创建用户时生效，使用 SSO 的数字 id
     requestTimeout: "5s"
