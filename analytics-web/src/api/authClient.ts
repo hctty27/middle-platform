@@ -1,0 +1,47 @@
+import axios from 'axios'
+import { apiClient, unwrap } from './client'
+import { authMode, clearAuth, currentUser, ssoState, type Role, type User } from '../auth/authStore'
+
+export interface AuditLog {
+  id: number
+  actor: string
+  action: string
+  target_sso_id: number
+  detail: string
+  created_at: string
+}
+
+export async function checkSession(callback?: string | null) {
+  if (authMode() !== 'sso') return
+  currentUser.value = null
+  if (callback === 'denied' || callback === 'failed') {
+    ssoState.value = callback
+    return
+  }
+  ssoState.value = 'checking'
+  try {
+    const user = await unwrap<User>(apiClient.get('/v1/auth/me'))
+    if (!user?.sso_user_id) throw new Error('无效的登录信息')
+    currentUser.value = user
+    if (user.sso_status !== 'normal' || user.status === 'disabled') ssoState.value = 'denied'
+    else if (user.status === 'pending') ssoState.value = 'pending'
+    else ssoState.value = user.status === 'active' && user.role && user.permissions?.includes('dashboard.read') ? 'active' : 'denied'
+  } catch (error) {
+    const status = axios.isAxiosError(error) ? error.response?.status : undefined
+    ssoState.value = status === 401 ? 'anonymous' : status === 403 ? 'denied' : 'failed'
+  }
+}
+
+export async function logout() {
+  if (authMode() === 'sso') await unwrap(apiClient.post('/v1/auth/logout'))
+  clearAuth()
+}
+
+export const userApi = {
+  list: () => unwrap<{ users: User[] }>(apiClient.get('/v1/users')),
+  audits: () => unwrap<{ logs: AuditLog[] }>(apiClient.get('/v1/auth/audits')),
+  permissions: (id: number, payload: { role: Role; all_games: boolean; allowed_game_ids: number[] }) =>
+    unwrap(apiClient.put(`/v1/users/${id}/permissions`, payload)),
+  status: (id: number, status: 'active' | 'disabled') => unwrap(apiClient.put(`/v1/users/${id}/status`, { status })),
+  revoke: (id: number) => unwrap(apiClient.post(`/v1/users/${id}/revoke`))
+}

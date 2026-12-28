@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"hitall.com/middle-platform/analytics-service/internal/auth"
 	"hitall.com/middle-platform/analytics-service/internal/mcpserver"
 	"hitall.com/middle-platform/analytics-service/internal/monitor"
 	"hitall.com/middle-platform/analytics-service/internal/query"
@@ -37,6 +39,40 @@ func readJSONBody(r *http.Request, maxBytes int64, dst any) error {
 		return fmt.Errorf("JSON 参数格式不合法")
 	}
 	return nil
+}
+
+func monitorListScope(r *http.Request) (monitor.GameScope, error) {
+	p := principalFrom(r)
+	raw := strings.TrimSpace(r.URL.Query().Get("game_id"))
+	if raw != "" {
+		gameID, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil && p.User != nil {
+			return monitor.GameScope{}, fmt.Errorf("%w: 无效的游戏 ID", query.ErrBadRequest)
+		}
+		if err := query.CheckGameAccess(p, gameID); err != nil {
+			return monitor.GameScope{}, err
+		}
+		if gameID > 0 {
+			return monitor.GameScope{IDs: []int64{gameID}}, nil
+		}
+	}
+	// 不传 game_id 时仍在 SQL 分页前限定游戏；SSO 空授权不能解释成全部。
+	all := len(p.AllowedGameIDs) == 0
+	if p.User != nil {
+		all = p.User.AllGames
+		if !all && len(p.AllowedGameIDs) == 0 {
+			return monitor.GameScope{}, query.ErrForbidden
+		}
+	}
+	return monitor.GameScope{All: all, IDs: p.AllowedGameIDs}, nil
+}
+
+func authorizedRuleGame(r *http.Request, store *monitor.Store, id uint64) (int64, error) {
+	gameID, err := store.RuleGameID(r.Context(), id)
+	if err != nil {
+		return 0, err
+	}
+	return gameID, query.CheckGameAccess(principalFrom(r), gameID)
 }
 
 func registerMCPMonitorRoutes(mux *http.ServeMux, status StatusProvider) {
@@ -204,6 +240,14 @@ func registerMCPMonitorRoutes(mux *http.ServeMux, status StatusProvider) {
 			writeMCPMonitorErr(w, r, err)
 			return
 		}
+		if user := principalFrom(r).User; user != nil && user.Role != auth.SuperAdmin {
+			options := make([]map[string]any, 0, len(chs))
+			for _, c := range chs {
+				options = append(options, map[string]any{"id": c.ID, "name": c.Name, "enabled": c.Enabled})
+			}
+			writeOK(w, map[string]any{"channels": options})
+			return
+		}
 		masked := make([]monitor.NotifyChannel, 0, len(chs))
 		for _, c := range chs {
 			masked = append(masked, monitor.MaskChannel(c))
@@ -321,7 +365,7 @@ func registerMCPMonitorRoutes(mux *http.ServeMux, status StatusProvider) {
 			return
 		}
 		if err := status.Monitor.TestChannel(r.Context(), id); err != nil {
-			writeJSON(w, http.StatusBadGateway, apiResponse{Code: http.StatusBadGateway, Message: "飞书测试推送失败: " + err.Error()})
+			writeJSON(w, http.StatusBadGateway, apiResponse{Code: http.StatusBadGateway, Message: "飞书测试推送失败"})
 			return
 		}
 		writeOK(w, map[string]any{"sent": true})
@@ -346,18 +390,20 @@ func registerMCPMonitorRoutes(mux *http.ServeMux, status StatusProvider) {
 			writeMCPMonitorErr(w, r, monitor.ErrMonitorNotInitialized)
 			return
 		}
-		gameID, _ := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("game_id")), 10, 64)
-		if gameID > 0 {
-			if err := query.CheckGameAccess(principalFrom(r), gameID); err != nil {
-				writeErr(w, r, err)
-				return
-			}
+		scope, err := monitorListScope(r)
+		if err != nil {
+			writeErr(w, r, err)
+			return
 		}
-		rules, err := status.MonitorStore.ListRules(r.Context(), gameID, false)
+		rules, err := status.MonitorStore.ListRulesInScope(r.Context(), scope, false)
 		if err != nil {
 			writeMCPMonitorErr(w, r, err)
 			return
 		}
+		p := principalFrom(r)
+		rules = slices.DeleteFunc(rules, func(rule monitor.MonitorRule) bool {
+			return query.CheckGameAccess(p, rule.GameID) != nil
+		})
 		writeOK(w, map[string]any{"rules": rules})
 	})
 
@@ -433,6 +479,15 @@ func registerMCPMonitorRoutes(mux *http.ServeMux, status StatusProvider) {
 			writeErr(w, r, err)
 			return
 		}
+		gameID, err := authorizedRuleGame(r, status.MonitorStore, id)
+		if err != nil {
+			writeMCPMonitorErr(w, r, err)
+			return
+		}
+		if gameID != rule.GameID {
+			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: "不能更改规则所属游戏"})
+			return
+		}
 		rule.ID = id
 		if err := monitor.ValidateRule(&rule, minInterval(), allowedViews()); err != nil {
 			writeMCPMonitorErr(w, r, err)
@@ -456,7 +511,12 @@ func registerMCPMonitorRoutes(mux *http.ServeMux, status StatusProvider) {
 			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: "无效的规则 ID"})
 			return
 		}
-		if err := status.MonitorStore.DeleteRule(r.Context(), id); err != nil {
+		gameID, err := authorizedRuleGame(r, status.MonitorStore, id)
+		if err != nil {
+			writeMCPMonitorErr(w, r, err)
+			return
+		}
+		if err := status.MonitorStore.DeleteRuleInGame(r.Context(), id, gameID); err != nil {
 			writeMCPMonitorErr(w, r, err)
 			return
 		}
@@ -473,8 +533,13 @@ func registerMCPMonitorRoutes(mux *http.ServeMux, status StatusProvider) {
 			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: "无效的规则 ID"})
 			return
 		}
+		gameID, err := authorizedRuleGame(r, status.MonitorStore, id)
+		if err != nil {
+			writeMCPMonitorErr(w, r, err)
+			return
+		}
 		force := strings.EqualFold(r.URL.Query().Get("notify"), "true") || r.URL.Query().Get("notify") == "1"
-		ev, err := status.Monitor.RunRuleOnce(r.Context(), id, force)
+		ev, err := status.Monitor.RunRuleOnce(r.Context(), id, gameID, force)
 		if err != nil {
 			writeMCPMonitorErr(w, r, err)
 			return
@@ -487,14 +552,29 @@ func registerMCPMonitorRoutes(mux *http.ServeMux, status StatusProvider) {
 			writeMCPMonitorErr(w, r, monitor.ErrMonitorNotInitialized)
 			return
 		}
-		gameID, _ := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("game_id")), 10, 64)
+		scope, err := monitorListScope(r)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
 		ruleID, _ := strconv.ParseUint(strings.TrimSpace(r.URL.Query().Get("rule_id")), 10, 64)
+		if ruleID > 0 && !scope.All {
+			// 规则删除后历史仍可读；始终按事件自身的游戏范围过滤。
+			if _, err := authorizedRuleGame(r, status.MonitorStore, ruleID); err != nil && !errors.Is(err, monitor.ErrNotFound) {
+				writeMCPMonitorErr(w, r, err)
+				return
+			}
+		}
 		limit, _ := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("limit")))
-		evs, err := status.MonitorStore.ListEvents(r.Context(), gameID, ruleID, limit)
+		evs, err := status.MonitorStore.ListEventsInScope(r.Context(), scope, ruleID, limit)
 		if err != nil {
 			writeMCPMonitorErr(w, r, err)
 			return
 		}
+		p := principalFrom(r)
+		evs = slices.DeleteFunc(evs, func(ev monitor.MonitorEvent) bool {
+			return query.CheckGameAccess(p, ev.GameID) != nil
+		})
 		writeOK(w, map[string]any{"events": evs})
 	})
 }

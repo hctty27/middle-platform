@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { can } from '../../auth/authStore'
 import { computed, ref } from 'vue'
 import { useReferenceQuery } from './useReferenceQuery'
 import { ElMessage } from 'element-plus'
@@ -214,7 +215,7 @@ defineExpose({ reload })
             : '当前默认按账号注册维度统计（与留存/LTV一致）· 明细表同步展示新增角色便于对照' }}
         </span>
       </div>
-      <el-button size="small" :loading="exporting" @click="handleExport">导出 CSV</el-button>
+      <el-button v-if="can('report.export')" size="small" :loading="exporting" @click="handleExport">导出 CSV</el-button>
     </div>
 
     <div v-if="summaryData" class="aw-ledger aw-ledger--4 aw-ledger--compact" style="flex-shrink: 0;">

@@ -139,9 +139,16 @@ func ParseFilter(q url.Values, requireGame bool) (Filter, error) {
 	return f, nil
 }
 
-// CheckGameAccess 在配置了 AllowedGameIDs 时校验调用者是否具备该游戏访问权限。
+// 只有旧 HMAC/MCP 身份以空列表表示全部游戏，SSO 必须显式授权。
 func CheckGameAccess(principal auth.Principal, gameID int64) error {
-	if gameID <= 0 || len(principal.AllowedGameIDs) == 0 {
+	if principal.User != nil {
+		if gameID <= 0 || principal.User.Status != "active" || principal.User.SSOStatus != "normal" {
+			return ErrForbidden
+		}
+		if principal.User.AllGames {
+			return nil
+		}
+	} else if gameID <= 0 || len(principal.AllowedGameIDs) == 0 {
 		return nil
 	}
 	for _, allowed := range principal.AllowedGameIDs {

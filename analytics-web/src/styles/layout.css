@@ -344,6 +344,10 @@
   box-shadow: var(--aw-shadow-xs);
 }
 
+.aw-ledger--3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 .aw-ledger--4 {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
@@ -793,6 +797,7 @@
     height: auto;
     overflow: visible;
   }
+  .aw-ledger--3,
   .aw-ledger--4,
   .aw-ledger--5 {
     grid-template-columns: 1fr;

@@ -58,6 +58,7 @@ type OrderSync struct {
 type Auth struct {
 	Mode        string `yaml:"mode"`
 	AdminSecret string `yaml:"adminSecret"`
+	SSO         SSO    `yaml:"sso"`
 }
 
 // Workspace 定义钉选看板与 AI 对话历史可选的独立可写 MySQL 连接（留空复用 database.dsn）。
@@ -165,7 +166,7 @@ func Load(path string) (Config, error) {
 			ReconcileInterval: "1h",
 			ReconcileLookback: "24h",
 		},
-		Auth: Auth{Mode: "hmac"},
+		Auth: Auth{Mode: "hmac", SSO: defaultSSO()},
 		AI: AI{
 			Enabled:   false,
 			Timeout:   "60s",
@@ -201,6 +202,12 @@ func Load(path string) (Config, error) {
 	bootstrap.OverrideString("ANALYTICS_AI_MODEL", &cfg.AI.Model)
 	bootstrap.OverrideString("ANALYTICS_NATS_URL", &cfg.NATS.URL)
 	bootstrap.OverrideString("ADMIN_AUTH_SECRET", &cfg.Auth.AdminSecret)
+	bootstrap.OverrideString("ANALYTICS_AUTH_MODE", &cfg.Auth.Mode)
+	if cfg.Auth.Mode == "sso" {
+		if err := cfg.Auth.SSO.applyEnv(); err != nil {
+			return Config{}, err
+		}
+	}
 	if v, ok := os.LookupEnv("ANALYTICS_NATS_ENABLED"); ok {
 		parsed, err := strconv.ParseBool(v)
 		if err != nil {
@@ -291,10 +298,13 @@ func (c Config) Validate() error {
 		if len([]byte(c.Auth.AdminSecret)) < 32 {
 			return errors.New("auth.mode=hmac 时 adminSecret / ADMIN_AUTH_SECRET 至少需要 32 字节")
 		}
-	case "sso_jwt":
-		// 预留阶段 5 接入公司 SSO
+	case "sso":
+		if strings.TrimSpace(c.AnalyticsDB.DSN) == "" {
+			return errors.New("SSO 需要配置独立的 analyticsDb.dsn")
+		}
+		return c.Auth.SSO.validate()
 	default:
-		return fmt.Errorf("不支持的 auth.mode: %q（仅支持 hmac / sso_jwt）", c.Auth.Mode)
+		return fmt.Errorf("不支持的 auth.mode: %q（仅支持 hmac / sso）", c.Auth.Mode)
 	}
 	return nil
 }

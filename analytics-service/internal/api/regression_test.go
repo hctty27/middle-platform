@@ -32,7 +32,7 @@ func TestWorkspaceRequiresGameAndIdentity(t *testing.T) {
 	if status.workspaceMode(req) != "shared" {
 		t.Fatal("shared workspace should be explicit")
 	}
-	status.AuthMode = "sso_jwt"
+	status.AuthMode = "sso"
 	mux = http.NewServeMux()
 	registerR3Routes(mux, status, nil)
 	for _, tc := range []struct {

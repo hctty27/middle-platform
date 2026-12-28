@@ -2,7 +2,8 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { analyticsApi, extractErrorMessage } from './api/client'
-import { clearAuth, isAuthenticated } from './auth/authStore'
+import { checkSession, logout } from './api/authClient'
+import { authMode, can, clearAuth, currentUser, isAuthenticated, roleLabels, ssoState } from './auth/authStore'
 import type {
   ChannelAppOption,
   EnvOption,
@@ -18,11 +19,25 @@ import ReferenceDashboardPage, { type ReferenceTabKey } from './pages/ReferenceD
 import PinnedBoardsPage from './pages/PinnedBoardsPage.vue'
 import DataCenterPage, { type DataCenterTabKey } from './pages/DataCenterPage.vue'
 import MonitorCenterPage from './pages/MonitorCenterPage.vue'
+import SystemPage from './pages/SystemPage.vue'
 
-type WorkspaceKey = 'reference' | 'monitor' | 'data' | 'ai' | 'pinned'
+type WorkspaceKey = 'reference' | 'monitor' | 'data' | 'ai' | 'pinned' | 'system'
 
-const showLegacyAi = new URLSearchParams(window.location.search).get('legacy_ai') === '1'
-const activeNav = ref<WorkspaceKey>(showLegacyAi ? 'ai' : 'reference')
+const isSso = authMode() === 'sso'
+const params = new URLSearchParams(window.location.search)
+const showLegacyAi = computed(() => params.get('legacy_ai') === '1' && can('ai.use'))
+const activeNav = ref<WorkspaceKey>(showLegacyAi.value ? 'ai' : 'reference')
+const signingOut = ref(false)
+const accountName = computed(() => currentUser.value?.name || currentUser.value?.username || '')
+const noGames = computed(() => currentUser.value && !currentUser.value.all_games && !currentUser.value.allowed_game_ids?.length)
+const gateText = computed(() => ({
+  checking: ['正在确认登录状态', '请稍候…'],
+  anonymous: ['登录运营分析工作台', '首次登录后，请联系管理员分配角色和游戏。'],
+  pending: ['等待管理员授权', '请联系管理员分配角色和游戏。授权后，点击下方按钮刷新权限。'],
+  denied: ['无权访问运营分析工作台', '请联系管理员确认账号状态与访问权限，或使用其他账号登录。'],
+  failed: ['SSO 登录失败', '未能确认登录状态，请检查网络或重新登录。'],
+  active: ['', '']
+})[ssoState.value])
 const refInitialTab = ref<ReferenceTabKey>('overview')
 const dataSubTab = ref<DataCenterTabKey>('mcp')
 const aiPrefill = ref('')
@@ -46,6 +61,7 @@ const channelApps = ref<ChannelAppOption[]>([])
 const servers = ref<ServerOption[]>([])
 const filtersLoading = ref(false)
 
+const systemPageRef = ref<InstanceType<typeof SystemPage> | null>(null)
 const refPageRef = ref<InstanceType<typeof ReferenceDashboardPage> | null>(null)
 const dataPageRef = ref<InstanceType<typeof DataCenterPage> | null>(null)
 const monitorPageRef = ref<InstanceType<typeof MonitorCenterPage> | null>(null)
@@ -64,7 +80,7 @@ const showFullFilters = computed(() =>
 const contextHint = computed(() => {
   if (activeNav.value === 'monitor') return '服务端确定性巡检 · 30s 周期'
   if (activeNav.value === 'data' && (dataSubTab.value === 'mcp' || dataSubTab.value === 'audit' || dataSubTab.value === 'metrics')) {
-    return '全局 MCP 与口径配置'
+    return can('mcp.manage') ? '全局 MCP 与口径配置' : '指标口径'
   }
   return ''
 })
@@ -92,18 +108,14 @@ const dateShortcuts = [
   }
 ]
 
-const navItems = computed<Array<{ key: WorkspaceKey; label: string; tag?: string }>>(() => {
-  const base: Array<{ key: WorkspaceKey; label: string; tag?: string }> = [
-    { key: 'reference', label: '参考看板' },
-    { key: 'monitor', label: '监控中心' },
-    { key: 'data', label: 'MCP 与数据中心' }
-  ]
-  if (showLegacyAi) {
-    base.push(
-      { key: 'ai', label: 'AI 工作台(旧)' },
-      { key: 'pinned', label: '钉选看板(旧)' }
-    )
-  }
+const navItems = computed(() => {
+  const base: Array<{ key: WorkspaceKey; label: string }> = []
+  if (can('dashboard.read')) base.push({ key: 'reference', label: '参考看板' })
+  if (can('monitor.read')) base.push({ key: 'monitor', label: '监控中心' })
+  if (can('dashboard.read')) base.push({ key: 'data', label: can('mcp.manage') ? 'MCP 与数据中心' : '数据中心' })
+  if (can('users.manage')) base.push({ key: 'system', label: '系统管理' })
+  if (showLegacyAi.value) base.push({ key: 'ai', label: 'AI 工作台(旧)' })
+  if (params.get('legacy_ai') === '1' && can('dashboard.read')) base.push({ key: 'pinned', label: '钉选看板(旧)' })
   return base
 })
 
@@ -118,15 +130,18 @@ async function loadFilters(keepGame = true) {
       env: ctx.env || undefined
     })
     if (curSeq !== filterSeq) return
-    games.value = res.games
+    const user = currentUser.value
+    games.value = user && !user.all_games
+      ? res.games.filter(g => user.allowed_game_ids?.includes(g.id))
+      : res.games
     if (res.envs.length) {
       const hasAll = res.envs.some(e => e.value === '')
       envs.value = hasAll ? res.envs : [{ value: '', label: '全部环境' }, ...res.envs]
     }
     channelApps.value = res.channel_apps
     servers.value = res.servers
-    if (!ctx.gameId && res.games.length) {
-      ctx.gameId = res.games[0].id
+    if (!games.value.some(g => g.id === ctx.gameId)) {
+      ctx.gameId = games.value[0]?.id ?? null
     }
   } catch (err) {
     if (curSeq !== filterSeq) return
@@ -143,7 +158,8 @@ function handleOpenReference(tab: ReferenceTabKey) {
 }
 
 async function handleAskAi(prompt: string) {
-  if (showLegacyAi) {
+  if (!can('ai.use')) return
+  if (showLegacyAi.value) {
     aiPrefill.value = prompt
     activeNav.value = 'ai'
     return
@@ -161,7 +177,9 @@ function handleRefresh() {
     authDialogVisible.value = true
     return
   }
-  if (activeNav.value === 'reference') refPageRef.value?.reload()
+  if (noGames.value && (activeNav.value === 'reference' || activeNav.value === 'monitor')) void refreshSession()
+  else if (activeNav.value === 'system') void systemPageRef.value?.reload()
+  else if (activeNav.value === 'reference') refPageRef.value?.reload()
   else if (activeNav.value === 'monitor') void monitorPageRef.value?.reload()
   else if (activeNav.value === 'data') void dataPageRef.value?.reload()
   else if (activeNav.value === 'pinned') void pinnedPageRef.value?.reload()
@@ -176,7 +194,7 @@ watch(isAuthenticated, connected => {
   aiPrefill.value = ''
   ctx.gameId = null
   ctx.env = ''
-  authDialogVisible.value = true
+  authDialogVisible.value = !isSso
 })
 
 watch(() => [ctx.gameId, ctx.env], () => {
@@ -189,8 +207,38 @@ watch(() => [ctx.gameId, ctx.env], () => {
   }
 })
 
+async function refreshSession(callback?: string | null) {
+  await checkSession(callback)
+  if (!isAuthenticated.value) return
+  activeNav.value = showLegacyAi.value ? 'ai' : 'reference'
+  void loadFilters(false)
+}
+
+function goToLogin() {
+  window.location.assign('/api/analytics/auth/sso/login')
+}
+
+async function signOut() {
+  signingOut.value = true
+  try {
+    await logout()
+  } catch (err) {
+    ElMessage.error(extractErrorMessage(err, '退出登录失败'))
+  } finally {
+    signingOut.value = false
+  }
+}
+
 onMounted(() => {
-  if (isAuthenticated.value) {
+  if (isSso) {
+    const callback = params.get('sso')
+    if (callback) {
+      params.delete('sso')
+      const query = params.toString()
+      window.history.replaceState(null, '', window.location.pathname + (query ? '?' + query : '') + window.location.hash)
+    }
+    void refreshSession(callback)
+  } else if (isAuthenticated.value) {
     void loadFilters(false)
   } else {
     authDialogVisible.value = true
@@ -199,13 +247,31 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="aw-shell">
+  <main v-if="isSso && !isAuthenticated" class="sso-gate">
+    <section class="aw-panel aw-panel--accent" aria-live="polite">
+      <div class="aw-panel-head">
+        <div class="aw-brand-mark" aria-hidden="true">OA</div>
+        <h1>{{ gateText[0] }}</h1>
+      </div>
+      <div class="aw-panel-body">
+        <strong v-if="currentUser">{{ accountName }}（SSO ID {{ currentUser.sso_user_id }}）</strong>
+        <p>{{ gateText[1] }}</p>
+        <div v-if="ssoState !== 'checking'" class="aw-toolbar">
+          <el-button v-if="currentUser" type="primary" :disabled="signingOut" @click="refreshSession()">刷新权限</el-button>
+          <el-button v-else type="primary" @click="goToLogin">SSO 登录</el-button>
+          <el-button v-if="currentUser" :loading="signingOut" @click="signOut">退出登录</el-button>
+          <el-button v-else-if="ssoState !== 'anonymous'" @click="refreshSession()">重新检查</el-button>
+        </div>
+      </div>
+    </section>
+  </main>
+  <div v-else class="aw-shell">
     <aside class="aw-rail">
       <div class="aw-brand">
         <div class="aw-brand-mark">OA</div>
         <div>
           <div class="aw-brand-title">运营分析工作台</div>
-          <div class="aw-brand-sub">参考看板 · 监控 · MCP</div>
+          <div class="aw-brand-sub">参考看板 · 监控{{ can('mcp.manage') ? ' · MCP' : '' }}</div>
         </div>
       </div>
 
@@ -233,17 +299,30 @@ onMounted(() => {
             <path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5" />
             <path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6" />
           </svg>
+          <svg v-else-if="item.key === 'system'" class="aw-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="9" cy="8" r="4" />
+            <path d="M2 21v-1a7 6 0 0 1 14 0v1M16 4a4 4 0 0 1 0 8M18 15c3 1 4 3 4 6" />
+          </svg>
           <svg v-else class="aw-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="9" />
             <path d="M12 8v4l3 2" />
           </svg>
           <span class="aw-nav-label">{{ item.label }}</span>
-          <span v-if="item.tag" class="aw-nav-tag">{{ item.tag }}</span>
         </button>
       </nav>
 
       <div class="aw-rail-foot">
-        <div class="aw-auth-card">
+        <div v-if="currentUser" class="aw-auth-card">
+          <div class="aw-auth-status">
+            <span class="aw-status-dot is-ok" />
+            <div class="account" :title="currentUser.username">
+              <strong>{{ accountName }}</strong>
+              <div class="aw-panel-sub">{{ currentUser.role && roleLabels[currentUser.role] }}</div>
+            </div>
+          </div>
+          <el-button link size="small" :loading="signingOut" @click="signOut">退出登录</el-button>
+        </div>
+        <div v-else class="aw-auth-card">
           <div class="aw-auth-status">
             <span class="aw-status-dot" :class="isAuthenticated ? 'is-ok' : 'is-warn'" />
             <span :style="{ color: isAuthenticated ? 'var(--aw-ink-2)' : 'var(--aw-warn)' }">
@@ -259,8 +338,9 @@ onMounted(() => {
 
     <div class="aw-main">
       <header class="aw-topbar">
-        <div class="aw-topbar-group">
-          <el-select v-model="ctx.gameId" size="small" filterable placeholder="选择游戏" style="width: 152px;" :loading="filtersLoading">
+        <strong v-if="activeNav === 'system'">系统管理</strong>
+        <div v-else class="aw-topbar-group">
+          <el-select v-model="ctx.gameId" size="small" filterable placeholder="选择游戏" style="width: 152px;" :loading="filtersLoading" :no-data-text="isSso ? '暂无可访问的游戏，请联系管理员' : '暂无数据'">
             <el-option v-for="g in games" :key="g.id" :value="g.id" :label="g.name" />
           </el-select>
           <el-select v-if="showEnvFilter" v-model="ctx.env" size="small" placeholder="全部环境" style="width: 122px;">
@@ -311,10 +391,16 @@ onMounted(() => {
           </div>
         </div>
 
+        <section v-else-if="noGames && (activeNav === 'reference' || activeNav === 'monitor')" class="aw-panel aw-empty">
+          <div class="aw-empty-title">暂未分配游戏</div>
+          <div class="aw-empty-desc">请联系管理员分配可访问的游戏，然后点击右上角的「刷新」。</div>
+        </section>
         <template v-else>
+          <SystemPage v-if="activeNav === 'system' && can('users.manage')" ref="systemPageRef" :games="games" @session-changed="refreshSession()" />
           <AiWorkbenchPage
             v-if="showLegacyAi"
             v-show="activeNav === 'ai'"
+            :visible="activeNav === 'ai'"
             :ctx="ctx"
             :game-name="currentGameName"
             :authenticated="isAuthenticated"
@@ -323,7 +409,7 @@ onMounted(() => {
             @consume-prefill="aiPrefill = ''"
           />
           <ReferenceDashboardPage
-            v-if="activeNav === 'reference'"
+            v-if="activeNav === 'reference' && can('dashboard.read')"
             ref="refPageRef"
             :ctx="ctx"
             :authenticated="isAuthenticated"
@@ -331,7 +417,7 @@ onMounted(() => {
             @ask-ai="handleAskAi"
           />
           <MonitorCenterPage
-            v-else-if="activeNav === 'monitor'"
+            v-else-if="activeNav === 'monitor' && can('monitor.read')"
             ref="monitorPageRef"
             :ctx="ctx"
             :games="games"
@@ -339,9 +425,9 @@ onMounted(() => {
             :servers="servers"
             :authenticated="isAuthenticated"
           />
-          <PinnedBoardsPage v-else-if="showLegacyAi && activeNav === 'pinned'" ref="pinnedPageRef" :ctx="ctx" :authenticated="isAuthenticated" @go-ai="activeNav = 'ai'" />
+          <PinnedBoardsPage v-else-if="activeNav === 'pinned' && can('dashboard.read')" ref="pinnedPageRef" :ctx="ctx" :authenticated="isAuthenticated" @go-ai="activeNav = 'ai'" />
           <DataCenterPage
-            v-else-if="activeNav === 'data'"
+            v-else-if="activeNav === 'data' && can('dashboard.read')"
             ref="dataPageRef"
             :ctx="ctx"
             :games="games"
@@ -352,6 +438,21 @@ onMounted(() => {
       </main>
     </div>
 
-    <AuthGateDialog v-model:visible="authDialogVisible" @authenticated="loadFilters(false)" />
+    <AuthGateDialog v-if="!isSso" v-model:visible="authDialogVisible" @authenticated="loadFilters(false)" />
   </div>
 </template>
+
+<style scoped>
+.sso-gate {
+  display: grid;
+  min-height: 100%;
+  place-items: center;
+  padding: 20px;
+}
+.sso-gate .aw-panel { width: min(100%, 440px); }
+.sso-gate .aw-panel-head { justify-content: flex-start; }
+.sso-gate h1 { margin: 0; font-size: 16px; font-weight: 600; }
+.sso-gate p { color: var(--aw-ink-2); margin: 6px 0 16px; }
+.account { min-width: 0; }
+.account strong { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+</style>

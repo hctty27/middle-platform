@@ -148,3 +148,59 @@ CREATE TABLE IF NOT EXISTS analytics_ai_session (
     PRIMARY KEY (id),
     KEY idx_session_owner_game (owner_subject, game_id, updated_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='运营分析 AI 对话历史';
+
+-- 3. SSO 身份、授权与会话；存量库可重复执行本文件，不走配置中心的迁移序列。
+CREATE TABLE IF NOT EXISTS analytics_user (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    sso_user_id BIGINT NOT NULL UNIQUE,
+    username VARCHAR(191) NOT NULL DEFAULT '',
+    display_name VARCHAR(191) NOT NULL DEFAULT '',
+    avatar VARCHAR(1024) NOT NULL DEFAULT '',
+    role VARCHAR(32) NOT NULL DEFAULT '',
+    status VARCHAR(16) NOT NULL DEFAULT 'pending',
+    sso_status VARCHAR(16) NOT NULL DEFAULT 'normal',
+    all_games TINYINT(1) NOT NULL DEFAULT 0,
+    last_login_at DATETIME NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    KEY idx_admin (role, status, sso_status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+CREATE TABLE IF NOT EXISTS analytics_user_game (
+    user_id BIGINT NOT NULL,
+    game_id BIGINT NOT NULL,
+    created_by VARCHAR(128) NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, game_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+CREATE TABLE IF NOT EXISTS analytics_auth_session (
+    session_hash BINARY(32) NOT NULL PRIMARY KEY,
+    ticket_hash BINARY(32) NOT NULL UNIQUE,
+    user_id BIGINT NOT NULL,
+    expires_at DATETIME NOT NULL,
+    last_active_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    revoked_at DATETIME NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY idx_user (user_id, revoked_at),
+    KEY idx_expiry (expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+CREATE TABLE IF NOT EXISTS analytics_sso_event (
+    event_id VARCHAR(64) NOT NULL PRIMARY KEY,
+    event_type VARCHAR(32) NOT NULL,
+    sso_user_id BIGINT NOT NULL,
+    reason VARCHAR(16) NOT NULL,
+    event_time BIGINT NOT NULL,
+    processed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+CREATE TABLE IF NOT EXISTS analytics_auth_audit (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    actor VARCHAR(128) NOT NULL,
+    action VARCHAR(32) NOT NULL,
+    target_sso_id BIGINT NOT NULL,
+    detail TEXT NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY idx_target (target_sso_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;

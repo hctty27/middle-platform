@@ -164,8 +164,13 @@ func Run(configPath string) error {
 	}
 
 	var authenticator auth.Authenticator
-	if cfg.Auth.Mode == "sso_jwt" {
-		authenticator = auth.NewSSOJWT()
+	var users *auth.Store
+	if cfg.Auth.Mode == "sso" {
+		users = auth.NewStore(analyticsDB, cfg.Auth.SSO)
+		if err := users.Check(initCtx); err != nil {
+			return fmt.Errorf("初始化 SSO: %w", err)
+		}
+		authenticator = auth.NewSSO(cfg.Auth.SSO, users)
 	} else {
 		authenticator = auth.NewHMAC(cfg.Auth.AdminSecret)
 	}
@@ -195,6 +200,7 @@ func Run(configPath string) error {
 	server := &http.Server{
 		Addr: cfg.Server.Address,
 		Handler: logging.HTTP(cfg.Log, health.Middleware(api.Router(authenticator, api.StatusProvider{
+			Users:           users,
 			AuthMode:        authenticator.Mode(),
 			NATSCons:        natsConsumer,
 			OrderSync:       orderSyncer,

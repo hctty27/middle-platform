@@ -1,4 +1,4 @@
-import { apiBaseUrl, buildAuthHeaders, clearAuth } from '../auth/authStore'
+import { apiBaseUrl, buildAuthHeaders, authError } from '../auth/authStore'
 import type { GlobalContextState } from '../types/analytics'
 import type { AiChartSpec, AiToolEvidence } from './aiClient'
 
@@ -63,12 +63,10 @@ async function wsRequest<T>(method: string, subPath: string, signal?: AbortSigna
   }
   const headers = await buildAuthHeaders({ method, path: signPath, query, body })
   if (body) headers['Content-Type'] = 'application/json'
-  const res = await fetch(fullUrl, { method, headers, body: body || undefined, signal })
+  const res = await fetch(fullUrl, { credentials: 'same-origin', method, headers, body: body || undefined, signal })
   signal?.throwIfAborted()
-  if (res.status === 401) {
-    clearAuth()
-    throw new Error('鉴权失败，请重新输入访问密钥')
-  }
+  const failure = authError(res.status)
+  if (failure) throw failure
   const json = await res.json() as { code: number; message: string; data: T }
   if (!res.ok || json.code !== 0) {
     throw new Error(json.message || `工作区请求失败（HTTP ${res.status}）`)

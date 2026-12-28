@@ -2,8 +2,7 @@ declare global {
   interface Window {
     __ANALYTICS_CONFIG__?: {
       apiBase?: string
-      authMode?: 'hmac' | 'sso_jwt'
-      ssoLoginUrl?: string
+      authMode?: 'hmac' | 'sso'
     }
   }
 }

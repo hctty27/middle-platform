@@ -9,7 +9,8 @@ export default defineConfig({
     proxy: {
       '/api/analytics': {
         target: 'http://127.0.0.1:8251',
-        changeOrigin: true
+        // SSO 写请求由后端核对浏览器 Origin 和原始 Host。
+        changeOrigin: false
       }
     }
   }

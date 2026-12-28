@@ -133,9 +133,9 @@ func isDigestDue(r MonitorRule, now time.Time) bool {
 	return nowSH.Format("15:04") >= st
 }
 
-// RunRuleOnce 立即评估指定规则（供网页“立即执行”按钮调用）。
-func (e *Engine) RunRuleOnce(ctx context.Context, ruleID uint64, forceNotify bool) (MonitorEvent, error) {
-	r, err := e.store.GetRule(ctx, ruleID)
+// RunRuleOnce 只加载已授权游戏下的规则，防止鉴权与执行之间读到其他游戏的 SQL。
+func (e *Engine) RunRuleOnce(ctx context.Context, ruleID uint64, gameID int64, forceNotify bool) (MonitorEvent, error) {
+	r, err := e.store.getRuleInGame(ctx, ruleID, gameID)
 	if err != nil {
 		return MonitorEvent{}, err
 	}
@@ -342,7 +342,8 @@ func (e *Engine) dispatch(ctx context.Context, r MonitorRule, ev MonitorEvent, o
 			continue
 		}
 		if err := e.sender.SendFeishuCard(ctx, c.WebhookURL, c.SigningSecret, card); err != nil {
-			errs = append(errs, fmt.Sprintf("%s: %s", c.Code, err.Error()))
+			// HTTP 错误可能包含完整 Webhook；不可写入事件或返回给规则执行者。
+			errs = append(errs, fmt.Sprintf("%s: 飞书推送失败", c.Code))
 		} else {
 			sentCount++
 		}

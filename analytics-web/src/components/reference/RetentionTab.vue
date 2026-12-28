@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { can } from '../../auth/authStore'
 import { computed, ref } from 'vue'
 import { useReferenceQuery } from './useReferenceQuery'
 import { ElMessage } from 'element-plus'
@@ -114,7 +115,7 @@ defineExpose({ reload })
             : '当前默认按账号注册维度统计（与核心大盘/LTV一致）· 付费分层按 D0 首日累计实付分 8 档' }}
         </span>
       </div>
-      <el-button size="small" :loading="exporting" @click="handleExport">导出 CSV</el-button>
+      <el-button v-if="can('report.export')" size="small" :loading="exporting" @click="handleExport">导出 CSV</el-button>
     </div>
 
     <section class="aw-panel aw-panel--compact aw-panel-fill">

@@ -1,0 +1,140 @@
+package auth
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"slices"
+	"time"
+)
+
+// 按固定顺序锁住有效管理员，避免并发降权时双方都以为还有另一位管理员。
+func lockAdmins(ctx context.Context, tx *sql.Tx) ([]int64, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM analytics_user WHERE `+activeAdmin+` ORDER BY id FOR UPDATE`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err = rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+type Change struct {
+	Action string
+	Grant  Grant
+	Status string
+}
+
+func (s *Store) Change(ctx context.Context, actor User, id int64, c Change) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	admins, err := lockAdmins(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(admins, actor.ID) {
+		return ErrDenied
+	}
+	var target User
+	if err = tx.QueryRowContext(ctx, `SELECT sso_user_id,role,status,sso_status FROM analytics_user WHERE id=? FOR UPDATE`, id).Scan(&target.SSOUserID, &target.Role, &target.Status, &target.SSOStatus); err != nil {
+		return err
+	}
+	if target.SSOStatus != "normal" && c.Action != "revoke" {
+		return ErrDenied
+	}
+	last := len(admins) == 1 && admins[0] == id
+	by := subject(actor.SSOUserID)
+	var detail string
+	switch c.Action {
+	case "permissions":
+		g := c.Grant
+		if !validRole(g.Role) {
+			return ErrDenied
+		}
+		if last && g.Role != SuperAdmin {
+			return ErrLastAdmin
+		}
+		if g.Role == SuperAdmin {
+			g.AllGames = true
+		}
+		if g.AllGames {
+			g.AllowedGameIDs = []int64{}
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE analytics_user SET role=?,all_games=?,status=IF(status='pending','active',status) WHERE id=?`, g.Role, g.AllGames, id); err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `DELETE FROM analytics_user_game WHERE user_id=?`, id); err != nil {
+			return err
+		}
+		for _, game := range g.AllowedGameIDs {
+			if _, err = tx.ExecContext(ctx, `INSERT INTO analytics_user_game (user_id,game_id,created_by) VALUES (?,?,?)`, id, game, by); err != nil {
+				return err
+			}
+		}
+		if target.Role == SuperAdmin && g.Role != SuperAdmin {
+			if _, err = tx.ExecContext(ctx, `UPDATE analytics_mcp_key SET enabled=0 WHERE created_by=?`, subject(target.SSOUserID)); err != nil {
+				return err
+			}
+		}
+		data, _ := json.Marshal(g)
+		detail = string(data)
+	case "status":
+		if c.Status != "disabled" && c.Status != "active" {
+			return ErrDenied
+		}
+		if last && c.Status == "disabled" {
+			return ErrLastAdmin
+		}
+		if c.Status == "active" && !validRole(target.Role) {
+			return ErrPending
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE analytics_user SET status=? WHERE id=?`, c.Status, id); err != nil {
+			return err
+		}
+		if c.Status == "disabled" {
+			if err = revoke(ctx, tx, id, target.SSOUserID, true); err != nil {
+				return err
+			}
+		}
+		detail = c.Status
+	case "revoke":
+		if err = revoke(ctx, tx, id, target.SSOUserID, false); err != nil {
+			return err
+		}
+	default:
+		return ErrDenied
+	}
+	if err = audit(ctx, tx, by, c.Action, target.SSOUserID, detail); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) Audits(ctx context.Context) ([]Audit, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id,actor,action,target_sso_id,detail,created_at FROM analytics_auth_audit ORDER BY id DESC LIMIT 200`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	logs := []Audit{}
+	for rows.Next() {
+		var a Audit
+		var created time.Time
+		if err = rows.Scan(&a.ID, &a.Actor, &a.Action, &a.TargetSSOID, &a.Detail, &created); err != nil {
+			return nil, err
+		}
+		a.CreatedAt = created.UTC().Format(time.RFC3339)
+		logs = append(logs, a)
+	}
+	return logs, rows.Err()
+}

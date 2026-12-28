@@ -5,7 +5,7 @@ import { test } from 'node:test'
 // 隔离浏览器凭证和网络；记录签名输入以便与实际 URL 比对。
 const authStub = `
   export const apiBaseUrl = () => '/api/analytics'
-  export const clearAuth = () => {}
+  export const authError = () => undefined
   export const buildAuthHeaders = async ({query}) => ({'x-test-query': query})
 `
 const hooks = registerHooks({

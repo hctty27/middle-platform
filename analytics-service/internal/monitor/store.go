@@ -282,16 +282,45 @@ const ruleSelectCols = `
 	last_eval_at, last_metric_value, last_summary, last_error,
 	last_fired_at, last_notified_at, created_by, created_at, updated_at`
 
+// GameScope 在 LIMIT 之前限制规则和事件范围。零值不授权任何游戏。
+type GameScope struct {
+	All bool
+	IDs []int64
+}
+
+func gameFilter(gameID int64) GameScope {
+	if gameID > 0 {
+		return GameScope{IDs: []int64{gameID}}
+	}
+	return GameScope{All: true}
+}
+
+func (scope GameScope) conditions() ([]string, []any) {
+	if scope.All {
+		return nil, nil
+	}
+	if len(scope.IDs) == 0 {
+		return []string{"1 = 0"}, nil
+	}
+	if len(scope.IDs) == 1 {
+		return []string{"game_id = ?"}, []any{scope.IDs[0]}
+	}
+	args := make([]any, len(scope.IDs))
+	for i, id := range scope.IDs {
+		args[i] = id
+	}
+	return []string{"game_id IN (?" + strings.Repeat(",?", len(args)-1) + ")"}, args
+}
+
 func (s *Store) ListRules(ctx context.Context, gameID int64, onlyEnabled bool) ([]MonitorRule, error) {
+	return s.ListRulesInScope(ctx, gameFilter(gameID), onlyEnabled)
+}
+
+func (s *Store) ListRulesInScope(ctx context.Context, scope GameScope, onlyEnabled bool) ([]MonitorRule, error) {
 	if s == nil || s.db == nil {
 		return nil, ErrMonitorNotInitialized
 	}
-	var conds []string
-	var args []any
-	if gameID > 0 {
-		conds = append(conds, "game_id = ?")
-		args = append(args, gameID)
-	}
+	conds, args := scope.conditions()
 	if onlyEnabled {
 		conds = append(conds, "enabled = 1")
 	}
@@ -378,9 +407,19 @@ func (s *Store) CreateRule(ctx context.Context, r MonitorRule) (MonitorRule, err
 	if err != nil {
 		return MonitorRule{}, err
 	}
-	return s.GetRule(ctx, uint64(id))
+	return s.getRuleInGame(ctx, uint64(id), r.GameID)
 }
 
+func (s *Store) getRuleInGame(ctx context.Context, id uint64, gameID int64) (MonitorRule, error) {
+	if s == nil || s.db == nil {
+		return MonitorRule{}, ErrMonitorNotInitialized
+	}
+	r, err := scanRule(s.db.QueryRowContext(ctx,
+		"SELECT "+ruleSelectCols+" FROM analytics_monitor_rule WHERE id = ? AND game_id = ?", id, gameID))
+	return r, mapDBError(err)
+}
+
+// UpdateRule 禁止改绑游戏，包括 MCP 在内的所有写入者都必须匹配原归属。
 func (s *Store) UpdateRule(ctx context.Context, r MonitorRule) (MonitorRule, error) {
 	if s == nil || s.db == nil {
 		return MonitorRule{}, ErrMonitorNotInitialized
@@ -403,22 +442,23 @@ func (s *Store) UpdateRule(ctx context.Context, r MonitorRule) (MonitorRule, err
 	}
 	_, err := s.db.ExecContext(ctx, `
 		UPDATE analytics_monitor_rule SET
-			name = ?, description = ?, game_id = ?, env = ?,
+			name = ?, description = ?, env = ?,
 			channel_app_ids_json = ?, server_ids_json = ?, rule_type = ?, template_code = ?, config_json = ?, custom_sql = ?,
 			comparator = ?, threshold = ?, severity = ?, interval_seconds = ?,
 			consecutive_hits = ?, cooldown_minutes = ?, notify_on_recover = ?, notify_channel_ids_json = ?,
 			enabled = ?, muted_until = ?
-		WHERE id = ?`,
-		r.Name, r.Description, r.GameID, r.Env,
+		WHERE id = ? AND game_id = ?`,
+		r.Name, r.Description, r.Env,
 		string(chAppJSON), string(srvJSON), r.RuleType, r.TemplateCode, string(cfgJSON), r.CustomSQL,
 		r.Comparator, r.Threshold, r.Severity, r.IntervalSeconds,
 		r.ConsecutiveHits, r.CooldownMinutes, notifyRecover, string(notifyJSON),
-		enabled, muted, r.ID,
+		enabled, muted, r.ID, r.GameID,
 	)
 	if err != nil {
 		return MonitorRule{}, mapDBError(err)
 	}
-	return s.GetRule(ctx, r.ID)
+	// 无变化的 UPDATE 也可能返回 0 行；按同一范围回读，不能退回仅按 ID 查找。
+	return s.getRuleInGame(ctx, r.ID, r.GameID)
 }
 
 func (s *Store) UpdateRuleRuntimeState(ctx context.Context, r MonitorRule) error {
@@ -442,18 +482,35 @@ func (s *Store) UpdateRuleRuntimeState(ctx context.Context, r MonitorRule) error
 		UPDATE analytics_monitor_rule SET
 			state = ?, consecutive_count = ?, last_eval_at = ?, last_metric_value = ?,
 			last_summary = ?, last_error = ?, last_fired_at = ?, last_notified_at = ?
-		WHERE id = ?`,
+		WHERE id = ? AND game_id = ?`,
 		r.State, r.ConsecutiveCount, lastEval, lastVal,
-		truncate(r.LastSummary, 500), truncate(r.LastError, 500), lastFired, lastNotified, r.ID,
+		truncate(r.LastSummary, 500), truncate(r.LastError, 500), lastFired, lastNotified, r.ID, r.GameID,
 	)
 	return mapDBError(err)
 }
 
+func (s *Store) RuleGameID(ctx context.Context, id uint64) (int64, error) {
+	if s == nil || s.db == nil {
+		return 0, ErrMonitorNotInitialized
+	}
+	var gameID int64
+	err := s.db.QueryRowContext(ctx, `SELECT game_id FROM analytics_monitor_rule WHERE id = ?`, id).Scan(&gameID)
+	return gameID, mapDBError(err)
+}
+
 func (s *Store) DeleteRule(ctx context.Context, id uint64) error {
+	gameID, err := s.RuleGameID(ctx, id)
+	if err != nil {
+		return err
+	}
+	return s.DeleteRuleInGame(ctx, id, gameID)
+}
+
+func (s *Store) DeleteRuleInGame(ctx context.Context, id uint64, gameID int64) error {
 	if s == nil || s.db == nil {
 		return ErrMonitorNotInitialized
 	}
-	res, err := s.db.ExecContext(ctx, `DELETE FROM analytics_monitor_rule WHERE id = ?`, id)
+	res, err := s.db.ExecContext(ctx, `DELETE FROM analytics_monitor_rule WHERE id = ? AND game_id = ?`, id, gameID)
 	if err != nil {
 		return mapDBError(err)
 	}
@@ -492,18 +549,17 @@ func (s *Store) InsertEvent(ctx context.Context, ev MonitorEvent) error {
 }
 
 func (s *Store) ListEvents(ctx context.Context, gameID int64, ruleID uint64, limit int) ([]MonitorEvent, error) {
+	return s.ListEventsInScope(ctx, gameFilter(gameID), ruleID, limit)
+}
+
+func (s *Store) ListEventsInScope(ctx context.Context, scope GameScope, ruleID uint64, limit int) ([]MonitorEvent, error) {
 	if s == nil || s.db == nil {
 		return nil, ErrMonitorNotInitialized
 	}
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	var conds []string
-	var args []any
-	if gameID > 0 {
-		conds = append(conds, "game_id = ?")
-		args = append(args, gameID)
-	}
+	conds, args := scope.conditions()
 	if ruleID > 0 {
 		conds = append(conds, "rule_id = ?")
 		args = append(args, ruleID)
@@ -532,6 +588,10 @@ func (s *Store) ListEvents(ctx context.Context, gameID int64, ruleID uint64, lim
 			&mv, &th, &ev.Summary, &detailStr, &ev.NotifyStatus, &ev.NotifyError, &ev.CreatedAt,
 		); err != nil {
 			return nil, err
+		}
+		// 旧事件可能存有 HTTP 客户端错误中的完整 Webhook，MCP 也会读取这里。
+		if strings.Contains(ev.NotifyError, "://") {
+			ev.NotifyError = "通知推送失败"
 		}
 		if mv.Valid {
 			v := mv.Float64

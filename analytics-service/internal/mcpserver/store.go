@@ -196,6 +196,10 @@ func (s *Store) LookupByHash(ctx context.Context, hash string) (APIKey, error) {
 		return APIKey{}, ErrMCPNotInitialized
 	}
 	k, err := scanKey(s.db.QueryRowContext(ctx, "SELECT "+keySelectCols+" FROM analytics_mcp_key WHERE key_hash = ?", hash))
+	// 旧共享服务 Key 不依赖用户表。个人 Key 即使被并发创建或重新启用也不能绕过离职和降权。
+	if err == nil && k.Enabled && strings.HasPrefix(k.CreatedBy, "sso:") {
+		err = s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM analytics_user WHERE sso_user_id=? AND role='super_admin' AND status='active' AND sso_status='normal')`, strings.TrimPrefix(k.CreatedBy, "sso:")).Scan(&k.Enabled)
+	}
 	return k, mapDBErr(err)
 }
 

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { can } from '../auth/authStore'
 import { extractErrorMessage } from '../api/client'
 import { mcpMonitorApi } from '../api/mcpMonitorClient'
 import type { ChannelAppOption, GameOption, GlobalContextState, ServerOption } from '../types/analytics'
@@ -22,6 +23,8 @@ const props = defineProps<{
   authenticated: boolean
 }>()
 
+const manageRules = computed(() => can('monitor.manage'))
+const manageChannels = computed(() => can('channels.manage'))
 const activeTab = ref<'rules' | 'events' | 'channels'>('rules')
 const onlyCurrentGame = ref(true)
 const loading = ref(false)
@@ -67,14 +70,14 @@ function fmtTime(raw: string | null | undefined): string {
 }
 
 async function loadAll() {
-  if (!props.authenticated) return
+  if (!props.authenticated || !can('monitor.read')) return
   loading.value = true
   tableNotReady.value = ''
   try {
     const gid = onlyCurrentGame.value && props.ctx.gameId ? props.ctx.gameId : undefined
     const [tplRes, chRes, rRes, evRes] = await Promise.all([
       mcpMonitorApi.listTemplates(),
-      mcpMonitorApi.listChannels(),
+      manageRules.value ? mcpMonitorApi.listChannels() : { channels: [] },
       mcpMonitorApi.listRules(gid),
       mcpMonitorApi.listEvents({ game_id: gid, limit: 80 })
     ])
@@ -340,12 +343,12 @@ function openCreateChannel() {
 
 function openEditChannel(c: NotifyChannel) {
   editingChannelId.value = c.id
-  channelForm.code = c.code
+  channelForm.code = c.code ?? ''
   channelForm.name = c.name
   channelForm.webhook_url = ''
   channelForm.signing_secret = ''
   channelForm.enabled = c.enabled
-  channelForm.description = c.description
+  channelForm.description = c.description ?? ''
   channelDialogVisible.value = true
 }
 
@@ -445,7 +448,7 @@ defineExpose({ reload: loadAll })
       :title="tableNotReady"
     />
 
-    <div class="aw-ledger aw-ledger--4 aw-ledger--compact" style="flex-shrink: 0;">
+    <div class="aw-ledger aw-ledger--compact" :class="manageRules ? 'aw-ledger--4' : 'aw-ledger--3'" style="flex-shrink: 0;">
       <div class="aw-ledger-cell">
         <div class="aw-ledger-label">启用规则</div>
         <div class="aw-ledger-value">{{ enabledCount }}</div>
@@ -459,7 +462,7 @@ defineExpose({ reload: loadAll })
         <div class="aw-ledger-value" :style="{ color: firingCount > 0 ? 'var(--aw-danger)' : 'var(--aw-verify)' }">{{ firingCount }}</div>
         <div class="aw-ledger-meta"><span>确定性巡检 · 零 Token 消耗</span></div>
       </div>
-      <div class="aw-ledger-cell">
+      <div v-if="manageRules" class="aw-ledger-cell">
         <div class="aw-ledger-label">飞书通知群</div>
         <div class="aw-ledger-value">{{ enabledChannelCount }}</div>
         <div class="aw-ledger-meta"><span>白名单托管 · 加签校验</span></div>
@@ -479,14 +482,14 @@ defineExpose({ reload: loadAll })
         <button type="button" class="aw-tab-btn" :class="{ 'is-active': activeTab === 'events' }" @click="activeTab = 'events'">
           告警历史（{{ events.length }}）
         </button>
-        <button type="button" class="aw-tab-btn" :class="{ 'is-active': activeTab === 'channels' }" @click="activeTab = 'channels'">
+        <button v-if="manageChannels" type="button" class="aw-tab-btn" :class="{ 'is-active': activeTab === 'channels' }" @click="activeTab = 'channels'">
           飞书通知渠道（{{ channels.length }}）
         </button>
       </div>
       <div class="aw-toolbar">
         <el-checkbox v-if="activeTab !== 'channels'" v-model="onlyCurrentGame" size="small">仅当前游戏</el-checkbox>
-        <el-button v-if="activeTab === 'rules'" type="primary" size="small" @click="openCreateRule">新建监控规则</el-button>
-        <el-button v-if="activeTab === 'channels'" type="primary" size="small" @click="openCreateChannel">新增飞书群机器人</el-button>
+        <el-button v-if="manageRules && activeTab === 'rules'" type="primary" size="small" @click="openCreateRule">新建监控规则</el-button>
+        <el-button v-if="manageChannels && activeTab === 'channels'" type="primary" size="small" @click="openCreateChannel">新增飞书群机器人</el-button>
       </div>
     </div>
 
@@ -494,7 +497,7 @@ defineExpose({ reload: loadAll })
       <div class="aw-panel-head">
         <div>
           <div class="aw-panel-title">监控规则总控台</div>
-          <div class="aw-panel-sub">通过 OpenCode / Claude Code / Codex 连 MCP 用自然语言创建的规则也会实时出现在此处，随时可暂停、调阈值或手动试跑。</div>
+          <div v-if="can('mcp.manage')" class="aw-panel-sub">通过 OpenCode / Claude Code / Codex 连 MCP 用自然语言创建的规则也会实时出现在此处，随时可暂停、调阈值或手动试跑。</div>
         </div>
       </div>
       <div class="aw-panel-body aw-table-fill">
@@ -571,7 +574,7 @@ defineExpose({ reload: loadAll })
               <div style="font-size: 11px; color: var(--aw-ink-3); margin-top: 3px;">{{ fmtTime(row.last_eval_at) }}</div>
             </template>
           </el-table-column>
-          <el-table-column label="飞书群" width="120">
+          <el-table-column v-if="manageRules" label="飞书群" width="120">
             <template #default="{ row }">
               <div style="font-size: 11.5px;">
                 {{ (row.notify_channel_ids || []).map((id: number) => channelMap[id]?.name || `#${id}`).join(', ') || '未绑定' }}
@@ -583,7 +586,7 @@ defineExpose({ reload: loadAll })
               <span style="font-size: 11.5px; color: var(--aw-ink-3);">{{ ruleSourceLabel(row.created_by) }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="220" fixed="right">
+          <el-table-column v-if="manageRules" label="操作" width="220" fixed="right">
             <template #default="{ row }">
               <div class="aw-actions">
                 <el-switch :model-value="row.enabled" size="small" @change="(v: any) => toggleRuleEnabled(row, Boolean(v))" />
@@ -607,8 +610,8 @@ defineExpose({ reload: loadAll })
           <template #empty>
             <div class="aw-empty">
               <div class="aw-empty-title">暂无监控规则</div>
-              <div class="aw-empty-desc">可以点击右上角「新建监控规则」手动配置，也可以在客户端连接 monitor_admin 权限的 MCP Key 后，用自然语言让 Agent 自动创建。</div>
-              <el-button type="primary" size="small" @click="openCreateRule">新建第一条规则</el-button>
+              <div v-if="can('mcp.manage')" class="aw-empty-desc">可以点击右上角「新建监控规则」手动配置，也可以在客户端连接 monitor_admin 权限的 MCP Key 后，用自然语言让 Agent 自动创建。</div>
+              <el-button v-if="manageRules" type="primary" size="small" @click="openCreateRule">新建第一条规则</el-button>
             </div>
           </template>
         </el-table>
@@ -670,7 +673,7 @@ defineExpose({ reload: loadAll })
       </div>
     </section>
 
-    <section v-else class="aw-panel aw-panel--compact aw-panel-fill">
+    <section v-else-if="manageChannels" class="aw-panel aw-panel--compact aw-panel-fill">
       <div class="aw-panel-head">
         <div>
           <div class="aw-panel-title">飞书自定义机器人白名单</div>
@@ -713,14 +716,14 @@ defineExpose({ reload: loadAll })
     </section>
 
     <!-- 新建/编辑规则弹窗 -->
-    <el-dialog v-model="ruleDialogVisible" :title="editingRuleId ? '编辑监控规则' : '新建监控规则'" width="680px">
+    <el-dialog v-if="manageRules" v-model="ruleDialogVisible" :title="editingRuleId ? '编辑监控规则' : '新建监控规则'" width="680px">
       <el-form label-width="110px" size="small">
         <el-form-item label="规则名称" required>
           <el-input v-model="ruleForm.name" placeholder="例如：测试服 5 分钟瞬时批量注册 > 50" />
         </el-form-item>
         <el-form-item label="游戏与环境" required>
           <div class="aw-toolbar" style="width: 100%;">
-            <el-select v-model="ruleForm.game_id" filterable style="width: 180px;">
+            <el-select v-model="ruleForm.game_id" :disabled="editingRuleId !== null" filterable style="width: 180px;">
               <el-option v-for="g in games" :key="g.id" :value="g.id" :label="g.name" />
             </el-select>
             <el-select v-model="ruleForm.env" style="width: 140px;">
@@ -786,7 +789,7 @@ defineExpose({ reload: loadAll })
         </el-form-item>
         <el-form-item label="推送飞书群">
           <el-select v-model="ruleForm.notify_channel_ids" multiple placeholder="选择已配置的飞书群" style="width: 100%;">
-            <el-option v-for="c in channels" :key="c.id" :value="c.id" :label="`${c.name} (${c.code})`" />
+            <el-option v-for="c in channels" :key="c.id" :value="c.id" :label="c.code ? `${c.name} (${c.code})` : c.name" :disabled="!c.enabled && !ruleForm.notify_channel_ids.includes(c.id)" />
           </el-select>
         </el-form-item>
         <el-form-item label="其他选项">
@@ -814,7 +817,7 @@ defineExpose({ reload: loadAll })
     </el-dialog>
 
     <!-- 飞书渠道弹窗 -->
-    <el-dialog v-model="channelDialogVisible" :title="editingChannelId ? '编辑飞书群机器人' : '新增飞书群机器人'" width="540px">
+    <el-dialog v-if="manageChannels" v-model="channelDialogVisible" :title="editingChannelId ? '编辑飞书群机器人' : '新增飞书群机器人'" width="540px">
       <el-alert
         type="info"
         show-icon

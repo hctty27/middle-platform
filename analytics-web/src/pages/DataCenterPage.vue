@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { authMode, can } from '../auth/authStore'
 import { analyticsApi, extractErrorMessage } from '../api/client'
 import { mcpMonitorApi } from '../api/mcpMonitorClient'
 import type {
@@ -32,7 +33,7 @@ const emit = defineEmits<{
   (e: 'tab-change', tab: DataCenterTabKey): void
 }>()
 
-const activeTab = ref<DataCenterTabKey>('mcp')
+const activeTab = ref<DataCenterTabKey>(can('mcp.manage') ? 'mcp' : can('report.export') ? 'reports' : 'metrics')
 const promptCategory = ref<'query' | 'monitor'>('query')
 const auditStatusFilter = ref<'all' | 'ok' | 'abnormal'>('all')
 const auditKeyFilter = ref<string>('all')
@@ -184,18 +185,16 @@ async function copyText(text: string, label = '已复制到剪贴板') {
 }
 
 async function loadMcp() {
-  if (!props.authenticated) return
+  if (!props.authenticated || !can('mcp.manage')) return
   mcpLoading.value = true
   mcpTableNotReady.value = ''
   try {
-    const [kRes, aRes, sgRes] = await Promise.all([
+    const [kRes, aRes] = await Promise.all([
       mcpMonitorApi.listKeys(),
-      mcpMonitorApi.listAudit({ limit: 200 }),
-      mcpMonitorApi.getSchemaGuide().catch(() => null)
+      mcpMonitorApi.listAudit({ limit: 200 })
     ])
     mcpKeys.value = kRes.keys
     mcpAudits.value = aRes.logs
-    schemaGuide.value = sgRes
   } catch (err) {
     const msg = extractErrorMessage(err, '加载 MCP 管控信息失败')
     if (msg.includes('ops_analytics.sql') || msg.includes('V0047') || msg.includes('尚未初始化')) {
@@ -265,8 +264,8 @@ async function loadMeta() {
   try {
     const [mRes, stRes, sgRes] = await Promise.all([
       analyticsApi.getMetrics(),
-      analyticsApi.getIngestStatus().catch(() => null),
-      mcpMonitorApi.getSchemaGuide().catch(() => null)
+      authMode() === 'hmac' || can('users.manage') ? analyticsApi.getIngestStatus().catch(() => null) : null,
+      can('mcp.manage') ? mcpMonitorApi.getSchemaGuide().catch(() => null) : null
     ])
     metrics.value = mRes.metrics
     ingestStatus.value = stRes
@@ -368,17 +367,17 @@ defineExpose({ reload: loadAll })
 <template>
   <div class="aw-fill-col">
     <div class="aw-toolbar" style="justify-content: space-between; flex-shrink: 0;">
-      <div class="aw-tabs">
-        <button type="button" class="aw-tab-btn" :class="{ 'is-active': activeTab === 'mcp' }" @click="activeTab = 'mcp'">
+      <div class="aw-tabs" style="flex-wrap: wrap;">
+        <button v-if="can('mcp.manage')" type="button" class="aw-tab-btn" :class="{ 'is-active': activeTab === 'mcp' }" @click="activeTab = 'mcp'">
           MCP 接入与管控
         </button>
-        <button type="button" class="aw-tab-btn" :class="{ 'is-active': activeTab === 'audit' }" @click="activeTab = 'audit'">
+        <button v-if="can('mcp.manage')" type="button" class="aw-tab-btn" :class="{ 'is-active': activeTab === 'audit' }" @click="activeTab = 'audit'">
           MCP 调用审计（{{ mcpAudits.length }}）
         </button>
-        <button type="button" class="aw-tab-btn" :class="{ 'is-active': activeTab === 'raw' }" @click="activeTab = 'raw'">
+        <button v-if="can('raw.export')" type="button" class="aw-tab-btn" :class="{ 'is-active': activeTab === 'raw' }" @click="activeTab = 'raw'">
           明细底表与分析包
         </button>
-        <button type="button" class="aw-tab-btn" :class="{ 'is-active': activeTab === 'reports' }" @click="activeTab = 'reports'">
+        <button v-if="can('report.export')" type="button" class="aw-tab-btn" :class="{ 'is-active': activeTab === 'reports' }" @click="activeTab = 'reports'">
           标准汇总报表导出
         </button>
         <button type="button" class="aw-tab-btn" :class="{ 'is-active': activeTab === 'metrics' }" @click="activeTab = 'metrics'">
@@ -388,7 +387,7 @@ defineExpose({ reload: loadAll })
     </div>
 
     <!-- MCP 接入与管控 -->
-    <template v-if="activeTab === 'mcp'">
+    <template v-if="activeTab === 'mcp' && can('mcp.manage')">
       <el-alert v-if="mcpTableNotReady" type="warning" show-icon :closable="false" :title="mcpTableNotReady" />
 
       <section class="aw-panel aw-panel--accent aw-panel--compact" style="flex-shrink: 0;">
@@ -506,7 +505,7 @@ defineExpose({ reload: loadAll })
     </template>
 
     <!-- MCP 调用审计 -->
-    <template v-else-if="activeTab === 'audit'">
+    <template v-else-if="activeTab === 'audit' && can('mcp.manage')">
       <el-alert v-if="mcpTableNotReady" type="warning" show-icon :closable="false" style="flex-shrink: 0;" :title="mcpTableNotReady" />
       <section class="aw-panel aw-panel--compact aw-panel-fill">
         <div class="aw-panel-head" style="flex-wrap: wrap;">
@@ -565,7 +564,7 @@ defineExpose({ reload: loadAll })
       </section>
     </template>
 
-    <template v-else-if="activeTab === 'raw'">
+    <template v-else-if="activeTab === 'raw' && can('raw.export')">
       <section class="aw-panel aw-panel--accent aw-panel--compact" style="flex-shrink: 0;">
         <div class="aw-panel-head" style="flex-wrap: wrap;">
           <div>
@@ -602,7 +601,7 @@ defineExpose({ reload: loadAll })
       </section>
     </template>
 
-    <section v-else-if="activeTab === 'reports'" class="aw-panel">
+    <section v-else-if="activeTab === 'reports' && can('report.export')" class="aw-panel">
       <div class="aw-panel-head">
         <div>
           <div class="aw-panel-title">服务端标准汇总 CSV 导出</div>
@@ -722,7 +721,7 @@ defineExpose({ reload: loadAll })
     </template>
 
     <!-- 创建 MCP API Key 弹窗 -->
-    <el-dialog v-model="createKeyVisible" title="生成 MCP API Key" width="520px">
+    <el-dialog v-if="can('mcp.manage')" v-model="createKeyVisible" title="生成 MCP API Key" width="520px">
       <el-form label-width="115px" size="small">
         <el-form-item label="名称 / 使用人" required>
           <el-input v-model="keyForm.name" placeholder="例如：运营-张三-OpenCode" />

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { can } from '../../auth/authStore'
 import { computed, ref } from 'vue'
 import { useReferenceQuery } from './useReferenceQuery'
 import { ElMessage } from 'element-plus'
@@ -175,7 +176,7 @@ defineExpose({ reload: () => searchPending.value ? searchNow() : reload() })
             <el-option value="asc" label="升序" />
           </el-select>
         </div>
-        <el-button size="small" :disabled="searchPending" :loading="exporting" @click="handleExport">导出 CSV</el-button>
+        <el-button v-if="can('report.export')" size="small" :disabled="searchPending" :loading="exporting" @click="handleExport">导出 CSV</el-button>
       </div>
       <div class="aw-panel-body aw-table-fill">
         <el-table :data="rows" v-loading="loading" size="small" border height="100%" style="width: 100%;">

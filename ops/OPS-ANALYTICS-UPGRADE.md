@@ -86,7 +86,7 @@ CREATE DATABASE IF NOT EXISTS ops_analytics
   CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 ```
 
-导入 7 张 `analytics_*` 表（含 5 张 MCP/监控核心表及 2 张可选工作区表）：
+导入 12 张 `analytics_*` 表（含 5 张 MCP/监控核心表、2 张工作区表及 5 张 SSO 表）。已有运营分析库同样可以重复执行此脚本。切换单点登录请见 [运营分析 SSO 接入](OPS-ANALYTICS-SSO.md)。
 
 ```bash
 mysql -h <mysql-host> -P <mysql-port> -u <admin_user> -p ops_analytics \
@@ -188,7 +188,7 @@ unset CH_PASS
    - `ANALYTICS_CLICKHOUSE_DSN`：ClickHouse 读写 Native DSN（可直接复用现有账号，库名改为 `/ops_analytics`）
    - `ANALYTICS_CLICKHOUSE_RO_DSN`：**可选**；首次上线建议**留空 `""`**（严禁填读写账号）。待后续建好 `analytics_ro` 后再填入以开启自定义只读语义 SQL
    - `ANALYTICS_NATS_URL`：`nats://<nats-host>:4222`
-   - `ADMIN_AUTH_SECRET`：与配置中心 / `sdk-admin` 一致（至少 32 字节）
+   - `ADMIN_AUTH_SECRET`：仅 HMAC 模式需要（至少 32 字节）；SSO 模式改用 [SSO 上线手册](OPS-ANALYTICS-SSO.md) 的专用环境变量
    - `ANALYTICS_MONITOR_DASHBOARD_URL`：分析台外网地址（如 `https://mp.example.com/analytics/`）
    - 确认 YAML 中 `nats.enabled: true`（`replicas` 与 NATS 节点匹配）、`orderSync.enabled: true`、`mcp.enabled: true`、`monitor.enabled: true`。
 3. 安装 Supervisor 配置（参考 [supervisor/analytics-service.conf.example](supervisor/analytics-service.conf.example)，**全集群只启动 1 个实例**，避免监控巡检与订单同步重复执行）：
@@ -208,8 +208,7 @@ curl -fsS http://127.0.0.1:8241/health/ready
 ```js
 window.__ANALYTICS_CONFIG__ = {
   apiBase: '',
-  authMode: 'hmac',
-  ssoLoginUrl: ''
+  authMode: 'hmac' // SSO 模式需与后端同时切换为 'sso'
 }
 ```
 
@@ -221,7 +220,13 @@ upstream analytics_service {
     keepalive 16;
 }
 
-# 在 server { ... } 内新增：
+# 在 HTTPS server 内新增，继承 server 级 proxy_set_header Host $host。
+location = /api/analytics/auth/sso/callback {
+    access_log off;
+    proxy_next_upstream off;
+    proxy_pass http://analytics_service;
+}
+
 location ^~ /api/analytics/ {
     proxy_pass http://analytics_service;
     proxy_buffering off;

@@ -10,8 +10,8 @@ database:
   maxIdleConns: 2
 
 analyticsDb:
-  # 独立运营分析 MySQL 库 ops_analytics（ANALYTICS_DB_DSN 可覆盖），专存 analytics_* 7 张持久化表
-  # 留空则兼容回退 workspace.dsn / database.dsn
+  # 独立运营分析 MySQL 库 ops_analytics（ANALYTICS_DB_DSN 可覆盖），专存 analytics_* 持久化表
+  # SSO 必填；仅 HMAC 模式允许回退 workspace.dsn / database.dsn
   dsn: ""
   maxOpenConns: 5
   maxIdleConns: 2
@@ -47,9 +47,17 @@ orderSync:
   reconcileLookback: "24h"
 
 auth:
-  # 当前阶段使用 hmac（ADMIN_AUTH_SECRET 至少 32 字节）；阶段 5 可切换为 sso_jwt。
+  # hmac 和 sso 互斥。启用 sso 前初始化运营分析库，通过 ANALYTICS_SSO_APP_SECRET 注入密钥。
   mode: "hmac"
   adminSecret: ""
+  sso:
+    baseUrl: "https://sso.szjtnet.com"
+    appCode: "ops-analytics"
+    loginUrl: ""  # 留空跳转 SSO 门户；主动登录 URL 可用 {STATE} 占位
+    bootstrapAdminIds: []  # 仅在首次创建用户时生效，使用 SSO 的数字 id
+    requestTimeout: "5s"
+    expire: "12h"
+    idleTimeout: "2h"
 
 workspace:
   # 同一游戏的历史和钉选由所有管理密钥持有者共享，均可读写和删除。

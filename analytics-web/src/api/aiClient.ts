@@ -1,4 +1,4 @@
-import { apiBaseUrl, buildAuthHeaders, clearAuth } from '../auth/authStore'
+import { apiBaseUrl, buildAuthHeaders, authError } from '../auth/authStore'
 import type { GlobalContextState } from '../types/analytics'
 
 export type WorkspaceMode = 'disabled' | 'shared' | 'personal'
@@ -58,12 +58,10 @@ export async function getAiStatus(signal?: AbortSignal): Promise<AiStatusPayload
   const path = '/api/analytics/v1/ai/status'
   const url = `${apiBaseUrl()}/v1/ai/status`
   const headers = await buildAuthHeaders({ method: 'GET', path, query: '', body: '' })
-  const res = await fetch(url, { method: 'GET', headers, signal })
+  const res = await fetch(url, { credentials: 'same-origin', method: 'GET', headers, signal })
   signal?.throwIfAborted()
-  if (res.status === 401) {
-    clearAuth()
-    throw new Error('鉴权失败，请重新输入访问密钥')
-  }
+  const failure = authError(res.status)
+  if (failure) throw failure
   const json = await res.json() as { code: number; message: string; data: AiStatusPayload }
   if (!res.ok || json.code !== 0) {
     throw new Error(json.message || '获取 AI 状态失败')
@@ -98,6 +96,7 @@ export async function streamAiChat(
   })
   const authHeaders = await buildAuthHeaders({ method: 'POST', path: signPath, query: '', body })
   const res = await fetch(url, {
+    credentials: 'same-origin',
     method: 'POST',
     headers: {
       ...authHeaders,
@@ -109,10 +108,8 @@ export async function streamAiChat(
   })
   signal?.throwIfAborted()
 
-  if (res.status === 401) {
-    clearAuth()
-    throw new Error('鉴权失败，请重新输入访问密钥')
-  }
+  const failure = authError(res.status)
+  if (failure) throw failure
   if (!res.ok) {
     let msg = `请求失败（HTTP ${res.status}）`
     try {

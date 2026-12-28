@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import type { AiToolEvidence } from '../../api/aiClient'
+import { can } from '../../auth/authStore'
 import { saveBlob } from '../../utils/format'
 
 const props = defineProps<{ evidence: AiToolEvidence; allowPin?: boolean }>()
@@ -66,7 +67,7 @@ function exportCSV() {
         <el-button v-if="rows.length" size="small" link @click="showTable = !showTable">
           {{ showTable ? '隐藏明细表' : '查看明细表' }}
         </el-button>
-        <el-button v-if="rows.length" size="small" link type="primary" @click="exportCSV">{{ partialSnapshot ? `仅导出快照 ${rows.length} 行` : '导出 CSV' }}</el-button>
+        <el-button v-if="rows.length && can('report.export')" size="small" link type="primary" @click="exportCSV">{{ partialSnapshot ? `仅导出快照 ${rows.length} 行` : '导出 CSV' }}</el-button>
         <el-button v-if="allowPin && rows.length && !evidence.error && evidence.source_type" size="small" link type="success" @click="emit('pin', evidence)">
           钉选到看板
         </el-button>

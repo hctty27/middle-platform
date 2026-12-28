@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { can } from '../../auth/authStore'
 import { computed, ref } from 'vue'
 import { useReferenceQuery } from './useReferenceQuery'
 import { ElMessage } from 'element-plus'
@@ -81,7 +82,7 @@ defineExpose({ reload: () => subTab.value === 'products' ? productsRef.value?.re
           <el-radio-button :value="6">近 6 月</el-radio-button>
           <el-radio-button :value="12">近 12 月</el-radio-button>
         </el-radio-group>
-        <el-button size="small" @click="exportCurrent">导出 CSV</el-button>
+        <el-button v-if="can('report.export')" size="small" @click="exportCurrent">导出 CSV</el-button>
       </div>
       <el-radio-group v-else-if="subTab === 'tiers'" v-model="tierMode" size="small">
         <el-radio-button value="order">按单笔金额</el-radio-button>

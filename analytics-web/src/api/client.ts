@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { apiBaseUrl, buildAuthHeaders, clearAuth } from '../auth/authStore'
+import { apiBaseUrl, buildAuthHeaders, authError, authMode } from '../auth/authStore'
 import { canonicalQuery } from '../auth/signature'
 import type {
   ApiEnvelope,
@@ -46,6 +46,7 @@ const client = apiClient
 client.interceptors.request.use(async config => {
   config.baseURL = apiBaseUrl()
   const fullURL = new URL(client.getUri(config), window.location.href)
+  if (authMode() === 'sso' && fullURL.origin !== window.location.origin) throw new Error('SSO 仅支持同源请求')
   const match = fullURL.pathname.match(/\/api\/analytics\/v1(?:\/|$)/)
   const signPath = match && match.index !== undefined
     ? fullURL.pathname.slice(match.index)
@@ -72,8 +73,9 @@ client.interceptors.request.use(async config => {
 client.interceptors.response.use(
   res => res,
   err => {
-    if (axios.isAxiosError(err) && err.response?.status === 401) {
-      clearAuth()
+    if (axios.isAxiosError(err) && err.response && err.config?.url !== '/v1/auth/me') {
+      const failure = authError(err.response.status)
+      if (failure && authMode() === 'sso') return Promise.reject(failure)
     }
     return Promise.reject(err)
   }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { can } from '../../auth/authStore'
 import { computed, ref } from 'vue'
 import { useReferenceQuery } from './useReferenceQuery'
 import { ElMessage } from 'element-plus'
@@ -126,7 +127,7 @@ defineExpose({ reload })
             : '当前默认按账号注册维度统计（与核心大盘/留存一致）· 倍数以 D0 首日付费为基准，支持至 LTV600' }}
         </span>
       </div>
-      <el-button size="small" :loading="exporting" @click="handleExport">导出 CSV</el-button>
+      <el-button v-if="can('report.export')" size="small" :loading="exporting" @click="handleExport">导出 CSV</el-button>
     </div>
 
     <section class="aw-panel aw-panel--compact aw-panel-fill">
@@ -269,7 +270,7 @@ defineExpose({ reload })
     </section>
 
     <div style="font-size: 12px; color: var(--aw-ink-3); padding: 0 2px; flex-shrink: 0;">
-      说明：倍数 = LTV_N / LTV1（以 D0 首日付费为基准，汇总行严格按同成熟期日期对齐首日分母）。付费区间与留存分析同口径，按 D0 当日累计实付分 8 档（0元档无首日付费，倍数显示 —，仍展示后续转化 LTV）；导出 CSV 包含完整 600 天节点。
+      说明：倍数 = LTV_N / LTV1（以 D0 首日付费为基准，汇总行严格按同成熟期日期对齐首日分母）。付费区间与留存分析同口径，按 D0 当日累计实付分 8 档（0元档无首日付费，倍数显示 —，仍展示后续转化 LTV）<template v-if="can('report.export')">；导出 CSV 包含完整 600 天节点</template>。
     </div>
   </div>
 </template>

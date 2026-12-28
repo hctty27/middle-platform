@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
+import { can } from '../auth/authStore'
 import type { GlobalContextState } from '../types/analytics'
 import RealtimeTab from '../components/reference/RealtimeTab.vue'
 import OverviewTab from '../components/reference/OverviewTab.vue'
@@ -70,7 +71,7 @@ defineExpose({ reload, setTab: (tab: ReferenceTabKey) => { activeTab.value = tab
         <button type="button" class="aw-tab-btn" :class="{ 'is-active': activeTab === 'revenue' }" @click="activeTab = 'revenue'">渠道与营收</button>
         <button type="button" class="aw-tab-btn" :class="{ 'is-active': activeTab === 'behavior' }" @click="activeTab = 'behavior'">行为与流失</button>
       </div>
-      <div class="aw-toolbar">
+      <div v-if="can('ai.use')" class="aw-toolbar">
         <el-button size="small" type="primary" plain :disabled="!authenticated || !ctx.gameId" @click="askAiDeepDive">
           <svg style="width: 13px; height: 13px; margin-right: 4px; vertical-align: -2px;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="9" y="9" width="13" height="13" rx="2" />

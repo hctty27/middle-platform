@@ -38,15 +38,15 @@ export interface SchemaGuidePayload {
 
 export interface NotifyChannel {
   id: number
-  code: string
+  code?: string
   name: string
-  channel_type: string
+  channel_type?: string
   webhook_url?: string
-  has_secret: boolean
+  has_secret?: boolean
   enabled: boolean
-  description: string
-  created_at: string
-  updated_at: string
+  description?: string
+  created_at?: string
+  updated_at?: string
 }
 
 export interface MonitorTemplateParam {

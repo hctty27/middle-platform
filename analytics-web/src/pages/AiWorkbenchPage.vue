@@ -35,6 +35,7 @@ const props = defineProps<{
   ctx: GlobalContextState
   gameName: string
   authenticated: boolean
+  visible: boolean
   prefillPrompt?: string
 }>()
 
@@ -344,8 +345,13 @@ watch([() => props.authenticated, () => props.ctx.gameId], () => {
   historyError.value = ''
   status.value = null
   statusLoading.value = false
-  void refreshStatus()
+  if (props.visible) void refreshStatus()
 }, { immediate: true, flush: 'sync' })
+
+// 保留未保存的对话，但在隐藏期间切换游戏时，延迟到再次打开再加载历史。
+watch(() => props.visible, visible => {
+  if (visible && !status.value) void refreshStatus()
+})
 
 watch(() => props.prefillPrompt, val => {
   if (val && val.trim()) {

@@ -25,6 +25,7 @@ import (
 )
 
 type StatusProvider struct {
+	Users           *auth.Store
 	AuthMode        string
 	NATSCons        *ingest.NATSConsumer
 	OrderSync       *ingest.OrderSyncer
@@ -912,6 +913,9 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 		}
 	})
 
+	if sso, ok := authenticator.(*auth.SSO); ok {
+		registerAuthRoutes(mux, sso, status)
+	}
 	registerR3Routes(mux, status, requireQuery)
 	registerMCPMonitorRoutes(mux, status)
 

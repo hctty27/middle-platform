@@ -4,6 +4,7 @@ import { getAiStatus, type WorkspaceMode } from '../api/aiClient'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { workspaceApi, type PinnedCard, type PinnedRunResult } from '../api/workspaceClient'
 import type { GlobalContextState } from '../types/analytics'
+import { can } from '../auth/authStore'
 import { saveBlob } from '../utils/format'
 import { buildAiChartOption } from '../utils/chart'
 import AnalyticsChart from '../components/AnalyticsChart.vue'
@@ -163,7 +164,7 @@ defineExpose({ reload: loadCards, refreshAll })
       </div>
       <div class="aw-toolbar">
         <el-button v-if="hasCards" size="small" type="primary" plain @click="refreshAll">全部刷新</el-button>
-        <el-button size="small" @click="emit('go-ai')">去 AI 工作台探索</el-button>
+        <el-button v-if="can('ai.use')" size="small" @click="emit('go-ai')">去 AI 工作台探索</el-button>
       </div>
     </div>
 
@@ -183,8 +184,11 @@ defineExpose({ reload: loadCards, refreshAll })
     <section v-else-if="!loading && !hasCards" class="aw-panel" style="max-width: 720px; width: 100%; margin: 20px auto;">
       <div class="aw-panel-head"><div class="aw-panel-title">暂无钉选卡片</div></div>
       <div class="aw-panel-body" style="display: flex; flex-direction: column; gap: 10px; color: var(--aw-ink-2);">
-        <div>在「AI 分析工作台」得到验证过的数据卡片或 SQL 结果后，点击证据栏上的「钉选到看板」，即可在此重跑。标准卡随顶部筛选更新，SQL 卡固定原查询条件。</div>
-        <div><el-button type="primary" plain @click="emit('go-ai')">前往 AI 分析工作台</el-button></div>
+        <template v-if="can('ai.use')">
+          <div>在「AI 分析工作台」得到验证过的数据卡片或 SQL 结果后，点击证据栏上的「钉选到看板」，即可在此重跑。标准卡随顶部筛选更新，SQL 卡固定原查询条件。</div>
+          <div><el-button type="primary" plain @click="emit('go-ai')">前往 AI 分析工作台</el-button></div>
+        </template>
+        <div v-else>这个游戏下还没有个人钉选卡片。</div>
       </div>
     </section>
 
@@ -207,7 +211,7 @@ defineExpose({ reload: loadCards, refreshAll })
             <el-button v-if="runResults[card.id]?.artifact?.rows?.length" size="small" link @click="showTableMap[card.id] = !showTableMap[card.id]">
               {{ showTableMap[card.id] ? '隐藏表' : '明细' }}
             </el-button>
-            <el-button v-if="runResults[card.id]?.artifact?.rows?.length" size="small" link type="primary" @click="exportCardCSV(card)">CSV</el-button>
+            <el-button v-if="can('report.export') && runResults[card.id]?.artifact?.rows?.length" size="small" link type="primary" @click="exportCardCSV(card)">CSV</el-button>
             <el-button size="small" link type="danger" @click="removeCard(card)">删除</el-button>
           </div>
         </div>
