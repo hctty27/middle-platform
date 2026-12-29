@@ -136,7 +136,6 @@ jobs:
       - name: Verify bundled HTML docs
         run: |
           test -s dist/docs/index.html
-          test -s dist/docs/guide.html
 
   sdk-client-java:
     name: Java game SDK client

@@ -362,7 +362,7 @@ try {
     }
 
     if ($buildAdmin) {
-        Build-FrontendApp -Label 'Vue 管理端 (admin)' -FrontendDir (Join-Path $repoRoot 'admin') -TargetDir (Join-Path $stageDir 'admin') -RequiredFiles @('index.html', 'docs/index.html', 'docs/guide.html') -NpmCommand $npmCommand -GoHost $goHost -ScriptPath $PSCommandPath -UseFast:$Fast
+        Build-FrontendApp -Label 'Vue 管理端 (admin)' -FrontendDir (Join-Path $repoRoot 'admin') -TargetDir (Join-Path $stageDir 'admin') -RequiredFiles @('index.html', 'docs/index.html') -NpmCommand $npmCommand -GoHost $goHost -ScriptPath $PSCommandPath -UseFast:$Fast
     }
     if ($buildAnalyticsWeb) {
         Build-FrontendApp -Label '运营分析前端 (analytics-web)' -FrontendDir (Join-Path $repoRoot 'analytics-web') -TargetDir (Join-Path $stageDir 'analytics-web') -RequiredFiles @('index.html') -NpmCommand $npmCommand -GoHost $goHost -ScriptPath $PSCommandPath -UseFast:$Fast

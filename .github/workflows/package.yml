@@ -245,7 +245,7 @@ jobs:
           if (-not (Test-Path $archive)) { throw "Missing archive: $archive" }
           $names = @(& tar -tzf $archive)
           if ($LASTEXITCODE -ne 0) { throw 'Failed to read combined tar.gz' }
-          $expected = @('bin/', 'bin/config-center', 'bin/sdk-core', 'bin/sdk-service', 'bin/sdk-admin', 'bin/analytics-service', 'bin/analytics-backfill', 'admin/', 'admin/index.html', 'admin/docs/index.html', 'admin/docs/guide.html', 'analytics-web/', 'analytics-web/index.html')
+          $expected = @('bin/', 'bin/config-center', 'bin/sdk-core', 'bin/sdk-service', 'bin/sdk-admin', 'bin/analytics-service', 'bin/analytics-backfill', 'admin/', 'admin/index.html', 'admin/docs/index.html', 'analytics-web/', 'analytics-web/index.html')
           foreach ($item in $expected) {
             if ($names -notcontains $item) { throw "Missing combined archive entry: $item" }
           }
@@ -288,7 +288,7 @@ jobs:
           tarball="dist/middle-platform-with-admin-test-linux-amd64.tar.gz"
           test -s "$tarball"
           entries="$(tar -tzf "$tarball")"
-          for item in bin/ bin/config-center bin/sdk-core bin/sdk-service bin/sdk-admin bin/analytics-service bin/analytics-backfill admin/ admin/index.html admin/docs/index.html admin/docs/guide.html analytics-web/ analytics-web/index.html; do
+          for item in bin/ bin/config-center bin/sdk-core bin/sdk-service bin/sdk-admin bin/analytics-service bin/analytics-backfill admin/ admin/index.html admin/docs/index.html analytics-web/ analytics-web/index.html; do
             grep -Fx "$item" <<< "$entries"
           done
           if grep -Eq '^sql/' <<< "$entries"; then
@@ -307,7 +307,6 @@ jobs:
           test "$(find "$tmpdir/bin" -maxdepth 1 -type f | wc -l)" -eq 6
           test -s "$tmpdir/admin/index.html"
           test -s "$tmpdir/admin/docs/index.html"
-          test -s "$tmpdir/admin/docs/guide.html"
           test -s "$tmpdir/analytics-web/index.html"
           for binary in config-center sdk-core sdk-service sdk-admin analytics-service analytics-backfill; do
             test -x "$tmpdir/bin/$binary"

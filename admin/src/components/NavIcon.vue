@@ -12,7 +12,6 @@ export type NavIconName =
   | 'platform_simulator'
   | 'about'
   | 'api_doc'
-  | 'ops_doc'
   | 'refresh'
   | 'logout'
   | 'collapse'
@@ -102,12 +101,6 @@ defineProps<{ name: NavIconName }>()
     <template v-else-if="name === 'api_doc'">
       <path d="M3.5 4.5C5.5 3.8 8 4 10 5.3C12 4 14.5 3.8 16.5 4.5V15.5C14.5 14.8 12 15 10 16.3C8 15 5.5 14.8 3.5 15.5V4.5Z" />
       <path d="M10 5.3V16.3" />
-    </template>
-    <template v-else-if="name === 'ops_doc'">
-      <path d="M5.5 3H11.8L15 6.2V16.5C15 17 14.6 17.4 14.1 17.4H5.5C5 17.4 4.6 17 4.6 16.5V3.9C4.6 3.4 5 3 5.5 3Z" />
-      <path d="M11.5 3V6.5H15" />
-      <path d="M7.5 10H12.5" />
-      <path d="M7.5 13H12.5" />
     </template>
     <template v-else-if="name === 'refresh'">
       <path d="M16 9.5A6 6 0 1 1 14.2 5.2" />

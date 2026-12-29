@@ -95,7 +95,7 @@ async function login() {
     loggingIn.value = false
   }
 }
-function openDoc(path: 'index.html' | 'guide.html') {
+function openDoc(path: 'index.html') {
   window.open(`${import.meta.env.BASE_URL}docs/${path}`, '_blank', 'noopener,noreferrer')
 }
 async function logout() {
@@ -181,9 +181,6 @@ onUnmounted(() => {
         </button>
         <button class="nav-item" title="接口文档" @click="openDoc('index.html')">
           <span class="nav-symbol"><NavIcon name="api_doc" /></span><span v-if="!sidebarCollapsed">接口文档</span>
-        </button>
-        <button class="nav-item" title="开发运维手册" @click="openDoc('guide.html')">
-          <span class="nav-symbol"><NavIcon name="ops_doc" /></span><span v-if="!sidebarCollapsed">开发运维手册</span>
         </button>
       </nav>
       <div class="sidebar-bottom">
