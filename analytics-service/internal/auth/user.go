@@ -43,10 +43,10 @@ func (u *User) applyRole() {
 	// 保留历史角色编码，viewer 和 operator 共用完整查询能力。
 	u.Permissions = append(u.Permissions, "dashboard.read", "monitor.read", "report.export", "ai.use")
 	if u.Role == Operator || u.Role == SuperAdmin {
-		u.Permissions = append(u.Permissions, "monitor.manage")
+		u.Permissions = append(u.Permissions, "monitor.manage", "raw.export")
 	}
 	if u.Role == SuperAdmin {
-		u.Permissions = append(u.Permissions, "users.manage", "mcp.manage", "channels.manage", "raw.export")
+		u.Permissions = append(u.Permissions, "users.manage", "mcp.manage", "channels.manage")
 	}
 }
 

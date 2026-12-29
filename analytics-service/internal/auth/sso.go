@@ -194,7 +194,7 @@ func requiredPermission(method, path string) string {
 	case "users", "auth", "ingest":
 		return "users.manage"
 	case "mcp":
-		if read || method == "DELETE" {
+		if path == "mcp/audit" && read {
 			return "mcp.manage"
 		}
 	case "monitor":

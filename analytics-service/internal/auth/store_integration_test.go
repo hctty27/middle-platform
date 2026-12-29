@@ -65,7 +65,7 @@ func TestSSOStoreIntegration(t *testing.T) {
 	check(s.Change(ctx, admin, u.ID, grant))
 	u, err = s.Session(ctx, digest("second"))
 	check(err)
-	if !u.Can("report.export") || u.Can("raw.export") || !slices.Equal(u.AllowedGameIDs, []int64{20, 30}) {
+	if !u.Can("report.export") || !u.Can("raw.export") || u.Can("users.manage") || !slices.Equal(u.AllowedGameIDs, []int64{20, 30}) {
 		t.Fatal("grant not visible in existing session")
 	}
 	if s.Login(ctx, Profile{ID: 102, Username: "changed"}, digest("other"), digest("ticket-second"), nil) == nil {
@@ -95,7 +95,7 @@ func TestSSOStoreIntegration(t *testing.T) {
 	check(s.Change(ctx, admin, u.ID, Change{Action: "status", Status: "active"}))
 	check(login(102, "fifth"))
 	check(login(102, "sixth"))
-	_, err = db.Exec(`INSERT INTO analytics_mcp_key (name,key_prefix,key_hash,allowed_game_ids_json,created_by) VALUES ('personal','abc',REPEAT('a',64),'[]','sso:102'),('service','def',REPEAT('b',64),'[]','middle-platform-admin')`)
+	_, err = db.Exec(`INSERT INTO analytics_mcp_key (owner_user_id,name,key_prefix,key_hash,role,allowed_game_ids_json,created_by) VALUES (?,'personal','oap_abc',REPEAT('a',64),'personal','[-1]','sso:102'),(NULL,'service','oam_def',REPEAT('b',64),'readonly','[]','middle-platform-admin')`, u.ID)
 	check(err)
 	e := Event{ID: "01901234-1234-7123-8123-123456789abc", Type: "user_banned", Time: 1720000000}
 	e.Data.UserID = 102
@@ -107,7 +107,7 @@ func TestSSOStoreIntegration(t *testing.T) {
 	if !errors.Is(login(102, "seventh"), ErrDenied) {
 		t.Fatal("banned user logged back in")
 	}
-	check(db.QueryRow(`SELECT COUNT(*) FROM analytics_mcp_key WHERE enabled=1 AND created_by='middle-platform-admin' OR enabled=0 AND created_by='sso:102'`).Scan(&count))
+	check(db.QueryRow(`SELECT COUNT(*) FROM analytics_mcp_key WHERE enabled=1 AND owner_user_id IS NULL OR enabled=0 AND owner_user_id=?`, u.ID).Scan(&count))
 	if count != 2 {
 		t.Fatal("wrong key revoked")
 	}

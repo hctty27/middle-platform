@@ -241,7 +241,7 @@ async function confirmAction(user: User, action: 'active' | 'disabled' | 'revoke
   }[action]
   const effect = {
     active: '账号将按已分配的权限和数据范围访问工作台。已停用的个人 Key 需另行开放。',
-    disabled: '该账号将无法访问工作台，个人 MCP Key 将永久失效，已创建的历史 Key 也会停用。',
+    disabled: '该账号将无法访问工作台，个人 MCP Key 将永久失效。',
     revoke: '该账号的现有会话将失效，再次访问时需重新登录。',
     revokePreauth: '该账号尚未登录过系统，撤销后将删除此预授权记录，后续仍可重新预授权。',
     stopKey: '旧 Key 将永久失效，用户不能自行重置或重新领取。',
@@ -403,13 +403,13 @@ async function confirmAction(user: User, action: 'active' | 'disabled' | 'revoke
             <div class="aw-panel-sub">看板、AI、汇总导出、语义 SQL、个人 MCP 和监控记录。</div>
             <el-checkbox v-if="dialogMode === 'edit' && form.superAdmin" :model-value="true" disabled>监控</el-checkbox>
             <el-checkbox v-else v-model="form.monitor">监控</el-checkbox>
-            <div class="aw-panel-sub">可创建、编辑和运行监控规则，包括自定义 SQL 规则。</div>
+            <div class="aw-panel-sub">可创建、编辑和运行监控规则（含自定义 SQL 规则），并导出明细底表与分析包。</div>
             <div v-if="dialogMode === 'preauth'" class="aw-panel-sub">预授权仅支持查询和监控角色；如需授予超级管理员，请在用户首次登录后调整。</div>
           </div>
         </el-form-item>
         <el-form-item v-if="dialogMode === 'edit'" label="管理权限">
           <el-checkbox v-model="form.superAdmin">超级管理员</el-checkbox>
-          <div class="aw-panel-sub">包含查询和监控，可管理用户、MCP 和通知渠道，导出明细底表。</div>
+          <div class="aw-panel-sub">包含查询和监控，可管理用户、MCP 和通知渠道。</div>
         </el-form-item>
         <el-form-item v-if="dialogMode === 'edit' && form.superAdmin" label="数据范围">超级管理员可访问全部游戏（含未来新增）</el-form-item>
         <el-form-item v-else label="数据范围" required>
@@ -462,7 +462,7 @@ async function confirmAction(user: User, action: 'active' | 'disabled' | 'revoke
             <div v-else class="aw-panel-sub">该账号可查询授权范围内的全部历史数据。</div>
           </div>
         </el-form-item>
-        <el-alert v-if="dialogMode === 'edit' && editing?.role === 'super_admin' && !form.superAdmin" type="warning" :closable="false" title="降级将停用该账号创建的历史 Key，个人 MCP Key 按新权限生效。" />
+        <el-alert v-if="dialogMode === 'edit' && editing?.role === 'super_admin' && !form.superAdmin" type="warning" :closable="false" title="降级后个人 MCP Key 将按新权限生效。" />
       </el-form>
       <template #footer>
         <el-button :disabled="saving" @click="closeDialog">取消</el-button>

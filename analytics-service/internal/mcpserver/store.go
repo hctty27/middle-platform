@@ -200,8 +200,12 @@ func (s *Store) LookupByHash(ctx context.Context, hash string) (APIKey, error) {
 		return APIKey{}, ErrMCPNotInitialized
 	}
 	k, err := scanKey(s.db.QueryRowContext(ctx, "SELECT "+keySelectCols+" FROM analytics_mcp_key WHERE key_hash = ?", hash))
-	if err == nil && k.Role == "personal" {
-		if !k.Enabled || s.users == nil {
+	if err != nil {
+		return APIKey{}, mapDBErr(err)
+	}
+	if s.users != nil {
+		// SSO 模式下仅接受个人 MCP Key，不再认可任何历史手动 Key。
+		if k.Role != "personal" || !k.Enabled {
 			return APIKey{}, ErrNotFound
 		}
 		u, err := s.users.MCPUser(ctx, k.ID, hash)
@@ -220,11 +224,10 @@ func (s *Store) LookupByHash(ctx context.Context, hash string) (APIKey, error) {
 		}
 		return k, nil
 	}
-	// 历史手动 Key 仍要求创建者是有效超管；共享服务 Key 不依赖用户表。
-	if err == nil && k.Enabled && strings.HasPrefix(k.CreatedBy, "sso:") {
-		err = s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM analytics_user WHERE sso_user_id=? AND role='super_admin' AND status='active' AND sso_status='normal')`, strings.TrimPrefix(k.CreatedBy, "sso:")).Scan(&k.Enabled)
+	if k.Role == "personal" {
+		return APIKey{}, ErrNotFound
 	}
-	return k, mapDBErr(err)
+	return k, nil
 }
 
 func (s *Store) ListKeys(ctx context.Context) ([]APIKey, error) {

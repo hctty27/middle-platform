@@ -259,16 +259,12 @@ func (s *Store) Logout(ctx context.Context, hash []byte, u User) error {
 	return tx.Commit()
 }
 
-func revoke(ctx context.Context, tx *sql.Tx, id, ssoID int64, keys bool) error {
+func revoke(ctx context.Context, tx *sql.Tx, id int64, keys bool) error {
 	if _, err := tx.ExecContext(ctx, `UPDATE analytics_auth_session SET revoked_at=NOW() WHERE user_id=? AND revoked_at IS NULL`, id); err != nil {
 		return err
 	}
 	if keys {
-		if err := disablePersonalKey(ctx, tx, id); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, `UPDATE analytics_mcp_key SET enabled=0 WHERE created_by=? AND owner_user_id IS NULL`, subject(ssoID))
-		return err
+		return disablePersonalKey(ctx, tx, id)
 	}
 	return nil
 }
@@ -295,7 +291,7 @@ func (s *Store) Ban(ctx context.Context, e Event) error {
 	if err = tx.QueryRowContext(ctx, `SELECT id FROM analytics_user WHERE sso_user_id=?`, e.Data.UserID).Scan(&id); err != nil {
 		return err
 	}
-	if err = revoke(ctx, tx, id, e.Data.UserID, true); err != nil {
+	if err = revoke(ctx, tx, id, true); err != nil {
 		return err
 	}
 	if err = audit(ctx, tx, "sso", e.Type, e.Data.UserID, e.Data.Reason); err != nil {

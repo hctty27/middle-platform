@@ -119,7 +119,9 @@ func TestPersonalMCPIntegration(t *testing.T) {
 		}
 	}
 	want(mine(), 403)
+	want(request(admin, "GET", "mcp/keys", ""), 403)
 	want(request(admin, "POST", "mcp/keys", `{}`), 403)
+	want(request(admin, "DELETE", "mcp/keys/1", ""), 403)
 	want(request(admin, "PUT", fmt.Sprintf("users/%d/permissions", user.ID), `{"role":"viewer","all_games":false}`), 400)
 	grant(auth.Viewer, false, 10, 20)
 	responses := make(chan *httptest.ResponseRecorder, 6)
@@ -151,6 +153,7 @@ func TestPersonalMCPIntegration(t *testing.T) {
 	}
 	legacy, legacyRaw, err := store.CreateKey(ctx, mcpserver.APIKey{Name: "existing", Enabled: true, CreatedBy: "middle-platform-admin"})
 	check(err)
+	invalid(legacyRaw)
 	keys, err := store.ListKeys(ctx)
 	check(err)
 	if slices.ContainsFunc(keys, func(k mcpserver.APIKey) bool { return k.ID == key.ID }) {
@@ -277,7 +280,7 @@ func TestPersonalMCPIntegration(t *testing.T) {
 	e.Data.Reason = "resigned"
 	check(users.Ban(ctx, e))
 	invalid(last.RawKey)
-	if k := lookup(legacyRaw); k.ID != legacy.ID || !k.Enabled || k.AllowSemanticSQL {
-		t.Fatal("legacy service Key changed")
+	if k, err := mcpserver.NewStore(db, nil).LookupByHash(ctx, mcpserver.HashKey(legacyRaw)); err != nil || k.ID != legacy.ID || !k.Enabled || k.AllowSemanticSQL {
+		t.Fatal("HMAC manual Key changed")
 	}
 }

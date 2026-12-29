@@ -195,10 +195,8 @@ function requiredPermission(path: string, method: string): Permission {
   const read = method === 'GET' || method === 'HEAD'
   if (route === 'users' || route.startsWith('users/') || route === 'auth/audits' || route.startsWith('ingest/')) return 'users.manage'
   if (route === 'meta/schema-guide' || (method === 'POST' && (route === 'mcp/me' || route === 'mcp/me/reset'))) return 'dashboard.read'
-  if (route.startsWith('mcp/')) {
-    if (read || method === 'DELETE') return 'mcp.manage'
-    throw new Error('SSO 模式下历史 Key 只能查看和吊销')
-  }
+  if (route === 'mcp/audit' && read) return 'mcp.manage'
+  if (route.startsWith('mcp/')) throw new Error('无权执行此操作')
   if (route === 'monitor/channels' && read) return 'monitor.manage'
   if (route.startsWith('monitor/channels')) return 'channels.manage'
   if (route.startsWith('monitor/')) return read ? 'monitor.read' : 'monitor.manage'

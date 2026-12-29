@@ -25,8 +25,8 @@ const { buildMcpSnippets } = await import('../src/utils/mcpSnippets.ts')
 hooks.deregister()
 
 const viewer = ['dashboard.read', 'monitor.read', 'report.export', 'ai.use']
-const operator = [...viewer, 'monitor.manage']
-const admin = [...operator, 'users.manage', 'channels.manage', 'mcp.manage', 'raw.export']
+const operator = [...viewer, 'monitor.manage', 'raw.export']
+const admin = [...operator, 'users.manage', 'channels.manage', 'mcp.manage']
 const account = { id: 4, sso_user_id: 31, role: 'viewer', status: 'active', sso_status: 'normal', permissions: viewer, all_games: false, allowed_game_ids: [8], mcp_key_status: 'none' }
 const filter = { game_id: 8, report: 'overview_daily' }
 const me = '/v1/auth/me'
@@ -147,7 +147,7 @@ test('数据期限日期计算、区间钳位与 403 后端说明保留', async 
   await assert.rejects(analyticsApi.downloadExportCSV({ ...filter, start_date: '2026-10-01', end_date: '2026-12-29' }), /最近 45 天/)
 })
 
-test('查询可读看板、监控、字段指南，可用 AI 和汇总导出；不能管理规则、渠道、用户或历史 Key', async () => {
+test('查询可读看板、监控、字段指南，可用 AI 和汇总导出；不能管理规则、渠道、用户或 MCP', async () => {
   const calls = mockApi()
   await checkSession()
   await analyticsApi.getFilters({})
@@ -166,24 +166,26 @@ test('查询可读看板、监控、字段指南，可用 AI 和汇总导出；�
   for (const call of calls.slice(1)) assertHeaders(call.headers)
 })
 
-test('查询+监控可以选择渠道、编辑 SQL 规则和下载汇总报表，不能写渠道、管 MCP、管理用户或下载底表', async () => {
+test('查询+监控可以选择渠道、编辑 SQL 规则和下载汇总/明细底表与分析包，不能写渠道、管 MCP 或管理用户', async () => {
   const calls = mockApi({ ...account, role: 'operator', permissions: operator })
   await checkSession()
   await mcpMonitorApi.listChannels()
   await mcpMonitorApi.updateRule(8, { rule_type: 'semantic_sql', enabled: true })
   await analyticsApi.downloadExportCSV(filter)
+  await analyticsApi.downloadRawCSV(filter)
+  await analyticsApi.downloadAiBundle(filter)
   await assert.rejects(mcpMonitorApi.testChannel(9), /无权/)
   await assert.rejects(analyticsApi.getIngestStatus(), /无权/)
   await assert.rejects(mcpMonitorApi.listKeys(), /无权/)
   await assert.rejects(mcpMonitorApi.listAudit(), /无权/)
   await assert.rejects(userApi.list(), /无权/)
-  await assert.rejects(analyticsApi.downloadRawCSV(filter), /无权/)
-  await assert.rejects(analyticsApi.downloadAiBundle(filter), /无权/)
-  assert.equal(calls.length, 4)
+  assert.equal(calls.length, 6)
   assertHeaders(calls[1].headers)
   assertHeaders(calls[2].headers, true)
-  assert.equal(calls[3].responseType, 'blob')
-  assertHeaders(calls[3].headers)
+  for (const call of calls.slice(3)) {
+    assert.equal(call.responseType, 'blob')
+    assertHeaders(call.headers)
+  }
 })
 
 test('超管用户接口使用本地用户 ID，所有写操作都携带当前 SSO ID 和请求标记', async () => {
@@ -235,19 +237,18 @@ test('非超管不能调用预授权或撤销预授权接口', async () => {
   assert.deepEqual(calls.map(c => c.url), [me])
 })
 
-test('SSO 超管可切换个人 Key、查看和吊销历史 Key、查审计，不能手动创建或修改历史 Key', async () => {
+test('SSO 超管可切换个人 Key、查审计，不能访问手动 MCP Key 接口', async () => {
   const calls = mockApi({ ...account, role: 'super_admin', permissions: admin })
   await checkSession()
   await userApi.setMcpKeyEnabled(42, false)
   await userApi.setMcpKeyEnabled(42, true)
-  await mcpMonitorApi.listKeys()
-  await mcpMonitorApi.deleteKey(7)
   await mcpMonitorApi.listAudit()
-  await assert.rejects(mcpMonitorApi.createKey({}), /只能查看和吊销/)
-  await assert.rejects(mcpMonitorApi.updateKey(7, {}), /只能查看和吊销/)
+  await assert.rejects(mcpMonitorApi.listKeys(), /无权/)
+  await assert.rejects(mcpMonitorApi.createKey({}), /无权/)
+  await assert.rejects(mcpMonitorApi.updateKey(7, {}), /无权/)
+  await assert.rejects(mcpMonitorApi.deleteKey(7), /无权/)
   assert.deepEqual(calls.slice(1).map(c => [c.method, c.url]), [
-    ['put', '/v1/users/42/mcp-key'], ['put', '/v1/users/42/mcp-key'],
-    ['get', '/v1/mcp/keys'], ['delete', '/v1/mcp/keys/7'], ['get', '/v1/mcp/audit']
+    ['put', '/v1/users/42/mcp-key'], ['put', '/v1/users/42/mcp-key'], ['get', '/v1/mcp/audit']
   ])
   assert.deepEqual(calls.slice(1, 3).map(c => JSON.parse(c.data)), [{ enabled: false }, { enabled: true }])
   for (const call of calls.slice(1)) assertHeaders(call.headers, call.method !== 'get')

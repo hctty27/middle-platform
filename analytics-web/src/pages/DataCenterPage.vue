@@ -104,12 +104,18 @@ async function loadMcp() {
   mcpLoading.value = true
   mcpTableNotReady.value = ''
   try {
-    const [kRes, aRes] = await Promise.all([
-      mcpMonitorApi.listKeys(),
-      mcpMonitorApi.listAudit({ limit: 200 })
-    ])
-    mcpKeys.value = kRes.keys ?? []
-    mcpAudits.value = aRes.logs ?? []
+    if (isSso) {
+      const aRes = await mcpMonitorApi.listAudit({ limit: 200 })
+      mcpKeys.value = []
+      mcpAudits.value = aRes.logs ?? []
+    } else {
+      const [kRes, aRes] = await Promise.all([
+        mcpMonitorApi.listKeys(),
+        mcpMonitorApi.listAudit({ limit: 200 })
+      ])
+      mcpKeys.value = kRes.keys ?? []
+      mcpAudits.value = aRes.logs ?? []
+    }
   } catch (err) {
     const msg = extractErrorMessage(err, '加载 MCP 管控信息失败')
     if (msg.includes('ops_analytics.sql') || msg.includes('V0047') || msg.includes('尚未初始化')) {
@@ -167,8 +173,8 @@ defineExpose({ reload: loadAll })
         <button v-if="isSso && can('dashboard.read')" type="button" class="aw-tab-btn" :class="{ 'is-active': activeTab === 'mine' }" @click="activeTab = 'mine'">
           我的 MCP
         </button>
-        <button v-if="can('mcp.manage')" type="button" class="aw-tab-btn" :class="{ 'is-active': activeTab === 'mcp' }" @click="activeTab = 'mcp'">
-          {{ isSso ? '历史 MCP Key' : 'MCP 接入与管控' }}
+        <button v-if="!isSso && can('mcp.manage')" type="button" class="aw-tab-btn" :class="{ 'is-active': activeTab === 'mcp' }" @click="activeTab = 'mcp'">
+          MCP 接入与管控
         </button>
         <button v-if="can('mcp.manage')" type="button" class="aw-tab-btn" :class="{ 'is-active': activeTab === 'audit' }" @click="activeTab = 'audit'">
           MCP 调用审计（{{ mcpAudits.length }}）
@@ -186,7 +192,7 @@ defineExpose({ reload: loadAll })
     </div>
 
     <DataCenterMcpTab
-      v-if="activeTab === 'mine' || activeTab === 'mcp'"
+      v-if="activeTab === 'mine' || (!isSso && activeTab === 'mcp')"
       :active-tab="activeTab"
       :is-sso="isSso"
       :games="games"

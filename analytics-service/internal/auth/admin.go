@@ -124,11 +124,6 @@ func (s *Store) Change(ctx context.Context, actor User, id int64, c Change) erro
 				return err
 			}
 		}
-		if target.Role == SuperAdmin && g.Role != SuperAdmin {
-			if _, err = tx.ExecContext(ctx, `UPDATE analytics_mcp_key SET enabled=0 WHERE created_by=? AND owner_user_id IS NULL`, subject(target.SSOUserID)); err != nil {
-				return err
-			}
-		}
 		data, _ := json.Marshal(g)
 		detail = string(data)
 	case "status":
@@ -145,7 +140,7 @@ func (s *Store) Change(ctx context.Context, actor User, id int64, c Change) erro
 			return err
 		}
 		if c.Status == "disabled" {
-			if err = revoke(ctx, tx, id, target.SSOUserID, true); err != nil {
+			if err = revoke(ctx, tx, id, true); err != nil {
 				return err
 			}
 		}
@@ -166,7 +161,7 @@ func (s *Store) Change(ctx context.Context, actor User, id int64, c Change) erro
 			return err
 		}
 	case "revoke":
-		if err = revoke(ctx, tx, id, target.SSOUserID, false); err != nil {
+		if err = revoke(ctx, tx, id, false); err != nil {
 			return err
 		}
 	default:

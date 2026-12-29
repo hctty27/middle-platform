@@ -116,6 +116,7 @@ async function toggleKeyEnabled(k: McpApiKey, enabled: boolean) {
 }
 
 async function deleteMcpKey(k: McpApiKey) {
+  if (props.isSso) return
   try {
     await ElMessageBox.confirm(`确认吊销并删除 MCP Key「${k.name}」？`, '删除确认', { type: 'warning' })
     await mcpMonitorApi.deleteKey(k.id)
@@ -130,7 +131,7 @@ async function deleteMcpKey(k: McpApiKey) {
 <template>
   <el-alert v-if="activeTab === 'mcp' && mcpTableNotReady" type="warning" show-icon :closable="false" :title="mcpTableNotReady" />
 
-  <!-- SSO 个人接入和 HMAC 手动接入共用客户端模板，不在历史 Key 页展示。 -->
+  <!-- SSO 个人接入和 HMAC 手动接入共用客户端模板。 -->
   <template v-if="isSso ? activeTab === 'mine' && can('dashboard.read') : activeTab === 'mcp' && can('mcp.manage')">
     <section class="aw-panel aw-panel--accent aw-panel--compact" style="flex-shrink: 0;">
       <div class="aw-panel-head" style="flex-wrap: wrap;">
@@ -218,13 +219,12 @@ async function deleteMcpKey(k: McpApiKey) {
     </div>
   </template>
 
-  <template v-if="activeTab === 'mcp' && can('mcp.manage')">
+  <template v-if="!isSso && activeTab === 'mcp' && can('mcp.manage')">
     <section class="aw-panel aw-panel--compact aw-panel-fill" style="min-height: 168px;">
       <div class="aw-panel-head">
         <div>
-          <div class="aw-panel-title">{{ isSso ? '历史 MCP Key' : 'API Key 管理' }}（{{ mcpKeys.length }}）</div>
-          <div v-if="isSso" class="aw-panel-sub">历史手动 Key 仅可吊销。请在「系统管理」中停用或重新开放个人 Key。</div>
-          <div v-else class="aw-panel-sub">建监控规则需要选择「监控管理员」角色；仅查数分析建议用「只读查询」。</div>
+          <div class="aw-panel-title">API Key 管理（{{ mcpKeys.length }}）</div>
+          <div class="aw-panel-sub">建监控规则需要选择「监控管理员」角色；仅查数分析建议用「只读查询」。</div>
         </div>
       </div>
       <div class="aw-panel-body aw-table-fill">
@@ -253,19 +253,15 @@ async function deleteMcpKey(k: McpApiKey) {
           </el-table-column>
           <el-table-column label="操作" width="130" fixed="right">
             <template #default="{ row }">
-              <span v-if="isSso" class="aw-panel-sub" style="margin-right: 8px;">{{ row.enabled ? '已启用' : '已停用' }}</span>
-              <el-switch v-else :model-value="row.enabled" size="small" style="margin-right: 8px;" @change="(v: any) => toggleKeyEnabled(row, Boolean(v))" />
+              <el-switch :model-value="row.enabled" size="small" style="margin-right: 8px;" @change="(v: any) => toggleKeyEnabled(row, Boolean(v))" />
               <el-button link type="danger" size="small" @click="deleteMcpKey(row)">吊销</el-button>
             </template>
           </el-table-column>
           <template #empty>
             <div class="aw-empty">
-              <div v-if="isSso" class="aw-empty-title">暂无历史 MCP Key</div>
-              <template v-else>
-                <div class="aw-empty-title">暂无 MCP API Key</div>
-                <div class="aw-empty-desc">点击上方「生成 MCP API Key」创建访问令牌，填入 OpenCode / Claude Code / Codex 即可开始查数或配置监控。</div>
-                <el-button type="primary" size="small" @click="createKeyVisible = true">生成第一个 Key</el-button>
-              </template>
+              <div class="aw-empty-title">暂无 MCP API Key</div>
+              <div class="aw-empty-desc">点击上方「生成 MCP API Key」创建访问令牌，填入 OpenCode / Claude Code / Codex 即可开始查数或配置监控。</div>
+              <el-button type="primary" size="small" @click="createKeyVisible = true">生成第一个 Key</el-button>
             </div>
           </template>
         </el-table>
