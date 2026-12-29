@@ -60,6 +60,7 @@ manifest_binaries=()
 manifest_ports=()
 manifest_groups=()
 manifest_drains=()
+manifest_hosts=()
 if [[ -n "$env_manifest" ]]; then
     if [[ ! -f "$env_manifest" || -L "$env_manifest" ]]; then
         printf 'Invalid or symlinked env manifest: %s\n' "$env_manifest" >&2
@@ -93,6 +94,7 @@ ALLOWED_BINARIES = ALLOWED_COMPONENTS - set(["admin", "analytics-web"])
 ALLOWED_GROUPS = set(["none", "config-center", "sdk-core", "sdk-service", "sdk-admin", "analytics-service"])
 SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 SAFE_PROGRAM = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]*$")
+SAFE_HOST = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]*$")
 
 def fail(msg):
     sys.stderr.write("Invalid env manifest: %s\n" % msg)
@@ -142,6 +144,7 @@ for inst in instances:
     port = inst.get("port")
     group = inst.get("group", "none")
     drain = inst.get("drain", False)
+    host = inst.get("host", "127.0.0.1")
     if not isinstance(program, (str, type(u""))) or not SAFE_PROGRAM.match(program):
         fail("invalid program: %r" % (program,))
     if program in seen_programs:
@@ -155,17 +158,19 @@ for inst in instances:
         fail("invalid group: %r" % (group,))
     if not isinstance(drain, bool):
         fail("drain must be boolean")
+    if not isinstance(host, (str, type(u""))) or not SAFE_HOST.match(host):
+        fail("invalid host: %r" % (host,))
     if mode == "simple":
         drain = False
         group = "none"
     if drain and group == "none":
         fail("drain=true requires a non-none upstream group for %s" % program)
-    lines.append("INST\t%s\t%s\t%d\t%s\t%d" % (program, binary, port, group, 1 if drain else 0))
+    lines.append("INST\t%s\t%s\t%d\t%s\t%d\t%s" % (program, binary, port, group, 1 if drain else 0, host))
 
 sys.stdout.write("\n".join(lines) + "\n")
 ' < "$env_manifest") || exit $?
     manifest_parsed=${manifest_parsed//$'\r'/}
-    while IFS=$'\t' read -r tag f1 f2 f3 f4 f5; do
+    while IFS=$'\t' read -r tag f1 f2 f3 f4 f5 f6; do
         case "$tag" in
             META)
                 manifest_name=$f1
@@ -180,6 +185,7 @@ sys.stdout.write("\n".join(lines) + "\n")
                 manifest_ports+=("$f3")
                 manifest_groups+=("$f4")
                 manifest_drains+=("$f5")
+                manifest_hosts+=("${f6:-127.0.0.1}")
                 ;;
         esac
     done <<< "$manifest_parsed"
@@ -376,6 +382,7 @@ binaries=()
 ports=()
 groups=()
 drains=()
+hosts=()
 batch_capable=0
 batch_peers=()
 is_frontend_only=0
@@ -393,12 +400,14 @@ if [[ "$restart" == 1 && "$is_frontend_only" == 0 ]]; then
             m_port=${manifest_ports[$idx]}
             m_group=${manifest_groups[$idx]}
             m_drain=${manifest_drains[$idx]}
+            m_host=${manifest_hosts[$idx]}
             if [[ "$service" == all || "$m_bin" == "$service" ]]; then
                 programs+=("$m_prog")
                 binaries+=("$m_bin")
                 ports+=("$m_port")
                 groups+=("$m_group")
                 drains+=("$m_drain")
+                hosts+=("$m_host")
             fi
         done
         if [[ ${#programs[@]} -eq 0 ]]; then
@@ -454,6 +463,7 @@ if [[ "$restart" == 1 && "$is_frontend_only" == 0 ]]; then
             ports+=("$((10#$port))")
             groups+=("$group")
             drains+=("$drain")
+            hosts+=("127.0.0.1")
         done
         if [[ ${#programs[@]} -eq 0 ]]; then
             printf 'Empty Supervisor restart plan\n' >&2
@@ -536,11 +546,12 @@ if [[ "$restart" == 1 && "$is_frontend_only" == 0 ]]; then
         display_name="${supervisor_process#*:}"
         group="${groups[$index]}"
         port="${ports[$index]}"
+        host="${hosts[$index]}"
         if ! supervisor_is_running "$supervisor_process"; then
             printf 'Supervisor program is unavailable or not RUNNING: %s; no application files were changed\n' "$supervisor_process" >&2
             exit 1
         fi
-        if ! curl -fsS -o /dev/null --connect-timeout 2 --max-time 3 "http://127.0.0.1:$port/health/ready"; then
+        if ! curl -fsS -o /dev/null --connect-timeout 2 --max-time 3 "http://$host:$port/health/ready"; then
             printf 'Instance is not Ready: %s on port %s; no application files were changed\n' "$display_name" "$port" >&2
             exit 1
         fi
@@ -602,9 +613,10 @@ if [[ "$restart" == 1 && "$is_frontend_only" == 0 ]]; then
             display_name="${supervisor_process#*:}"
             group="${groups[$index]}"
             port="${ports[$index]}"
+            host="${hosts[$index]}"
             for attempt in 1 2 3; do
                 if ! supervisor_is_running "$supervisor_process" ||
-                   ! http_status=$(curl -fsS -o /dev/null --connect-timeout 2 --max-time 3 -w '%{http_code}' "http://127.0.0.1:$port/health/ready") ||
+                   ! http_status=$(curl -fsS -o /dev/null --connect-timeout 2 --max-time 3 -w '%{http_code}' "http://$host:$port/health/ready") ||
                    [[ "$http_status" != 200 ]]; then
                     printf 'Cannot recover %s on port %s: health check %s/3 failed; instance remains down; no application files were changed\n' "$display_name" "$port" "$attempt" >&2
                     exit 1
@@ -663,10 +675,11 @@ running_matches_package() {
     [[ "$(supervisor_running_pid "$process" || true)" == "$pid" ]]
 }
 restart_instance() {
-    local index=$1 supervisor_process display_name port ready stable attempt
+    local index=$1 supervisor_process display_name port host ready stable attempt
     supervisor_process=${programs[$index]}
     display_name=${supervisor_process#*:}
     port=${ports[$index]}
+    host=${hosts[$index]}
     printf 'Restarting %s...\n' "$display_name"
     if ! supervisorctl restart "$supervisor_process"; then
         printf 'Supervisor restart failed: %s; instance remains drained\n' "$supervisor_process" >&2
@@ -676,7 +689,7 @@ restart_instance() {
     stable=0
     for attempt in {1..60}; do
         if supervisor_is_running "$supervisor_process" &&
-           curl -fsS -o /dev/null --connect-timeout 2 --max-time 3 "http://127.0.0.1:$port/health/ready"; then
+           curl -fsS -o /dev/null --connect-timeout 2 --max-time 3 "http://$host:$port/health/ready"; then
             stable=$((stable + 1))
             if [[ $stable -ge 3 ]]; then
                 ready=1
@@ -694,13 +707,14 @@ restart_instance() {
     printf 'Healthy: %s (port %s)\n' "$display_name" "$port"
 }
 needs_restart() {
-    local index=$1 supervisor_process display_name binary port
+    local index=$1 supervisor_process display_name binary port host
     supervisor_process=${programs[$index]}
     display_name=${supervisor_process#*:}
     binary=${binaries[$index]}
     port=${ports[$index]}
+    host=${hosts[$index]}
     if running_matches_package "$supervisor_process" "$binary" &&
-       curl -fsS -o /dev/null --connect-timeout 2 --max-time 3 "http://127.0.0.1:$port/health/ready"; then
+       curl -fsS -o /dev/null --connect-timeout 2 --max-time 3 "http://$host:$port/health/ready"; then
         printf 'Unchanged running instance: %s (port %s); no restart needed\n' "$display_name" "$port"
         return 1
     fi

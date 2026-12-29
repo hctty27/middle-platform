@@ -78,6 +78,7 @@
     {
       "program": "analytics-service",
       "binary": "analytics-service",
+      "host": "10.99.0.17",
       "port": 8251,
       "group": "none",
       "drain": false
