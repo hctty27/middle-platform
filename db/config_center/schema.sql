@@ -434,3 +434,11 @@ VALUES ('game','role_stage_pass','角色关卡通过','[]','schema','{"type":"ob
 ON DUPLICATE KEY UPDATE id=id;
 COMMIT;
 
+
+-- 轻量人工迁移版本台账（与历史遗留 config_schema_migrations 无关；运行时不强依赖）。
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version VARCHAR(64) NOT NULL PRIMARY KEY COMMENT '迁移编号，如 V0048 或 baseline:V0047',
+    description VARCHAR(255) NOT NULL DEFAULT '' COMMENT '变更说明',
+    applied_by VARCHAR(64) NOT NULL DEFAULT '' COMMENT '手工执行人',
+    applied_at DATETIME(0) NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '执行时间（建议写入 UTC_TIMESTAMP()）'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='人工迁移版本台账';

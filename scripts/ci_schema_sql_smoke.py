@@ -33,15 +33,32 @@ def assert_sql(query, expected):
 
 
 def verify_sql_layout():
-    for name in ("config_center.sql", "ops_analytics.sql"):
-        if not (ROOT / "db" / "full" / name).is_file():
-            raise AssertionError(f"缺少全量 SQL: {name}")
-    files = sorted((ROOT / "db" / "incremental").iterdir())
-    if not files:
-        raise AssertionError("增量 SQL 目录为空")
-    for expected, path in enumerate(files, 1):
+    for path in (
+        ROOT / "db" / "config_center" / "schema.sql",
+        ROOT / "db" / "ops_analytics" / "schema.sql",
+        ROOT / "db" / "clickhouse" / "schema_standalone.sql",
+        ROOT / "db" / "clickhouse" / "schema_replicated.sql",
+    ):
+        if not path.is_file():
+            raise AssertionError(f"缺少全量 SQL: {path}")
+    archive_files = sorted((ROOT / "db" / "config_center" / "archive").iterdir())
+    if not archive_files:
+        raise AssertionError("config_center 归档 SQL 目录为空")
+    for expected, path in enumerate(archive_files, 1):
         if not path.is_file() or not path.name.startswith(f"V{expected:04d}__") or not path.name.endswith(".sql"):
-            raise AssertionError(f"增量 SQL 编号不合法或不连续: {path.name}")
+            raise AssertionError(f"归档 SQL 编号不合法或不连续: {path.name}")
+    center_files = sorted((ROOT / "db" / "config_center" / "migrations").iterdir())
+    if not center_files:
+        raise AssertionError("config_center 活跃增量 SQL 目录为空")
+    for expected, path in enumerate(center_files, len(archive_files) + 1):
+        if not path.is_file() or not path.name.startswith(f"V{expected:04d}__") or not path.name.endswith(".sql"):
+            raise AssertionError(f"config_center 增量 SQL 编号不合法或不连续: {path.name}")
+    ops_files = sorted((ROOT / "db" / "ops_analytics" / "migrations").iterdir())
+    if not ops_files:
+        raise AssertionError("ops_analytics 增量 SQL 目录为空")
+    for expected, path in enumerate(ops_files, 1):
+        if not path.is_file() or not path.name.startswith(f"V{expected:04d}__") or not path.name.endswith(".sql"):
+            raise AssertionError(f"ops_analytics 增量 SQL 编号不合法或不连续: {path.name}")
 
 
 def main():
@@ -54,8 +71,8 @@ SET GLOBAL gtid_mode=ON_PERMISSIVE;
 SET GLOBAL gtid_mode=ON;""")
     assert_sql("SELECT @@GLOBAL.gtid_mode,@@GLOBAL.enforce_gtid_consistency", "ON\tON")
 
-    init = source("db/full/config_center.sql")
-    order = source("db/incremental/V0001__add_game_order.sql")
+    init = source("db/config_center/schema.sql")
+    order = source("db/config_center/archive/V0001__add_game_order.sql")
 
     mysql(database="manual_fresh", script=init)
     # V0035: backfill paid orders only; preserve unrelated channel configuration.
@@ -66,8 +83,8 @@ SET GLOBAL gtid_mode=ON;""")
       INSERT INTO game_order(appid,game_id,env,game_order_id,amount,attach,game_notify_url,payment_status) VALUES
         ('app',1,'test','paid',100,'','https://game.example/notify',1),
         ('app',1,'prod','unpaid',300,'','https://game.example/notify',0);""")
-    mysql(database="manual_payment_upgrade", script=source("db/incremental/V0035__channel_amount_check.sql"))
-    mysql(database="manual_payment_upgrade", script=source("db/incremental/V0036__manual_payment_fulfillment.sql"))
+    mysql(database="manual_payment_upgrade", script=source("db/config_center/archive/V0035__channel_amount_check.sql"))
+    mysql(database="manual_payment_upgrade", script=source("db/config_center/archive/V0036__manual_payment_fulfillment.sql"))
     mysql("UPDATE manual_payment_upgrade.game_order SET notify_status=3 WHERE payment_status=1")
     assert_sql("SELECT COUNT(*) FROM manual_payment_upgrade.game_order WHERE notify_status=3", "1")
     mysql("UPDATE manual_payment_upgrade.game_order SET notify_status=4 WHERE payment_status=1")
@@ -85,14 +102,14 @@ WHERE table_schema='manual_fresh' AND table_name='config_schema_migrations'""", 
     # 归档表随权威库初始化；存量升级幂等且保留历史记录。
     assert_sql("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='manual_fresh' AND table_name='sdk_event_archive'", "1")
     mysql("CREATE DATABASE manual_archive_upgrade CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;")
-    archive_migration = source("db/incremental/V0031__create_sdk_event_archive.sql")
+    archive_migration = source("db/config_center/archive/V0031__create_sdk_event_archive.sql")
     mysql(database="manual_archive_upgrade", script=archive_migration)
     mysql("INSERT INTO manual_archive_upgrade.sdk_event_archive (id,channel_app_id,event_type,env,data) VALUES ('0123456789abcdef0123456789abcdef',42,'role_login','prod',JSON_OBJECT('event','role_login'))")
     mysql(database="manual_archive_upgrade", script=archive_migration)
     assert_sql("SELECT COUNT(*) FROM manual_archive_upgrade.sdk_event_archive WHERE channel_app_id=42 AND env='prod'", "1")
     assert_sql("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='manual_archive_upgrade' AND table_name='sdk_event_archive'", "6")
     assert_sql("SELECT enabled FROM manual_fresh.sdk_service WHERE code='user_check'", "1")
-    restore = source("db/incremental/V0015__restore_user_check_service.sql")
+    restore = source("db/config_center/archive/V0015__restore_user_check_service.sql")
     # 已有自定义数据必须在重复执行恢复脚本时保留。
     mysql("""UPDATE manual_fresh.sdk_service SET enabled=0,description='自定义' WHERE code='user_check';
       INSERT INTO manual_fresh.sdk_service_channel (service_id,channel_app_id,env,enabled,config)
@@ -104,7 +121,7 @@ WHERE table_schema='manual_fresh' AND table_name='config_schema_migrations'""", 
       FROM manual_fresh.sdk_service_channel ch JOIN manual_fresh.sdk_service sv ON sv.id=ch.service_id
       WHERE sv.code='user_check' AND ch.channel_app_id=900""", "0\ttrue")
     # 历史 V0014 的破坏性操作仅在隔离场景演练，升级时绝不可重跑。
-    mysql(database="manual_fresh", script=source("db/incremental/V0014__remove_user_check_service.sql"))
+    mysql(database="manual_fresh", script=source("db/config_center/archive/V0014__remove_user_check_service.sql"))
     assert_sql("SELECT COUNT(*) FROM manual_fresh.sdk_service WHERE code='user_check'", "0")
     assert_sql("SELECT COUNT(*) FROM manual_fresh.sdk_service_channel WHERE channel_app_id=900", "0")
     mysql(database="manual_fresh", script=restore)
@@ -121,7 +138,7 @@ WHERE table_schema='manual_fresh' AND table_name='config_schema_migrations'""", 
       '{"gameSecret":"example-key","serviceAdapters":{"user_check":"standard"},"custom":"keep"}',
       UTC_TIMESTAMP(3),UTC_TIMESTAMP(3));""")
     mysql("RENAME TABLE manual_fresh.sdk_channel_app TO manual_fresh.config_channel_app")
-    sdk_migration = source("db/incremental/V0009__migrate_sdk_node_config.sql")
+    sdk_migration = source("db/config_center/archive/V0009__migrate_sdk_node_config.sql")
     # 新库已有 sdk_node_config，只执行数据复制段和表重命名，完整 SQL 应在旧库执行。
     sdk_copy = sdk_migration[sdk_migration.index("INSERT INTO sdk_node_config("):]
     mysql(database="manual_fresh",script=sdk_copy)
@@ -138,7 +155,7 @@ ALTER TABLE manual_market_upgrade.config_node DROP COLUMN market_type;
 INSERT INTO manual_market_upgrade.config_node
 (id,node_type,code,name,status,config,created_at,updated_at)
 VALUES(901,'game','legacy','Legacy',1,'{}',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3));""")
-    market_migration = source("db/incremental/V0011__add_game_market_type.sql")
+    market_migration = source("db/config_center/archive/V0011__add_game_market_type.sql")
     mysql(database="manual_market_upgrade", script=market_migration)
     assert_sql("SELECT market_type FROM manual_market_upgrade.config_node WHERE id=901", "domestic")
     mysql(database="manual_market_upgrade", script=market_migration, ok=False)
@@ -158,7 +175,7 @@ VALUES(901,'game','legacy','Legacy',1,'{}',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3));""
       (code,callback_url,webhook_secret,created_at,updated_at)
       VALUES ('access-a','https://access.example.com/callback',
               'subscriber-secret-0123456789abcdef',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6));""")
-    subscriber_migration = source("db/incremental/V0012__rename_webhook_secret_to_signing_secret.sql")
+    subscriber_migration = source("db/config_center/archive/V0012__rename_webhook_secret_to_signing_secret.sql")
     mysql(database="manual_subscriber_upgrade", script=subscriber_migration)
     assert_sql("""SELECT signing_secret FROM manual_subscriber_upgrade.config_subscriber
       WHERE code='access-a'""", "subscriber-secret-0123456789abcdef")
@@ -233,7 +250,7 @@ VALUES ('app1',101,'test','g1',600,'','https://game.example.com/notify');""", ok
              (78,12,900,'test',1,'{}');
     """)
 
-    migration = source("db/incremental/V0003__migrate_sdk_service_channel.sql")
+    migration = source("db/config_center/archive/V0003__migrate_sdk_service_channel.sql")
     mysql(database="manual_service_current", script=migration)
     assert_sql("""SELECT id,service_id,channel_app_id,env,enabled,
 JSON_UNQUOTE(JSON_EXTRACT(config,'$.retained'))
@@ -296,7 +313,7 @@ VALUES (11,900,'test',0,'{}');""", ok=False)
               '2026-11-16 04:05:06.900','2026-11-16 04:05:07.600',
               '2026-11-16 04:05:08.700','2026-11-16 04:05:09.800',
               '2026-11-16 04:05:10.900','2026-11-16 04:05:11.900');""")
-    mysql(database="manual_seconds_center", script=source("db/incremental/V0019__config_center_second_timestamps.sql"))
+    mysql(database="manual_seconds_center", script=source("db/config_center/archive/V0019__config_center_second_timestamps.sql"))
     assert_sql("""SELECT DATE_FORMAT(created_at,'%Y-%m-%d %H:%i:%s.%f')
       FROM manual_seconds_center.config_node WHERE id=1001""", "2026-11-16 04:05:06.000000")
     assert_sql("""SELECT DATE_FORMAT(paid_at,'%Y-%m-%d %H:%i:%s.%f'),
@@ -310,12 +327,12 @@ VALUES (11,900,'test',0,'{}');""", ok=False)
           'game_order','sdk_service','sdk_service_channel')
         AND datetime_precision=0""", "22")
     # 秒级迁移允许安全重跑，已截断的数据不会再次改变。
-    mysql(database="manual_seconds_center", script=source("db/incremental/V0019__config_center_second_timestamps.sql"))
+    mysql(database="manual_seconds_center", script=source("db/config_center/archive/V0019__config_center_second_timestamps.sql"))
 
     # 从上一版真实约束形态重建旧库，验证冲突拦截与数据保留。
     mysql("CREATE DATABASE manual_review CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;")
     mysql(database="manual_review", script=init)
-    mysql(database="manual_review", script=source("db/incremental/V0022__config_center_test_review_region_type.sql"))
+    mysql(database="manual_review", script=source("db/config_center/archive/V0022__config_center_test_review_region_type.sql"))
     mysql(database="manual_review", script="""ALTER TABLE sdk_channel_app
       ADD COLUMN review_server_group_id BIGINT NULL,
       ADD CONSTRAINT fk_app_review_group FOREIGN KEY(review_server_group_id) REFERENCES config_node(id) ON DELETE RESTRICT;
@@ -343,7 +360,7 @@ VALUES (11,900,'test',0,'{}');""", ok=False)
       SELECT id,102,'test',0,JSON_OBJECT() FROM sdk_service WHERE code='user_check';
     INSERT INTO game_order(appid,game_id,env,game_order_id,amount,attach,game_notify_url)
       VALUES('review-only',1,'review','historic-order',100,'','https://game.example.com/pay');""")
-    migration = source("db/incremental/V0026__config_center_test_prod.sql")
+    migration = source("db/config_center/archive/V0026__config_center_test_prod.sql")
     old_epoch = mysql("SELECT epoch FROM manual_review.config_revision WHERE id=1")
     mysql(database="manual_review", script=migration, ok=False)
     assert_sql("SELECT test_server_group_id,review_server_group_id FROM manual_review.sdk_channel_app WHERE id=103", "10\t11")
@@ -368,7 +385,7 @@ VALUES (11,900,'test',0,'{}');""", ok=False)
     mysql("UPDATE manual_review.sdk_service_channel SET env='review' WHERE channel_app_id=101", ok=False)
 
     # V0028：独立旧库升级，验证新旧库的种子一致性、已有数据与约束。
-    event_migration = source("db/incremental/V0028__event_mapping_engine.sql")
+    event_migration = source("db/config_center/archive/V0028__event_mapping_engine.sql")
     mysql("CREATE DATABASE manual_event_upgrade CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;")
     mysql(database="manual_event_upgrade", script=init)
     # 还原 V0028 之前的业务库：按依赖顺序移除新增表，保留所有旧表。
@@ -382,7 +399,7 @@ VALUES (11,900,'test',0,'{}');""", ok=False)
       INSERT INTO sdk_service_channel(service_id,channel_app_id,env,enabled,config)
       SELECT id,602,'test',1,JSON_OBJECT('keep',true) FROM sdk_service WHERE code='event_report';""")
     mysql(database="manual_event_upgrade", script=event_migration)
-    standard_migration = source("db/incremental/V0030__standard_event_schema.sql")
+    standard_migration = source("db/config_center/archive/V0030__standard_event_schema.sql")
     # Customized mappings must not be silently overwritten by V0030.
     mysql(database="manual_event_upgrade", script="""UPDATE sdk_platform_event_mapping SET mapping_config=JSON_ARRAY(JSON_OBJECT('from','/ext/test','to','/ext/test')) WHERE id=1;""")
     mysql(database="manual_event_upgrade", script=standard_migration, ok=False)
@@ -392,21 +409,21 @@ VALUES (11,900,'test',0,'{}');""", ok=False)
     mysql(database="manual_event_upgrade", script=event_migration)
     mysql(database="manual_event_upgrade", script=standard_migration)
     mysql(database="manual_event_upgrade", script=standard_migration)
-    mysql(database="manual_event_upgrade", script=source("db/incremental/V0032__event_default_archive.sql"))
-    online_migration = source("db/incremental/V0034__server_online_event.sql")
+    mysql(database="manual_event_upgrade", script=source("db/config_center/archive/V0032__event_default_archive.sql"))
+    online_migration = source("db/config_center/archive/V0034__server_online_event.sql")
     mysql(database="manual_event_upgrade", script=online_migration)
     mysql(database="manual_event_upgrade", script=online_migration)
-    level_up_migration = source("db/incremental/V0040__role_level_up_event.sql")
+    level_up_migration = source("db/config_center/archive/V0040__role_level_up_event.sql")
     mysql(database="manual_event_upgrade", script=level_up_migration)
     mysql(database="manual_event_upgrade", script=level_up_migration)
-    stage_pass_migration = source("db/incremental/V0042__role_stage_pass_event.sql")
+    stage_pass_migration = source("db/config_center/archive/V0042__role_stage_pass_event.sql")
     mysql(database="manual_event_upgrade", script=stage_pass_migration)
     mysql(database="manual_event_upgrade", script=stage_pass_migration)
     # V0034–V0042 依赖旧字段，只在历史库上重放。全量库已是 V0047 之后的结构。
     assert_sql("""SELECT COUNT(*) FROM manual_event_upgrade.sdk_event_definition
       WHERE (event_code='server_online' AND default_archive=0)
          OR (event_code IN ('role_level_up','role_stage_pass') AND default_archive=1)""", "3")
-    cleanup_archive = source("db/incremental/V0047__drop_default_archive.sql")
+    cleanup_archive = source("db/config_center/archive/V0047__drop_default_archive.sql")
     mysql(database="manual_event_upgrade", script=cleanup_archive)
     mysql(database="manual_event_upgrade", script=cleanup_archive)
     assert_sql("""SELECT COUNT(*) FROM information_schema.columns
@@ -483,12 +500,12 @@ VALUES (11,900,'test',0,'{}');""", ok=False)
         AND column_name IN ('user_id','area_id')""", "0")
     mysql("CREATE DATABASE manual_order_identity_upgrade CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;")
     mysql(database="manual_order_identity_upgrade", script=order)
-    mysql(database="manual_order_identity_upgrade", script=source("db/incremental/V0025__config_center_order_identity.sql"))
+    mysql(database="manual_order_identity_upgrade", script=source("db/config_center/archive/V0025__config_center_order_identity.sql"))
     mysql(database="manual_order_identity_upgrade", script="""INSERT INTO game_order
       (appid,game_id,env,game_order_id,amount,attach,user_id,area_id,open_id,game_notify_url)
       VALUES ('app',1,'prod','ord_with_id',100,'',12345,7,'open-1','https://game.example/notify'),
              ('app',1,'prod','ord_empty',200,'',NULL,NULL,NULL,'https://game.example/notify');""")
-    mysql(database="manual_order_identity_upgrade", script=source("db/incremental/V0041__game_order_identity_expand.sql"))
+    mysql(database="manual_order_identity_upgrade", script=source("db/config_center/archive/V0041__game_order_identity_expand.sql"))
     assert_sql("""SELECT game_order_id,role_id,original_server_id,current_server_id,open_id,user_id,area_id
       FROM manual_order_identity_upgrade.game_order ORDER BY game_order_id""",
       "ord_empty\tNULL\tNULL\tNULL\tNULL\tNULL\tNULL\nord_with_id\t12345\tNULL\t7\topen-1\t12345\t7")
@@ -496,7 +513,7 @@ VALUES (11,900,'test',0,'{}');""", ok=False)
     mysql(database="manual_order_identity_upgrade", script="""INSERT INTO game_order
       (appid,game_id,env,game_order_id,amount,attach,user_id,area_id,open_id,game_notify_url)
       VALUES ('app',1,'prod','ord_during_rollout',300,'',67890,9,'open-2','https://game.example/notify');""")
-    mysql(database="manual_order_identity_upgrade", script=source("db/incremental/V0043__game_order_identity_drop_legacy.sql"))
+    mysql(database="manual_order_identity_upgrade", script=source("db/config_center/archive/V0043__game_order_identity_drop_legacy.sql"))
     assert_sql("""SELECT game_order_id,role_id,original_server_id,current_server_id,open_id
       FROM manual_order_identity_upgrade.game_order ORDER BY game_order_id""",
       "ord_during_rollout\t67890\tNULL\t9\topen-2\nord_empty\tNULL\tNULL\tNULL\tNULL\nord_with_id\t12345\tNULL\t7\topen-1")
@@ -508,7 +525,12 @@ VALUES (11,900,'test',0,'{}');""", ok=False)
     assert_sql("""SELECT COUNT(*) FROM information_schema.tables
       WHERE table_schema='manual_fresh' AND table_name LIKE 'analytics_%'""", "0")
     mysql("CREATE DATABASE manual_ops_analytics CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;")
-    ops_analytics_sql = source("db/full/ops_analytics.sql")
+    assert_sql("""SELECT COUNT(*) FROM information_schema.tables
+WHERE table_schema='manual_fresh' AND table_name='schema_migrations'""", "1")
+    mysql(database="manual_fresh", script=source("db/config_center/migrations/V0048__schema_migrations.sql"))
+    assert_sql("""SELECT COUNT(*) FROM information_schema.tables
+WHERE table_schema='manual_fresh' AND table_name='schema_migrations'""", "1")
+    ops_analytics_sql = source("db/ops_analytics/schema.sql")
     mysql(database="manual_ops_analytics", script=ops_analytics_sql)
     mysql(database="manual_ops_analytics", script=ops_analytics_sql)
     assert_sql("""SELECT COUNT(*) FROM information_schema.tables
@@ -535,6 +557,7 @@ VALUES (11,900,'test',0,'{}');""", ok=False)
         mysql(database="manual_ops_analytics", script=source("db/ops_analytics/migrations/V0002__data_scope.sql"))
         mysql(database="manual_ops_analytics", script=source("db/ops_analytics/migrations/V0003__monitor_scope.sql"))
         mysql(database="manual_ops_analytics", script=source("db/ops_analytics/migrations/V0004__query_window.sql"))
+        mysql(database="manual_ops_analytics", script=source("db/ops_analytics/migrations/V0005__schema_migrations.sql"))
     assert_sql("""SELECT COUNT(*) FROM manual_ops_analytics.analytics_user u
       JOIN manual_ops_analytics.analytics_user_game g ON u.id=g.user_id
       WHERE u.sso_user_id=17 AND u.data_scopes_json IS NULL AND g.game_id=7""", "1")

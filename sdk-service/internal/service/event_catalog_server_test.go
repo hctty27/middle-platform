@@ -185,7 +185,7 @@ func TestCatalogServerFanoutUsesEachMappingAndWaitsForAll(t *testing.T) {
 // Read the seeded open-event rule from the real SQL migration.
 func seededServerOpenMapping(t *testing.T) *eventMapping {
 	t.Helper()
-	raw,err:=os.ReadFile("../../../db/incremental/V0028__event_mapping_engine.sql")
+	raw,err:=os.ReadFile("../../../db/config_center/archive/V0028__event_mapping_engine.sql")
 	if err!=nil{t.Fatal(err)}
 	re:=regexp.MustCompile(`SELECT p\.id,d\.id,'open_server_notice','([^']+)'`)
 	match:=re.FindSubmatch(raw)

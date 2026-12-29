@@ -14,7 +14,7 @@ for svc in config-center sdk-core sdk-service sdk-admin; do
 done
 go build -trimpath -o "$LOAD_DIR/bin/mock" tests/load/mock.go
 mysql -uroot -h127.0.0.1 -e "CREATE DATABASE config_center CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;"
-mysql -uroot -h127.0.0.1 config_center < db/full/config_center.sql
+mysql -uroot -h127.0.0.1 config_center < db/config_center/schema.sql
 mysql -uroot -h127.0.0.1 config_center < tests/load/seed.sql
 if [[ "$LOAD_PROFILE" == api-coverage || "$LOAD_PROFILE" == endpoint-qps ]]; then
   mysql -uroot -h127.0.0.1 config_center < tests/load/server-open-seed.sql

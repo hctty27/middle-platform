@@ -3,7 +3,7 @@
 -- 建库参考：
 --   CREATE DATABASE IF NOT EXISTS ops_analytics CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 -- 执行示例：
---   mysql -h <host> -P <port> -u <user> -p ops_analytics < db/full/ops_analytics.sql
+--   mysql -h <host> -P <port> -u <user> -p ops_analytics < db/ops_analytics/schema.sql
 
 -- ============================================================
 -- 1. MCP Server 与确定性监控中心（5 张表）
@@ -217,3 +217,11 @@ CREATE TABLE IF NOT EXISTS analytics_auth_audit (
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     KEY idx_target (target_sso_id, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+-- 轻量人工迁移版本台账（运行时不强依赖）。
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version VARCHAR(64) NOT NULL PRIMARY KEY COMMENT '迁移编号，如 V0005 或 baseline:V0004',
+    description VARCHAR(255) NOT NULL DEFAULT '' COMMENT '变更说明',
+    applied_by VARCHAR(64) NOT NULL DEFAULT '' COMMENT '手工执行人',
+    applied_at DATETIME(0) NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '执行时间（建议写入 UTC_TIMESTAMP()）'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='人工迁移版本台账';

@@ -7,13 +7,14 @@ on:
       - 'sdk-service/**'
       - 'shared/**'
       - 'analytics-service/internal/ingest/**'
+      - 'db/config_center/**'
       - '.github/workflows/sdk-service.yml'
   pull_request:
     paths:
       - 'sdk-service/**'
       - 'shared/**'
       - 'analytics-service/internal/ingest/**'
-      - 'config-center/db/sql/**'
+      - 'db/config_center/**'
       - '.github/workflows/sdk-service.yml'
   workflow_dispatch:
 

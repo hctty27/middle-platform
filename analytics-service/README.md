@@ -31,15 +31,16 @@
 数据库 DDL 均由管理员审核后手工执行，服务启动只做只读检查，不自动建表或迁移：
 
 1. **MySQL 独立分析库 `ops_analytics`**
-   - 全新初始化：[db/full/ops_analytics.sql](../db/full/ops_analytics.sql)
+   - 全新初始化：[db/ops_analytics/schema.sql](../db/ops_analytics/schema.sql)
    - 存量库增量迁移（按编号依次执行，均可重入）：
      - [V0001__personal_mcp.sql](../db/ops_analytics/migrations/V0001__personal_mcp.sql)
      - [V0002__data_scope.sql](../db/ops_analytics/migrations/V0002__data_scope.sql)
      - [V0003__monitor_scope.sql](../db/ops_analytics/migrations/V0003__monitor_scope.sql)
      - [V0004__query_window.sql](../db/ops_analytics/migrations/V0004__query_window.sql)
+     - [V0005__schema_migrations.sql](../db/ops_analytics/migrations/V0005__schema_migrations.sql)
 2. **ClickHouse `ops_analytics`**
-   - 单机全量：[db/clickhouse/ops_analytics_standalone.sql](../db/clickhouse/ops_analytics_standalone.sql)
-   - 集群全量：[db/clickhouse/ops_analytics_replicated.sql](../db/clickhouse/ops_analytics_replicated.sql)
+   - 单机全量：[db/clickhouse/schema_standalone.sql](../db/clickhouse/schema_standalone.sql)
+   - 集群全量：[db/clickhouse/schema_replicated.sql](../db/clickhouse/schema_replicated.sql)
    - 存量库区服排序键迁移脚本见 `db/clickhouse/migrations/`。
 
 ## 本地运行与测试

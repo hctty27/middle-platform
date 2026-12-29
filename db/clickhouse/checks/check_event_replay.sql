@@ -1,4 +1,4 @@
--- clickhouse-client --param_day=2026-12-25 --param_game=1 --queries-file check_event_replay.sql
+-- clickhouse-client --param_day=2026-12-25 --param_game=1 --queries-file checks/check_event_replay.sql
 -- 指定游戏和日期，基于仍保留的事件明细重算。差值为旧汇总多计量（回填缺失时可能为负）。
 SELECT env, sum(logins) AS excess_logins, sum(seconds) AS excess_online_seconds
 FROM (

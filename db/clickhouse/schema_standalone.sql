@@ -426,3 +426,16 @@ SELECT
     h5_online_count,
     other_online_count
 FROM ops_analytics.dwd_server_online FINAL;
+
+-- ============================================================
+-- 轻量人工迁移版本台账（运行时不强依赖）
+-- ============================================================
+CREATE TABLE IF NOT EXISTS ops_analytics.schema_migrations
+(
+    version String,
+    description String DEFAULT '',
+    applied_by String DEFAULT '',
+    applied_at DateTime('Asia/Shanghai') DEFAULT now('Asia/Shanghai')
+)
+ENGINE = ReplacingMergeTree(applied_at)
+ORDER BY (version);

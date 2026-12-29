@@ -36,7 +36,7 @@ class DeployLocalTests(unittest.TestCase):
             entry.size = len(data)
             out.addfile(entry, io.BytesIO(data))
             sql = b"DO NOT EXECUTE"
-            entry = tarfile.TarInfo("sql/full/config_center.sql")
+            entry = tarfile.TarInfo("sql/config_center/schema.sql")
             entry.size = len(sql)
             out.addfile(entry, io.BytesIO(sql))
 

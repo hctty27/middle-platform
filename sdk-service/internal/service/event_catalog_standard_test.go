@@ -8,7 +8,7 @@ import (
 
 func standardMigrationDefinition(t *testing.T, scope,event string) *eventDefinition {
  t.Helper()
- raw,err:=os.ReadFile("../../../db/incremental/V0030__standard_event_schema.sql");if err!=nil{t.Fatal(err)}
+ raw,err:=os.ReadFile("../../../db/config_center/archive/V0030__standard_event_schema.sql");if err!=nil{t.Fatal(err)}
  r:=regexp.MustCompile("(?s)UPDATE sdk_event_definition SET validation_mode='schema',ext_schema=CAST\\('([^']+)' AS JSON\\)\\s+WHERE validation_mode<>'schema' AND event_scope='"+regexp.QuoteMeta(scope)+"' AND event_code='"+regexp.QuoteMeta(event)+"'")
  match:=r.FindSubmatch(raw);if len(match)!=2{t.Fatalf("missing schema %s/%s",scope,event)}
  var schema eventSchema
@@ -18,7 +18,7 @@ func standardMigrationDefinition(t *testing.T, scope,event string) *eventDefinit
 }
 func standardMigrationMapping(t *testing.T,scope,event,platform,name string)*eventMapping{
  t.Helper()
- raw,err:=os.ReadFile("../../../db/incremental/V0030__standard_event_schema.sql");if err!=nil{t.Fatal(err)}
+ raw,err:=os.ReadFile("../../../db/config_center/archive/V0030__standard_event_schema.sql");if err!=nil{t.Fatal(err)}
  r:=regexp.MustCompile("(?s)SET m.mapping_config=CAST\\('([^']+)' AS JSON\\),m.version=m.version\\+1\\s+WHERE d.validation_mode<>'schema' AND d.event_scope='"+regexp.QuoteMeta(scope)+"' AND d.event_code='"+regexp.QuoteMeta(event)+"' AND p.code='"+regexp.QuoteMeta(platform)+"'")
  match:=r.FindSubmatch(raw);if len(match)!=2{t.Fatalf("missing mapping %s/%s/%s",scope,event,platform)}
  m,err:=compileEventMapping(name,match[1]);if err!=nil{t.Fatal(err)}

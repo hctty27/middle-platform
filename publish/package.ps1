@@ -309,24 +309,39 @@ try {
         Write-Host ("$($target.Output) 构建耗时: {0:N1}s" -f $targetTimer.Elapsed.TotalSeconds)
     }
 
-    # 发布包随附人工审阅用 SQL（绝不自动执行）。
+    # 仅单服务包随附人工审阅用 SQL（绝不自动执行，也不含 archive/）；组合包(-Service all)按 CI 契约只含 bin/ 与前端。
     if ($Service -ne 'admin' -and $Service -ne 'analytics-web' -and $Service -ne 'all') {
         $sqlDir = Join-Path $stageDir 'sql'
-        $fullDir = Join-Path $sqlDir 'full'
-        $incrementalDir = Join-Path $sqlDir 'incremental'
-        New-Item -ItemType Directory -Force -Path $fullDir, $incrementalDir | Out-Null
+        $centerTargetDir = Join-Path $sqlDir 'config_center'
+        $centerMigrationsTarget = Join-Path $centerTargetDir 'migrations'
+        $opsTargetDir = Join-Path $sqlDir 'ops_analytics'
+        New-Item -ItemType Directory -Force -Path $centerMigrationsTarget, $opsTargetDir | Out-Null
 
-        $fullSource = Join-Path $repoRoot 'db/full'
-        $incrementalSource = Join-Path $repoRoot 'db/incremental'
-        foreach ($filename in @('config_center.sql', 'ops_analytics.sql')) {
-            if (-not (Test-Path -LiteralPath (Join-Path $fullSource $filename) -PathType Leaf)) {
-                throw "缺少全量 SQL: $filename"
+        $centerSchema = Join-Path $repoRoot 'db/config_center/schema.sql'
+        $opsSchema = Join-Path $repoRoot 'db/ops_analytics/schema.sql'
+        foreach ($path in @($centerSchema, $opsSchema)) {
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+                throw "缺少全量 SQL: $path"
             }
         }
-        Get-ChildItem -LiteralPath $fullSource -File -Filter '*.sql' | Copy-Item -Destination $fullDir
+        Copy-Item -LiteralPath $centerSchema -Destination $centerTargetDir
+        Copy-Item -LiteralPath $opsSchema -Destination $opsTargetDir
+
+        $centerMigrations = @(Get-ChildItem -LiteralPath (Join-Path $repoRoot 'db/config_center/migrations') -File -Filter '*.sql' | Sort-Object Name)
+        $expectedCenterVersion = 48
+        foreach ($sqlFile in $centerMigrations) {
+            $match = [regex]::Match($sqlFile.Name, '^V([0-9]{4})__[a-z0-9_]+\.sql$')
+            if (-not $match.Success -or [int]$match.Groups[1].Value -ne $expectedCenterVersion) {
+                throw "config_center 活跃增量 SQL 编号不合法或不连续: $($sqlFile.Name)，预期 V$($expectedCenterVersion.ToString('0000'))"
+            }
+            Copy-Item -LiteralPath $sqlFile.FullName -Destination $centerMigrationsTarget
+            $expectedCenterVersion++
+        }
+        if ($centerMigrations.Count -eq 0) { throw '未找到 config_center 活跃增量 SQL' }
+
         if ($Service -eq 'analytics-service') {
-            $opsAnalyticsDir = Join-Path $sqlDir 'ops_analytics/migrations'
-            New-Item -ItemType Directory -Force -Path $opsAnalyticsDir | Out-Null
+            $opsMigrationsTarget = Join-Path $opsTargetDir 'migrations'
+            New-Item -ItemType Directory -Force -Path $opsMigrationsTarget | Out-Null
             $opsMigrations = @(Get-ChildItem -LiteralPath (Join-Path $repoRoot 'db/ops_analytics/migrations') -File -Filter '*.sql' | Sort-Object Name)
             $expectedOpsVersion = 1
             foreach ($sqlFile in $opsMigrations) {
@@ -334,28 +349,16 @@ try {
                 if (-not $match.Success -or [int]$match.Groups[1].Value -ne $expectedOpsVersion) {
                     throw "运营分析增量 SQL 编号不合法或不连续: $($sqlFile.Name)，预期 V$($expectedOpsVersion.ToString('0000'))"
                 }
-                Copy-Item -LiteralPath $sqlFile.FullName -Destination $opsAnalyticsDir
+                Copy-Item -LiteralPath $sqlFile.FullName -Destination $opsMigrationsTarget
                 $expectedOpsVersion++
             }
             if ($opsMigrations.Count -eq 0) { throw '未找到运营分析增量 SQL' }
             $clickhouseDir = Join-Path $stageDir 'clickhouse'
             New-Item -ItemType Directory -Force -Path $clickhouseDir | Out-Null
-            $serverKeyFiles = @(Get-ChildItem -LiteralPath (Join-Path $repoRoot 'db/clickhouse/migrations') -File -Filter '20261229_server_key*.sql')
-            if ($serverKeyFiles.Count -eq 0) { throw '缺少 ClickHouse 区服排序键迁移脚本' }
-            $serverKeyFiles | Copy-Item -Destination $clickhouseDir
+            $chMigrationFiles = @(Get-ChildItem -LiteralPath (Join-Path $repoRoot 'db/clickhouse/migrations') -File -Filter '20261229_*.sql' | Sort-Object Name)
+            if ($chMigrationFiles.Count -eq 0) { throw '缺少 ClickHouse 20261229_*.sql 迁移脚本' }
+            $chMigrationFiles | Copy-Item -Destination $clickhouseDir
         }
-
-        $incrementalFiles = @(Get-ChildItem -LiteralPath $incrementalSource -File | Sort-Object Name)
-        $expectedVersion = 1
-        foreach ($sqlFile in $incrementalFiles) {
-            $match = [regex]::Match($sqlFile.Name, '^V([0-9]{4})__[a-z0-9_]+\.sql$')
-            if (-not $match.Success -or [int]$match.Groups[1].Value -ne $expectedVersion) {
-                throw "增量 SQL 编号不合法或不连续: $($sqlFile.Name)，预期 V$($expectedVersion.ToString('0000'))"
-            }
-            Copy-Item -LiteralPath $sqlFile.FullName -Destination $incrementalDir
-            $expectedVersion++
-        }
-        if ($incrementalFiles.Count -eq 0) { throw '未找到增量 SQL' }
     }
 
     if ($buildAdmin) {

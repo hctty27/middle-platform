@@ -86,14 +86,14 @@ SSH 发布用户必须拥有动态 upstream 状态目录和共享发布锁的写
 
 ```bash
 # 权威配置库：必须执行一次
-mysql -u your_admin_user -p config_center < /data/middle-platform/sql/incremental/V0022__config_center_test_review_region_type.sql
+mysql -u your_admin_user -p config_center < db/config_center/archive/V0022__config_center_test_review_region_type.sql
 ```
 
-V0022 只修改 `config_center.config_node` 的 `chk_config_node_env_type` CHECK 约束，不迁移或改写节点数据。执行前确认目标表存在对应约束，只执行一次，不要按版本号把所有增量 SQL 盲目连续执行。新建空库使用 `sql/full/config_center.sql`，全量结构已包含 `test_review`，无需再执行对应增量。新版服务启动会校验约束，DDL 不会由应用自动执行。
+V0022 只修改 `config_center.config_node` 的 `chk_config_node_env_type` CHECK 约束，不迁移或改写节点数据。执行前确认目标表存在对应约束，只执行一次，不要按版本号把所有增量 SQL 盲目连续执行。新建空库使用 `db/config_center/schema.sql`，全量结构已包含 `test_review`，无需再执行对应增量。新版服务启动会校验约束，DDL 不会由应用自动执行。
 
 ## 上报渠道配置键升级
 
-已有 `chatAdapter` 配置的 `config_center` 库：先备份 `sdk_channel_app` 的配置，再在协调切换窗口暂停渠道配置写入，手工执行 [V0024](../db/incremental/V0024__rename_event_report_channel.sql) 并切换新版 SDK Service 和 SDK Admin。新旧 SDK Service 分别只读自己的键，不要跨越此迁移做无缝滚动，避免上报被拒绝；游戏的旧角色事件格式也需协调切换。若回滚到旧服务，须一并恢复旧键。新库没有旧配置时无需迁移数据。
+已有 `chatAdapter` 配置的 `config_center` 库：先备份 `sdk_channel_app` 的配置，再在协调切换窗口暂停渠道配置写入，手工执行 [V0024](../db/config_center/archive/V0024__rename_event_report_channel.sql) 并切换新版 SDK Service 和 SDK Admin。新旧 SDK Service 分别只读自己的键，不要跨越此迁移做无缝滚动，避免上报被拒绝；游戏的旧角色事件格式也需协调切换。若回滚到旧服务，须一并恢复旧键。新库没有旧配置时无需迁移数据。
 
 ## 日志时间规范
 

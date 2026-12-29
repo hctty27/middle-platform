@@ -16,7 +16,7 @@
 | POST | `/api/service/events/{env}` | 游戏 → 平台 |
 | POST | `/api/service/subscribe/{env}` | 游戏 → 平台 |
 
-升级前先执行 [V0046](../db/incremental/V0046__add_sdk_ad_reward.sql)，启动检查要求存在 `ad_reward` 目录。全局默认关闭，不补开存量渠道；新渠道仍沿用默认绑定。配置大区 `adRewardUrl` 后再按需启用。平台签名暂沿用封解禁规则，正式启用前需发行方确认。`open_id` 和 `ad_unit_id` 必填，`server_id`、`ext` 可选字符串，`log_id` 可选字符串或非负整数。仅游戏 HTTP 200 且 `code=0`、`message` 为字符串、`data=null` 时应答成功；游戏负责发奖幂等。
+升级前先执行 [V0046](../db/config_center/archive/V0046__add_sdk_ad_reward.sql)，启动检查要求存在 `ad_reward` 目录。全局默认关闭，不补开存量渠道；新渠道仍沿用默认绑定。配置大区 `adRewardUrl` 后再按需启用。平台签名暂沿用封解禁规则，正式启用前需发行方确认。`open_id` 和 `ad_unit_id` 必填，`server_id`、`ext` 可选字符串，`log_id` 可选字符串或非负整数。仅游戏 HTTP 200 且 `code=0`、`message` 为字符串、`data=null` 时应答成功；游戏负责发奖幂等。
 
 AppID 来自请求头 `x-app-id`。游戏节点的 `gameSecret`、`serviceAdapters` 和大区的业务回调 URL 位于 `sdk_node_config`，由 SDK Core 管理，不在配置中心基础节点 JSON 中配置；渠道包的平台密钥来自 `sdk_channel_app.config.appSecret`。
 
@@ -69,7 +69,7 @@ go build ./cmd/sdk-service
 
 ## 事件配置引擎
 
-部署新版前先按顺序执行 `db/incremental/V0028__event_mapping_engine.sql` 和 `db/incremental/V0029__remove_legacy_game_event_protocol.sql`；新库使用完整初始化脚本，V0028 已直接采用标准事件名。事件配置与路由缓存共用 TTL 设置；每进程一次加载整份事件配置快照，默认 5 秒，读取失败不继续使用过期快照。登录、创角、离线、有效创角、活跃、聊天及玩心开服均通过数据库事件映射。游戏接口只接受标准事件名和标准请求结构：顶层 `event_time_ms` 必填，`family` 仅接受 `family_id/family_name`，`active_value` 仅接受整数；旧事件名别名、旧时间字段、旧家族字段、字符串活跃值和未登记事件透传全部删除。V0029 会清理已部署数据库中的旧事件别名。内部 `legacy_role/legacy_chat/legacy_server` 仅代表内置业务校验器，不表示接受旧游戏协议。所有发送仍走原 Publisher（legacy_openapi_v1），不改变签名、地址或同步结果。
+部署新版前先按顺序执行 `db/config_center/archive/V0028__event_mapping_engine.sql` 和 `db/config_center/archive/V0029__remove_legacy_game_event_protocol.sql`；新库使用完整初始化脚本，V0028 已直接采用标准事件名。事件配置与路由缓存共用 TTL 设置；每进程一次加载整份事件配置快照，默认 5 秒，读取失败不继续使用过期快照。登录、创角、离线、有效创角、活跃、聊天及玩心开服均通过数据库事件映射。游戏接口只接受标准事件名和标准请求结构：顶层 `event_time_ms` 必填，`family` 仅接受 `family_id/family_name`，`active_value` 仅接受整数；旧事件名别名、旧时间字段、旧家族字段、字符串活跃值和未登记事件透传全部删除。V0029 会清理已部署数据库中的旧事件别名。内部 `legacy_role/legacy_chat/legacy_server` 仅代表内置业务校验器，不表示接受旧游戏协议。所有发送仍走原 Publisher（legacy_openapi_v1），不改变签名、地址或同步结果。
 
 新标准事件可通过管理后台配置 definition（validation_mode=schema，event_time_ms 为正整数，ext_schema 为受限 JSON Schema）、平台和 mapping（数组，每项 from/to 为对象 JSON Pointer，transform 支持 unix_ms_to_sec / int64_to_string，default 仅缺失时应用，omitEmpty 仅省略空字符串）。当前 schema 子集支持 object（必须 additionalProperties:false）、integer、string、boolean、required、properties、minimum/maximum、minLength/maxLength、enum；不支持数组路径、任意脚本、远程引用或完整 JSON Schema 2020-12。现阶段配置平台仍须通过现有渠道管理支持的渠道编码；不承诺新增签名协议或地址无需代码。管理端编辑和草稿模拟已接入；不实现历史版本与一键回滚。
 

@@ -8,7 +8,7 @@
 - 全部 `/api/sdk/admin/**` 使用现有 HMAC-SHA256 管理签名，并绑定新路径；与配置中心配置相同的 `adminAuth.secret`。
 - 默认监听 `:8231`，生产由 Supervisor 指定 `SDK_ADMIN_ADDR=127.0.0.1:8231`；可用 `SDK_ADMIN_DB_DSN` 覆盖 DSN。
 - 订单管理仍为每实例最多 2 个在途、3 秒预算；手动补偿只修改调度时间，发货由 SDK Core Worker 执行。
-- 订单详情返回规范化后的 `roleId`、`originalServerId`、`currentServerId` 与 `openId`（均为字符串或 null），列表不返回这些字段。旧库升级按两步零中断执行：先执行 [V0041](../db/incremental/V0041__game_order_identity_expand.sql)（扩列并回填），滚动发布新版 `sdk-core` / `sdk-admin`，确认无旧进程后再执行 [V0043](../db/incremental/V0043__game_order_identity_drop_legacy.sql)（兜底回填并删除旧列 `user_id`、`area_id`）。
+- 订单详情返回规范化后的 `roleId`、`originalServerId`、`currentServerId` 与 `openId`（均为字符串或 null），列表不返回这些字段。旧库升级按两步零中断执行：先执行 [V0041](../db/config_center/archive/V0041__game_order_identity_expand.sql)（扩列并回填），滚动发布新版 `sdk-core` / `sdk-admin`，确认无旧进程后再执行 [V0043](../db/config_center/archive/V0043__game_order_identity_drop_legacy.sql)（兜底回填并删除旧列 `user_id`、`area_id`）。
 - 支持 `/health/live` 与 `/health/ready`；管理接口通过受控网关访问。
 
 使用 `go run ./cmd/sdk-admin -config configs/config.yaml` 本地启动，运行前填入数据库 DSN 和至少 32 字节管理密钥。接口详情见 `../admin/public/docs/index.html`。
@@ -23,7 +23,7 @@
 
 `eventReportChannel` 支持事件目录中已登记的平台编码或空字符串；缺失字段也表示禁用。停用的平台可保留渠道绑定，但不发送。管理接口的 config 为完整对象，调用方更新时应保留其他字段。
 
-已有 `chatAdapter` 配置的库，先备份，在暂停旧版渠道配置写入的协调切换窗口执行 [V0024](../db/incremental/V0024__rename_event_report_channel.sql) 并切换新版服务。脚本迁移旧键的合法值，不覆盖已存在的新键，并删除旧键；迁移后应用只读写新键。没有旧配置的新库不需要迁移数据。
+已有 `chatAdapter` 配置的库，先备份，在暂停旧版渠道配置写入的协调切换窗口执行 [V0024](../db/config_center/archive/V0024__rename_event_report_channel.sql) 并切换新版服务。脚本迁移旧键的合法值，不覆盖已存在的新键，并删除旧键；迁移后应用只读写新键。没有旧配置的新库不需要迁移数据。
 
 ## 事件配置管理（V0028）
 
@@ -64,7 +64,7 @@ SDK Admin 提供只读事件归档查询接口：
 
 渠道包管理 GET/POST/PUT 接口的 config（JSON 对象字符串）支持顶层布尔字段 `amountCheck`，测试服、正式服共用，缺省或新建默认 true。关闭后允许实际支付金额大于 0 且不超过原下单金额的订单自动发货（超额仍待人工）；验签、订单归属和 attach 校验仍保留。该字段不属于公开 features，不返回给游戏。V1 签名保持不变，未覆盖 amount，因此仅对可信且支持折扣的平台渠道包关闭此开关。
 
-订单列表和详情的 `amount` 保持为下单金额（人民币分），新增 `paidAmount`（整数或 null，人民币分）；未支付为 null。订单统计的 `paidAmount` 为实付金额之和（字符串）。游戏发货通知仍使用原下单金额。升级前先备份并执行 [V0035](../db/incremental/V0035__channel_amount_check.sql)：历史渠道包全部初始化为 true，已支付历史订单以原 amount 回填，未支付订单保持 null。
+订单列表和详情的 `amount` 保持为下单金额（人民币分），新增 `paidAmount`（整数或 null，人民币分）；未支付为 null。订单统计的 `paidAmount` 为实付金额之和（字符串）。游戏发货通知仍使用原下单金额。升级前先备份并执行 [V0035](../db/config_center/archive/V0035__channel_amount_check.sql)：历史渠道包全部初始化为 true，已支付历史订单以原 amount 回填，未支付订单保持 null。
 
 ## 金额异常人工发货（V0036）
 

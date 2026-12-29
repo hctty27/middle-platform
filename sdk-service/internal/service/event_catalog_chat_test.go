@@ -11,7 +11,7 @@ import (
 )
 
 func TestCatalogChatSeedParity(t *testing.T){
- raw,err:=os.ReadFile("../../../db/incremental/V0028__event_mapping_engine.sql")
+ raw,err:=os.ReadFile("../../../db/config_center/archive/V0028__event_mapping_engine.sql")
  if err!=nil{t.Fatal(err)}
  re:=regexp.MustCompile(`(?s)SELECT p\.id,d\.id,'chat','([^']+)'\s+FROM sdk_event_platform p JOIN sdk_event_definition d ON d\.event_scope='game' AND d\.event_code='role_chat'\s+WHERE p\.code='([^']+)'`)
  matches:=re.FindAllSubmatch(raw,-1)

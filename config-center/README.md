@@ -6,7 +6,7 @@
 
 复制 YAML 后，为 `adminAuth.secret` 配置至少 32 字节的高熵密钥；`ADMIN_AUTH_SECRET` 可覆盖管理密钥。
 
-1. 新建空库时手工执行 `../db/full/config_center.sql`；已有库按 [数据库文档](../admin/public/docs/guide.html#database) 核对后选择增量 SQL，禁止重新执行全量初始化。
+1. 新建空库时手工执行 `../db/config_center/schema.sql`；已有库按 [数据库文档](../admin/public/docs/guide.html#database) 核对后选择增量 SQL，禁止重新执行全量初始化。
 2. 将 `configs/config.yaml` 复制为**完整独立**的 `configs/config-dev.yaml` 并填写 `database.dsn`。启动时只读取指定文件；不传 `-config` 时默认读取当前工作目录下的 `configs/config.yaml`。环境变量仍可覆盖指定字段。
 3. 在本目录运行：
 
@@ -22,15 +22,15 @@ go run ./cmd/config-center -config configs/config-dev.yaml
 
 `region.env_type` 只支持 `test` 和 `prod`。渠道应用只维护测试、正式两个区服组绑定，外部 SDK 请求 `review` 作为 `test` 别名。
 
-存量库须先备份、检查冲突，并停止所有旧版本实例后执行 `db/incremental/V0026__config_center_test_prod.sql`。新建空库使用 `db/full/config_center.sql`，不执行旧增量脚本。
+存量库须先备份、检查冲突，并停止所有旧版本实例后执行 `db/config_center/archive/V0026__config_center_test_prod.sql`。新建空库使用 `db/config_center/schema.sql`，不执行旧增量脚本。
 
 ## 内部 UTC 时间
 
-内部时间统一为 UTC 秒级：数据库字段使用 `DATETIME(0)`，SQL 当前时间使用 `UTC_TIMESTAMP()`，接口输出 RFC3339 并以 `Z` 结尾。已有权威库备份后执行 `db/incremental/V0019__config_center_second_timestamps.sql`；该脚本会先截断历史小数秒，再修改字段精度，不四舍五入。V0016 是历史毫秒迁移，不再是最终精度。发布顺序见[升级与历史数据边界](../admin/public/docs/guide.html#production-11)。
+内部时间统一为 UTC 秒级：数据库字段使用 `DATETIME(0)`，SQL 当前时间使用 `UTC_TIMESTAMP()`，接口输出 RFC3339 并以 `Z` 结尾。已有权威库备份后执行 `db/config_center/archive/V0019__config_center_second_timestamps.sql`；该脚本会先截断历史小数秒，再修改字段精度，不四舍五入。V0016 是历史毫秒迁移，不再是最终精度。发布顺序见[升级与历史数据边界](../admin/public/docs/guide.html#production-11)。
 
 ## 安全与参考
 
-`/api/config/admin/**` 始终使用 HMAC-SHA256，密钥为 `adminAuth.secret`，须与 SDK Core 的管理密钥一致。`/api/config/sync/**`、`/api/config/nodes/**` 根据请求头 `X-Subscriber-Code` 查找 `config_subscriber` 对应记录，并使用该记录的 `signing_secret` 验签。配置中心发送 Webhook 时也使用同一条订阅记录的密钥。每个接入端必须使用唯一且独立的密钥，长度为 32–255 字节且不得包含首尾空格；停用订阅者会拒绝该接入端的同步读取请求并停止新的 Webhook 投递。已有数据库升级时先备份并检查旧 `webhook_secret` 是否重复、长度不在 32–255 字节范围内或包含首尾空格，再手工执行 `db/incremental/V0012__rename_webhook_secret_to_signing_secret.sql`。密钥轮换必须同步更新接入端 `subscriber.secret` 并重启接入端；不能只更新一侧。
+`/api/config/admin/**` 始终使用 HMAC-SHA256，密钥为 `adminAuth.secret`，须与 SDK Core 的管理密钥一致。`/api/config/sync/**`、`/api/config/nodes/**` 根据请求头 `X-Subscriber-Code` 查找 `config_subscriber` 对应记录，并使用该记录的 `signing_secret` 验签。配置中心发送 Webhook 时也使用同一条订阅记录的密钥。每个接入端必须使用唯一且独立的密钥，长度为 32–255 字节且不得包含首尾空格；停用订阅者会拒绝该接入端的同步读取请求并停止新的 Webhook 投递。已有数据库升级时先备份并检查旧 `webhook_secret` 是否重复、长度不在 32–255 字节范围内或包含首尾空格，再手工执行 `db/config_center/archive/V0012__rename_webhook_secret_to_signing_secret.sql`。密钥轮换必须同步更新接入端 `subscriber.secret` 并重启接入端；不能只更新一侧。
 
 所有签名均绑定接入端编码、方法、转义路径、规范化 Query、时间戳、nonce 和原始 Body。密钥不能提交到仓库；生产必须使用 HTTPS 并限制网关访问范围。
 

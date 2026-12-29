@@ -14,11 +14,11 @@ import (
 
 func loadRoleStagePassSeedCatalog(t *testing.T) *EventCatalog {
 	t.Helper()
-	incRaw, err := os.ReadFile("../../../db/incremental/V0042__role_stage_pass_event.sql")
+	incRaw, err := os.ReadFile("../../../db/config_center/archive/V0042__role_stage_pass_event.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
-	fullRaw, err := os.ReadFile("../../../db/full/config_center.sql")
+	fullRaw, err := os.ReadFile("../../../db/config_center/schema.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

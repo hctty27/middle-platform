@@ -28,7 +28,7 @@
 
 根目录的 `go.work` 将五个服务模块与 `shared` 纳入本地开发工作区。进入各模块目录后，仍按原命令执行 `go test`、`go vet` 和 `go build`；各服务的 `go.mod` 保留本地 `replace ../shared`，确保关闭 Workspace 后也能独立构建。
 
-1. 创建空 `config_center`，手工执行 `db/full/config_center.sql`；已有库禁止重新执行初始化 SQL。
+1. 创建空 `config_center`，手工执行 `db/config_center/schema.sql`；已有库禁止重新执行初始化 SQL。三库目录结构、增量规范与 `schema_migrations` 登记见 [db/README.md](db/README.md)。
 2. 在各服务目录复制 `configs/config.yaml` 为 `configs/config-dev.yaml`，填写数据库 DSN 等必要配置。各 Go 服务启动时均只读取**一份完整 YAML**（不传 `-config` 时读取当前工作目录下的 `configs/config.yaml`，指定时只读取该文件，不叠加其他 YAML），随后应用各自支持的环境变量覆盖；切勿提交真实密码。
 3. 在各模块目录执行 `go run ./cmd/<模块名> -config configs/config-dev.yaml`。
 4. 在 `admin/` 执行 `npm ci`、`npm run dev`。

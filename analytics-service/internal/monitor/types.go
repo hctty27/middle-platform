@@ -16,7 +16,7 @@ import (
 )
 
 var (
-	ErrMonitorNotInitialized = errors.New("监控数据表尚未初始化，请先在独立库 ops_analytics 执行 db/full/ops_analytics.sql")
+	ErrMonitorNotInitialized = errors.New("监控数据表尚未初始化，请先在独立库 ops_analytics 执行 db/ops_analytics/schema.sql")
 	ErrNotFound              = errors.New("记录不存在")
 	ErrBadRequest            = errors.New("参数不合法")
 )

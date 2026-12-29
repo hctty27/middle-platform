@@ -198,7 +198,7 @@ jobs:
         env:
           MYSQL_PWD: integration-test
         run: |
-          mysql --protocol=tcp -h 127.0.0.1 -uroot config_center < db/full/config_center.sql
+          mysql --protocol=tcp -h 127.0.0.1 -uroot config_center < db/config_center/schema.sql
       - name: Test Go cluster and signed callbacks
         run: python3 scripts/ci_smoke.py
 

@@ -11,11 +11,16 @@ def sql(name):
     return (ROOT / name).read_text(encoding='utf-8')
 
 
-standalone = sql('ops_analytics_standalone.sql')
-replicated = sql('ops_analytics_replicated.sql')
+standalone = sql('schema_standalone.sql')
+replicated = sql('schema_replicated.sql')
 migration = sql('migrations/20261229_server_key_standalone.sql')
 legacy = standalone
-assert 'dwd_server_' not in sql('ops_analytics_replay_safe.sql')
+assert 'dwd_server_' not in sql('migrations/20261225_replay_safe_view.sql')
+assert 'ops_analytics.schema_migrations' in standalone
+assert 'ops_analytics.schema_migrations' in replicated
+assert 'ReplicatedReplacingMergeTree' in replicated.split('ops_analytics.schema_migrations')[1]
+assert 'ops_analytics.schema_migrations' in sql('migrations/20261229_schema_migrations_standalone.sql')
+assert 'ReplicatedReplacingMergeTree' in sql('migrations/20261229_schema_migrations_replicated.sql')
 assert not re.search(r'\b(DROP|TRUNCATE)\b|dwd_server_(open|online)\s+FINAL', migration, re.I)
 assert migration.index('SET final = 0;') < migration.index('INSERT INTO')
 assert migration.index('SET optimize_on_insert = 0;') < migration.index('INSERT INTO')

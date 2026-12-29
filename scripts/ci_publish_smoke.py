@@ -65,7 +65,7 @@ class RemotePublishTests(unittest.TestCase):
         files = {f"bin/{name}": b"#!/bin/sh\nexit 0\n" for name in BINARIES
                  if name != omit and (only is None or name == only)}
         if not backend_only:
-            files["sql/full/config_center.sql"] = b"DO NOT EXECUTE"
+            files["sql/config_center/schema.sql"] = b"DO NOT EXECUTE"
         if frontend and (not backend_only or include_admin):
             files.update({"admin/index.html": b"new-index", "admin/config.js": b"default-config"})
         with tarfile.open(self.archive, "w:gz") as archive:
@@ -175,7 +175,7 @@ exec bash "$@"
 
     def test_backend_only_does_not_touch_frontend(self):
         self.make_package(backend_only=True)
-        sql = self.seed("sql/full/config_center.sql", "old-sql")
+        sql = self.seed("sql/config_center/schema.sql", "old-sql")
         index = self.seed("admin/index.html", "old-index")
         result = self.run_publish()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -184,7 +184,7 @@ exec bash "$@"
 
     def test_four_backends_and_admin_publish_together(self):
         self.make_package(backend_only=True, include_admin=True)
-        sql = self.seed("sql/full/config_center.sql", "old-sql")
+        sql = self.seed("sql/config_center/schema.sql", "old-sql")
         config = self.seed("admin/config.js", "keep-config")
         result = self.run_publish()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

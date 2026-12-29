@@ -5,13 +5,13 @@ on:
     branches: [main]
     paths:
       - 'sdk-core/**'
-      - 'config-center/db/sql/**'
+      - 'db/config_center/**'
       - 'shared/**'
       - '.github/workflows/sdk-core.yml'
   pull_request:
     paths:
       - 'sdk-core/**'
-      - 'config-center/db/sql/**'
+      - 'db/config_center/**'
       - 'shared/**'
       - '.github/workflows/sdk-core.yml'
   workflow_dispatch:

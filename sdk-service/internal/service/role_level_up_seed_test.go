@@ -14,7 +14,7 @@ import (
 
 func loadRoleLevelUpSeedCatalog(t *testing.T) *EventCatalog {
 	t.Helper()
-	raw, err := os.ReadFile("../../../db/incremental/V0040__role_level_up_event.sql")
+	raw, err := os.ReadFile("../../../db/config_center/archive/V0040__role_level_up_event.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -10,7 +10,7 @@ import (
 )
 
 func TestServerOnlineSeed(t *testing.T) {
- raw, err := os.ReadFile("../../../db/incremental/V0034__server_online_event.sql")
+ raw, err := os.ReadFile("../../../db/config_center/archive/V0034__server_online_event.sql")
  if err != nil { t.Fatal(err) }
  schemaMatch := regexp.MustCompile("'server_online','在线','\\[\\]','schema','([^']+)'").FindSubmatch(raw)
  mappingMatch := regexp.MustCompile("SELECT p\\.id,d\\.id,'online','([^']+)'").FindSubmatch(raw)

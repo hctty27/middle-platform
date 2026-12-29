@@ -61,7 +61,7 @@ func (s *Store) Check(ctx context.Context) error {
 	for _, table := range []string{"analytics_user", "analytics_user_game", "analytics_auth_session", "analytics_auth_audit", "analytics_sso_event", "analytics_mcp_key"} {
 		rows, err := s.db.QueryContext(ctx, "SELECT 1 FROM "+table+" LIMIT 0")
 		if err != nil {
-			return fmt.Errorf("请在运营分析库执行 db/full/ops_analytics.sql: %w", err)
+			return fmt.Errorf("请在运营分析库执行 db/ops_analytics/schema.sql: %w", err)
 		}
 		rows.Close()
 	}

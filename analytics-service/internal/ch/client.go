@@ -121,7 +121,7 @@ func (c *Client) VerifySchema(ctx context.Context) error {
 		}
 	}
 	if len(missing) > 0 {
-		return fmt.Errorf("ClickHouse 库 %s 缺少表: %s（请先执行 db/clickhouse/ops_analytics_standalone.sql）",
+		return fmt.Errorf("ClickHouse 库 %s 缺少表: %s（请先执行 db/clickhouse/schema_standalone.sql）",
 			c.database, strings.Join(missing, ", "))
 	}
 	return nil

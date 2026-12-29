@@ -22,7 +22,7 @@ func TestEventCatalogAdminMySQL(t *testing.T){
  if _,err:=db.Exec("CREATE TABLE config_revision(id BIGINT PRIMARY KEY, revision BIGINT NOT NULL)");err!=nil{t.Fatal(err)}
  defer db.Exec("DROP TABLE config_revision")
  if _,err:=db.Exec("INSERT INTO config_revision VALUES(1,1)");err!=nil{t.Fatal(err)}
- raw,err:=os.ReadFile("../../../db/incremental/V0028__event_mapping_engine.sql");if err!=nil{t.Fatal(err)}
+ raw,err:=os.ReadFile("../../../db/config_center/archive/V0028__event_mapping_engine.sql");if err!=nil{t.Fatal(err)}
  for _,part:=range strings.Split(string(raw),";"){
   part=strings.TrimSpace(part);if part==""{continue}
   if _,err:=db.Exec(part);err!=nil{t.Fatal(err)}
@@ -30,9 +30,9 @@ func TestEventCatalogAdminMySQL(t *testing.T){
    if strings.Contains(part,"CREATE TABLE "+table+" ("){defer db.Exec("DROP TABLE "+table)}
   }
  }
- raw,err=os.ReadFile("../../../db/incremental/V0030__standard_event_schema.sql");if err!=nil{t.Fatal(err)}
+ raw,err=os.ReadFile("../../../db/config_center/archive/V0030__standard_event_schema.sql");if err!=nil{t.Fatal(err)}
  for _,part:=range strings.Split(string(raw),";"){part=strings.TrimSpace(part);if part==""{continue};if _,err:=db.Exec(part);err!=nil{t.Fatal(err)}}
- raw,err=os.ReadFile("../../../db/incremental/V0032__event_default_archive.sql");if err!=nil{t.Fatal(err)}
+ raw,err=os.ReadFile("../../../db/config_center/archive/V0032__event_default_archive.sql");if err!=nil{t.Fatal(err)}
  for _,part:=range strings.Split(string(raw),";"){part=strings.TrimSpace(part);if part==""{continue};if _,err:=db.Exec(part);err!=nil{t.Fatal(err)}}
  mux:=http.NewServeMux();registerEventAdminRoutes(mux,db)
  const path="/api/sdk/admin/event-catalog"
