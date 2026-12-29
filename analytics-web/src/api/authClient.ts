@@ -11,6 +11,11 @@ export interface AuditLog {
   created_at: string
 }
 
+export type PreauthPayload = PermissionGrant & {
+  sso_user_id: number
+  display_name?: string
+}
+
 export async function checkSession(callback?: string | null) {
   if (authMode() !== 'sso') return
   currentUser.value = null
@@ -41,6 +46,8 @@ export async function logout() {
 export const userApi = {
   list: () => unwrap<{ users: User[] }>(apiClient.get('/v1/users')),
   audits: () => unwrap<{ logs: AuditLog[] }>(apiClient.get('/v1/auth/audits')),
+  preauthorize: (payload: PreauthPayload) => unwrap<User>(apiClient.post('/v1/users/preauthorize', payload)),
+  revokePreauth: (id: number) => unwrap(apiClient.delete(`/v1/users/${id}/preauth`)),
   permissions: (id: number, payload: PermissionGrant) =>
     unwrap(apiClient.put(`/v1/users/${id}/permissions`, payload)),
   status: (id: number, status: 'active' | 'disabled') => unwrap(apiClient.put(`/v1/users/${id}/status`, { status })),

@@ -7,16 +7,46 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"hitall.com/middle-platform/analytics-service/internal/settings"
 )
 
 var (
-	ErrDenied    = errors.New("账号已停用或未获授权")
-	ErrLastAdmin = errors.New("请至少保留一名可用的超级管理员")
-	ErrPending   = errors.New("请先分配业务权限和游戏范围")
+	ErrDenied        = errors.New("账号已停用或未获授权")
+	ErrLastAdmin     = errors.New("请至少保留一名可用的超级管理员")
+	ErrPending       = errors.New("请先分配业务权限和游戏范围")
+	ErrUserExists    = errors.New("该 SSO ID 已存在")
+	ErrPreauthLogged = errors.New("该账号已登录或存在关联记录，无法撤销预授权，请使用禁用")
 )
+
+type UserExistsError struct {
+	User User
+}
+
+func (e UserExistsError) Error() string {
+	switch e.User.SSOStatus {
+	case "banned":
+		return "该 SSO ID 已被 SSO 封禁，无法预授权"
+	case "resigned":
+		return "该 SSO ID 已在 SSO 离职，无法预授权"
+	}
+	label := map[string]string{"pending": "待授权", "active": "已启用", "disabled": "已禁用"}[e.User.Status]
+	if label == "" {
+		label = e.User.Status
+	}
+	name := strings.TrimSpace(e.User.Name)
+	if name == "" {
+		name = strings.TrimSpace(e.User.Username)
+	}
+	if name != "" {
+		return fmt.Sprintf("该 SSO ID 已存在（%s，状态：%s），请直接在用户列表中修改权限", name, label)
+	}
+	return fmt.Sprintf("该 SSO ID 已存在（状态：%s），请直接在用户列表中修改权限", label)
+}
+
+func (e UserExistsError) Unwrap() error { return ErrUserExists }
 
 type Store struct {
 	db  *sql.DB

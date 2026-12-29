@@ -117,6 +117,54 @@ func TestSSOStoreIntegration(t *testing.T) {
 	if !errors.Is(login(103, "eighth"), ErrDenied) {
 		t.Fatal("pre-login ban was overwritten by bootstrap")
 	}
+	if _, err := s.Preauthorize(ctx, admin, Preauth{
+		SSOUserID: 103,
+		Grant:     Grant{Role: Viewer, AllGames: true},
+	}); !errors.Is(err, ErrUserExists) {
+		t.Fatalf("preauthorize banned user: got %v, want ErrUserExists", err)
+	}
+	preUser, err := s.Preauthorize(ctx, admin, Preauth{
+		SSOUserID:   260,
+		DisplayName: "玩心-王东成",
+		Grant: Grant{
+			Role:               Viewer,
+			AllowedGameIDs:     []int64{30},
+			DataScopes:         []DataScope{{GameID: 30, RegionIDs: []int64{301}}},
+			MaxLookbackDays:    IntPtr(30),
+			MaxLookbackDaysSet: true,
+		},
+	})
+	check(err)
+	if preUser.Status != "active" || preUser.LastLoginAt != "" || preUser.Name != "玩心-王东成" || preUser.MaxLookbackDays == nil || *preUser.MaxLookbackDays != 30 {
+		t.Fatalf("unexpected preauthorized user: %+v", preUser)
+	}
+	if _, err := s.Preauthorize(ctx, admin, Preauth{
+		SSOUserID: 260,
+		Grant:     Grant{Role: Viewer, AllGames: true},
+	}); !errors.Is(err, ErrUserExists) {
+		t.Fatalf("duplicate preauthorize: got %v, want ErrUserExists", err)
+	}
+	check(s.Login(ctx, Profile{ID: 260, Username: "wangdc", Name: "王东成"}, digest("pre-login"), digest("ticket-pre-login"), nil))
+	loggedPre, err := s.Session(ctx, digest("pre-login"))
+	check(err)
+	if loggedPre.Status != "active" || loggedPre.Name != "王东成" || loggedPre.Username != "wangdc" || loggedPre.LastLoginAt == "" || !slices.Equal(loggedPre.AllowedGameIDs, []int64{30}) {
+		t.Fatalf("preauthorized login did not preserve grant or sync profile: %+v", loggedPre)
+	}
+	if !errors.Is(s.RevokePreauth(ctx, admin, loggedPre.ID), ErrPreauthLogged) {
+		t.Fatal("revoked preauth for already logged-in user")
+	}
+	mistake, err := s.Preauthorize(ctx, admin, Preauth{
+		SSOUserID:   2600,
+		DisplayName: "误填账号",
+		Grant:       Grant{Role: Operator, AllowedGameIDs: []int64{20}},
+	})
+	check(err)
+	check(s.RevokePreauth(ctx, admin, mistake.ID))
+	remaining, err := s.Users(ctx, mistake.ID)
+	check(err)
+	if len(remaining) != 0 {
+		t.Fatalf("expected revoked preauth user deleted, got %+v", remaining)
+	}
 	logs, err := s.Audits(ctx)
 	check(err)
 	n := 0

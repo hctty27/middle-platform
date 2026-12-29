@@ -190,6 +190,17 @@ test('超管用户接口使用本地用户 ID，所有写操作都携带当前 S
   const calls = mockApi({ ...account, role: 'super_admin', permissions: admin })
   await checkSession()
   await userApi.list()
+  const preauthPayload = {
+    sso_user_id: 260,
+    display_name: '玩心-王东成',
+    role: 'viewer',
+    all_games: false,
+    allowed_game_ids: [3],
+    data_scopes: [{ game_id: 3, region_ids: [31], server_group_ids: [] }],
+    max_lookback_days: 45
+  }
+  await userApi.preauthorize(preauthPayload)
+  await userApi.revokePreauth(42)
   const payload = { role: 'viewer', all_games: false, allowed_game_ids: [3] }
   await userApi.permissions(42, payload)
   await userApi.status(42, 'disabled')
@@ -198,13 +209,30 @@ test('超管用户接口使用本地用户 ID，所有写操作都携带当前 S
   await mcpMonitorApi.deleteChannel(5)
   await logout()
   assert.deepEqual(calls.map(c => [c.method, c.url]), [
-    ['get', me], ['get', '/v1/users'], ['put', '/v1/users/42/permissions'], ['put', '/v1/users/42/status'],
+    ['get', me], ['get', '/v1/users'], ['post', '/v1/users/preauthorize'], ['delete', '/v1/users/42/preauth'],
+    ['put', '/v1/users/42/permissions'], ['put', '/v1/users/42/status'],
     ['post', '/v1/users/42/revoke'], ['get', '/v1/auth/audits'], ['delete', '/v1/monitor/channels/5'], ['post', '/v1/auth/logout']
   ])
-  assert.deepEqual(JSON.parse(calls[2].data), payload)
-  assert.deepEqual(JSON.parse(calls[3].data), { status: 'disabled' })
+  assert.deepEqual(JSON.parse(calls[2].data), preauthPayload)
+  assert.deepEqual(JSON.parse(calls[4].data), payload)
+  assert.deepEqual(JSON.parse(calls[5].data), { status: 'disabled' })
   for (const call of calls) assert.equal(call.baseURL, '/api/analytics')
   for (const call of calls.slice(1)) assertHeaders(call.headers, call.method !== 'get')
+})
+
+test('非超管不能调用预授权或撤销预授权接口', async () => {
+  const calls = mockApi({ ...account, role: 'operator', permissions: operator })
+  await checkSession()
+  await assert.rejects(userApi.preauthorize({
+    sso_user_id: 260,
+    role: 'viewer',
+    all_games: true,
+    allowed_game_ids: [],
+    data_scopes: [],
+    max_lookback_days: 45
+  }), /无权/)
+  await assert.rejects(userApi.revokePreauth(42), /无权/)
+  assert.deepEqual(calls.map(c => c.url), [me])
 })
 
 test('SSO 超管可切换个人 Key、查看和吊销历史 Key、查审计，不能手动创建或修改历史 Key', async () => {

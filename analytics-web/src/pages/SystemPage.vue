@@ -18,34 +18,44 @@ const logs = ref<AuditLog[]>([])
 const loading = ref(false)
 const error = ref('')
 const keyword = ref('')
-const status = ref<User['status'] | 'all' | 'banned' | 'resigned'>('all')
+const status = ref<User['status'] | 'all' | 'preauth' | 'banned' | 'resigned'>('all')
 const roleFilter = ref<Role | 'all'>('all')
 const statusLabels = { pending: '待授权', active: '已启用', disabled: '已禁用' }
 const ssoLabels = { normal: '正常', banned: '已封禁', resigned: '已离职' }
 const keyLabels = { none: '未领取', enabled: '已启用', disabled: '已停用' }
 const actionLabels: Record<string, string> = {
   login: '登录', logout: '退出登录', login_denied: '登录被拒绝', permissions: '分配权限',
+  preauth: '预授权', preauth_revoke: '撤销预授权',
   status: '修改状态', revoke: '强制退出', user_banned: 'SSO 停用',
   mcp_issue: '领取个人 MCP Key', mcp_reset: '重置个人 MCP Key', mcp_key: '管理个人 MCP Key'
+}
+function isPreauthorized(user: User) {
+  return user.sso_status === 'normal' && !user.last_login_at && !!user.role && user.role !== 'super_admin'
+}
+function displayNameOf(user: User) {
+  return user.name || user.username || '未登录用户'
 }
 function auditDetail(log: AuditLog) {
   if (log.action === 'mcp_key') {
     if (log.detail === 'enabled') return '重新开放领取'
     if (log.detail === 'disabled') return '停用并使旧 Key 失效'
   }
-  if (log.action === 'permissions') {
+  if (log.action === 'permissions' || log.action === 'preauth') {
     try {
-      const grant = JSON.parse(log.detail) as User
-      return `${grant.role && roleLabels[grant.role]} · ${gameScope(grant)} · ${formatLookbackDays(grant.max_lookback_days, grant.role)}`
+      const grant = JSON.parse(log.detail) as User & { name?: string }
+      const prefix = log.action === 'preauth' && grant.name ? `${grant.name} · ` : ''
+      return `${prefix}${grant.role && roleLabels[grant.role]} · ${gameScope(grant)} · ${formatLookbackDays(grant.max_lookback_days, grant.role)}`
     } catch { return log.detail }
   }
+  if (log.action === 'preauth_revoke') return log.detail ? `已撤销（${log.detail}）` : '已撤销未登录预授权'
   if (log.action === 'user_banned') return ssoLabels[log.detail as User['sso_status']] || log.detail
   return statusLabels[log.detail as User['status']] || log.detail || '—'
 }
 const pendingCount = computed(() => users.value.filter(u => u.status === 'pending' && u.sso_status === 'normal').length)
 const filteredUsers = computed(() => {
   const q = keyword.value.trim().toLowerCase()
-  return users.value.filter(u => (status.value === 'all' || (u.sso_status === 'normal' ? u.status : u.sso_status) === status.value)
+  return users.value.filter(u => (status.value === 'all'
+    || (status.value === 'preauth' ? isPreauthorized(u) : (u.sso_status === 'normal' ? u.status : u.sso_status) === status.value))
     && (roleFilter.value === 'all' || roleFilter.value === u.role)
     && `${u.name} ${u.username} ${u.sso_user_id}`.toLowerCase().includes(q))
 })
@@ -86,7 +96,10 @@ onMounted(reload)
 watch(tab, reload)
 defineExpose({ reload })
 
+const dialogMode = ref<'edit' | 'preauth' | null>(null)
 const editing = ref<User | null>(null)
+const preauthSsoId = ref('')
+const preauthName = ref('')
 const saving = ref(false)
 const lookbackPresets = [7, 30, 45, 90, 180, 365]
 const form = reactive({
@@ -96,18 +109,40 @@ const form = reactive({
   lookbackLimited: true,
   maxLookbackDays: DEFAULT_MAX_LOOKBACK_DAYS
 })
+const parsedPreauthSsoId = computed(() => {
+  const raw = preauthSsoId.value.trim()
+  if (!/^\d+$/.test(raw)) return 0
+  const n = Number(raw)
+  return Number.isSafeInteger(n) && n >= 1 ? n : 0
+})
+const preauthSsoIdError = computed(() => {
+  if (!preauthSsoId.value.trim()) return ''
+  return parsedPreauthSsoId.value ? '' : 'SSO ID 必须为正整数'
+})
+const existingPreauthUser = computed(() =>
+  parsedPreauthSsoId.value ? users.value.find(u => u.sso_user_id === parsedPreauthSsoId.value) ?? null : null
+)
 const tree = computed(() => scopeTree(props))
 const treeRef = ref<TreeInstance>()
 const scopeSearch = ref('')
 const checked = ref(new Set<string>())
 const selection = computed(() => selectedScopes(tree.value, checked.value))
 const grant = computed(() => {
-  if (!form.superAdmin && !form.allGames && selection.value.missing.size) return null
+  const isSuper = dialogMode.value === 'edit' && form.superAdmin
+  if (!isSuper && !form.allGames && selection.value.missing.size) return null
   return permissionGrant({
     ...form,
+    superAdmin: isSuper,
     ...selection.value,
-    maxLookbackDays: form.superAdmin ? null : (form.lookbackLimited ? form.maxLookbackDays : null)
+    maxLookbackDays: isSuper ? null : (form.lookbackLimited ? form.maxLookbackDays : null)
   })
+})
+const canSubmitDialog = computed(() => {
+  if (!grant.value) return false
+  if (dialogMode.value === 'preauth') {
+    return parsedPreauthSsoId.value >= 1 && !existingPreauthUser.value && grant.value.role !== 'super_admin'
+  }
+  return !!editing.value
 })
 const gameScopePreview = computed(() => grant.value ? describeGrant(grant.value, props) : '')
 function inherited(node: ScopeNode) {
@@ -120,6 +155,23 @@ function matchScope(value: string, node: ScopeNode) {
   return node.search.includes(value.trim().toLowerCase())
 }
 watch(scopeSearch, value => treeRef.value?.filter(value))
+function closeDialog() {
+  dialogMode.value = null
+  editing.value = null
+}
+function openPreauth() {
+  editing.value = null
+  preauthSsoId.value = ''
+  preauthName.value = ''
+  form.superAdmin = false
+  form.monitor = false
+  form.allGames = false
+  form.lookbackLimited = true
+  form.maxLookbackDays = DEFAULT_MAX_LOOKBACK_DAYS
+  scopeSearch.value = ''
+  checked.value = new Set()
+  dialogMode.value = 'preauth'
+}
 function openEditor(user: User) {
   form.superAdmin = user.role === 'super_admin'
   form.monitor = user.role === 'operator'
@@ -137,42 +189,66 @@ function openEditor(user: User) {
   scopeSearch.value = ''
   checked.value = checkedScopes(user)
   editing.value = user
+  dialogMode.value = 'edit'
 }
 
-async function apply(user: User, perform: () => Promise<unknown>, message: string) {
+async function apply(user: User | null, perform: () => Promise<unknown>, message: string) {
   if (saving.value || !can('users.manage')) return
   saving.value = true
   try {
     await perform()
-    editing.value = null
+    closeDialog()
     ElMessage.success(message)
-    if (user.id === currentUser.value?.id) emit('session-changed')
+    if (user && user.id === currentUser.value?.id) emit('session-changed')
     else await reload()
   } catch (err) {
     ElMessage.error(extractErrorMessage(err, '操作失败'))
+    if (dialogMode.value === 'preauth') void reload()
   } finally {
     saving.value = false
   }
 }
 
 function savePermissions() {
-  const user = editing.value
   const payload = grant.value
-  if (!user || !payload) return
+  if (!payload) return
+  if (dialogMode.value === 'preauth') {
+    if (!canSubmitDialog.value) return
+    void apply(
+      null,
+      () => userApi.preauthorize({
+        ...payload,
+        sso_user_id: parsedPreauthSsoId.value,
+        display_name: preauthName.value.trim()
+      }),
+      '预授权已生效，用户首次 SSO 登录即可直接进入工作台'
+    )
+    return
+  }
+  const user = editing.value
+  if (!user) return
   void apply(user, () => userApi.permissions(user.id, payload), user.status === 'pending' ? '已授权并启用账号' : '权限已更新')
 }
 
-async function confirmAction(user: User, action: 'active' | 'disabled' | 'revoke' | 'stopKey' | 'allowKey') {
-  const label = { active: '启用', disabled: '禁用', revoke: '强制退出', stopKey: '停用个人 MCP Key', allowKey: '重新开放个人 MCP Key' }[action]
+async function confirmAction(user: User, action: 'active' | 'disabled' | 'revoke' | 'revokePreauth' | 'stopKey' | 'allowKey') {
+  const label = {
+    active: '启用',
+    disabled: '禁用',
+    revoke: '强制退出',
+    revokePreauth: '撤销预授权',
+    stopKey: '停用个人 MCP Key',
+    allowKey: '重新开放个人 MCP Key'
+  }[action]
   const effect = {
     active: '账号将按已分配的权限和数据范围访问工作台。已停用的个人 Key 需另行开放。',
     disabled: '该账号将无法访问工作台，个人 MCP Key 将永久失效，已创建的历史 Key 也会停用。',
     revoke: '该账号的现有会话将失效，再次访问时需重新登录。',
+    revokePreauth: '该账号尚未登录过系统，撤销后将删除此预授权记录，后续仍可重新预授权。',
     stopKey: '旧 Key 将永久失效，用户不能自行重置或重新领取。',
     allowKey: '用户下次打开「我的 MCP」时将领取新 Key，旧 Key 不会恢复。'
   }[action]
   try {
-    await ElMessageBox.confirm(`确认${label}「${user.name || user.username}」（SSO ID ${user.sso_user_id}）？${effect}`, label, {
+    await ElMessageBox.confirm(`确认${label}「${displayNameOf(user)}」（SSO ID ${user.sso_user_id}）？${effect}`, label, {
       type: 'warning', confirmButtonText: label, cancelButtonText: '取消'
     })
   } catch {
@@ -180,6 +256,7 @@ async function confirmAction(user: User, action: 'active' | 'disabled' | 'revoke
   }
   await apply(user, () => {
     if (action === 'stopKey' || action === 'allowKey') return userApi.setMcpKeyEnabled(user.id, action === 'allowKey')
+    if (action === 'revokePreauth') return userApi.revokePreauth(user.id)
     return action === 'revoke' ? userApi.revoke(user.id) : userApi.status(user.id, action)
   }, `已${label}`)
 }
@@ -205,22 +282,24 @@ async function confirmAction(user: User, action: 'active' | 'disabled' | 'revoke
             <el-option value="all" label="全部权限" />
             <el-option v-for="(label, role) in roleLabels" :key="role" :value="role" :label="label" />
           </el-select>
-          <el-select v-model="status" size="small" aria-label="账号状态" style="width: 110px;">
+          <el-select v-model="status" size="small" aria-label="账号状态" style="width: 132px;">
             <el-option value="all" label="全部状态" />
             <el-option v-for="(label, code) in statusLabels" :key="code" :value="code" :label="label" />
+            <el-option value="preauth" label="已预授权(未登录)" />
             <el-option value="banned" label="已封禁" />
             <el-option value="resigned" label="已离职" />
           </el-select>
           <el-input v-model="keyword" clearable size="small" placeholder="搜索姓名 / 用户名 / SSO ID" style="width: 220px;" />
+          <el-button type="primary" size="small" :disabled="loading || saving" @click="openPreauth">预授权用户</el-button>
         </div>
       </div>
       <div class="aw-panel-body aw-table-fill">
         <el-table v-loading="loading" :data="filteredUsers" height="100%" size="small" stripe>
           <el-table-column label="用户 / SSO ID" min-width="180">
             <template #default="{ row }: { row: User }">
-              <strong>{{ row.name || row.username }}</strong>
+              <strong>{{ displayNameOf(row) }}</strong>
               <span v-if="row.id === currentUser?.id" class="self">（本人）</span>
-              <div class="aw-panel-sub aw-num">{{ row.username }} · {{ row.sso_user_id }}</div>
+              <div class="aw-panel-sub aw-num">{{ row.username ? `${row.username} · ` : '' }}SSO ID {{ row.sso_user_id }}</div>
             </template>
           </el-table-column>
           <el-table-column label="账号状态" width="104">
@@ -248,19 +327,23 @@ async function confirmAction(user: User, action: 'active' | 'disabled' | 'revoke
             </template>
           </el-table-column>
           <el-table-column label="最近登录" width="178">
-            <template #default="{ row }"><span class="aw-num">{{ formatTime(row.last_login_at) }}</span></template>
+            <template #default="{ row }: { row: User }">
+              <span v-if="isPreauthorized(row)" class="preauth-note">未登录（已预授权）</span>
+              <span v-else class="aw-num">{{ formatTime(row.last_login_at) }}</span>
+            </template>
           </el-table-column>
-          <el-table-column label="操作" width="206" fixed="right">
-            <template #default="{ row }">
+          <el-table-column label="操作" width="222" fixed="right">
+            <template #default="{ row }: { row: User }">
               <div class="aw-actions">
                 <el-button link type="primary" size="small" :disabled="saving || loading || row.sso_status !== 'normal'" @click="openEditor(row)">{{ row.status === 'pending' ? '授权' : '修改权限' }}</el-button>
                 <el-button v-if="row.status === 'disabled'" link type="primary" size="small" :disabled="saving || loading || !row.role || row.sso_status !== 'normal'" @click="confirmAction(row, 'active')">启用</el-button>
                 <el-button v-else link type="danger" size="small" :disabled="saving || loading || row.sso_status !== 'normal'" @click="confirmAction(row, 'disabled')">禁用</el-button>
-                <el-button link size="small" :disabled="saving || loading" @click="confirmAction(row, 'revoke')">强制退出</el-button>
+                <el-button v-if="isPreauthorized(row)" link type="danger" size="small" :disabled="saving || loading" @click="confirmAction(row, 'revokePreauth')">撤销预授权</el-button>
+                <el-button v-else link size="small" :disabled="saving || loading" @click="confirmAction(row, 'revoke')">强制退出</el-button>
               </div>
             </template>
           </el-table-column>
-          <template #empty>{{ users.length ? '没有匹配的账号，请调整搜索词或状态' : '用户首次通过 SSO 登录后会出现在这里' }}</template>
+          <template #empty>{{ users.length ? '没有匹配的账号，请调整搜索词或状态' : '用户首次通过 SSO 登录后会出现在这里，或点击右上角「预授权用户」提前分配权限' }}</template>
         </el-table>
       </div>
     </section>
@@ -283,26 +366,52 @@ async function confirmAction(user: User, action: 'active' | 'disabled' | 'revoke
       </div>
     </section>
 
-    <el-dialog :model-value="!!editing" :title="editing?.status === 'pending' ? '授权并启用账号' : '修改权限'" width="min(610px, 94vw)" style="margin-top: 5vh; margin-bottom: 5vh;"
-      :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving" @close="editing = null">
-      <el-form v-if="editing" size="small" label-width="82px" :disabled="saving">
-        <el-form-item label="账号">
-          <strong>{{ editing.name || editing.username }}（SSO ID {{ editing.sso_user_id }}）</strong>
+    <el-dialog :model-value="!!dialogMode" :title="dialogMode === 'preauth' ? '预授权用户' : editing?.status === 'pending' ? '授权并启用账号' : '修改权限'" width="min(610px, 94vw)" style="margin-top: 5vh; margin-bottom: 5vh;"
+      :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving" @close="closeDialog">
+      <el-form v-if="dialogMode" size="small" label-width="82px" :disabled="saving">
+        <template v-if="dialogMode === 'preauth'">
+          <el-form-item label="SSO ID" required>
+            <div class="preauth-field">
+              <el-input v-model="preauthSsoId" clearable placeholder="请输入数字 SSO ID，例如 260" />
+              <div v-if="preauthSsoIdError" class="blocked">{{ preauthSsoIdError }}</div>
+              <div v-else-if="existingPreauthUser" class="preauth-conflict">
+                <span class="blocked">
+                  {{ existingPreauthUser.sso_status !== 'normal'
+                    ? `该 SSO ID 已被 SSO ${ssoLabels[existingPreauthUser.sso_status]}，无法预授权。`
+                    : `该 SSO ID 已存在（${displayNameOf(existingPreauthUser)}，${statusLabels[existingPreauthUser.status]}），请直接修改权限。` }}
+                </span>
+                <el-button v-if="existingPreauthUser.sso_status === 'normal'" link type="primary" size="small" @click="openEditor(existingPreauthUser)">
+                  去修改该账号权限
+                </el-button>
+              </div>
+              <div v-else class="aw-panel-sub">请核对工单中的 SSO ID；用户首次通过 SSO 登录时将自动生效。</div>
+            </div>
+          </el-form-item>
+          <el-form-item label="备注姓名">
+            <div class="preauth-field">
+              <el-input v-model="preauthName" clearable maxlength="191" placeholder="选填，例如 玩心-王东成" />
+              <div class="aw-panel-sub">仅用于未登录前在列表中识别，用户首次 SSO 登录后会自动同步为 SSO 真实姓名。</div>
+            </div>
+          </el-form-item>
+        </template>
+        <el-form-item v-else-if="editing" label="账号">
+          <strong>{{ displayNameOf(editing) }}（SSO ID {{ editing.sso_user_id }}）</strong>
         </el-form-item>
         <el-form-item label="业务权限">
           <div>
             <el-checkbox :model-value="true" disabled>查询（必选）</el-checkbox>
             <div class="aw-panel-sub">看板、AI、汇总导出、语义 SQL、个人 MCP 和监控记录。</div>
-            <el-checkbox v-if="form.superAdmin" :model-value="true" disabled>监控</el-checkbox>
+            <el-checkbox v-if="dialogMode === 'edit' && form.superAdmin" :model-value="true" disabled>监控</el-checkbox>
             <el-checkbox v-else v-model="form.monitor">监控</el-checkbox>
             <div class="aw-panel-sub">可创建、编辑和运行监控规则，包括自定义 SQL 规则。</div>
+            <div v-if="dialogMode === 'preauth'" class="aw-panel-sub">预授权仅支持查询和监控角色；如需授予超级管理员，请在用户首次登录后调整。</div>
           </div>
         </el-form-item>
-        <el-form-item label="管理权限">
+        <el-form-item v-if="dialogMode === 'edit'" label="管理权限">
           <el-checkbox v-model="form.superAdmin">超级管理员</el-checkbox>
           <div class="aw-panel-sub">包含查询和监控，可管理用户、MCP 和通知渠道，导出明细底表。</div>
         </el-form-item>
-        <el-form-item v-if="form.superAdmin" label="数据范围">超级管理员可访问全部游戏（含未来新增）</el-form-item>
+        <el-form-item v-if="dialogMode === 'edit' && form.superAdmin" label="数据范围">超级管理员可访问全部游戏（含未来新增）</el-form-item>
         <el-form-item v-else label="数据范围" required>
           <el-radio-group v-model="form.allGames" size="small">
             <el-radio-button :value="false">按范围授权</el-radio-button>
@@ -331,7 +440,7 @@ async function confirmAction(user: User, action: 'active' | 'disabled' | 'revoke
             </div>
           </div>
         </el-form-item>
-        <el-form-item v-if="form.superAdmin" label="数据期限">超级管理员不限可查天数</el-form-item>
+        <el-form-item v-if="dialogMode === 'edit' && form.superAdmin" label="数据期限">超级管理员不限可查天数</el-form-item>
         <el-form-item v-else label="数据期限" required>
           <div class="lookback-picker">
             <el-radio-group v-model="form.lookbackLimited" size="small">
@@ -353,11 +462,13 @@ async function confirmAction(user: User, action: 'active' | 'disabled' | 'revoke
             <div v-else class="aw-panel-sub">该账号可查询授权范围内的全部历史数据。</div>
           </div>
         </el-form-item>
-        <el-alert v-if="editing.role === 'super_admin' && !form.superAdmin" type="warning" :closable="false" title="降级将停用该账号创建的历史 Key，个人 MCP Key 按新权限生效。" />
+        <el-alert v-if="dialogMode === 'edit' && editing?.role === 'super_admin' && !form.superAdmin" type="warning" :closable="false" title="降级将停用该账号创建的历史 Key，个人 MCP Key 按新权限生效。" />
       </el-form>
       <template #footer>
-        <el-button :disabled="saving" @click="editing = null">取消</el-button>
-        <el-button type="primary" :loading="saving" :disabled="!grant" @click="savePermissions">{{ editing?.status === 'pending' ? '授权并启用' : '保存权限' }}</el-button>
+        <el-button :disabled="saving" @click="closeDialog">取消</el-button>
+        <el-button type="primary" :loading="saving" :disabled="!canSubmitDialog" @click="savePermissions">
+          {{ dialogMode === 'preauth' ? '确认预授权' : editing?.status === 'pending' ? '授权并启用' : '保存权限' }}
+        </el-button>
       </template>
     </el-dialog>
   </div>
@@ -368,6 +479,9 @@ async function confirmAction(user: User, action: 'active' | 'disabled' | 'revoke
 .pending { color: #92400e; background: var(--aw-warn-soft); }
 .self { color: var(--aw-accent); }
 .blocked { color: var(--aw-danger); }
+.preauth-note { color: var(--aw-accent); font-size: 12px; }
+.preauth-field { display: grid; gap: 4px; width: 100%; line-height: 1.5; }
+.preauth-conflict { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .scope-picker { display: grid; gap: 8px; width: 100%; min-width: 0; margin-top: 6px; line-height: 1.5; }
 .scope-tree { max-height: min(32vh, 290px); overflow: auto; border: 1px solid var(--aw-line); border-radius: var(--aw-radius); }
 .scope-tree :deep(.el-tree-node__content) { width: max-content; min-width: 100%; height: 28px; }

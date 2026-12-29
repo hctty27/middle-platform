@@ -2,11 +2,14 @@ package api
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	"hitall.com/middle-platform/analytics-service/internal/auth"
 )
@@ -18,7 +21,7 @@ func writeAuthErr(w http.ResponseWriter, err error) {
 		code, msg = 404, "用户不存在"
 	case errors.Is(err, auth.ErrDenied):
 		code, msg = 403, auth.ErrDenied.Error()
-	case errors.Is(err, auth.ErrLastAdmin), errors.Is(err, auth.ErrPending), errors.Is(err, auth.ErrKeyChanged):
+	case errors.Is(err, auth.ErrLastAdmin), errors.Is(err, auth.ErrPending), errors.Is(err, auth.ErrKeyChanged), errors.Is(err, auth.ErrUserExists), errors.Is(err, auth.ErrPreauthLogged):
 		code, msg = 409, err.Error()
 	default:
 		slog.Error("运营分析用户管理失败", "error", err)
@@ -110,10 +113,83 @@ func registerAuthRoutes(mux *http.ServeMux, sso *auth.SSO, s StatusProvider) {
 			writeOK(w, map[string]bool{"updated": true})
 		}
 	}
+	mux.HandleFunc("POST "+base+"users/preauthorize", func(w http.ResponseWriter, r *http.Request) {
+		var bodyMap map[string]json.RawMessage
+		if readJSONBody(r, 32*1024, &bodyMap) != nil || bodyMap == nil {
+			writeJSON(w, 400, apiResponse{Code: 400, Message: "请求参数无效"})
+			return
+		}
+		var ssoUserID int64
+		if rawID, ok := bodyMap["sso_user_id"]; ok {
+			if json.Unmarshal(rawID, &ssoUserID) != nil {
+				writeJSON(w, 400, apiResponse{Code: 400, Message: "请输入有效的 SSO ID（正整数）"})
+				return
+			}
+			delete(bodyMap, "sso_user_id")
+		}
+		var displayName string
+		if rawName, ok := bodyMap["display_name"]; ok && string(rawName) != "null" {
+			if json.Unmarshal(rawName, &displayName) != nil {
+				writeJSON(w, 400, apiResponse{Code: 400, Message: "备注姓名格式无效"})
+				return
+			}
+			delete(bodyMap, "display_name")
+		} else {
+			delete(bodyMap, "display_name")
+		}
+		displayName = strings.TrimSpace(displayName)
+		if ssoUserID < 1 {
+			writeJSON(w, 400, apiResponse{Code: 400, Message: "请输入有效的 SSO ID（正整数）"})
+			return
+		}
+		if utf8.RuneCountInString(displayName) > 191 {
+			writeJSON(w, 400, apiResponse{Code: 400, Message: "备注姓名不能超过 191 个字符"})
+			return
+		}
+		grantRaw, err := json.Marshal(bodyMap)
+		if err != nil {
+			writeJSON(w, 400, apiResponse{Code: 400, Message: "请求参数无效"})
+			return
+		}
+		var grant auth.Grant
+		if json.Unmarshal(grantRaw, &grant) != nil {
+			writeJSON(w, 400, apiResponse{Code: 400, Message: "权限或游戏范围无效"})
+			return
+		}
+		if grant.Role == auth.SuperAdmin {
+			writeJSON(w, 400, apiResponse{Code: 400, Message: "预授权暂不支持直接授予超级管理员，请等待用户首次登录后再调整"})
+			return
+		}
+		if !s.validGrant(&grant) {
+			writeJSON(w, 400, apiResponse{Code: 400, Message: "权限或游戏范围无效"})
+			return
+		}
+		user, err := s.Users.Preauthorize(r.Context(), *principalFrom(r).User, auth.Preauth{
+			SSOUserID:   ssoUserID,
+			DisplayName: displayName,
+			Grant:       grant,
+		})
+		if err != nil {
+			writeAuthErr(w, err)
+			return
+		}
+		writeOK(w, user)
+	})
 	mux.HandleFunc("PUT "+base+"users/{id}/permissions", change("permissions"))
 	mux.HandleFunc("PUT "+base+"users/{id}/status", change("status"))
 	mux.HandleFunc("POST "+base+"users/{id}/revoke", change("revoke"))
 	mux.HandleFunc("PUT "+base+"users/{id}/mcp-key", change("mcp_key"))
+	mux.HandleFunc("DELETE "+base+"users/{id}/preauth", func(w http.ResponseWriter, r *http.Request) {
+		id, ok := userID(w, r)
+		if !ok {
+			return
+		}
+		if err := s.Users.RevokePreauth(r.Context(), *principalFrom(r).User, id); err != nil {
+			writeAuthErr(w, err)
+			return
+		}
+		writeOK(w, map[string]bool{"deleted": true})
+	})
 	personalKey := func(reset bool) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			if s.MCP == nil || !s.MCP.Enabled() {

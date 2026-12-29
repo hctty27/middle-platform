@@ -4,8 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // 按固定顺序锁住有效管理员，避免并发降权时双方都以为还有另一位管理员。
@@ -170,6 +173,164 @@ func (s *Store) Change(ctx context.Context, actor User, id int64, c Change) erro
 		return ErrDenied
 	}
 	if err = audit(ctx, tx, by, c.Action, target.SSOUserID, detail); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// Preauthorize 按 SSO ID 提前建立已启用的普通账号；首次 SSO 登录会保留已分配权限并同步真实姓名和用户名。
+func (s *Store) Preauthorize(ctx context.Context, actor User, req Preauth) (User, error) {
+	req.DisplayName = strings.TrimSpace(req.DisplayName)
+	g := req.Grant
+	if req.SSOUserID < 1 || utf8.RuneCountInString(req.DisplayName) > 191 {
+		return User{}, ErrDenied
+	}
+	if (g.Role != Operator && g.Role != Viewer) || (!g.AllGames && len(g.AllowedGameIDs) == 0) {
+		return User{}, ErrDenied
+	}
+	if !g.MaxLookbackDaysSet && g.MaxLookbackDays == nil {
+		g.MaxLookbackDays = IntPtr(DefaultMaxLookbackDays)
+	}
+	if !ValidLookbackDays(g.MaxLookbackDays) || !validScopes(g.DataScopes) {
+		return User{}, ErrDenied
+	}
+	var scopes any
+	if g.AllGames {
+		g.AllowedGameIDs = []int64{}
+		g.DataScopes = []DataScope{}
+	} else if len(g.DataScopes) > 0 {
+		for _, scope := range g.DataScopes {
+			if !slices.Contains(g.AllowedGameIDs, scope.GameID) {
+				return User{}, ErrDenied
+			}
+		}
+		raw, err := json.Marshal(g.DataScopes)
+		if err != nil {
+			return User{}, err
+		}
+		scopes = string(raw)
+	}
+	var maxDaysArg any
+	if g.MaxLookbackDays != nil {
+		maxDaysArg = *g.MaxLookbackDays
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return User{}, err
+	}
+	defer tx.Rollback()
+	admins, err := lockAdmins(ctx, tx)
+	if err != nil {
+		return User{}, err
+	}
+	if !slices.Contains(admins, actor.ID) {
+		return User{}, ErrDenied
+	}
+	var existing User
+	err = tx.QueryRowContext(ctx, `SELECT id,sso_user_id,username,display_name,role,status,sso_status FROM analytics_user WHERE sso_user_id=? FOR UPDATE`, req.SSOUserID).
+		Scan(&existing.ID, &existing.SSOUserID, &existing.Username, &existing.Name, &existing.Role, &existing.Status, &existing.SSOStatus)
+	if err == nil {
+		return User{}, UserExistsError{User: existing}
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return User{}, err
+	}
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO analytics_user (sso_user_id,username,display_name,avatar,role,status,sso_status,all_games,data_scopes_json,max_lookback_days,last_login_at) VALUES (?,'',?,'',?,'active','normal',?,?,?,NULL)`,
+		req.SSOUserID, req.DisplayName, g.Role, g.AllGames, scopes, maxDaysArg)
+	if err != nil {
+		if check := tx.QueryRowContext(ctx, `SELECT id,sso_user_id,username,display_name,role,status,sso_status FROM analytics_user WHERE sso_user_id=?`, req.SSOUserID).
+			Scan(&existing.ID, &existing.SSOUserID, &existing.Username, &existing.Name, &existing.Role, &existing.Status, &existing.SSOStatus); check == nil {
+			return User{}, UserExistsError{User: existing}
+		}
+		return User{}, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return User{}, err
+	}
+	by := subject(actor.SSOUserID)
+	for _, game := range g.AllowedGameIDs {
+		if ScopeFor(g.DataScopes, game).Restricted() {
+			continue
+		}
+		if _, err = tx.ExecContext(ctx, `INSERT INTO analytics_user_game (user_id,game_id,created_by) VALUES (?,?,?)`, id, game, by); err != nil {
+			return User{}, err
+		}
+	}
+	detail, _ := json.Marshal(struct {
+		Name            string      `json:"name,omitempty"`
+		Role            string      `json:"role"`
+		AllGames        bool        `json:"all_games"`
+		AllowedGameIDs  []int64     `json:"allowed_game_ids"`
+		DataScopes      []DataScope `json:"data_scopes"`
+		MaxLookbackDays *int        `json:"max_lookback_days"`
+	}{
+		Name:            req.DisplayName,
+		Role:            g.Role,
+		AllGames:        g.AllGames,
+		AllowedGameIDs:  g.AllowedGameIDs,
+		DataScopes:      g.DataScopes,
+		MaxLookbackDays: g.MaxLookbackDays,
+	})
+	if err = audit(ctx, tx, by, "preauth", req.SSOUserID, string(detail)); err != nil {
+		return User{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		return User{}, err
+	}
+	users, err := s.Users(ctx, id)
+	if err != nil {
+		return User{}, err
+	}
+	if len(users) != 1 {
+		return User{}, sql.ErrNoRows
+	}
+	return users[0], nil
+}
+
+// RevokePreauth 仅允许删除从未登录、未被 SSO 封禁且无会话/个人 Key 的预授权记录，用于清理误填的 SSO ID。
+func (s *Store) RevokePreauth(ctx context.Context, actor User, id int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	admins, err := lockAdmins(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(admins, actor.ID) {
+		return ErrDenied
+	}
+	var target User
+	var lastLogin sql.NullTime
+	err = tx.QueryRowContext(ctx, `SELECT sso_user_id,display_name,role,status,sso_status,last_login_at FROM analytics_user WHERE id=? FOR UPDATE`, id).
+		Scan(&target.SSOUserID, &target.Name, &target.Role, &target.Status, &target.SSOStatus, &lastLogin)
+	if err != nil {
+		return err
+	}
+	if target.SSOStatus != "normal" || target.Role == "" || target.Role == SuperAdmin {
+		return ErrDenied
+	}
+	if lastLogin.Valid {
+		return ErrPreauthLogged
+	}
+	var hasRelated bool
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM analytics_auth_session WHERE user_id=?) OR EXISTS(SELECT 1 FROM analytics_mcp_key WHERE owner_user_id=?)`, id, id).Scan(&hasRelated); err != nil {
+		return err
+	}
+	if hasRelated {
+		return ErrPreauthLogged
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM analytics_user_game WHERE user_id=?`, id); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM analytics_user WHERE id=?`, id); err != nil {
+		return err
+	}
+	if err = audit(ctx, tx, subject(actor.SSOUserID), "preauth_revoke", target.SSOUserID, target.Name); err != nil {
 		return err
 	}
 	return tx.Commit()

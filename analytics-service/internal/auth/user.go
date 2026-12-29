@@ -63,6 +63,12 @@ type Grant struct {
 	AllowedGameIDs     []int64     `json:"allowed_game_ids"`
 }
 
+type Preauth struct {
+	SSOUserID   int64
+	DisplayName string
+	Grant       Grant
+}
+
 type Audit struct {
 	ID          int64  `json:"id"`
 	Actor       string `json:"actor"`
