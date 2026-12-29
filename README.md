@@ -16,8 +16,7 @@
 | `shared/` | Go 公共基础能力：数据库启动、YAML 读取、结构化日志、NATS 发布与签名 |
 | `sdk-client/` | 游戏接入客户端（`x-game-java/` Java 8 shaded jar；`x-login-node/` Node.js 单文件客户端） |
 | `db/` | MySQL（`config_center`、`ops_analytics`）与 ClickHouse 全量基线及迁移脚本 |
-| `ops/` | 服务器运维模板与控制脚本（Supervisor、Nginx、sysctl、systemd），手动部署，不进发布包 |
-| `run/nginx/` | Nginx upstream 初始模板，首次部署手动复制，不进发布包 |
+| `ops/` | 服务器运维模板与控制脚本（Supervisor、Nginx 及 upstream 模板、sysctl、systemd），手动部署，不进发布包 |
 | `publish/` | 统一打包、环境清单（`envs/*.json`）、手动部署与滚动发布脚本 |
 | `scripts/` / `tests/load/` | CI 冒烟测试与 k6 压测套件 |
 

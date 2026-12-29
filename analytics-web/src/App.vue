@@ -271,8 +271,12 @@ async function refreshSession(callback?: string | null) {
 }
 
 function goToLogin() {
-  window.location.assign('/api/analytics/auth/sso/login')
+  window.location.replace('/api/analytics/auth/sso/login')
 }
+
+watch(ssoState, state => {
+  if (isSso && state === 'anonymous') goToLogin()
+}, { immediate: true })
 
 async function signOut() {
   signingOut.value = true
@@ -304,7 +308,7 @@ onMounted(() => {
 
 <template>
   <main v-if="isSso && !isAuthenticated" class="sso-gate">
-    <section class="aw-panel aw-panel--accent" aria-live="polite">
+    <section v-if="ssoState !== 'checking' && ssoState !== 'anonymous'" class="aw-panel aw-panel--accent" aria-live="polite">
       <div class="aw-panel-head">
         <div class="aw-brand-mark" aria-hidden="true">OA</div>
         <h1>{{ gateText[0] }}</h1>
@@ -312,11 +316,11 @@ onMounted(() => {
       <div class="aw-panel-body">
         <strong v-if="currentUser">{{ accountName }}（SSO ID {{ currentUser.sso_user_id }}）</strong>
         <p>{{ gateText[1] }}</p>
-        <div v-if="ssoState !== 'checking'" class="aw-toolbar">
+        <div class="aw-toolbar">
           <el-button v-if="currentUser" type="primary" :disabled="signingOut" @click="refreshSession()">刷新权限</el-button>
           <el-button v-else type="primary" @click="goToLogin">SSO 登录</el-button>
           <el-button v-if="currentUser" :loading="signingOut" @click="signOut">退出登录</el-button>
-          <el-button v-else-if="ssoState !== 'anonymous'" @click="refreshSession()">重新检查</el-button>
+          <el-button v-else @click="refreshSession()">重新检查</el-button>
         </div>
       </div>
     </section>

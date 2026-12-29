@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -106,28 +104,15 @@ func TestTicketLogin(t *testing.T) {
 	}
 	store.hash = nil
 	res = call("GET", "callback?tk=valid", nil, "")
-	if res.Header().Get("Location") != publicPath+"confirm" || store.hash != nil {
-		t.Fatal("unbound login must require confirmation")
+	if res.Code != 303 || res.Header().Get("Location") != "/analytics/" || res.Header().Get("Referrer-Policy") != "no-referrer" {
+		t.Fatal("direct portal login failed")
 	}
-	challengeCookie := res.Result().Cookies()[1]
-	page := call("GET", "confirm", challengeCookie, "")
-	match := regexp.MustCompile(`name="challenge" value="([0-9a-f]+)"`).FindStringSubmatch(page.Body.String())
-	if len(match) != 2 || strings.Contains(page.Body.String(), "<script>") {
-		t.Fatal("invalid confirmation")
+	c = res.Result().Cookies()[1]
+	if c.Name != sessionName || !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.Path != "/api/analytics/" || !bytes.Equal(store.hash, digest(c.Value)) || store.user.SSOUserID != 42 {
+		t.Fatal("direct portal session not issued safely")
 	}
-	call("POST", "confirm", challengeCookie, "challenge=other")
-	if store.hash != nil {
-		t.Fatal("wrong challenge accepted")
-	}
-	form := "challenge=" + url.QueryEscape(match[1])
-	call("POST", "confirm", challengeCookie, form)
-	if store.hash == nil {
-		t.Fatal("confirmation failed")
-	}
-	store.hash = nil
-	call("POST", "confirm", challengeCookie, form)
-	if store.hash != nil {
-		t.Fatal("challenge replayed")
+	if call("GET", "confirm", nil, "").Code != 404 || call("POST", "confirm", nil, "").Code != 404 {
+		t.Fatal("confirm route should be removed")
 	}
 }
 

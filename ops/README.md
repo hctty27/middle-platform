@@ -1,6 +1,6 @@
 # 服务器运维配置
 
-所有环境的运行根目录统一为 `/data/middle-platform`。整个 `ops/` 与仓库根目录 `run/nginx/` **不进入发布包**，由管理员首次部署时手动复制并独立维护，日常应用发布不会上传或覆盖这些文件。
+所有环境的运行根目录统一为 `/data/middle-platform`。整个 `ops/` **不进入发布包**，由管理员首次部署时手动复制并独立维护，日常应用发布不会上传或覆盖这些文件。
 
 > 打包、环境清单（`publish/envs/*.json`）与日常发布命令见 [publish/README.md](../publish/README.md)；数据库基线与迁移见 [db/README.md](../db/README.md)。
 
@@ -13,6 +13,7 @@
 | `nginx/middle-platform.conf` | 生产单文件 Nginx 站点配置（含四组 upstream、API 路由与管理后台） |
 | `nginx/middle-platform-main.conf.example` | `/etc/nginx/nginx.conf` 顶层 `worker_shutdown_timeout 75s` 示例 |
 | `nginx/upstream-control.sh` | 生产滚动发布 Nginx upstream 摘流/恢复脚本（支持 `batch-v1`） |
+| `nginx/upstreams/*.conf` | 首次装机用的四组 Nginx upstream 初始模板（复制到服务器 `/data/middle-platform/run/nginx/`） |
 | `sysctl.d/99-listen-backlog.conf` | 内核 `net.core.somaxconn = 8192` 调优模板 |
 | `systemd/nginx.service.d/10-timezone.conf` | 仅针对 Nginx 进程的 `TZ=Asia/Shanghai` drop-in |
 
@@ -57,7 +58,7 @@
    ```nginx
    worker_shutdown_timeout 75s;
    ```
-3. 首次手动复制仓库 [`run/nginx/*.conf`](../run/nginx/) 到 `/data/middle-platform/run/nginx/`（切勿覆盖已有运行文件），并创建发布锁文件 `/data/middle-platform/.publish.lock`，归属部署用户（如 `deploy`）。
+3. 首次手动复制 [`nginx/upstreams/*.conf`](nginx/upstreams/) 到服务器 `/data/middle-platform/run/nginx/`（切勿覆盖已有运行文件），并创建发布锁文件 `/data/middle-platform/.publish.lock`，归属部署用户（如 `deploy`）。
 4. 为部署用户配置受限免密 sudo（仅允许实际路径的这 3 条命令，用 `visudo -cf` 校验）：
    ```text
    deploy ALL=(root) NOPASSWD: /usr/sbin/nginx -t, /usr/sbin/nginx -T, /usr/bin/systemctl reload nginx

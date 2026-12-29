@@ -5,12 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"html/template"
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
-	"time"
 
 	"hitall.com/middle-platform/analytics-service/internal/settings"
 	"hitall.com/middle-platform/shared/signature"
@@ -21,7 +18,6 @@ const (
 	apiPath     = "/api/analytics/v1/"
 	sessionName = "analytics_session"
 	stateName   = "analytics_state"
-	confirmName = "analytics_confirm"
 )
 
 type sessionStore interface {
@@ -32,26 +28,17 @@ type sessionStore interface {
 }
 
 type SSO struct {
-	cfg     settings.SSO
-	store   sessionStore
-	client  *http.Client
-	nonces  signature.NonceStore
-	mu      sync.Mutex
-	pending map[string]confirmation
-}
-
-type confirmation struct {
-	Profile    Profile
-	TicketHash []byte
-	Challenge  string
-	Expires    time.Time
+	cfg    settings.SSO
+	store  sessionStore
+	client *http.Client
+	nonces signature.NonceStore
 }
 
 func NewSSO(cfg settings.SSO, store sessionStore) *SSO {
 	return &SSO{cfg: cfg, store: store, client: &http.Client{
 		Timeout:       cfg.RequestTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}, nonces: signature.NewNonceGuard(10000), pending: make(map[string]confirmation)}
+	}, nonces: signature.NewNonceGuard(10000)}
 }
 
 func (a *SSO) Mode() string { return "sso" }
@@ -96,70 +83,7 @@ func (a *SSO) callback(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/analytics/?sso=failed", http.StatusSeeOther)
 		return
 	}
-	if state != "" {
-		a.finish(w, r, profile, digest(ticket))
-		return
-	}
-	// 门户直达没有 state，先在本机短暂保留已验证身份。确认前不切换浏览器的登录账号。
-	key := randomToken(32)
-	a.mu.Lock()
-	for k, v := range a.pending {
-		if time.Now().After(v.Expires) {
-			delete(a.pending, k)
-		}
-	}
-	if len(a.pending) >= 1024 {
-		a.mu.Unlock()
-		http.Error(w, "请稍后再试", http.StatusServiceUnavailable)
-		return
-	}
-	a.pending[key] = confirmation{profile, digest(ticket), randomToken(32), time.Now().Add(2 * time.Minute)}
-	a.mu.Unlock()
-	cookie(w, confirmName, key, 120)
-	http.Redirect(w, r, publicPath+"confirm", http.StatusSeeOther)
-}
-
-var confirmPage = template.Must(template.New("confirm").Parse(`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>确认登录 · 运营分析</title>
-<style>
-body{margin:0;display:grid;place-items:center;min-height:100vh;background:#f2f5fa;color:#152943;font:14px/1.65 system-ui}
-main{width:min(440px,90vw);background:white;border:1px solid #dfe6f1;border-left:3px solid #245cf5;border-radius:10px}
-h1{margin:0;padding:14px 18px;border-bottom:1px solid #dfe6f1;font-size:16px}p,form{margin:16px 18px;overflow-wrap:anywhere}
-button{background:#245cf5;color:white;border:0;border-radius:6px;padding:6px 16px;font:inherit;cursor:pointer}a{margin-left:16px;color:#155bbb}
-</style><main><h1>登录运营分析工作台</h1><p>请确认这是你的公司账号：<br><strong>{{.Profile.Name}}</strong>（{{.Profile.Username}}）</p>
-<form method="post"><input type="hidden" name="challenge" value="{{.Challenge}}"><button type="submit">确认登录</button><a href="/api/analytics/auth/sso/login">换个账号</a></form></main></html>`))
-
-func (a *SSO) confirm(w http.ResponseWriter, r *http.Request) {
-	key := readCookie(r, confirmName)
-	post := r.Method == http.MethodPost
-	if post {
-		r.Body = http.MaxBytesReader(w, r.Body, 1024)
-		if !sameOrigin(r) || r.ParseForm() != nil {
-			http.Error(w, "请求来源无效", http.StatusForbidden)
-			return
-		}
-	}
-	a.mu.Lock()
-	c, ok := a.pending[key]
-	if ok && post && c.Challenge == r.PostForm.Get("challenge") {
-		delete(a.pending, key)
-	} else if post {
-		ok = false
-	}
-	a.mu.Unlock()
-	if !ok || time.Now().After(c.Expires) {
-		http.Redirect(w, r, "/analytics/?sso=failed", http.StatusSeeOther)
-		return
-	}
-	if post {
-		cookie(w, confirmName, "", -1)
-		a.finish(w, r, c.Profile, c.TicketHash)
-		return
-	}
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
-	// 确认表单需保留同源 Origin，回调 URL 本身仍不发送 Referer。
-	w.Header().Set("Referrer-Policy", "same-origin")
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = confirmPage.Execute(w, c)
+	a.finish(w, r, profile, digest(ticket))
 }
 
 func (a *SSO) finish(w http.ResponseWriter, r *http.Request, p Profile, ticketHash []byte) {
@@ -206,8 +130,6 @@ func (a *SSO) Middleware(next http.Handler, protectedPrefixes []string) http.Han
 	public := http.NewServeMux()
 	public.HandleFunc("GET "+publicPath+"login", a.login)
 	public.HandleFunc("GET "+publicPath+"callback", a.callback)
-	public.HandleFunc("GET "+publicPath+"confirm", a.confirm)
-	public.HandleFunc("POST "+publicPath+"confirm", a.confirm)
 	public.HandleFunc("POST "+publicPath+"webhook", a.webhook)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
