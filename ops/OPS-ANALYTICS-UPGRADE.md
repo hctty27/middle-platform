@@ -88,7 +88,7 @@ CREATE DATABASE IF NOT EXISTS ops_analytics
   CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 ```
 
-导入 12 张 `analytics_*` 表（含 5 张 MCP/监控核心表、2 张工作区表及 5 张 SSO 表）。全量脚本只创建缺失的表。已有库还需按 [SSO 升级说明](OPS-ANALYTICS-SSO.md#2-数据库和服务) 执行个人 Key、用户三级授权和监控告警范围增量脚本。使用旧 HMAC 模式的监控也需执行 `sql/ops_analytics_monitor_scope.sql`。切换单点登录请见 [运营分析 SSO 接入](OPS-ANALYTICS-SSO.md)。
+导入 12 张 `analytics_*` 表（含 5 张 MCP/监控核心表、2 张历史兼容表及 5 张 SSO 表）。全量脚本只创建缺失的表。已有库还需按 [SSO 升级说明](OPS-ANALYTICS-SSO.md#2-数据库和服务) 按顺序执行 `sql/ops_analytics/migrations/V0001`–`V0004`。使用旧 HMAC 模式的监控也需执行 `sql/ops_analytics/migrations/V0003__monitor_scope.sql` 与 `V0004__query_window.sql`。切换单点登录请见 [运营分析 SSO 接入](OPS-ANALYTICS-SSO.md)。
 
 ```bash
 mysql -h <mysql-host> -P <mysql-port> -u <admin_user> -p ops_analytics \

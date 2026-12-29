@@ -587,7 +587,7 @@ CREATE DATABASE manual_seconds_access CHARACTER SET utf8mb4 COLLATE utf8mb4_0900
         'analytics_auth_session','analytics_sso_event','analytics_auth_audit'
       )""", "12")
 
-    migration = source("db/ops_analytics_personal_mcp.sql")
+    migration = source("db/ops_analytics/migrations/V0001__personal_mcp.sql")
     mysql(database="manual_ops_analytics", script="""
       ALTER TABLE analytics_user DROP COLUMN data_scopes_json;
       ALTER TABLE analytics_monitor_rule DROP INDEX idx_game_scope, DROP COLUMN region_id, DROP COLUMN server_group_id;
@@ -600,8 +600,9 @@ CREATE DATABASE manual_seconds_access CHARACTER SET utf8mb4 COLLATE utf8mb4_0900
         ('legacy1','one',REPEAT('a',64),'[]'),('legacy2','two',REPEAT('b',64),'[5]');""")
     for _ in range(2):
         mysql(database="manual_ops_analytics", script=migration)
-        mysql(database="manual_ops_analytics", script=source("db/ops_analytics_data_scope.sql"))
-        mysql(database="manual_ops_analytics", script=source("db/ops_analytics_monitor_scope.sql"))
+        mysql(database="manual_ops_analytics", script=source("db/ops_analytics/migrations/V0002__data_scope.sql"))
+        mysql(database="manual_ops_analytics", script=source("db/ops_analytics/migrations/V0003__monitor_scope.sql"))
+        mysql(database="manual_ops_analytics", script=source("db/ops_analytics/migrations/V0004__query_window.sql"))
     assert_sql("""SELECT COUNT(*) FROM manual_ops_analytics.analytics_user u
       JOIN manual_ops_analytics.analytics_user_game g ON u.id=g.user_id
       WHERE u.sso_user_id=17 AND u.data_scopes_json IS NULL AND g.game_id=7""", "1")

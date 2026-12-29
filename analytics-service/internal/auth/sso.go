@@ -291,16 +291,6 @@ func requiredPermission(method, path string) string {
 			return "report.export"
 		}
 		return "raw.export"
-	case "ai":
-		if path == "ai/status" {
-			return "dashboard.read"
-		}
-		return "ai.use"
-	case "workspace":
-		if strings.HasPrefix(path, "workspace/sessions") {
-			return "ai.use"
-		}
-		return "dashboard.read"
 	case "meta", "realtime", "overview", "retention", "revenue", "ltv", "behavior":
 		if read {
 			return "dashboard.read"

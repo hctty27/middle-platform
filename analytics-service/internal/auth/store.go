@@ -37,17 +37,17 @@ func (s *Store) Check(ctx context.Context) error {
 	}
 	rows, err := s.db.QueryContext(ctx, `SELECT k.owner_user_id,a.sso_user_id FROM analytics_mcp_key k LEFT JOIN analytics_mcp_audit_log a ON a.key_id=k.id LIMIT 0`)
 	if err != nil {
-		return fmt.Errorf("请先在运营分析库执行 db/ops_analytics_personal_mcp.sql: %w", err)
+		return fmt.Errorf("请先在运营分析库执行 db/ops_analytics/migrations/V0001__personal_mcp.sql: %w", err)
 	}
 	rows.Close()
 	rows, err = s.db.QueryContext(ctx, `SELECT data_scopes_json FROM analytics_user LIMIT 0`)
 	if err != nil {
-		return fmt.Errorf("请先在运营分析库执行 db/ops_analytics_data_scope.sql: %w", err)
+		return fmt.Errorf("请先在运营分析库执行 db/ops_analytics/migrations/V0002__data_scope.sql: %w", err)
 	}
 	rows.Close()
 	rows, err = s.db.QueryContext(ctx, `SELECT max_lookback_days FROM analytics_user LIMIT 0`)
 	if err != nil {
-		return fmt.Errorf("请先在运营分析库执行 db/ops_analytics_query_window.sql: %w", err)
+		return fmt.Errorf("请先在运营分析库执行 db/ops_analytics/migrations/V0004__query_window.sql: %w", err)
 	}
 	rows.Close()
 	var uniqueOwner bool
@@ -58,7 +58,7 @@ func (s *Store) Check(ctx context.Context) error {
 		return err
 	}
 	if !uniqueOwner {
-		return errors.New("缺少个人 Key 唯一索引，请执行 db/ops_analytics_personal_mcp.sql")
+		return errors.New("缺少个人 Key 唯一索引，请执行 db/ops_analytics/migrations/V0001__personal_mcp.sql")
 	}
 	var n int
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM analytics_user WHERE `+activeAdmin).Scan(&n); err != nil {

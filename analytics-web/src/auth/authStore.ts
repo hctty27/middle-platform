@@ -202,8 +202,6 @@ function requiredPermission(path: string, method: string): Permission {
   if (route === 'monitor/channels' && read) return 'monitor.manage'
   if (route.startsWith('monitor/channels')) return 'channels.manage'
   if (route.startsWith('monitor/')) return read ? 'monitor.read' : 'monitor.manage'
-  if (route === 'ai/status' || route.startsWith('workspace/pinned')) return 'dashboard.read'
-  if (route.startsWith('ai/') || route.startsWith('workspace/')) return 'ai.use'
   if (route.startsWith('export/')) return route === 'export/csv' ? 'report.export' : 'raw.export'
   return 'dashboard.read'
 }

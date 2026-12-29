@@ -11,6 +11,8 @@
 | `sdk-core/` | SDK 配置查询、订单登记、支付回调、异步发货 |
 | `sdk-admin/` | SDK 管理后端：节点配置、渠道包、服务开关、订单管理 |
 | `sdk-service/` | 平台主动核验/查询/封解禁、游戏事件上报与订阅消息转发 |
+| `analytics-service/` | 运营分析后端：NATS 事件消费、订单同步、ClickHouse 指标查询、MCP Server 与飞书确定性监控 |
+| `analytics-web/` | Vue 3 运营分析工作台（参考看板、监控中心、MCP 与数据中心、系统管理） |
 | `admin/` | Vue 3 管理端与静态接口/运维文档 |
 | `shared/` | Go 公共基础能力：数据库启动、YAML 读取、结构化日志和签名 |
 | `sdk-client/` | SDK 客户端集合（`x-game-java/` Java 8 shaded jar；`x-login-node/` Node.js 零依赖单文件客户端） |
@@ -25,14 +27,14 @@
 
 依赖 **Go 1.27.3、MySQL 8.0+**，管理端另需 Node.js 22/npm。
 
-根目录的 `go.work` 将五个服务模块与 `shared` 纳入本地开发工作区。进入各模块目录后，仍按原命令执行 `go test`、`go vet` 和 `go build`；各服务的 `go.mod` 保留本地 `replace ../shared`，确保关闭 Workspace 后也能独立构建。
+根目录的 `go.work` 将六个服务模块与 `shared` 纳入本地开发工作区。进入各模块目录后，仍按原命令执行 `go test`、`go vet` 和 `go build`；各服务的 `go.mod` 保留本地 `replace ../shared`，确保关闭 Workspace 后也能独立构建。
 
 1. 创建空 `config_center`，手工执行 `db/full/config_center.sql`；已有库禁止重新执行初始化 SQL。
 2. 在各服务目录复制 `configs/config.yaml` 为 `configs/config-dev.yaml`，填写数据库 DSN 等必要配置。五个 Go 服务启动时均只读取**一份完整 YAML**（不传 `-config` 时读取当前工作目录下的 `configs/config.yaml`，指定时只读取该文件，不叠加其他 YAML），随后应用各自支持的环境变量覆盖；切勿提交真实密码。
 3. 在各模块目录执行 `go run ./cmd/<模块名> -config configs/config-dev.yaml`。
 4. 在 `admin/` 执行 `npm ci`、`npm run dev`。
 
-本地默认监听：配置中心 `8080`、可选接入端 `8081`、SDK Core `8082`、SDK Service `8221`、SDK Admin `8231`。完整步骤见 [本地开发与测试](admin/public/docs/guide.html#development)。
+本地默认监听：配置中心 `8080`、可选接入端 `8081`、SDK Core `8082`、SDK Service `8221`、SDK Admin `8231`、运营分析服务 `8241`。完整步骤见 [本地开发与测试](admin/public/docs/guide.html#development)。
 
 ## 文档导航
 
@@ -40,7 +42,7 @@
 
 **开发与运维**：[开发与运维手册](admin/public/docs/guide.html)（架构 / 数据库 / 本地开发 / 生产运维）
 
-**模块**：[配置中心](config-center/README.md) · [配置接入端](config-center-access/README.md) · [SDK Core](sdk-core/README.md) · [SDK Admin](sdk-admin/README.md) · [SDK Service](sdk-service/README.md) · [SDK Client (x-game-java)](sdk-client/x-game-java/README.md) · [SDK Client (x-login-node)](sdk-client/x-login-node/README.md)
+**模块**：[配置中心](config-center/README.md) · [配置接入端](config-center-access/README.md) · [SDK Core](sdk-core/README.md) · [SDK Admin](sdk-admin/README.md) · [SDK Service](sdk-service/README.md) · [运营分析服务](analytics-service/README.md) · [SDK Client (x-game-java)](sdk-client/x-game-java/README.md) · [SDK Client (x-login-node)](sdk-client/x-login-node/README.md)
 
 ## 安全与部署边界
 

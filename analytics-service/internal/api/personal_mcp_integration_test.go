@@ -20,7 +20,6 @@ import (
 	"hitall.com/middle-platform/analytics-service/internal/meta"
 	"hitall.com/middle-platform/analytics-service/internal/query"
 	"hitall.com/middle-platform/analytics-service/internal/settings"
-	"hitall.com/middle-platform/analytics-service/internal/workspace"
 	"hitall.com/middle-platform/shared/bootstrap"
 )
 
@@ -72,7 +71,7 @@ func TestPersonalMCPIntegration(t *testing.T) {
 	}
 	cache := meta.NewCache(metaDB)
 	check(cache.Refresh(ctx))
-	h := Router(auth.NewSSO(sso, users), StatusProvider{Users: users, MCP: service, MCPStore: store, MetaCache: cache, Query: query.NewService(nil, cache), Workspace: workspace.NewStore(db)})
+	h := Router(auth.NewSSO(sso, users), StatusProvider{Users: users, MCP: service, MCPStore: store, MetaCache: cache, Query: query.NewService(nil, cache)})
 	token := func(id int64) string { return fmt.Sprintf("%064d", id) }
 	login := func(id int64) auth.User {
 		hash := sha256.Sum256([]byte(token(id)))
@@ -159,15 +158,11 @@ func TestPersonalMCPIntegration(t *testing.T) {
 	}
 	{
 		perms := fmt.Sprintf("users/%d/permissions", user.ID)
-		want(request(user, "PUT", "workspace/sessions/before", `{"game_id":10,"title":"full-game"}`), 200)
 		grantBody := `{"role":"viewer","allowed_game_ids":[10],"data_scopes":[{"game_id":10,"server_group_ids":[111]}]}`
 		want(request(admin, "PUT", perms, strings.Replace(grantBody, `"server_group_ids":[111]`, `"region_ids":[21]`, 1)), 400)
 		want(request(admin, "PUT", perms, strings.Replace(grantBody, "[111]", "[]", 1)), 400)
 		want(request(admin, "PUT", perms, grantBody), 200)
 		want(request(admin, "PUT", perms, `{"role":"viewer","allowed_game_ids":[10]}`), 403)
-		want(request(user, "GET", "workspace/sessions/before?game_id=10", ""), 404)
-		want(request(user, "PUT", "workspace/sessions/after", `{"game_id":10,"title":"partial"}`), 200)
-		want(request(user, "GET", "workspace/sessions/after?game_id=10", ""), 200)
 		check(db.QueryRow(`SELECT count(*) FROM analytics_user_game WHERE user_id=?`, user.ID).Scan(&n))
 		if n != 0 {
 			t.Fatal("partial grant stored as whole game")
@@ -213,7 +208,6 @@ func TestPersonalMCPIntegration(t *testing.T) {
 		if !scope.Allows(11, 112) || !scope.Allows(11, 113) || scope.Allows(12, 121) {
 			t.Fatal("region grant failed")
 		}
-		want(request(user, "GET", "workspace/sessions/after?game_id=10", ""), 404)
 		want(request(admin, "PUT", perms, `{"role":"viewer","allowed_game_ids":[10,20],"data_scopes":[{"game_id":10,"region_ids":[12],"server_group_ids":[111]}]}`), 200)
 		mixed := lookup(issued.RawKey)
 		partial := auth.ScopeFor(mixed.DataScopes, 10)

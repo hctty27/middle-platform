@@ -215,10 +215,19 @@ try {
         }
         Get-ChildItem -LiteralPath $fullSource -File -Filter '*.sql' | Copy-Item -Destination $fullDir
         if ($Service -eq 'analytics-service') {
-            Copy-Item -LiteralPath (Join-Path $repoRoot 'db/ops_analytics_personal_mcp.sql') -Destination $sqlDir
-            Copy-Item -LiteralPath (Join-Path $repoRoot 'db/ops_analytics_data_scope.sql') -Destination $sqlDir
-            Copy-Item -LiteralPath (Join-Path $repoRoot 'db/ops_analytics_monitor_scope.sql') -Destination $sqlDir
-            Copy-Item -LiteralPath (Join-Path $repoRoot 'db/ops_analytics_query_window.sql') -Destination $sqlDir
+            $opsAnalyticsDir = Join-Path $sqlDir 'ops_analytics/migrations'
+            New-Item -ItemType Directory -Force -Path $opsAnalyticsDir | Out-Null
+            $opsMigrations = @(Get-ChildItem -LiteralPath (Join-Path $repoRoot 'db/ops_analytics/migrations') -File -Filter '*.sql' | Sort-Object Name)
+            $expectedOpsVersion = 1
+            foreach ($sqlFile in $opsMigrations) {
+                $match = [regex]::Match($sqlFile.Name, '^V([0-9]{4})__[a-z0-9_]+\.sql$')
+                if (-not $match.Success -or [int]$match.Groups[1].Value -ne $expectedOpsVersion) {
+                    throw "运营分析增量 SQL 编号不合法或不连续: $($sqlFile.Name)，预期 V$($expectedOpsVersion.ToString('0000'))"
+                }
+                Copy-Item -LiteralPath $sqlFile.FullName -Destination $opsAnalyticsDir
+                $expectedOpsVersion++
+            }
+            if ($opsMigrations.Count -eq 0) { throw '未找到运营分析增量 SQL' }
             $clickhouseDir = Join-Path $stageDir 'clickhouse'
             New-Item -ItemType Directory -Force -Path $clickhouseDir | Out-Null
             Copy-Item -LiteralPath (Join-Path $repoRoot 'ops/OPS-ANALYTICS-SERVER-KEY.md') -Destination $clickhouseDir

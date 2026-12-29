@@ -11,6 +11,11 @@ import (
 	"hitall.com/middle-platform/analytics-service/internal/ch"
 )
 
+// SQLExecutor 抽象只读语义视图 SQL 的受控执行能力，供 MCP 工具与监控评估复用。
+type SQLExecutor interface {
+	Execute(ctx context.Context, rawSQL string, scope Scope) (QueryResult, error)
+}
+
 // QueryResult 保存一次受控只读 SQL 的执行结果与可验证依据。
 type QueryResult struct {
 	OriginalSQL string           `json:"original_sql"`

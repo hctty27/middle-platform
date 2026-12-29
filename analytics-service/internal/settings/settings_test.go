@@ -100,4 +100,20 @@ auth:
 	if !dedicated || got.DSN != "ops:pass@tcp(127.0.0.1:3306)/ops_analytics" {
 		t.Fatalf("expected ANALYTICS_DB_DSN override, got dedicated=%v dsn=%q", dedicated, got.DSN)
 	}
+
+	legacyPath := filepath.Join(t.TempDir(), "legacy.yaml")
+	legacyBody := yamlBody + `workspace:
+  allowSharedHmac: true
+  dsn: "ws:pass@tcp(127.0.0.1:3306)/legacy_ws"
+ai:
+  enabled: true
+  baseUrl: "https://example.invalid"
+  model: "legacy-model"
+`
+	if err := os.WriteFile(legacyPath, []byte(legacyBody), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(legacyPath); err != nil {
+		t.Fatalf("legacy ai/workspace keys should be ignored, got error: %v", err)
+	}
 }

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
-	"hitall.com/middle-platform/analytics-service/internal/ai"
 	"hitall.com/middle-platform/analytics-service/internal/ch"
 	"hitall.com/middle-platform/analytics-service/internal/meta"
 	"hitall.com/middle-platform/analytics-service/internal/query"
@@ -20,10 +19,10 @@ type Evaluator struct {
 	ch      *ch.Client
 	query   *query.Service
 	meta    *meta.Cache
-	sqlExec ai.SQLExecutor
+	sqlExec sqlguard.SQLExecutor
 }
 
-func NewEvaluator(chClient *ch.Client, querySvc *query.Service, metaCache *meta.Cache, sqlExec ai.SQLExecutor) *Evaluator {
+func NewEvaluator(chClient *ch.Client, querySvc *query.Service, metaCache *meta.Cache, sqlExec sqlguard.SQLExecutor) *Evaluator {
 	return &Evaluator{
 		ch:      chClient,
 		query:   querySvc,

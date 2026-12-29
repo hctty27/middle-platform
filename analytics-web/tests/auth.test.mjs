@@ -20,8 +20,6 @@ const auth = await import('../src/auth/authStore.ts')
 const { apiClient, analyticsApi } = await import('../src/api/client.ts')
 const { checkSession, logout, userApi } = await import('../src/api/authClient.ts')
 const { mcpMonitorApi } = await import('../src/api/mcpMonitorClient.ts')
-const { workspaceApi } = await import('../src/api/workspaceClient.ts')
-const { getAiStatus, streamAiChat } = await import('../src/api/aiClient.ts')
 const { usePersonalMcp } = await import('../src/pages/usePersonalMcp.ts')
 const { buildMcpSnippets } = await import('../src/utils/mcpSnippets.ts')
 hooks.deregister()
@@ -163,10 +161,6 @@ test('查询可读看板、监控、字段指南，可用 AI 和汇总导出；�
   await assert.rejects(mcpMonitorApi.listAudit(), /无权/)
   await assert.rejects(userApi.setMcpKeyEnabled(42, true), /无权/)
   await assert.rejects(analyticsApi.downloadRawCSV(filter), /无权/)
-  for (const route of ['ai/status', 'workspace/pinned', 'workspace/sessions']) {
-    assertHeaders(await auth.buildAuthHeaders({ method: 'GET', path: `/api/analytics/v1/${route}` }))
-  }
-  assertHeaders(await auth.buildAuthHeaders({ method: 'POST', path: '/api/analytics/v1/ai/chat/stream' }), true)
   await assert.rejects(apiClient.get('https://other.invalid/v1/users'), /同源/)
   assert.deepEqual(calls.map(c => c.url), [me, '/v1/meta/filters', '/v1/monitor/rules', '/v1/monitor/events', '/v1/meta/schema-guide', '/v1/export/csv'])
   for (const call of calls.slice(1)) assertHeaders(call.headers)
@@ -343,43 +337,6 @@ test('离开后不再续发领取请求，旧响应不会将明文带回新页�
     assert.equal(personal.state.rawKey, '')
     assert.equal(personal.state.key, null)
   }
-})
-
-test('AI 请求拦截误粘贴的个人 Key、含明文模板和历史消息', async t => {
-  const fetch = t.mock.method(globalThis, 'fetch', () => assert.fail('不应发出 AI 请求'))
-  mockApi()
-  await checkSession()
-  const ctx = { gameId: 8, dateRange: [] }
-  for (const message of [issued.raw_key, 'oam_' + 'A'.repeat(43), ...buildMcpSnippets('https://example.invalid/mcp', issued.raw_key).map(s => s.content)]) {
-    await assert.rejects(streamAiChat({ ctx, history: [], message }, {}), /请勿将 MCP Key/)
-  }
-  await assert.rejects(streamAiChat({ ctx, history: [{ role: 'user', content: issued.raw_key }], message: '继续' }, {}), /请勿将 MCP Key/)
-  assert.equal(fetch.mock.calls.length, 0)
-})
-
-test('fetch 和 SSE 使用同源 Cookie；403 不重定向，401 清空会话并阻止后续请求', async t => {
-  mockApi({ ...account, role: 'operator', permissions: operator })
-  await checkSession()
-  let status = 200
-  const fetch = t.mock.method(globalThis, 'fetch', async url => url.endsWith('/stream')
-    ? new Response('event: done\ndata: {"duration_ms":1,"total_steps":1}\n\n')
-    : Response.json({ code: 0, data: {} }, { status }))
-  await getAiStatus()
-  await streamAiChat({ ctx: { gameId: 8, dateRange: [] }, history: [], message: '测试' }, {})
-  await workspaceApi.deleteSession('session', 8)
-  for (const { arguments: [url, init] } of fetch.mock.calls) {
-    assert.match(url, /^\/api\/analytics\/v1\//)
-    assert.equal(init.credentials, 'same-origin')
-    assertHeaders(init.headers, init.method !== 'GET')
-  }
-  status = 403
-  await assert.rejects(getAiStatus(), /无权/)
-  assert.equal(auth.isAuthenticated.value, true)
-  status = 401
-  await assert.rejects(workspaceApi.listSessions(8), /重新登录/)
-  await assert.rejects(getAiStatus(), /请先登录/)
-  assert.equal(auth.ssoState.value, 'anonymous')
-  assert.equal(fetch.mock.calls.length, 5)
 })
 
 test('axios 下载和普通请求统一处理 403 和 401', async () => {

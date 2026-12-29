@@ -15,7 +15,6 @@ import (
 
 	"strings"
 
-	"hitall.com/middle-platform/analytics-service/internal/ai"
 	"hitall.com/middle-platform/analytics-service/internal/api"
 	"hitall.com/middle-platform/analytics-service/internal/auth"
 	"hitall.com/middle-platform/analytics-service/internal/ch"
@@ -27,7 +26,6 @@ import (
 	"hitall.com/middle-platform/analytics-service/internal/query"
 	"hitall.com/middle-platform/analytics-service/internal/settings"
 	"hitall.com/middle-platform/analytics-service/internal/sqlguard"
-	"hitall.com/middle-platform/analytics-service/internal/workspace"
 	"hitall.com/middle-platform/shared/bootstrap"
 	"hitall.com/middle-platform/shared/logging"
 )
@@ -88,7 +86,7 @@ func Run(configPath string) error {
 
 	querySvc := query.NewService(chClient, metaCache)
 
-	var sqlExec ai.SQLExecutor
+	var sqlExec sqlguard.SQLExecutor
 	if dsn := strings.TrimSpace(cfg.ClickHouse.ReadOnlyDSN); dsn != "" {
 		ro, err := ch.OpenReadOnly(dsn, max(2, cfg.ClickHouse.MaxOpenConns/2), 1)
 		if err != nil {
@@ -106,7 +104,6 @@ func Run(configPath string) error {
 			return fmt.Errorf("检查语义查询账号失败: %w", err)
 		}
 	}
-	aiSvc := ai.NewService(cfg.AI, querySvc, metaCache, sqlExec)
 
 	analyticsDB := db
 	adbCfg, dedicatedAnalyticsDB := cfg.EffectiveAnalyticsDB()
@@ -126,7 +123,6 @@ func Run(configPath string) error {
 		}
 		analyticsDB = adb
 	}
-	wsStore := workspace.NewStore(analyticsDB)
 	var users *auth.Store
 	if cfg.Auth.Mode == "sso" {
 		users = auth.NewStore(analyticsDB, cfg.Auth.SSO)
@@ -138,12 +134,12 @@ func Run(configPath string) error {
 	if dedicatedAnalyticsDB && (cfg.Monitor.Enabled || cfg.Auth.Mode == "sso") {
 		rows, err := analyticsDB.QueryContext(initCtx, `SELECT r.region_id,r.server_group_id,e.region_id,e.server_group_id,e.env FROM analytics_monitor_rule r LEFT JOIN analytics_monitor_event e ON e.rule_id=r.id LIMIT 0`)
 		if err != nil {
-			return fmt.Errorf("请在运营分析库执行 db/ops_analytics_monitor_scope.sql: %w", err)
+			return fmt.Errorf("请在运营分析库执行 db/ops_analytics/migrations/V0003__monitor_scope.sql: %w", err)
 		}
 		rows.Close()
 		rows, err = analyticsDB.QueryContext(initCtx, `SELECT max_lookback_days FROM analytics_monitor_rule LIMIT 0`)
 		if err != nil {
-			return fmt.Errorf("请在运营分析库执行 db/ops_analytics_query_window.sql: %w", err)
+			return fmt.Errorf("请在运营分析库执行 db/ops_analytics/migrations/V0004__query_window.sql: %w", err)
 		}
 		rows.Close()
 	}
@@ -220,9 +216,6 @@ func Run(configPath string) error {
 			OrderSync:       orderSyncer,
 			MetaCache:       metaCache,
 			Query:           querySvc,
-			AI:              aiSvc,
-			Workspace:       wsStore,
-			AllowSharedHMAC: cfg.Workspace.AllowSharedHMAC,
 			MCP:             mcpSvc,
 			MCPStore:        mcpStore,
 			Monitor:         monEngine,
@@ -242,7 +235,6 @@ func Run(configPath string) error {
 			"auth_mode", authenticator.Mode(),
 			"nats_enabled", cfg.NATS.Enabled,
 			"order_sync_enabled", cfg.OrderSync.Enabled,
-			"ai_enabled", aiSvc.Status().Enabled,
 			"dedicated_ro_ch", sqlExec != nil,
 			"dedicated_analytics_db", dedicatedAnalyticsDB,
 			"mcp_enabled", mcpSvc.Enabled(),

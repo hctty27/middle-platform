@@ -20,19 +20,16 @@ import { describeGrant } from './auth/dataScopes'
 import { shanghaiDateString } from './utils/format'
 import { copyToClipboard } from './utils/clipboard'
 import AuthGateDialog from './components/AuthGateDialog.vue'
-import AiWorkbenchPage from './pages/AiWorkbenchPage.vue'
 import ReferenceDashboardPage, { type ReferenceTabKey } from './pages/ReferenceDashboardPage.vue'
-import PinnedBoardsPage from './pages/PinnedBoardsPage.vue'
 import DataCenterPage, { type DataCenterTabKey } from './pages/DataCenterPage.vue'
 import MonitorCenterPage from './pages/MonitorCenterPage.vue'
 import SystemPage from './pages/SystemPage.vue'
 
-type WorkspaceKey = 'reference' | 'monitor' | 'data' | 'ai' | 'pinned' | 'system'
+type WorkspaceKey = 'reference' | 'monitor' | 'data' | 'system'
 
 const isSso = authMode() === 'sso'
 const params = new URLSearchParams(window.location.search)
-const showLegacyAi = computed(() => params.get('legacy_ai') === '1' && can('ai.use'))
-const activeNav = ref<WorkspaceKey>(showLegacyAi.value ? 'ai' : 'reference')
+const activeNav = ref<WorkspaceKey>('reference')
 const signingOut = ref(false)
 const accountName = computed(() => currentUser.value?.name || currentUser.value?.username || '')
 const noGames = computed(() => currentUser.value && !currentUser.value.all_games && !currentUser.value.allowed_game_ids?.length)
@@ -46,7 +43,6 @@ const gateText = computed(() => ({
 })[ssoState.value])
 const refInitialTab = ref<ReferenceTabKey>('overview')
 const dataSubTab = ref<DataCenterTabKey>('mcp')
-const aiPrefill = ref('')
 const authDialogVisible = ref(false)
 
 const ctx = reactive<GlobalContextState>({
@@ -92,14 +88,9 @@ const systemPageRef = ref<InstanceType<typeof SystemPage> | null>(null)
 const refPageRef = ref<InstanceType<typeof ReferenceDashboardPage> | null>(null)
 const dataPageRef = ref<InstanceType<typeof DataCenterPage> | null>(null)
 const monitorPageRef = ref<InstanceType<typeof MonitorCenterPage> | null>(null)
-const pinnedPageRef = ref<InstanceType<typeof PinnedBoardsPage> | null>(null)
-
-const currentGameName = computed(() => games.value.find(g => g.id === ctx.gameId)?.name ?? '')
 
 const showFullFilters = computed(() =>
   activeNav.value === 'reference'
-  || activeNav.value === 'ai'
-  || activeNav.value === 'pinned'
   || (activeNav.value === 'data' && (dataSubTab.value === 'raw' || dataSubTab.value === 'reports'))
 )
 
@@ -176,8 +167,6 @@ const navItems = computed(() => {
   if (can('monitor.read')) base.push({ key: 'monitor', label: '监控中心' })
   if (can('dashboard.read')) base.push({ key: 'data', label: 'MCP 与数据中心' })
   if (can('users.manage')) base.push({ key: 'system', label: '系统管理' })
-  if (showLegacyAi.value) base.push({ key: 'ai', label: 'AI 工作台(旧)' })
-  if (params.get('legacy_ai') === '1' && can('dashboard.read')) base.push({ key: 'pinned', label: '钉选看板(旧)' })
   return base
 })
 
@@ -216,20 +205,8 @@ async function loadFilters(keepGame = true) {
   }
 }
 
-function handleOpenReference(tab: ReferenceTabKey) {
-  refInitialTab.value = tab
-  activeNav.value = 'reference'
-  refPageRef.value?.setTab(tab)
-}
-
 async function handleAskAi(prompt: string) {
-  if (!can('ai.use')) return
-  if (showLegacyAi.value) {
-    aiPrefill.value = prompt
-    activeNav.value = 'ai'
-    return
-  }
-  if (!ctx.gameId) return
+  if (!can('ai.use') || !ctx.gameId) return
   const ok = await copyToClipboard(`${prompt}\n查询范围（空数组表示授权范围内全部）：${JSON.stringify(contextFilter(ctx))}`)
   if (ok) {
     ElMessage.success('分析指令已复制，可直接粘贴给你的 Agent 查询')
@@ -254,7 +231,6 @@ function handleRefresh() {
   else if (activeNav.value === 'reference') refPageRef.value?.reload()
   else if (activeNav.value === 'monitor') void monitorPageRef.value?.reload()
   else if (activeNav.value === 'data') void dataPageRef.value?.reload()
-  else if (activeNav.value === 'pinned') void pinnedPageRef.value?.reload()
   else void loadFilters(true)
 }
 
@@ -266,7 +242,6 @@ watch(isAuthenticated, connected => {
   regions.value = []
   serverGroups.value = []
   filterError.value = false
-  aiPrefill.value = ''
   ctx.gameId = null
   ctx.env = 'prod'
   authDialogVisible.value = !isSso
@@ -291,7 +266,7 @@ watch(() => [ctx.gameId, ctx.env, ctx.regionIds, ctx.serverGroupIds, ctx.channel
 async function refreshSession(callback?: string | null) {
   await checkSession(callback)
   if (!isAuthenticated.value) return
-  activeNav.value = showLegacyAi.value ? 'ai' : 'reference'
+  activeNav.value = 'reference'
   void loadFilters(false)
 }
 
@@ -500,19 +475,8 @@ onMounted(() => {
         </section>
         <template v-else>
           <SystemPage v-if="activeNav === 'system' && can('users.manage')" ref="systemPageRef" v-bind="scopeOptions" @session-changed="refreshSession()" />
-          <AiWorkbenchPage
-            v-if="showLegacyAi"
-            v-show="activeNav === 'ai'"
-            :visible="activeNav === 'ai'"
-            :ctx="ctx"
-            :game-name="currentGameName"
-            :authenticated="isAuthenticated"
-            :prefill-prompt="aiPrefill"
-            @open-reference="handleOpenReference"
-            @consume-prefill="aiPrefill = ''"
-          />
           <ReferenceDashboardPage
-            v-if="activeNav === 'reference' && can('dashboard.read')"
+            v-else-if="activeNav === 'reference' && can('dashboard.read')"
             ref="refPageRef"
             :ctx="ctx"
             :authenticated="isAuthenticated"
@@ -526,7 +490,6 @@ onMounted(() => {
             v-bind="scopeOptions"
             :authenticated="isAuthenticated"
           />
-          <PinnedBoardsPage v-else-if="activeNav === 'pinned' && can('dashboard.read')" ref="pinnedPageRef" :ctx="ctx" :authenticated="isAuthenticated" @go-ai="activeNav = 'ai'" />
           <DataCenterPage
             v-else-if="activeNav === 'data' && can('dashboard.read')"
             ref="dataPageRef"

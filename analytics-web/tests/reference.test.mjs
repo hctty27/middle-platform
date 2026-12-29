@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { effectScope, nextTick, reactive, ref } from 'vue'
 import { useReferenceQuery } from '../src/components/reference/useReferenceQuery.ts'
-import { buildAiChartOption } from '../src/utils/chart.ts'
 
 function setupQuery(t) {
   const props = reactive({
@@ -118,32 +117,4 @@ test('翻页保留页码，筛选变更只查询一次第一页，旧请求不�
   calls[1].resolve('过期分页')
   await nextTick()
   assert.equal(loading.value, true)
-})
-
-const spec = {
-  x_field: 'date', y_fields: ['D1', 'LTV7'], y_labels: [],
-  rows: [
-    { date: 'a', D1: 0, LTV7: null },
-    { date: 'b', D1: null, LTV7: '0' },
-    { date: 'c', D1: ' ', LTV7: '12.5' },
-    { date: 'd', D1: '无数据', LTV7: Infinity },
-    { date: 'e', LTV7: false }
-  ]
-}
-
-test('折线、柱状图保留未成熟及缺失位置，真实零值与空值不同', () => {
-  for (const chart_type of ['line', 'bar']) {
-    const option = buildAiChartOption({ ...spec, chart_type })
-    assert.deepEqual(option.series[0].data, [0, null, null, null, null])
-    assert.deepEqual(option.series[1].data, [null, 0, 12.5, null, null])
-  }
-})
-
-test('饼图先排除缺失再截取数据，保留零且不把全零绘成均分', () => {
-  const pie = buildAiChartOption({ ...spec, chart_type: 'pie' }).series[0]
-  assert.deepEqual(pie.data, [{ name: 'a', value: 0 }])
-  assert.equal(pie.stillShowZeroSum, false)
-  const rows = [...Array(12).fill({ D1: null }), { date: 'last', D1: 8 }]
-  assert.deepEqual(buildAiChartOption({ ...spec, chart_type: 'pie', rows }).series[0].data,
-    [{ name: 'last', value: 8 }])
 })

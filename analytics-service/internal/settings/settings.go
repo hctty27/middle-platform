@@ -61,20 +61,10 @@ type Auth struct {
 	SSO         SSO    `yaml:"sso"`
 }
 
-// Workspace 定义钉选看板与 AI 对话历史可选的独立可写 MySQL 连接（留空复用 database.dsn）。
-type Workspace struct {
-	AllowSharedHMAC bool   `yaml:"allowSharedHmac"`
+// LegacyWorkspace 仅保留向下兼容：允许存量配置中的 workspace.dsn 回退到 analyticsDb.dsn，并静默忽略已下线的 allowSharedHmac。
+type LegacyWorkspace struct {
+	AllowSharedHMAC any    `yaml:"allowSharedHmac"`
 	DSN             string `yaml:"dsn"`
-}
-
-type AI struct {
-	Enabled   bool   `yaml:"enabled"`
-	BaseURL   string `yaml:"baseUrl"`
-	APIKey    string `yaml:"apiKey"`
-	Model     string `yaml:"model"`
-	Timeout   string `yaml:"timeout"`
-	MaxSteps  int    `yaml:"maxSteps"`
-	MaxTokens int    `yaml:"maxTokens"`
 }
 
 type MCP struct {
@@ -97,10 +87,10 @@ type Config struct {
 	ClickHouse  ClickHouse     `yaml:"clickhouse"`
 	NATS        NATS           `yaml:"nats"`
 	OrderSync   OrderSync      `yaml:"orderSync"`
-	Auth        Auth           `yaml:"auth"`
-	Workspace   Workspace      `yaml:"workspace"`
-	AI          AI             `yaml:"ai"`
-	MCP         MCP            `yaml:"mcp"`
+	Auth        Auth            `yaml:"auth"`
+	Workspace   LegacyWorkspace `yaml:"workspace"`
+	DeprecatedAI any            `yaml:"ai"`
+	MCP         MCP             `yaml:"mcp"`
 	Monitor     Monitor        `yaml:"monitor"`
 	Log         logging.Config `yaml:"log"`
 }
@@ -167,12 +157,6 @@ func Load(path string) (Config, error) {
 			ReconcileLookback: "24h",
 		},
 		Auth: Auth{Mode: "hmac", SSO: defaultSSO()},
-		AI: AI{
-			Enabled:   false,
-			Timeout:   "60s",
-			MaxSteps:  6,
-			MaxTokens: 4096,
-		},
 		MCP: MCP{
 			Enabled: true,
 		},
@@ -197,9 +181,6 @@ func Load(path string) (Config, error) {
 	bootstrap.OverrideString("ANALYTICS_WORKSPACE_MYSQL_DSN", &cfg.Workspace.DSN)
 	bootstrap.OverrideString("ANALYTICS_CLICKHOUSE_DSN", &cfg.ClickHouse.DSN)
 	bootstrap.OverrideString("ANALYTICS_CLICKHOUSE_RO_DSN", &cfg.ClickHouse.ReadOnlyDSN)
-	bootstrap.OverrideString("ANALYTICS_AI_BASE_URL", &cfg.AI.BaseURL)
-	bootstrap.OverrideString("ANALYTICS_AI_API_KEY", &cfg.AI.APIKey)
-	bootstrap.OverrideString("ANALYTICS_AI_MODEL", &cfg.AI.Model)
 	bootstrap.OverrideString("ANALYTICS_NATS_URL", &cfg.NATS.URL)
 	bootstrap.OverrideString("ADMIN_AUTH_SECRET", &cfg.Auth.AdminSecret)
 	bootstrap.OverrideString("ANALYTICS_AUTH_MODE", &cfg.Auth.Mode)
@@ -221,20 +202,6 @@ func Load(path string) (Config, error) {
 			return Config{}, errors.New("ANALYTICS_ORDER_SYNC_ENABLED 配置不合法")
 		}
 		cfg.OrderSync.Enabled = parsed
-	}
-	if v, ok := os.LookupEnv("ANALYTICS_WORKSPACE_ALLOW_SHARED_HMAC"); ok {
-		parsed, err := strconv.ParseBool(v)
-		if err != nil {
-			return Config{}, errors.New("ANALYTICS_WORKSPACE_ALLOW_SHARED_HMAC 配置不合法")
-		}
-		cfg.Workspace.AllowSharedHMAC = parsed
-	}
-	if v, ok := os.LookupEnv("ANALYTICS_AI_ENABLED"); ok {
-		parsed, err := strconv.ParseBool(v)
-		if err != nil {
-			return Config{}, errors.New("ANALYTICS_AI_ENABLED 配置不合法")
-		}
-		cfg.AI.Enabled = parsed
 	}
 	if v, ok := os.LookupEnv("ANALYTICS_MCP_ENABLED"); ok {
 		parsed, err := strconv.ParseBool(v)
@@ -285,9 +252,6 @@ func (c Config) Validate() error {
 		return err
 	}
 	if err := validateOrderSync(c.OrderSync); err != nil {
-		return err
-	}
-	if err := validateAI(c.AI); err != nil {
 		return err
 	}
 	if err := validateMonitor(c.Monitor); err != nil {
@@ -352,30 +316,6 @@ func validateOrderSync(o OrderSync) error {
 		if d, err := time.ParseDuration(raw); err != nil || d <= 0 {
 			return fmt.Errorf("orderSync.%s 必须为正时长", name)
 		}
-	}
-	return nil
-}
-
-func validateAI(a AI) error {
-	if !a.Enabled {
-		if a.Timeout != "" {
-			if d, err := time.ParseDuration(a.Timeout); err != nil || d <= 0 {
-				return errors.New("ai.timeout 必须为正时长")
-			}
-		}
-		return nil
-	}
-	if d, err := time.ParseDuration(a.Timeout); err != nil || d <= 0 {
-		return errors.New("ai.timeout 必须为正时长")
-	}
-	if a.MaxSteps < 1 || a.MaxSteps > 20 {
-		return errors.New("ai.maxSteps 必须在 1 到 20 之间")
-	}
-	if a.MaxTokens < 256 || a.MaxTokens > 32768 {
-		return errors.New("ai.maxTokens 必须在 256 到 32768 之间")
-	}
-	if strings.TrimSpace(a.BaseURL) == "" || strings.TrimSpace(a.Model) == "" {
-		return errors.New("启用 AI 时必须配置 ai.baseUrl 和 ai.model")
 	}
 	return nil
 }
