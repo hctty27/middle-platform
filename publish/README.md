@@ -1,18 +1,12 @@
 # 本地打包与安全滚动发布
 
-默认在 Windows/PowerShell 上只构建四个 Linux ELF 后端服务（config-center、sdk-admin、sdk-core、sdk-service），经 SSH/SCP 上传到 Linux 服务器；默认包不包含 config-center-access、Vue 前端或 SQL。需要一次发布四个后端和 Vue 管理端时，使用 `-IncludeAdmin` 将前端静态资源一并放入同一个全量包。生产目录统一为 `/data/middle-platform`。数据库 SQL 仅在显式单服务打包时分发，不会自动执行。
+默认在 Windows/PowerShell 上只构建四个 Linux ELF 后端服务（config-center、sdk-admin、sdk-core、sdk-service），经 SSH/SCP 上传到 Linux 服务器；默认包不包含 Vue 前端或 SQL。需要一次发布四个后端和 Vue 管理端时，使用 `-IncludeAdmin` 将前端静态资源一并放入同一个全量包。生产目录统一为 `/data/middle-platform`。数据库 SQL 仅在显式单服务打包时分发，不会自动执行。
 
 ## 生产实例拓扑
 
 固定的 2/2/4/1 实例及健康检查端口由发布脚本定义，无需在 `publish.config.json` 中重复配置。实际文件请从 `publish.config.example.json` 复制，再填写 SSH 主机、端口和用户。文件已加入 `.gitignore`，不要提交账号或密码。
 
-如果还需要自动重启不属于 2/2/4/1 Nginx upstream 的 `config-center-access`，可额外加入：
-
-```json
-"services": { "config-center-access": 8291 }
-```
-
-旧配置中的固定实例条目仍受支持，但名称和端口必须与脚本一致。仅显式选择 `-Service config-center-access` 时才重启它，默认 `all` 不会打包或重启接入端。
+旧配置中的固定实例条目仍受支持，但名称和端口必须与脚本一致。
 
 ## 首次部署前必须完成
 
@@ -22,7 +16,7 @@
 4. 为 SSH 部署用户配置受限免密 sudo：仅允许实际路径下的 `nginx -t`、`nginx -T`、`systemctl reload nginx`。发布脚本使用 `sudo -n`，不会交互式提权。
 5. 确认 8 个 Supervisor program 均存在，Supervisor 以 root 运行并加载三个 `[group:...]` 分组；进程名需使用 `group:program` 形式。每个实例设置 `GOMEMLIMIT=128MiB`（Go Runtime 软限制，不是 RSS 硬上限）。SSH 发布用户可以通过 Supervisor control socket 执行 `supervisorctl status/restart`，配置文件、DSN、密钥和日志目录已就绪。
 
-项目提供 Nginx、Supervisor 和 Monit 的配置模板及滚动发布控制逻辑，不提供系统服务安装脚本。整个 `ops/` 与 `run/` 均不进入发布包，管理员手动复制、独立维护。首次滚动发布前必须手动部署 `/data/middle-platform/ops/nginx/upstream-control.sh` 并赋予 0755 执行权限；不存在、不可执行或为符号链接时，涉及 Nginx 的滚动发布在替换应用文件前失败。只更新文件（`-SkipRestart`）、只发布管理端或单独重启不经过 Nginx 的 config-center-access 不要求该脚本。
+项目提供 Nginx、Supervisor 和 Monit 的配置模板及滚动发布控制逻辑，不提供系统服务安装脚本。整个 `ops/` 与 `run/` 均不进入发布包，管理员手动复制、独立维护。首次滚动发布前必须手动部署 `/data/middle-platform/ops/nginx/upstream-control.sh` 并赋予 0755 执行权限；不存在、不可执行或为符号链接时，涉及 Nginx 的滚动发布在替换应用文件前失败。只更新文件（`-SkipRestart`）或只发布管理端不要求该脚本。
 
 从当前 2/4/10 缩容到 2/2/4/1 时，先备份 Supervisor 与 Nginx upstream 运行文件并安排维护窗口。修改 Supervisor `[group:...]` 的 `programs` 清单后执行 `reread/update` 可能重启受影响的整组服务；务必完成配置迁移并核验所有 9 个实例 Ready 后，再执行正常的逐实例滚动发布。
 
@@ -88,7 +82,7 @@ Copy-Item .\publish\rolling.config.example.json .\publish\rolling.config.json
 .\publish\publish.ps1 -Version v1.0.4 -SkipRestart
 ```
 
-`-Service` 支持 `all`（默认，仅四个后端二进制）、`config-center`、`sdk-core`、`sdk-service`、`sdk-admin`、可选的 `config-center-access` 和 `admin`。默认及单独发布后端服务时均不构建 Vue；`admin` 只构建 Vue 前端，`sdk-admin` 只构建 SDK 管理 Go 服务。`-IncludeAdmin` 仅与 `-Service all` 配合使用，会在四个后端二进制之外构建并打入 `admin/` 静态资源；不会包含 `config-center-access` 或 SQL。完整发布时四个后端照常滚动更新，前端静态资源直接更新，不需要重启 Go 服务；服务器现有 `admin/config.js` 会保留。`-IncludeAdmin` 不能与 `-SkipFrontend` 或 `-SkipBuild` 同时使用。兼容 `-SkipFrontend`、`-Arch amd64|arm64`、`-Fast`、`-SkipBuild`、`-SkipRestart` 和覆盖服务器参数。
+`-Service` 支持 `all`（默认，仅四个后端二进制）、`config-center`、`sdk-core`、`sdk-service`、`sdk-admin` 和 `admin`。默认及单独发布后端服务时均不构建 Vue；`admin` 只构建 Vue 前端，`sdk-admin` 只构建 SDK 管理 Go 服务。`-IncludeAdmin` 仅与 `-Service all` 配合使用，会在四个后端二进制之外构建并打入 `admin/` 静态资源；不会包含 SQL。完整发布时四个后端照常滚动更新，前端静态资源直接更新，不需要重启 Go 服务；服务器现有 `admin/config.js` 会保留。`-IncludeAdmin` 不能与 `-SkipFrontend` 或 `-SkipBuild` 同时使用。兼容 `-SkipFrontend`、`-Arch amd64|arm64`、`-Fast`、`-SkipBuild`、`-SkipRestart` 和覆盖服务器参数。
 
 ## 手动上传发布包后在 Linux 滚动更新
 
@@ -128,7 +122,7 @@ bash /data/middle-platform/publish/deploy-local.sh \
   --skip-restart
 ```
 
-支持 `--service all|config-center|config-center-access|sdk-core|sdk-service|sdk-admin|admin`，默认 `all`；支持 `--root /absolute/path` 自定义部署根目录，默认 `/data/middle-platform`。`admin` 为静态前端资源，不重启进程。**选择单服务时必须上传通过 `package.ps1 -Service <服务名>` 构建的单服务包**；将全量包配合单服务选择器发布会在修改文件前被拒绝。默认 `all` 重启 2/2/4/1 标准实例，不包含可选的 `config-center-access`，后者需单独打包发布。
+支持 `--service all|config-center|sdk-core|sdk-service|sdk-admin|admin`，默认 `all`；支持 `--root /absolute/path` 自定义部署根目录，默认 `/data/middle-platform`。`admin` 为静态前端资源，不重启进程。**选择单服务时必须上传通过 `package.ps1 -Service <服务名>` 构建的单服务包**；将全量包配合单服务选择器发布会在修改文件前被拒绝。默认 `all` 重启 2/2/4/1 标准实例。
 
 新入口要求归档为绝对路径、普通文件、非符号链接，复制到独立的私有 `.publish-<随机值>` 临时目录后计算 SHA-256，由原有发布脚本再次核验并加锁。失败时停止后续更新、清理临时目录，**上传到 `uploads/` 的原包保留**；原流程不提供自动回滚、不执行 SQL、不覆盖生产 YAML。需要更新部署逻辑时，重新复制仓库中匹配版本的两个脚本到服务器，确保入口与发布核心一致。多机器仍应逐台执行并观察健康状态；此命令只控制每台服务器内部的 Nginx/进程，不会摘除腾讯云 CLB 的整机流量。
 
@@ -154,7 +148,7 @@ Nginx Open Source 使用被动健康检查：`max_fails=1 fail_timeout=10s`。�
 
 ## CI 与自测
 
-`.github/workflows/package.yml` 会验证 Linux/Windows 默认发布归档（只包含四个指定的 Linux ELF 二进制），并在 Linux/Windows 上验证 `-IncludeAdmin` 组合包（四个后端 + Vue 静态资源，且不含 config-center-access/SQL）；同时检查 Shell 语法、Monit、Nginx upstream 脚本和无实际 SSH 的发布冒烟测试：
+`.github/workflows/package.yml` 会验证 Linux/Windows 默认发布归档（只包含四个指定的 Linux ELF 二进制），并在 Linux/Windows 上验证 `-IncludeAdmin` 组合包（四个后端 + Vue 静态资源，且不含 SQL）；同时检查 Shell 语法、Monit、Nginx upstream 脚本和无实际 SSH 的发布冒烟测试：
 
 ```bash
 python -I scripts/ci_publish_smoke.py

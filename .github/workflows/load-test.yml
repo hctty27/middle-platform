@@ -103,7 +103,6 @@ jobs:
       - name: Validate scripts
         run: |
           bash -n tests/load/setup.sh
-          bash -n tests/load/setup-access.sh
           bash -n tests/load/run.sh
           python3 -m py_compile tests/load/endpoint-qps.py tests/load/test_endpoint_qps.py tests/load/topology.py tests/load/report.py tests/load/db_report.py tests/load/process_monitor.py tests/load/capacity.py tests/load/traffic.py tests/load/multi_seed.py
           python3 -m unittest discover -s tests/load -p 'test_*.py'
@@ -157,9 +156,6 @@ jobs:
           mysql -uroot -proot -e "ALTER USER 'root'@'localhost' IDENTIFIED BY 'runner-load-only';"
       - name: Start isolated application stack
         run: bash tests/load/setup.sh
-      - name: Start optional config-center-access replica
-        if: matrix.profile == 'api-coverage' || matrix.profile == 'endpoint-qps'
-        run: bash tests/load/setup-access.sh
       - name: Validate every registered HTTP API route
         if: matrix.profile == 'api-coverage'
         run: k6 run --summary-export "$LOAD_DIR/results/api-coverage.json" tests/load/api-coverage.js

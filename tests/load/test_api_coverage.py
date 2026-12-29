@@ -6,7 +6,6 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 ROUTERS = (
     "config-center/internal/api/router.go",
-    "config-center-access/internal/api/router.go",
     "sdk-core/internal/api/router.go",
     "sdk-core/internal/api/order.go",
     "sdk-admin/internal/api/admin_channel.go",
@@ -40,7 +39,6 @@ class TestAPICoverage(unittest.TestCase):
     def test_no_external_target_in_full_api_suite(self):
         code = (ROOT / "tests/load/api-coverage.js").read_text(encoding="utf-8")
         self.assertIn("http://127.0.0.1:8280", code)
-        self.assertIn("http://127.0.0.1:8081", code)
         self.assertNotIn("https://", code)
         self.assertNotIn("mp.skybluek.com", code)
 

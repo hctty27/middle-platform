@@ -348,26 +348,5 @@
     "group": "write",
     "mode": "reject",
     "expected": 409
-  },
-  {
-    "id": "access-webhook",
-    "route": "POST /internal/config/callback",
-    "group": "write",
-    "mode": "steady",
-    "expected": 202
-  },
-  {
-    "id": "access-revision",
-    "route": "GET /api/access/revision",
-    "group": "read",
-    "mode": "steady",
-    "expected": 200
-  },
-  {
-    "id": "access-nodes",
-    "route": "GET /api/access/nodes",
-    "group": "read",
-    "mode": "steady",
-    "expected": 200
   }
 ]

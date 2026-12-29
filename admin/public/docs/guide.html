@@ -53,7 +53,7 @@ blockquote{margin:18px 0;padding:13px 17px;background:var(--subtle);border-left:
 <div class="shell">
   <aside class="sidebar" id="sidebar" aria-label="文档目录"><input class="search" id="search" type="search" placeholder="搜索章节与内容..." aria-label="搜索章节与内容"><nav id="toc" aria-label="章节导航"><div class="toc-group" data-group="architecture"><div class="toc-title">系统架构</div><a class="toc-link" data-cat="architecture" href="#architecture-1">服务与数据流</a><a class="toc-link" data-cat="architecture" href="#architecture-2">配置数据模型</a><a class="toc-link" data-cat="architecture" href="#architecture-3">节点变更与同步一致性</a><a class="toc-link" data-cat="architecture" href="#architecture-4">边界与演进原则</a><a class="toc-link" data-cat="architecture" href="#architecture-5">SDK 业务与密钥边界</a><a class="toc-link" data-cat="architecture" href="#architecture-6">SDK Core 与 SDK Service 职责</a><a class="toc-link" data-cat="architecture" href="#architecture-7">统一 SDK 节点配置</a><a class="toc-link" data-cat="architecture" href="#architecture-8">内部路由与健康检查</a></div>
 <div class="toc-group" data-group="database"><div class="toc-title">数据库</div><a class="toc-link" data-cat="database" href="#database-1">核心约定</a><a class="toc-link" data-cat="database" href="#database-2">SQL 目录与增量编号</a><a class="toc-link" data-cat="database" href="#database-3">本地 MySQL 示例</a><a class="toc-link" data-cat="database" href="#database-4">权威库的业务表</a><a class="toc-link" data-cat="database" href="#database-5">SDK 功能配置与数据安全</a><a class="toc-link" data-cat="database" href="#database-6">SDK 配置拆分上线顺序</a></div>
-<div class="toc-group" data-group="development"><div class="toc-title">开发指南</div><a class="toc-link" data-cat="development" href="#development-1">环境</a><a class="toc-link" data-cat="development" href="#development-2">1. 权威配置中心</a><a class="toc-link" data-cat="development" href="#development-3">2. 接入端（可选）</a><a class="toc-link" data-cat="development" href="#development-4">3. SDK Core</a><a class="toc-link" data-cat="development" href="#development-5">4. SDK Service（平台查询与游戏消息转发）</a><a class="toc-link" data-cat="development" href="#development-6">5. Vue 管理端</a><a class="toc-link" data-cat="development" href="#development-7">6. 检查与排障</a><a class="toc-link" data-cat="development" href="#development-8">7. 测试与 CI</a></div>
+<div class="toc-group" data-group="development"><div class="toc-title">开发指南</div><a class="toc-link" data-cat="development" href="#development-1">环境</a><a class="toc-link" data-cat="development" href="#development-2">1. 权威配置中心</a><a class="toc-link" data-cat="development" href="#development-4">2. SDK Core</a><a class="toc-link" data-cat="development" href="#development-5">3. SDK Service（平台查询与游戏消息转发）</a><a class="toc-link" data-cat="development" href="#development-6">4. Vue 管理端</a><a class="toc-link" data-cat="development" href="#development-7">5. 检查与排障</a><a class="toc-link" data-cat="development" href="#development-8">6. 测试与 CI</a></div>
 <div class="toc-group" data-group="production"><div class="toc-title">生产运维</div><a class="toc-link" data-cat="production" href="#production-1">1. 部署目录与端口</a><a class="toc-link" data-cat="production" href="#production-2">2. 打包上传与首次安装</a><a class="toc-link" data-cat="production" href="#production-3">3. 手动 SQL 先于启动</a><a class="toc-link" data-cat="production" href="#production-4">4. Supervisor 管理服务</a><a class="toc-link" data-cat="production" href="#production-5">5. Nginx 网关与访问边界</a><a class="toc-link" data-cat="production" href="#production-6">6. 直接发布与失败排查</a><a class="toc-link" data-cat="production" href="#production-7">7. 日志、停服与排障</a><a class="toc-link" data-cat="production" href="#production-capacity">SDK 并发保护、缓存与灰度</a><a class="toc-link" data-cat="production" href="#production-8">上线发布前检查</a><a class="toc-link" data-cat="production" href="#production-9">8. 事件上报迁移发布顺序（重要）</a><a class="toc-link" data-cat="production" href="#production-10">SDK 管理接口的 Nginx 隔离</a><a class="toc-link" data-cat="production" href="#production-11">内部 UTC 与秒级时间升级</a><a class="toc-link" data-cat="production" href="#production-12">故障恢复与健康检查</a><a class="toc-link" data-cat="production" href="#production-13">2/4/4 Nginx 安全滚动更新</a></div></nav><p class="empty" id="empty" hidden>没有匹配的章节</p></aside>
   <div class="content"><div class="inner"><article class="doc-pane" id="architecture" data-pane="architecture" aria-labelledby="tab-architecture" ><div class="eyebrow">DEVELOPER GUIDE / ARCHITECTURE</div><p class="pane-subtitle">服务职责、数据流、配置同步与安全边界</p><h1>研发中台架构（当前实现）</h1>
 <p>本文仅描述当前系统结构；具体表结构见 <a href="#database">数据库文档</a>，接口与签名规范见 <a href="index.html">统一接口文档</a>。</p>
@@ -62,10 +62,7 @@ blockquote{margin:18px 0;padding:13px 17px;background:var(--subtle);border-left:
                              │                         ↑
                     节点变更写入 revision              │ 只读 JOIN
                              │                         │
-                             └──签名 Webhook──&gt; config-center-access
-                                                   │          │
-                                            HTTP 拉取节点     本地 MySQL
-                                            快照/增量日志     （config_access）
+                             └──签名 Webhook──&gt; 外部订阅方（可选）
 
 游戏/客户端 ──SDK 配置、订单─────────&gt; sdk-core ───&gt; 权威 MySQL
 平台 ──支付回调──────────────────────&gt; sdk-core ───&gt; 游戏发货通知
@@ -74,7 +71,6 @@ blockquote{margin:18px 0;padding:13px 17px;background:var(--subtle);border-left:
                                                └──────────────&gt; 权威 MySQL（只读）</code></pre></div>
 <ul>
 <li><code>config-center</code>：管理基础节点与订阅者，并提供同步版本、变更记录、快照查询。</li>
-<li><code>config-center-access</code>：可选独立接入服务，缓存三级节点，不存储渠道应用，也不向权威库写入。</li>
 <li><code>sdk-core</code>：公开 SDK 配置查询、订单登记、支付回调与异步发货 Worker。</li>
 <li><code>sdk-admin</code>：独立管理 SDK 节点配置、渠道包、服务开关和订单查询、补偿调度。</li>
 <li><code>sdk-service</code>：处理平台发起的角色/区服查询、封解禁和激励视频奖励，以及游戏发起的用户核验、事件上报和订阅消息；游戏侧调用支持默认和定制适配器，业务数据不在此服务落库。</li>
@@ -131,21 +127,20 @@ blockquote{margin:18px 0;padding:13px 17px;background:var(--subtle);border-left:
 <ul>
 <li>业务接口、管理接口、请求字段与签名规则统一维护于 <a href="index.html">接口文档</a>；本文件不重复完整 HTTP 契约。</li>
 <li>配置中心的节点读取与同步内部入口包括 <code>GET /api/config/nodes/{id}</code>、<code>POST /api/config/nodes/batch-get</code>、<code>GET /api/config/sync/revision</code>、<code>GET /api/config/sync/changes</code>、<code>GET /api/config/sync/snapshot</code>。</li>
-<li>接入端提供 <code>GET /api/access/nodes</code>、<code>GET /api/access/revision</code> 本地只读接口，使用本接入端对应的 <code>config_subscriber.signing_secret</code> 执行 HMAC-SHA256；通过 <code>POST /internal/config/callback</code> 接受同一订阅密钥签名的 Webhook 后异步同步。所有请求均携带并签署 <code>X-Subscriber-Code</code>。</li>
 <li>各 Go 服务提供 <code>GET /health/live</code>（进程存活）和 <code>GET /health/ready</code>（依赖就绪）；本地验证方式见 <a href="#development">开发指南</a>，生产探针见 <a href="#production">运维指南</a>。</li>
 </ul></article>
 <article class="doc-pane" id="database" data-pane="database" aria-labelledby="tab-database" hidden><div class="eyebrow">DEVELOPER GUIDE / DATABASE</div><p class="pane-subtitle">数据模型、全量 SQL、增量升级与迁移</p><h1>数据库结构与手动 SQL</h1>
 <h2 id="database-1">核心约定</h2>
 <p><strong>所有建表和升级都由管理员人工执行 SQL。</strong> 四个 Go 服务不会在启动时执行 DDL；只校验实际表结构。SQL 随 Linux 发布包一起交付，也可从源码中获取：</p>
-<p>五个 Go 服务（<code>config-center</code>、<code>config-center-access</code>、<code>sdk-core</code>、<code>sdk-service</code>、<code>sdk-admin</code>）统一设置 DB 驱动 <code>ParseTime=true</code>、<code>Loc=UTC</code>，每条 MySQL 连接的会话 <code>time_zone='+00:00'</code>；各自连接池与连接、读写超时配置保持不变。所有业务时间列统一为 <code>DATETIME(0)</code>，SQL 当前时间使用 <code>UTC_TIMESTAMP()</code>。已有库分别执行 V0019（<code>config_center</code>）和 V0020（<code>config_access</code>）；迁移先截断历史小数秒，再降低字段精度，不四舍五入。V0016、V0017 是历史毫秒迁移，不再是最终精度。接口格式以<a href="index.html#s-intro">权威接口文档的内部时间约定</a>为准，发布与历史边界见<a href="#production-11">内部 UTC 与秒级时间升级</a>。</p>
-<div class="table-scroll"><table><thead><tr><th scope="col">场景</th><th scope="col">手工执行的 SQL</th></tr></thead><tbody><tr><td>新建空的 <code>config_center</code></td><td><code>sql/full/config_center.sql</code></td></tr><tr><td>新建空的 <code>config_access</code></td><td><code>sql/full/config_access.sql</code></td></tr><tr><td>已有库缺少订单表</td><td><code>sql/incremental/V0001__add_game_order.sql</code></td></tr><tr><td>已有库缺少 SDK 服务表</td><td><code>sql/incremental/V0002__add_sdk_services.sql</code></td></tr><tr><td>旧通用服务绑定表迁移（特定旧结构）</td><td><code>sql/incremental/V0003__migrate_sdk_service_channel.sql</code></td></tr><tr><td>历史脚本：旧版核验用户信息目录（新版本不要执行）</td><td><code>sql/incremental/V0004__add_sdk_user_check.sql</code></td></tr><tr><td>已有服务表缺少角色查询目录</td><td><code>sql/incremental/V0005__add_sdk_role_query.sql</code></td></tr><tr><td>已有服务表缺少区服查询目录</td><td><code>sql/incremental/V0006__add_sdk_server_query.sql</code></td></tr><tr><td>已有服务表缺少封禁与解禁目录</td><td><code>sql/incremental/V0007__add_sdk_role_control.sql</code></td></tr><tr><td>已有服务表缺少激励视频奖励目录</td><td><code>sql/incremental/V0046__add_sdk_ad_reward.sql</code>（升级 sdk-service 前执行）</td></tr><tr><td>已有服务表缺少订阅消息目录</td><td><code>sql/incremental/V0008__add_sdk_subscribe_message.sql</code></td></tr><tr><td>旧版本 SDK 专属配置迁移（需停服备份）</td><td><code>sql/incremental/V0009__migrate_sdk_node_config.sql</code></td></tr><tr><td>SDK 迁移验证完成后的旧字段清理</td><td><code>sql/incremental/V0010__cleanup_legacy_sdk_fields.sql</code></td></tr><tr><td>已有游戏节点缺少运营地区字段</td><td><code>sql/incremental/V0011__add_game_market_type.sql</code></td></tr><tr><td>将订阅者 Webhook 密钥升级为双向同步签名密钥</td><td><code>sql/incremental/V0012__rename_webhook_secret_to_signing_secret.sql</code></td></tr><tr><td>历史迁移：config_center 时间列收成毫秒（最终秒级精度由 V0019 统一）</td><td><code>sql/incremental/V0016__config_center_millisecond_timestamps.sql</code></td></tr><tr><td>历史迁移：config_access 时间列收成毫秒（最终秒级精度由 V0020 统一）</td><td><code>sql/incremental/V0017__config_access_millisecond_timestamps.sql</code></td></tr><tr><td>已有 config_access 缺少游戏运营地区</td><td><code>sql/incremental/V0018__add_config_access_game_market_type.sql</code></td></tr><tr><td>config_center 时间列统一为秒级</td><td><code>sql/incremental/V0019__config_center_second_timestamps.sql</code></td></tr><tr><td>config_access 时间列统一为秒级</td><td><code>sql/incremental/V0020__config_access_second_timestamps.sql</code></td></tr><tr><td>订单管理查询索引（已有 config_center 库）</td><td><code>sql/incremental/V0021__config_center_order_admin_indexes.sql</code></td></tr><tr><td>历史升级：已有 config_center 支持测试提审大区类型</td><td><code>sql/incremental/V0022__config_center_test_review_region_type.sql</code></td></tr><tr><td>历史升级：已有 config_access 副本支持测试提审大区类型</td><td><code>sql/incremental/V0023__config_access_test_review_region_type.sql</code></td></tr><tr><td>已有 config_center 合并提审到测试</td><td><code>sql/incremental/V0026__config_center_test_prod.sql</code></td></tr><tr><td>已有 config_access 副本合并提审到测试</td><td><code>sql/incremental/V0027__config_access_test_prod.sql</code></td></tr><tr><td>渠道包金额校验、订单实付金额及历史回填</td><td><code>sql/incremental/V0035__channel_amount_check.sql</code></td></tr><tr><td>待人工发货及禁止发货状态</td><td><code>sql/incremental/V0036__manual_payment_fulfillment.sql</code></td></tr><tr><td>新增角色升级标准事件 <code>role_level_up</code>（默认仅归档不转发，并为存量渠道包补齐归档配置）</td><td><code>sql/incremental/V0040__role_level_up_event.sql</code></td></tr><tr><td>订单身份字段规范化第一步（扩列 <code>role_id</code> / <code>original_server_id</code> / <code>current_server_id</code> 并回填，滚动升级新版服务前执行）</td><td><code>sql/incremental/V0041__game_order_identity_expand.sql</code></td></tr><tr><td>新增角色关卡通过标准事件 <code>role_stage_pass</code>（默认仅归档不转发，并为存量渠道包补齐归档配置）</td><td><code>sql/incremental/V0042__role_stage_pass_event.sql</code></td></tr><tr><td>订单身份字段规范化第二步（兜底回填并删除旧列 <code>user_id</code> / <code>area_id</code>，全部实例切换至新版后执行）</td><td><code>sql/incremental/V0043__game_order_identity_drop_legacy.sql</code></td></tr></tbody></table></div>
-<p>本次合并提审到测试前，备份权威库与副本库并检查测试/提审绑定及服务开关冲突。停止全部旧实例后执行 V0026；可选副本执行 V0027。DDL 会隐式提交，不允许直接混合滚动升级。新库只执行全量 SQL；迁移后校验同步快照和外部 review 兼容。详见仓库 ops/REVIEW-ENVIRONMENT-MIGRATION.md。</p>
+<p>四个 Go 服务（<code>config-center</code>、<code>sdk-core</code>、<code>sdk-service</code>、<code>sdk-admin</code>）统一设置 DB 驱动 <code>ParseTime=true</code>、<code>Loc=UTC</code>，每条 MySQL 连接的会话 <code>time_zone='+00:00'</code>；各自连接池与连接、读写超时配置保持不变。所有业务时间列统一为 <code>DATETIME(0)</code>，SQL 当前时间使用 <code>UTC_TIMESTAMP()</code>。已有库执行 V0019（<code>config_center</code>）；迁移先截断历史小数秒，再降低字段精度，不四舍五入。V0016 是历史毫秒迁移，不再是最终精度。接口格式以<a href="index.html#s-intro">权威接口文档的内部时间约定</a>为准，发布与历史边界见<a href="#production-11">内部 UTC 与秒级时间升级</a>。</p>
+<div class="table-scroll"><table><thead><tr><th scope="col">场景</th><th scope="col">手工执行的 SQL</th></tr></thead><tbody><tr><td>新建空的 <code>config_center</code></td><td><code>sql/full/config_center.sql</code></td></tr><tr><td>已有库缺少订单表</td><td><code>sql/incremental/V0001__add_game_order.sql</code></td></tr><tr><td>已有库缺少 SDK 服务表</td><td><code>sql/incremental/V0002__add_sdk_services.sql</code></td></tr><tr><td>旧通用服务绑定表迁移（特定旧结构）</td><td><code>sql/incremental/V0003__migrate_sdk_service_channel.sql</code></td></tr><tr><td>历史脚本：旧版核验用户信息目录（新版本不要执行）</td><td><code>sql/incremental/V0004__add_sdk_user_check.sql</code></td></tr><tr><td>已有服务表缺少角色查询目录</td><td><code>sql/incremental/V0005__add_sdk_role_query.sql</code></td></tr><tr><td>已有服务表缺少区服查询目录</td><td><code>sql/incremental/V0006__add_sdk_server_query.sql</code></td></tr><tr><td>已有服务表缺少封禁与解禁目录</td><td><code>sql/incremental/V0007__add_sdk_role_control.sql</code></td></tr><tr><td>已有服务表缺少激励视频奖励目录</td><td><code>sql/incremental/V0046__add_sdk_ad_reward.sql</code>（升级 sdk-service 前执行）</td></tr><tr><td>已有服务表缺少订阅消息目录</td><td><code>sql/incremental/V0008__add_sdk_subscribe_message.sql</code></td></tr><tr><td>旧版本 SDK 专属配置迁移（需停服备份）</td><td><code>sql/incremental/V0009__migrate_sdk_node_config.sql</code></td></tr><tr><td>SDK 迁移验证完成后的旧字段清理</td><td><code>sql/incremental/V0010__cleanup_legacy_sdk_fields.sql</code></td></tr><tr><td>已有游戏节点缺少运营地区字段</td><td><code>sql/incremental/V0011__add_game_market_type.sql</code></td></tr><tr><td>将订阅者 Webhook 密钥升级为双向同步签名密钥</td><td><code>sql/incremental/V0012__rename_webhook_secret_to_signing_secret.sql</code></td></tr><tr><td>历史迁移：config_center 时间列收成毫秒（最终秒级精度由 V0019 统一）</td><td><code>sql/incremental/V0016__config_center_millisecond_timestamps.sql</code></td></tr><tr><td>config_center 时间列统一为秒级</td><td><code>sql/incremental/V0019__config_center_second_timestamps.sql</code></td></tr><tr><td>订单管理查询索引（已有 config_center 库）</td><td><code>sql/incremental/V0021__config_center_order_admin_indexes.sql</code></td></tr><tr><td>历史升级：已有 config_center 支持测试提审大区类型</td><td><code>sql/incremental/V0022__config_center_test_review_region_type.sql</code></td></tr><tr><td>已有 config_center 合并提审到测试</td><td><code>sql/incremental/V0026__config_center_test_prod.sql</code></td></tr><tr><td>渠道包金额校验、订单实付金额及历史回填</td><td><code>sql/incremental/V0035__channel_amount_check.sql</code></td></tr><tr><td>待人工发货及禁止发货状态</td><td><code>sql/incremental/V0036__manual_payment_fulfillment.sql</code></td></tr><tr><td>新增角色升级标准事件 <code>role_level_up</code>（默认仅归档不转发，并为存量渠道包补齐归档配置）</td><td><code>sql/incremental/V0040__role_level_up_event.sql</code></td></tr><tr><td>订单身份字段规范化第一步（扩列 <code>role_id</code> / <code>original_server_id</code> / <code>current_server_id</code> 并回填，滚动升级新版服务前执行）</td><td><code>sql/incremental/V0041__game_order_identity_expand.sql</code></td></tr><tr><td>新增角色关卡通过标准事件 <code>role_stage_pass</code>（默认仅归档不转发，并为存量渠道包补齐归档配置）</td><td><code>sql/incremental/V0042__role_stage_pass_event.sql</code></td></tr><tr><td>订单身份字段规范化第二步（兜底回填并删除旧列 <code>user_id</code> / <code>area_id</code>，全部实例切换至新版后执行）</td><td><code>sql/incremental/V0043__game_order_identity_drop_legacy.sql</code></td></tr></tbody></table></div>
+<p>本次合并提审到测试前，备份权威库并检查测试/提审绑定及服务开关冲突。停止全部旧实例后执行 V0026。DDL 会隐式提交，不允许直接混合滚动升级。新库只执行全量 SQL；迁移后校验同步快照和外部 review 兼容。详见仓库 ops/REVIEW-ENVIRONMENT-MIGRATION.md。</p>
 <p>订单管理索引仅在确认缺失时于低峰手工执行 V0021；上线前用 EXPLAIN ANALYZE 与混合负载评估写入成本。管理查询每实例最多 2 个在途，预算 3 秒，统计缓存 60 秒；统计超时不影响业务接口。不得对已有配置数据的库再次执行 <code>db/full/</code> 中的全量 SQL。执行前备份，确认 MySQL 8.0+、目标库名称、当前表结构及 SQL 内容。初始化 SQL 不包含 <code>DROP TABLE</code>。已有库应先核对当前表定义、备份及 SQL 内容，切勿在结构不明的库上盲目执行初始化或增量 SQL。</p>
 <p>支付功能升级时，先备份 config_center，确认 V0035 是否已执行；未执行则先执行 V0035，再执行最终版 V0036。先完成迁移再更新 SDK Core、SDK Admin 与 admin 管理页。避免旧版 Core 与新版混合处理人工状态；确认旧实例退出后再开放人工操作。</p>
 <h2 id="database-2">SQL 目录与增量编号</h2>
 <ul>
-<li>根目录 <code>db/full/</code>：<code>config_center.sql</code> 与 <code>config_access.sql</code> 是<strong>当前完整结构快照</strong>，仅用于新建对应空库，不包含生产业务数据。</li>
-<li>根目录 <code>db/incremental/</code>：文件命名为 <code>V0001__description.sql</code>，序号全局连续递增，现有脚本编号至 <strong>V0023</strong>；下一份增量是 <strong>V0024</strong>。跨数据库时在文件名中注明 <code>config_center</code> 或 <code>config_access</code>。</li>
+<li>根目录 <code>db/full/</code>：<code>config_center.sql</code> 与 <code>ops_analytics.sql</code> 是<strong>当前完整结构快照</strong>，仅用于新建对应空库，不包含生产业务数据。</li>
+<li>根目录 <code>db/incremental/</code>：文件命名为 <code>V0001__description.sql</code>，序号全局连续递增。</li>
 <li><strong>新增数据库变更时，创建新编号的增量 SQL，并同步更新对应的全量 SQL</strong>，以及本文和 CI、发布相关检查。已经发布的增量 SQL 不允许修改、删除或重新编号。</li>
 <li>新增增量 SQL 头部注明目标数据库、适用旧结构与前置条件；所有 SQL 仍由管理员手工检查并执行。</li>
 <li><strong>注意：V0001～V0014 是不同历史版本、不同场景的 SQL 归档编号，并非可全部连续执行的升级链。</strong> 例如 <code>V0003</code> 只适用于仍有旧 <code>sdk_service_binding</code> / <code>scope_type</code> 的库，<code>V0009</code> 仅适用于旧渠道表结构。已升级的库不得重跑。</li>
@@ -154,12 +149,9 @@ blockquote{margin:18px 0;padding:13px 17px;background:var(--subtle);border-left:
 <p>源码目录 <code>db/full/</code>、<code>db/incremental/</code> 在发布包中分别对应 <code>sql/full/</code>、<code>sql/incremental/</code>。手动部署只使用这两处 SQL。</p>
 <h2 id="database-3">本地 MySQL 示例</h2>
 <div class="code-card"><div class="code-header"><span>sql</span><button class="copy-btn" type="button" aria-label="复制代码">复制</button></div><pre><code class="language-sql">CREATE DATABASE IF NOT EXISTS config_center
-  CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
-CREATE DATABASE IF NOT EXISTS config_access
   CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;</code></pre></div>
 <p><strong>只对新建空库执行初始化：</strong></p>
-<div class="code-card"><div class="code-header"><span>bat</span><button class="copy-btn" type="button" aria-label="复制代码">复制</button></div><pre><code class="language-bat">mysql -u root -p config_center &lt; db/full/config_center.sql
-mysql -u root -p config_access &lt; db/full/config_access.sql</code></pre></div>
+<div class="code-card"><div class="code-header"><span>bat</span><button class="copy-btn" type="button" aria-label="复制代码">复制</button></div><pre><code class="language-bat">mysql -u root -p config_center &lt; db/full/config_center.sql</code></pre></div>
 <p>上面两行采用 shell 输入重定向，适用于 CMD/bash；PowerShell 可直接在 Navicat、DataGrip 等数据库工具中执行 SQL，或从 CMD 调用。</p>
 <p><strong>已有 config_center 库且缺少订单表时，只执行：</strong></p>
 <div class="code-card"><div class="code-header"><span>sql</span><button class="copy-btn" type="button" aria-label="复制代码">复制</button></div><pre><code class="language-sql">-- 先核对订单表是否已存在
@@ -191,7 +183,6 @@ SELECT COUNT(*) FROM config_center.config_node;</code></pre></div>
 </ul>
 <ul>
 <li>MySQL DDL 会隐式提交，失败时不能假定事务回滚。应检查实际执行到哪一条 SQL，再制定恢复步骤。</li>
-<li>接入端副本 <code>config_access</code> 独立于权威库，只保存三级节点及同步游标。首次全量拉取由接入服务在表结构就绪后完成，不再自动建表。</li>
 <li>生产环境继续控制 <code>/api/config/**</code> 的访问权限，保护 <code>gameSecret</code> 和其他原始配置密钥。</li>
 </ul>
 <h2 id="database-6">SDK 配置拆分上线顺序</h2>
@@ -208,13 +199,10 @@ SELECT COUNT(*) FROM config_center.config_node;</code></pre></div>
 <h2 id="development-1">环境</h2>
 <ul>
 <li>Go 1.27.3、MySQL 8.0+；运行 Vue 管理端另需 Node.js 22 / npm。</li>
-<li>本地默认端口：<code>config-center:8080</code>、<code>config-center-access:8081</code>、<code>sdk-core:8082</code>、<code>sdk-service:8221</code>。</li>
-<li>权威数据库和接入副本必须分开：<code>config_center</code> 与 <code>config_access</code>。</li>
+<li>本地默认端口：<code>config-center:8080</code>、<code>sdk-core:8082</code>、<code>sdk-service:8221</code>、<code>sdk-admin:8231</code>。</li>
 </ul>
 <p>使用 MySQL 管理工具执行：</p>
 <div class="code-card"><div class="code-header"><span>sql</span><button class="copy-btn" type="button" aria-label="复制代码">复制</button></div><pre><code class="language-sql">CREATE DATABASE IF NOT EXISTS config_center
-  CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
-CREATE DATABASE IF NOT EXISTS config_access
   CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;</code></pre></div>
 <h2 id="development-2">1. 权威配置中心</h2>
 <p>打开第一个 PowerShell 终端：</p>
@@ -225,14 +213,8 @@ Copy-Item configs/config.yaml configs/config-dev.yaml</code></pre></div>
 <div class="code-card"><div class="code-header"><span>powershell</span><button class="copy-btn" type="button" aria-label="复制代码">复制</button></div><pre><code class="language-powershell"># 先在数据库工具中执行 db/full/config_center.sql（仅新库）
 go run ./cmd/config-center -config configs/config-dev.yaml</code></pre></div>
 <p>成功后检查 <code>http://127.0.0.1:8080/health/ready</code>。若提示数据库表或字段缺失，先核实 DSN、表结构以及 SQL 是否已手工执行；启动程序不会建表。</p>
-<h2 id="development-3">2. 接入端（可选）</h2>
-<p>新终端进入 <code>config-center-access</code>：</p>
-<div class="code-card"><div class="code-header"><span>powershell</span><button class="copy-btn" type="button" aria-label="复制代码">复制</button></div><pre><code class="language-powershell">cd config-center-access
-Copy-Item configs/config.yaml configs/config-dev.yaml
-# 修改 YAML 中 database.dsn / configCenter.url / subscriber.code / subscriber.secret
-go run ./cmd/config-center-access -config configs/config-dev.yaml</code></pre></div>
-<p><code>database.dsn</code> 指向 <code>config_access</code>，<code>configCenter.url</code> 通常是 <code>http://127.0.0.1:8080</code>。<code>subscriber.code</code> 与 <code>subscriber.secret</code> 必须与配置中心 <code>config_subscriber</code> 中同一条记录的 <code>code</code>、<code>signing_secret</code> 完全一致。这个接入端密钥同时用于主动拉取、本地只读查询和 Webhook；每个接入端必须使用唯一密钥，长度为 32–255 字节且不得包含首尾空格。环境变量 <code>CONFIG_SUBSCRIBER_CODE</code>、<code>CONFIG_SUBSCRIBER_SECRET</code> 可覆盖 YAML。轮换密钥必须同步更新配置中心订阅记录和接入端配置，再重启接入端；只更新一侧会导致主动拉取和 Webhook 验签失败。首次启动前须对空 <code>config_access</code> 执行 <code>db/full/config_access.sql</code>，随后服务会全量拉取节点，再执行增量同步；旧副本库参见 <a href="#database">数据库文档</a>。</p>
-<p>在运行中的配置中心注册订阅者时，使用配置中心的 <code>adminAuth.secret</code> 对管理请求签名；请求 Body 中的 <code>secret</code> 必须与接入端 <code>subscriber.secret</code> 一致，并保存在对应订阅记录的 <code>signing_secret</code> 字段。下面示例适用于 PowerShell 5.1+，签名和发送使用同一份 UTF-8 Body 字节。<code>Path</code> 必须与 Go 服务端收到的 <code>URL.EscapedPath()</code> 一致；非空 Query 必须先按 Go <code>url.Values.Encode()</code> 规范化。本例不带 Query：</p>
+<h2 id="development-3">2. 注册配置订阅者（可选）</h2>
+<p>若外部系统需要接收配置变更 Webhook 或调用配置同步接口，在运行中的配置中心注册订阅者时，使用配置中心的 <code>adminAuth.secret</code> 对管理请求签名；请求 Body 中的 <code>secret</code> 保存于对应订阅记录的 <code>signing_secret</code> 字段。下面示例适用于 PowerShell 5.1+，签名和发送使用同一份 UTF-8 Body 字节。<code>Path</code> 必须与 Go 服务端收到的 <code>URL.EscapedPath()</code> 一致；非空 Query 必须先按 Go <code>url.Values.Encode()</code> 规范化。本例不带 Query：</p>
 <div class="code-card"><div class="code-header"><span>powershell</span><button class="copy-btn" type="button" aria-label="复制代码">复制代码</button></div><pre><code class="language-powershell">function Invoke-HmacRequest {
     param([string]$BaseUrl, [string]$Method, [string]$Path, [string]$Secret, [string]$Body = "", [string]$Query = "", [string]$SubscriberCode = "")
     $timestamp = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds().ToString([Globalization.CultureInfo]::InvariantCulture)
@@ -259,12 +241,11 @@ go run ./cmd/config-center-access -config configs/config-dev.yaml</code></pre></
 $adminSecret = "replace-with-adminAuth.secret"
 $subscriberCode = "access-local"
 $subscriberSecret = "replace-with-config_subscriber.signing_secret"
-$subscriberBody = @{ code = $subscriberCode; callbackUrl = "http://127.0.0.1:8081/internal/config/callback"; secret = $subscriberSecret } | ConvertTo-Json -Compress
+$subscriberBody = @{ code = $subscriberCode; callbackUrl = "https://subscriber.example.com/internal/config/callback"; secret = $subscriberSecret } | ConvertTo-Json -Compress
 Invoke-HmacRequest -BaseUrl "http://127.0.0.1:8080" -Method "POST" -Path "/api/config/admin/subscribers" -Secret $adminSecret -Body $subscriberBody
-Invoke-HmacRequest -BaseUrl "http://127.0.0.1:8081" -Method "GET" -Path "/api/access/revision" -Secret $subscriberSecret -SubscriberCode $subscriberCode
 # Query 非空时，先按 Go url.Values.Encode() 规范化，再同时传入 -Query 和实际 URL。
 </code></pre></div>
-<p>最后一条命令会签名读取接入端的 <code>/api/access/revision</code>；不能直接在浏览器地址栏打开该 URL，因为它始终要求 HMAC-SHA256 Header。Webhook、配置拉取和接入端本地只读查询统一使用该接入端的 <code>signing_secret</code>；配置中心根据 <code>X-Subscriber-Code</code> 找到启用的订阅记录并验签。签名验证成功只代表 Webhook 已受理，真正的节点更新以副本游标和节点结果为准。配置中心与接入端必须同步升级。</p>
+<p>Webhook 和配置拉取统一使用该订阅者的 <code>signing_secret</code>；配置中心根据 <code>X-Subscriber-Code</code> 找到启用的订阅记录并验签。签名验证成功只代表 Webhook 已受理。</p>
 <h2 id="development-4">3. SDK Core</h2>
 <p>新终端进入 <code>sdk-core</code>：</p>
 <div class="code-card"><div class="code-header"><span>powershell</span><button class="copy-btn" type="button" aria-label="复制代码">复制</button></div><pre><code class="language-powershell">cd sdk-core
@@ -273,7 +254,7 @@ Copy-Item configs/config.yaml configs/config-dev.yaml
 # 已有权威库先人工执行 db/incremental/V0001__add_game_order.sql，
 # 同一数据库账号应具备 game_order 表读写权限。
 go run ./cmd/sdk-core -config configs/config-dev.yaml</code></pre></div>
-<p>SDK Core <strong>直接查询权威库</strong>，不连接 <code>config_access</code>，也不执行迁移；需要先在管理端创建已启用游戏、大区、区服组和渠道应用，并给对应环境绑定区服组，再调用：</p>
+<p>SDK Core <strong>直接查询权威库</strong>，不执行迁移；需要先在管理端创建已启用游戏、大区、区服组和渠道应用，并给对应环境绑定区服组，再调用：</p>
 <div class="code-card"><div class="code-header"><span>powershell</span><button class="copy-btn" type="button" aria-label="复制代码">复制</button></div><pre><code class="language-powershell">Invoke-RestMethod &quot;http://127.0.0.1:8082/api/core/config/prod/your-appid&quot;</code></pre></div>
 <p><code>your-appid</code> 必须替换为实际渠道应用 Code；未配置时返回 404 属预期行为。接口与签名见 <a href="index.html">统一接口文档</a>；模块说明见 <code>sdk-core/README.md</code>。</p>
 <h2 id="development-5">4. SDK Service（平台查询与游戏消息转发）</h2>
@@ -319,11 +300,10 @@ npm run build</code></pre></div>
 ├── packages/        # 已发布归档
 ├── .publish.lock    # 共享发布锁
 └── logs/            # 由 Supervisor 或系统负责轮转</code></pre></div>
-<p>建议：<code>config-center:8201</code>、<code>sdk-core-1:8211</code>、<code>sdk-core-2:8212</code>、<code>sdk-service:8221</code>、<code>config-center-access:8291</code>（可选），管理端由内部 Nginx 提供。具体端口按现有主机资源调整；不同实例不得占用同一监听地址。</p>
+<p>建议：<code>config-center:8201</code>、<code>sdk-core-1:8211</code>、<code>sdk-core-2:8212</code>、<code>sdk-service:8221</code>、<code>sdk-admin-1:8231</code>，管理端由内部 Nginx 提供。具体端口按现有主机资源调整；不同实例不得占用同一监听地址。</p>
 <ul>
 <li><code>config-center</code> 多实例共享 <code>config_center</code> 权威库。</li>
 <li><code>sdk-core</code> 使用单一 <code>database.dsn</code> 和单连接池，配置表只读、<code>config_center.game_order</code> 限定读写；订单接口及补偿 Worker 随服务启动。多实例可共用一份 YAML，并通过 <code>SDK_CORE_ADDR</code> 覆盖监听端口。平台 v1 通过签名、订单归属、attach 与金额合法性校验后持久化支付；amountCheck 决定自动或人工发货，人工核实后放行或禁止。游戏通知始终使用下单金额；不查单，但签名未覆盖金额的残余风险必须明确接受。</li>
-<li><code>config-center-access</code> 只有需要本地三级节点副本时才部署，使用独立 <code>config_access</code> 库。</li>
 </ul>
 <h2 id="production-2">2. 打包上传与首次安装</h2>
 <p>在开发机执行：</p>
@@ -336,7 +316,7 @@ file /tmp/middle-platform-stage/bin/*
 ls -l /tmp/middle-platform-stage/bin/
 sudo cp -a /tmp/middle-platform-stage/bin/. /data/middle-platform/bin/
 sudo cp -a /tmp/middle-platform-stage/admin/. /data/middle-platform/admin/</code></pre></div>
-<p>使用 <code>-SkipFrontend</code> 构建的包没有 <code>admin/</code>，不要执行对应 <code>cp</code>。Go 服务由 Supervisor 按要求以 <code>root</code> 运行，不需要创建 <code>middle-platform</code> 服务账号；SSH 发布仍使用独立的 <code>deploy</code> 账号，不要开放 root SSH 登录。root 运行会扩大漏洞影响范围，必须限制二进制、YAML、日志目录和发布权限；真实 <code>config-center.yaml</code>、<code>config-center-access.yaml</code>、<code>sdk-core.yaml</code>、<code>sdk-service.yaml</code> 单独放在 <code>/data/middle-platform/config/</code>。</p>
+<p>使用 <code>-SkipFrontend</code> 构建的包没有 <code>admin/</code>，不要执行对应 <code>cp</code>。Go 服务由 Supervisor 按要求以 <code>root</code> 运行，不需要创建 <code>middle-platform</code> 服务账号；SSH 发布仍使用独立的 <code>deploy</code> 账号，不要开放 root SSH 登录。root 运行会扩大漏洞影响范围，必须限制二进制、YAML、日志目录和发布权限；真实 <code>config-center.yaml</code>、<code>sdk-core.yaml</code>、<code>sdk-service.yaml</code>、<code>sdk-admin.yaml</code> 单独放在 <code>/data/middle-platform/config/</code>。</p>
 <h3>打包参数及产物</h3>
 <p><code>publish/package.ps1</code> 是唯一手动打包入口，支持 Windows PowerShell 与 GitHub Actions 统一生成 Linux ELF + tar.gz。依赖 Go 1.27.3；包含前端时还需要 Node.js 22 / npm。</p>
 <div class="code-card"><div class="code-header"><span>powershell</span><button class="copy-btn" type="button" aria-label="复制代码">复制</button></div><pre><code class="language-powershell">.\publish\package.ps1 -Arch amd64 -Version v1.0.0
@@ -346,13 +326,12 @@ sudo cp -a /tmp/middle-platform-stage/admin/. /data/middle-platform/admin/</code
 <p>归档结构以打包脚本为准：</p>
 <div class="code-card"><div class="code-header"><span>text</span><button class="copy-btn" type="button" aria-label="复制代码">复制</button></div><pre><code class="language-text">bin/
   config-center
-  config-center-access
   sdk-core
   sdk-service
+  sdk-admin
 sql/
   full/
     config_center.sql
-    config_access.sql
   incremental/
     V0001__add_game_order.sql
     ...
@@ -372,8 +351,7 @@ admin/                     # -SkipFrontend 时不存在</code></pre></div>
 <li>已有服务表但缺少角色查询、区服查询或封解禁目录：分别手工执行 <code>sql/incremental/V0005__add_sdk_role_query.sql</code>、<code>sql/incremental/V0006__add_sdk_server_query.sql</code>、<code>sql/incremental/V0007__add_sdk_role_control.sql</code>，在部署新版 sdk-service 前完成。</li>
 <li>已有服务表但缺少订阅消息目录：手动执行 <code>sql/incremental/V0008__add_sdk_subscribe_message.sql</code>，在部署新版 sdk-service 前完成。</li>
 <li>已有旧版订阅者表（含 <code>webhook_secret</code>）的 <code>config_center</code>：备份后先检查并确保每条密钥唯一、32–255 字节且无首尾空格，再执行 <code>sql/incremental/V0012__rename_webhook_secret_to_signing_secret.sql</code>。该脚本将旧 Webhook 密钥列改为双向同步签名密钥并添加唯一索引；重复密钥会导致迁移失败，短密钥会导致新版服务拒绝启动。</li>
-<li>全新、空的 <code>config_access</code>：<code>sql/full/config_access.sql</code>。</li>
-<li>已有库合并提审环境：备份和预检后停止旧实例，执行 <code>sql/incremental/V0026__config_center_test_prod.sql</code>，可选接入副本执行 <code>sql/incremental/V0027__config_access_test_prod.sql</code>，启动新版并验证后再恢复入口。禁止新旧结构混合滚动升级。</li>
+<li>已有库合并提审环境：备份和预检后停止旧实例，执行 <code>sql/incremental/V0026__config_center_test_prod.sql</code>，启动新版并验证后再恢复入口。禁止新旧结构混合滚动升级。</li>
 </ul>
 <h3>V0012 订阅密钥迁移前检查</h3>
 <p>以下检查只读取订阅者 ID、编码和密钥长度，不输出密钥明文。若任一查询返回记录，先为对应接入端生成不同的高熵密钥并更新旧版订阅记录；所有密钥须为 32–255 字节且不得包含首尾空格。确认无重复、无非法密钥后，再执行 V0012。</p>
@@ -547,8 +525,8 @@ curl -i https://zk.skybluek.com/admin/config.js</code></pre></div>
 <h2 id="production-11">内部 UTC 与秒级时间升级</h2>
 <p>本次同时统一内部 UTC 时区与秒级精度：数据库使用 <code>DATETIME(0)</code>，内部 API 使用 UTC RFC3339 秒级时间并以 <code>Z</code> 结尾；外部 HMAC 时间戳继续使用 Unix 秒，不改变签名协议。</p>
 <ol>
-<li><strong>先停服并备份：</strong>停止四个 Go 服务的全部实例，确认没有旧版本继续写入时间字段；分别完整备份 <code>config_center</code> 和 <code>config_access</code>。降低 DATETIME 精度的 ALTER 可能触发表重建或长时间元数据锁，必须先在预发布环境评估并安排维护窗口。</li>
-<li><strong>执行数据库迁移：</strong>在 <code>config_center</code> 执行 V0019，在 <code>config_access</code> 执行 V0020。脚本先扣除已有值的小数秒，再修改为 <code>DATETIME(0)</code>，采用截断、不四舍五入。<code>game_order</code> 可能较大，先在同版本 MySQL 的预发布库评估执行时长、锁等待和磁盘空间。</li>
+<li><strong>先停服并备份：</strong>停止四个 Go 服务的全部实例，确认没有旧版本继续写入时间字段；完整备份 <code>config_center</code>。降低 DATETIME 精度的 ALTER 可能触发表重建或长时间元数据锁，必须先在预发布环境评估并安排维护窗口。</li>
+<li><strong>执行数据库迁移：</strong>在 <code>config_center</code> 执行 V0019。脚本先扣除已有值的小数秒，再修改为 <code>DATETIME(0)</code>，采用截断、不四舍五入。<code>game_order</code> 可能较大，先在同版本 MySQL 的预发布库评估执行时长、锁等待和磁盘空间。</li>
 <li><strong>升级并启动服务：</strong>部署本次四个 Go 服务版本后再启动。配置同步端仍兼容带小数秒 RFC3339 和旧无时区时间（按 UTC 解释），但统一截断到秒；支付回调也兼容毫秒输入并在入库前转 UTC、截断到秒。配置接口只输出不带小数秒的 RFC3339。</li>
 <li><strong>核验：</strong>检查快照、增量、节点读取和接入端 revision 均以秒级 UTC 输出；抽查订单 <code>paid_at</code>；查询 <code>information_schema.columns.datetime_precision</code>，确认两库所有业务时间字段均为 0；检查所有 Go 服务的 MySQL Session 时区为 <code>+00:00</code>。</li>
 <li><strong>回滚：</strong>秒级迁移会永久丢弃历史小数秒。若需精确恢复，必须恢复迁移前数据库备份；不能只回滚应用版本。若仅需旧版本临时运行，必须先将受影响字段扩回 <code>DATETIME(3)</code>，但历史毫秒无法恢复。</li>

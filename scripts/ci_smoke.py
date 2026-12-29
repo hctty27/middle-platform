@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Go 配置中心双实例、Webhook 与 Go 接入端 MySQL 端到端回归。"""
+"""Go 配置中心双实例与 Webhook MySQL 端到端回归。"""
 
 import hashlib
 import hmac
@@ -86,11 +86,6 @@ def request_secret(port, path):
             return os.environ["ADMIN_AUTH_SECRET"], None
         if matches("/api/config/sync") or matches("/api/config/nodes"):
             return os.environ["CONFIG_SUBSCRIBER_SECRET"], os.environ["CONFIG_SUBSCRIBER_CODE"]
-    if port == 8081:
-        if request_path in {"/api/access/nodes", "/api/access/revision"}:
-            return os.environ["CONFIG_SUBSCRIBER_SECRET"], os.environ["CONFIG_SUBSCRIBER_CODE"]
-        if request_path == "/internal/config/callback":
-            return os.environ["CONFIG_SUBSCRIBER_SECRET"], os.environ["CONFIG_SUBSCRIBER_CODE"]
     return None, None
 
 
@@ -146,20 +141,15 @@ def start(name, module, port, extra=None):
     """启动测试用 Go 服务进程，设置对应环境变量并保存日志。"""
     env = os.environ.copy()
     env.update(extra or {})
-    if name.startswith("access"):
-        env["CONFIG_ACCESS_ADDR"] = f":{port}"
-    else:
-        env["CONFIG_GO_ADDR"] = f":{port}"
-        env["CONFIG_DB_DSN"] = "root:integration-test@tcp(127.0.0.1:3306)/config_center?parseTime=true&loc=UTC"
-        env["CONFIG_GO_ENABLE_WRITES"] = "true"
-        env["CONFIG_GO_ENABLE_WEBHOOK"] = "true"
+    env["CONFIG_GO_ADDR"] = f":{port}"
+    env["CONFIG_DB_DSN"] = "root:integration-test@tcp(127.0.0.1:3306)/config_center?parseTime=true&loc=UTC"
+    env["CONFIG_GO_ENABLE_WRITES"] = "true"
+    env["CONFIG_GO_ENABLE_WEBHOOK"] = "true"
     path = f"/tmp/middle-platform-{name}.log"
     log = open(path, "w", encoding="utf-8")
     LOGS.append((name, path, log))
-    is_access = name.startswith("access")
-    command = ["/tmp/config-center-access-ci"] if is_access else ["/tmp/config-center-ci"]
-    service = "config-center-access" if is_access else "config-center"
-    config_path = pathlib.Path(__file__).resolve().parent.parent / service / "configs" / "config.yaml"
+    command = ["/tmp/config-center-ci"]
+    config_path = pathlib.Path(__file__).resolve().parent.parent / "config-center" / "configs" / "config.yaml"
     command.extend(["-config", str(config_path)])
     proc = subprocess.Popen(command, env=env, stdout=log, stderr=subprocess.STDOUT)
     PROCESSES.append(proc)
@@ -198,19 +188,8 @@ def subscriber():
     return next(row for row in rows if row["code"] == "ci-access")
 
 
-def replica():
-    """读取接入端维护的本地节点副本。"""
-    return request(8081, "/api/access/nodes")
-
-
-def synchronized_nodes(count, revision):
-    """核对同步版本与节点数量。"""
-    rows = replica()
-    return len(rows) == count and subscriber()["acknowledgedRevision"] >= revision
-
-
 def main():
-    """覆盖双实例写入、回调签名、增量同步和故障恢复。"""
+    """覆盖双实例写入、增量同步和变更校验。"""
     verify_signature_vector()
     print("通过：Python 与 Go HMAC-SHA256 固定测试向量一致", flush=True)
     center1 = start("center-1", "config-center-java", 8080)
@@ -218,27 +197,11 @@ def main():
     center2 = start("center-2", "config-center-java", 8082)
     wait_until("second config-center ready", lambda: request(8082, "/health/ready")["status"] == "UP")
 
-    access = start("access", "config-center-access", 8081)
-    wait_until("client access ready", lambda: request(8081, "/api/access/revision") is not None)
     request(8080, "/api/config/admin/subscribers", "POST", {
         "code": "ci-access",
-        "callbackUrl": "http://127.0.0.1:8081/internal/config/callback",
+        "callbackUrl": "https://subscriber.example.com/internal/config/callback",
         "secret": os.environ["CONFIG_SUBSCRIBER_SECRET"]
     }, 201)
-
-    # Webhook 使用订阅者密钥执行 HMAC-SHA256；同一个 nonce 不允许重放。
-    initial = request(8080, "/api/config/sync/revision")
-    timestamp = str(int(time.time()))
-    nonce = secrets.token_hex(8)
-    notification = {"epoch": initial["epoch"], "revision": initial["revision"]}
-    request(8081, "/internal/config/callback", "POST", notification, 401,
-            signature_timestamp=timestamp, signature_nonce=nonce,
-            extra_headers={"X-Signature": "invalid"})
-    request(8081, "/internal/config/callback", "POST", notification, 202,
-            signature_timestamp=timestamp, signature_nonce=nonce)
-    request(8081, "/internal/config/callback", "POST", notification, 409,
-            signature_timestamp=timestamp, signature_nonce=nonce)
-    print("通过：拒绝无效签名与 nonce 重放，并确认有效回调", flush=True)
 
     # 三层配置树与跨实例的同步。
     parent = 0
@@ -306,25 +269,15 @@ def main():
     assert request(8080, "/api/config/admin/nodes/search?keyword=x&limit=51", expected=400)
     print("通过：全局搜索、节点路径及输入校验", flush=True)
 
-    wait_until("Webhook pull copied all three nodes", lambda: synchronized_nodes(3, 3))
-    local = {row["id"]: row for row in replica()}
-    for index, node_id in enumerate(ids):
-        assert tuple(local[node_id][field] for field in
-                     ("game_id", "region_id")) == expected[index], local
-        assert "server_group_id" not in local[node_id], local
-    assert local[ids[1]]["env_type"] == "test", local
-    print("通过：同步副本的完整父节点路径与大区环境", flush=True)
-
-    # Write through a different config-center instance, verify client upsert.
+    # Write through a different config-center instance, verify sync change log.
     request(8082, f"/api/config/admin/nodes/{ids[-1]}", "PUT", {
         "name": "updated-by-second-instance",
         "status": 0,
         "config": '{"enabled":false}',
         "remark": "Updated on node 2"
     })
-    wait_until("second instance update propagated",
-               lambda: any(row["id"] == ids[-1] and row["name"] == "updated-by-second-instance"
-                           and row["status"] == 0 for row in replica()))
+    updated = request(8080, f"/api/config/nodes/{ids[-1]}")
+    assert updated["name"] == "updated-by-second-instance" and updated["status"] == 0, updated
     # 相同内容（包括 JSON 格式变化）不应产生 revision 或 updated_at 的变化。
     before_noop = request(8080, "/api/config/sync/revision")["revision"]
     unchanged = request(8082, f"/api/config/admin/nodes/{ids[-1]}", "PUT", {
@@ -349,23 +302,10 @@ def main():
         }, 400)
     assert request(8080, "/api/config/sync/revision")["revision"] == before_bad
     print("通过：拒绝旧版节点类型", flush=True)
-    # Offline client must be retried and must recover without losing changes.
-    stop(access)
-    request(8082, f"/api/config/admin/nodes/{ids[0]}", "PUT", {
-        "name": "changed-while-offline", "status": 1,
-        "config": '{"enabled":true}', "remark": "offline"
-    })
-    latest = request(8080, "/api/config/sync/revision")["revision"]
-    access = start("access-restarted", "config-center-access", 8081)
-    wait_until("offline client catches up to authority",
-               lambda: any(row["id"] == ids[0] and row["name"] == "changed-while-offline"
-                           for row in replica()) and subscriber()["acknowledgedRevision"] >= latest,
-               seconds=90)
 
-
-    # 数据集 epoch 单独变更，即使 revision 未变也必须重新通知接入方。
+    # 数据集 epoch 单独变更时，sync/revision 与 sync/snapshot 返回新 epoch。
     def mysql(sql):
-        """直接查询本机 MySQL，确认仅改变 epoch 也能触发接入方重建快照。"""
+        """直接查询本机 MySQL，确认仅改变 epoch 也能被同步接口返回。"""
         env = os.environ.copy()
         env["MYSQL_PWD"] = "integration-test"
         return subprocess.check_output(
@@ -379,17 +319,11 @@ def main():
     changed_head = request(8080, "/api/config/sync/revision")
     assert changed_head["epoch"] != old_head["epoch"], changed_head
     assert changed_head["revision"] == old_head["revision"], changed_head
-    wait_until("epoch-only change triggers Webhook acknowledgement",
-               lambda: mysql("SELECT acknowledged_epoch FROM config_center.config_subscriber_delivery_state "
-                             "WHERE subscriber_id=(SELECT id FROM config_center.config_subscriber "
-                             "WHERE code='ci-access')") == changed_head["epoch"], seconds=75)
-    wait_until("client rebuilt snapshot for new epoch",
-               lambda: request(8081, "/api/access/revision")["epoch"] == changed_head["epoch"], seconds=75)
-    print("通过：仅 epoch 变更触发通知与全量快照", flush=True)
+    assert request(8082, "/api/config/sync/snapshot")["epoch"] == changed_head["epoch"]
+    print("通过：仅 epoch 变更反映到同步接口与全量快照", flush=True)
 
     request(8082, f"/api/config/admin/nodes/{ids[-1]}", "DELETE", expected=204)
-    wait_until("delete propagated to local replica",
-               lambda: len(replica()) == 2 and all(row["id"] != ids[-1] for row in replica()))
+    request(8080, f"/api/config/nodes/{ids[-1]}", expected=404)
 
     print("所有端到端冒烟测试通过", flush=True)
 

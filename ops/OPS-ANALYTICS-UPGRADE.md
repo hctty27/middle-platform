@@ -22,7 +22,7 @@
 
 | 组件 | 变更摘要 | 升级影响 |
 | --- | --- | --- |
-| `config-center` / `config-center-access` | 无代码变更 | 自动跳过重启（**0 中断**） |
+| `config-center` | 无代码变更 | 自动跳过重启（**0 中断**） |
 | `sdk-core` | 订单支持可选 `product_id` / `product_name`（V0045） | 多实例 Nginx 摘流滚动重启（**0 中断**） |
 | `sdk-service` | 全量事件与 `role_chat` 统一发往 `SDK_OPS_ANALYTICS`；兼容忽略旧 YAML 中残留的 `eventArchive:` 键 | 多实例 Nginx 摘流滚动重启（**0 中断**） |
 | `sdk-admin` | 移除「事件记录」页与保存开关；聊天监控改查 ClickHouse `ops_analytics.dwd_chat_message`（无 `raw_data`） | 单实例重启约 1–2 秒，仅管理后台短暂刷新 |

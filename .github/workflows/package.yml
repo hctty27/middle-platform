@@ -8,7 +8,6 @@ on:
       # Keep the workflow/check visible for application PRs; the changes job below
       # skips packaging jobs unless packaging-related files actually changed.
       - 'config-center/**'
-      - 'config-center-access/**'
       - 'sdk-core/**'
       - 'sdk-service/**'
       - 'sdk-admin/**'
@@ -26,7 +25,6 @@ on:
     branches: [main]
     paths:
       - 'config-center/**'
-      - 'config-center-access/**'
       - 'sdk-core/**'
       - 'sdk-service/**'
       - 'sdk-admin/**'
@@ -250,8 +248,8 @@ jobs:
           foreach ($item in $expected) {
             if ($names -notcontains $item) { throw "Missing combined archive entry: $item" }
           }
-          if ($names -contains 'bin/config-center-access' -or @($names | Where-Object { $_ -like 'sql/*' }).Count -gt 0) {
-            throw 'Combined archive unexpectedly contains config-center-access or SQL'
+          if (@($names | Where-Object { $_ -like 'sql/*' }).Count -gt 0) {
+            throw 'Combined archive unexpectedly contains SQL'
           }
           if (@($names | Where-Object { $_ -notmatch '^(bin/|admin/)' }).Count -gt 0) {
             throw 'Combined archive contains an unexpected top-level path'
@@ -292,8 +290,8 @@ jobs:
           for item in bin/ bin/config-center bin/sdk-core bin/sdk-service bin/sdk-admin admin/ admin/index.html admin/docs/index.html admin/docs/guide.html; do
             grep -Fx "$item" <<< "$entries"
           done
-          if grep -Eq '^(bin/config-center-access|sql/)' <<< "$entries"; then
-            echo "Combined release unexpectedly contains config-center-access or SQL" >&2
+          if grep -Eq '^sql/' <<< "$entries"; then
+            echo "Combined release unexpectedly contains SQL" >&2
             exit 1
           fi
           while IFS= read -r item; do

@@ -18,7 +18,7 @@ results = root / "results"
 results.mkdir(parents=True, exist_ok=True)
 catalog = json.loads(Path("tests/load/endpoint-qps-catalog.json").read_text())
 by_name = {case["id"]: case for case in catalog}
-if len(catalog) != 53 or len(by_name) != len(catalog):
+if len(catalog) != 50 or len(by_name) != len(catalog):
     raise SystemExit("Invalid or incomplete QPS catalog")
 group = os.environ.get("ENDPOINT_GROUP", "quick")
 tiers = os.environ.get("ENDPOINT_TIERS", "basic")
@@ -123,7 +123,7 @@ def reset_auth_nonce_cache(case_id):
                 raise RuntimeError("Auth-cache reset failed: " + address)
             time.sleep(0.25)
 
-# Prove all 53 API contracts before any load stages and create a paid order fixture.
+# Prove all 50 API contracts before any load stages and create a paid order fixture.
 preflight = results / "endpoint-qps-preflight"
 with open(str(preflight) + ".log", "w") as output:
     proc = subprocess.run(

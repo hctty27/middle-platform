@@ -27,7 +27,7 @@ sysctl -n net.core.somaxconn
 | `sdk_service` | `sdk-service-1..4` | 8221–8224 |
 | `sdk_admin` | `sdk-admin-1` | 8231 |
 
-Supervisor 使用 `config-center`、`sdk-core`、`sdk-service`、`sdk-admin` 四个分组；进程名带组前缀，例如 `sdk-core:sdk-core-1`。所有 Go 实例只监听 loopback，Nginx 是唯一公网入口。当前 2/2/4 拓扑不包含可选的 `config-center-access`。
+Supervisor 使用 `config-center`、`sdk-core`、`sdk-service`、`sdk-admin` 四个分组；进程名带组前缀，例如 `sdk-core:sdk-core-1`。所有 Go 实例只监听 loopback，Nginx 是唯一公网入口。
 
 ## 配置文件结构
 

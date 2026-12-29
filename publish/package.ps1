@@ -13,7 +13,7 @@ param(
 
     [switch]$IncludeAdmin,
 
-    [ValidateSet('all', 'config-center', 'config-center-access', 'sdk-core', 'sdk-service', 'sdk-admin', 'analytics-service', 'admin')]
+    [ValidateSet('all', 'config-center', 'sdk-core', 'sdk-service', 'sdk-admin', 'analytics-service', 'admin')]
     [string]$Service = 'all',
 
     [switch]$Fast
@@ -158,7 +158,6 @@ try {
     # 四个 Go 服务使用统一的交叉编译参数；数据库由人工执行 SQL。
     $targets = @(
         @{ Module = 'config-center';        Command = 'config-center';        Output = 'config-center' },
-        @{ Module = 'config-center-access'; Command = 'config-center-access'; Output = 'config-center-access' },
         @{ Module = 'sdk-core';             Command = 'sdk-core';             Output = 'sdk-core' },
         @{ Module = 'sdk-service';          Command = 'sdk-service';          Output = 'sdk-service' },
         @{ Module = 'sdk-admin';            Command = 'sdk-admin';            Output = 'sdk-admin' },
@@ -168,7 +167,7 @@ try {
     if ($Service -eq 'admin') {
         $targets = @()
     } elseif ($Service -eq 'all') {
-        $targets = @($targets | Where-Object { $_.Output -ne 'config-center-access' -and $_.Output -ne 'analytics-service' })
+        $targets = @($targets | Where-Object { $_.Output -ne 'analytics-service' })
     } elseif ($Service -eq 'analytics-service') {
         $targets = @(
             @{ Module = 'analytics-service'; Command = 'analytics-service';  Output = 'analytics-service' },
@@ -208,7 +207,7 @@ try {
 
         $fullSource = Join-Path $repoRoot 'db/full'
         $incrementalSource = Join-Path $repoRoot 'db/incremental'
-        foreach ($filename in @('config_center.sql', 'config_access.sql', 'ops_analytics.sql')) {
+        foreach ($filename in @('config_center.sql', 'ops_analytics.sql')) {
             if (-not (Test-Path -LiteralPath (Join-Path $fullSource $filename) -PathType Leaf)) {
                 throw "缺少全量 SQL: $filename"
             }

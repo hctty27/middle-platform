@@ -15,7 +15,7 @@ WORKFLOW=ROOT/".github/workflows/load-test.yml"
 class TestEndpointQPS(unittest.TestCase):
     def test_every_registered_http_route_has_an_independent_case(self):
         entries=json.loads(CATALOG.read_text())
-        self.assertEqual(len(entries),53)
+        self.assertEqual(len(entries),50)
         self.assertEqual({x["route"] for x in entries},registered_routes())
         self.assertEqual(len({x["id"] for x in entries}),len(entries))
         js=SCRIPT.read_text()
@@ -33,7 +33,6 @@ class TestEndpointQPS(unittest.TestCase):
         py=PYTHON.read_text()
         workflow=WORKFLOW.read_text()
         self.assertIn("http://127.0.0.1:8280",js)
-        self.assertIn("http://127.0.0.1:8081",js)
         self.assertIn("RUNNER_ENVIRONMENT",py)
         self.assertIn("github-hosted",py)
         self.assertIn("workflow_dispatch:",workflow)

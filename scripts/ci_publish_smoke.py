@@ -14,7 +14,7 @@ import unittest
 ROOT = Path(__file__).resolve().parent.parent
 PUBLISH = ROOT / "publish"
 ARCHIVE = "middle-platform-smoke-linux-amd64.tar.gz"
-BINARIES = ("config-center", "config-center-access", "sdk-core", "sdk-service", "sdk-admin")
+BINARIES = ("config-center", "sdk-core", "sdk-service", "sdk-admin")
 
 
 def find_bash():
@@ -63,8 +63,7 @@ class RemotePublishTests(unittest.TestCase):
     def make_package(self, frontend=True, extra=None, omit=None, only=None, backend_only=False,
                      include_admin=False):
         files = {f"bin/{name}": b"#!/bin/sh\nexit 0\n" for name in BINARIES
-                 if name != omit and (only is None or name == only)
-                 and (not backend_only or name != "config-center-access")}
+                 if name != omit and (only is None or name == only)}
         if not backend_only:
             files["sql/full/config_center.sql"] = b"DO NOT EXECUTE"
         if frontend and (not backend_only or include_admin):
@@ -176,18 +175,15 @@ exec bash "$@"
 
     def test_backend_only_does_not_touch_frontend(self):
         self.make_package(backend_only=True)
-        access = self.seed("bin/config-center-access", "old-access")
         sql = self.seed("sql/full/config_center.sql", "old-sql")
         index = self.seed("admin/index.html", "old-index")
         result = self.run_publish()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(index.read_text(encoding="utf-8"), "old-index")
-        self.assertEqual(access.read_text(encoding="utf-8"), "old-access")
         self.assertEqual(sql.read_text(encoding="utf-8"), "old-sql")
 
     def test_four_backends_and_admin_publish_together(self):
         self.make_package(backend_only=True, include_admin=True)
-        access = self.seed("bin/config-center-access", "old-access")
         sql = self.seed("sql/full/config_center.sql", "old-sql")
         config = self.seed("admin/config.js", "keep-config")
         result = self.run_publish()
@@ -196,7 +192,6 @@ exec bash "$@"
             self.assertEqual((self.root / "bin" / name).read_bytes(), b"#!/bin/sh\nexit 0\n")
         self.assertEqual((self.root / "admin/index.html").read_bytes(), b"new-index")
         self.assertEqual(config.read_text(encoding="utf-8"), "keep-config")
-        self.assertEqual(access.read_text(encoding="utf-8"), "old-access")
         self.assertEqual(sql.read_text(encoding="utf-8"), "old-sql")
         self.assertTrue((self.root / "packages" / ARCHIVE).is_file())
 
@@ -261,14 +256,8 @@ exec bash "$@"
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("Healthy: config-center-1 (port 8201)", result.stdout)
         self.assertIn("Healthy: config-center-2 (port 8202)", result.stdout)
-        self.assertNotIn("Restarting config-center-access", result.stdout)
         self.assertLess(result.stdout.index("Restarting config-center-1"),
                         result.stdout.index("Restarting config-center-2"))
-
-    def test_config_center_access_not_matched_to_config_center(self):
-        self.make_package(frontend=False, only="config-center")
-        self.assert_rejected(service="config-center", restart=True,
-                             plan="config-center-access:8291")
 
     def test_invalid_restart_plan_is_rejected_before_replacing_files(self):
         self.make_package(frontend=False, only="sdk-core")
@@ -309,7 +298,6 @@ exec bash "$@"
         self.assertIn("Healthy: config-center-1 (port 8201)", result.stdout)
         self.assertIn("Healthy: sdk-core-2 (port 8212)", result.stdout)
         self.assertIn("Healthy: sdk-service-4 (port 8224)", result.stdout)
-        self.assertNotIn("Restarting config-center-access", result.stdout)
 
     def enable_batch_helper(self):
         self.nginx_control.write_bytes((
@@ -457,14 +445,6 @@ exec bash "$@"
         result = self.run_publish(service="sdk-core")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse(self.nginx_control.exists())
-
-    def test_access_restart_does_not_require_nginx_helper(self):
-        self.nginx_control.unlink()
-        self.make_package(frontend=False, only="config-center-access")
-        result = self.run_publish(service="config-center-access", restart=True,
-                                  plan="config-center-access:8291")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("Healthy: config-center-access", result.stdout)
 
     def test_rejects_ops_and_runtime_entries(self):
         for name in ("ops/nginx/upstream-control.sh", "run/nginx/sdk-core-upstream.conf"):
@@ -619,7 +599,6 @@ exit $code
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         remote_calls = [line for line in calls if line.startswith("ssh|")]
         self.assertIn("config-center-1:8201,config-center-2:8202", remote_calls[-1])
-        self.assertNotIn("config-center-access:8291", remote_calls[-1])
         self.assertNotIn("sdk-core-3:8213", remote_calls[-1])
 
     def test_sdk_service_plan_includes_four_ports(self):
@@ -638,30 +617,9 @@ exit $code
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("config-center-1:8201,config-center-2:8202", calls[-1])
 
-    def test_optional_access_and_legacy_configuration(self):
-        self.write_config(services={"config-center-1": 8201, "config-center-access": 8291})
-        (self.root / "cli-override.txt").write_text("Service=all\n", encoding="ascii")
-        result, calls = self.invoke("restart-plan")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        remote = [line for line in calls if line.startswith("ssh|")][-1]
-        self.assertIn("sdk-core-2:8212", remote)
-        self.assertIn("sdk-service-4:8224", remote)
-        self.assertNotIn("config-center-access:8291", remote)
-        (self.root / "cli-override.txt").write_text("Service=config-center-access\n", encoding="ascii")
-        result, calls = self.invoke("restart-plan")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("config-center-access:8291", calls[-1])
-
-    def test_access_requires_optional_configuration(self):
-        self.write_config()
-        (self.root / "cli-override.txt").write_text("Service=config-center-access\n", encoding="ascii")
-        result, calls = self.invoke("restart-plan")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(calls, [])
-
     def test_invalid_local_services_fails_before_upload(self):
         for services in (
-            {"config-center-access": 8292},
+            {"config-center-access": 8291},
             {"config-center-1": "8201"},
             {"config-center-1": 65536},
             {"other-project": 9000},

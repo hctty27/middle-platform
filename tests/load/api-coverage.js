@@ -3,10 +3,8 @@
 import http from 'k6/http';
 import crypto from 'k6/crypto';
 import { Counter } from 'k6/metrics';
-import { sleep } from 'k6';
 
 const edge = 'http://127.0.0.1:8280';
-const access = 'http://127.0.0.1:8081';
 const adminSecret = 'runner-load-admin-only-0123456789abcdef';
 const subscriber = 'load-subscriber';
 const subscriberSecret = 'runner-load-subscriber-only-0123456789';
@@ -27,7 +25,7 @@ const expectedResponses = {
 
 export const options = {
   scenarios: { full_api: { executor: 'shared-iterations', vus: 1, iterations: 1, maxDuration: '90s' } },
-  thresholds: { full_api_failed: ['count==0'], full_api_covered: ['count>=62'] },
+  thresholds: { full_api_failed: ['count==0'], full_api_covered: ['count>=57'] },
   summaryTrendStats: ['avg', 'med', 'p(95)', 'p(99)', 'max'],
   maxRedirects: 0,
 };
@@ -43,7 +41,7 @@ function headers(kind, method, path, body, extra) {
   const out = { 'Content-Type': 'application/json', 'x-timestamp': x.ts, 'x-nonce': x.nonce };
   const purePath = path.split('?')[0];
   const query = (path.split('?')[1] || '').split('&').filter(Boolean).sort().join('&');
-  if (kind === 'admin' || kind === 'sync' || kind === 'access') {
+  if (kind === 'admin' || kind === 'sync') {
     if (kind !== 'admin') out['x-subscriber-code'] = subscriber;
     const prefix = 'HITALK-HMAC-SHA256\n' +
       (kind === 'admin' ? '' : 'SUBSCRIBER\n' + subscriber + '\n');
@@ -106,8 +104,8 @@ function write(route, path, body, mode = 'admin', status = 204, predicate = null
 }
 
 export default function () {
-  // Health endpoints, including the optional config-center-access replica.
-  for (const port of [8201, 8211, 8221, 8231, 8081]) {
+  // Health endpoints for the four Go services.
+  for (const port of [8201, 8211, 8221, 8231]) {
     const origin = 'http://127.0.0.1:' + port;
     test('GET /health/live', '/health/live', null, '', 200, good, null, origin);
     test('GET /health/ready', '/health/ready', null, '', 200, good, null, origin);
@@ -283,30 +281,11 @@ export default function () {
     '/api/sdk/admin/orders/' + storedID + '/retry?gameId=1',
     null, 'admin', 409, d => d && d.code === 409);
 
-  // Confirm changes, then verify the optional replica read and signed webhook.
+  // Confirm changes and updated revision are visible through sync endpoints.
   get('GET /api/config/sync/changes', '/api/config/sync/changes?afterRevision=0&limit=200',
     'sync', list);
-  const revised = get('GET /api/config/sync/revision', '/api/config/sync/revision', 'sync',
-    d => d && d.revision > original.revision).data;
-  test('POST /internal/config/callback', '/internal/config/callback',
-    { epoch: revised.epoch, revision: revised.revision }, 'access', 202,
-    null, null, access);
-  let synchronized = false;
-  for (let attempt = 0; attempt < 15; attempt++) {
-    const rev = get('GET /api/access/revision', '/api/access/revision', 'access',
-      d => d && typeof d.revision === 'number', access);
-    if (rev.data && rev.data.revision === revised.revision) {
-      synchronized = true;
-      break;
-    }
-    sleep(0.5);
-  }
-  if (!synchronized) {
-    errors.push('config-center-access did not converge to latest revision');
-    failed.add(1);
-  }
-  get('GET /api/access/nodes', '/api/access/nodes', 'access',
-    d => Array.isArray(d) && d.some(n => n.id === 1), access);
+  get('GET /api/config/sync/revision', '/api/config/sync/revision', 'sync',
+    d => d && d.revision > original.revision);
 
   if (errors.length) throw new Error(errors.length + ' full-api checks failed: ' + errors.join(' | '));
   console.log('Full API route coverage completed with synthetic runner-only fixtures.');

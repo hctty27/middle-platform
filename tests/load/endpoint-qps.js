@@ -16,7 +16,6 @@ if (!Number.isInteger(rate) || rate < 1 || rate > 20000 ||
   throw new Error('QPS rates, seconds or preallocated VUs outside bounded runner limits');
 }
 const local = 'http://127.0.0.1:8280';
-const access = 'http://127.0.0.1:8081';
 const adminSecret = 'runner-load-admin-only-0123456789abcdef';
 const subscriberSecret = 'runner-load-subscriber-only-0123456789';
 const subscriber = 'load-subscriber';
@@ -53,7 +52,7 @@ function signature(kind, method, path, body, extras) {
   const pure = path.split('?')[0];
   const query = (path.split('?')[1] || '').split('&').filter(Boolean).sort().join('&');
   const headers = { 'Content-Type': 'application/json', 'x-timestamp': timestamp, 'x-nonce': nonce };
-  if (kind === 'admin' || kind === 'sync' || kind === 'access') {
+  if (kind === 'admin' || kind === 'sync') {
     if (kind !== 'admin') headers['x-subscriber-code'] = subscriber;
     const prefix = 'HITALK-HMAC-SHA256\n' +
       (kind === 'admin' ? '' : 'SUBSCRIBER\n' + subscriber + '\n');
@@ -160,10 +159,6 @@ function requestPlan(seq) {
   case 'core-order-stats': return { ...base, mode:'admin', path:'/api/sdk/admin/orders/stats?gameId=1' };
   case 'core-order-detail': return { ...base, mode:'admin', path:'/api/sdk/admin/orders/'+order+'?gameId=1' };
   case 'core-order-retry-reject': return { ...base, mode:'admin', path:'/api/sdk/admin/orders/'+order+'/retry?gameId=1' };
-  case 'access-webhook': return { ...base, origin:access, mode:'access', path:'/internal/config/callback',
-    body:{epoch:currentEpoch,revision:currentRevision} };
-  case 'access-revision': return { ...base, origin:access, mode:'access', path:'/api/access/revision' };
-  case 'access-nodes': return { ...base, origin:access, mode:'access', path:'/api/access/nodes' };
   default: throw new Error('No actual call for QPS_CASE ' + spec.id);
   }
 }
@@ -193,7 +188,7 @@ export default function () {
         ok = data && data.data && data.data.total === 3 && data.data.success === 2 &&
           data.data.failed === 0 && data.data.skipped === 1;
       }
-      if (ok && (plan.mode === 'admin' || plan.mode === 'sync' || plan.mode === 'access')) {
+      if (ok && (plan.mode === 'admin' || plan.mode === 'sync')) {
         ok = data !== null && data !== undefined;
       }
     }

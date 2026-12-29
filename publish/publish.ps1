@@ -12,7 +12,7 @@ param(
     [switch]$SkipBuild,
     [switch]$SkipRestart,
     [switch]$Fast,
-    [ValidateSet('all', 'config-center', 'config-center-access', 'sdk-core', 'sdk-service', 'sdk-admin', 'admin')]
+    [ValidateSet('all', 'config-center', 'sdk-core', 'sdk-service', 'sdk-admin', 'admin')]
     [string]$Service = 'all',
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9.-]*$')]
     [string]$ServerHost,
@@ -102,13 +102,6 @@ function Get-RestartPlan {
     foreach ($item in $serviceProperties) {
         $name = [string]$item.Name
         $value = $item.Value
-        if ($name -eq 'config-center-access') {
-            if (($value -isnot [int] -and $value -isnot [long]) -or $value -ne 8291) {
-                throw "services.config-center-access 端口必须为 8291"
-            }
-            $configured[$name] = 8291
-            continue
-        }
         if (-not $expectedByName.ContainsKey($name)) {
             throw "services 包含不支持的进程名: $name"
         }
@@ -124,10 +117,6 @@ function Get-RestartPlan {
         if ($SelectedService -eq 'all' -or $SelectedService -eq $item.Module) {
             $selected.Add(('{0}:{1}' -f $item.Name, $item.Port))
         }
-    }
-    if ($configured.ContainsKey('config-center-access') -and
-        $SelectedService -eq 'config-center-access') {
-        $selected.Add('config-center-access:8291')
     }
     if ($selected.Count -eq 0) {
         throw "services 未配置 $SelectedService 对应的 Supervisor 进程，无法执行自动重启。"

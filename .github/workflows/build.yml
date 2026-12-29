@@ -23,7 +23,6 @@ jobs:
     timeout-minutes: 3
     outputs:
       go: ${{ steps.filter.outputs.go }}
-      access: ${{ steps.filter.outputs.access }}
       admin: ${{ steps.filter.outputs.admin }}
       sdk_client_java: ${{ steps.filter.outputs.sdk_client_java }}
       integration: ${{ steps.filter.outputs.integration }}
@@ -48,7 +47,7 @@ jobs:
           fi
 
           if [[ -z "$base" || "$base" =~ ^0+$ ]]; then
-            for output in go access admin sdk_client_java integration; do
+            for output in go admin sdk_client_java integration; do
               echo "$output=true" >> "$GITHUB_OUTPUT"
             done
             exit 0
@@ -58,15 +57,12 @@ jobs:
           git diff --name-only "$base" "$HEAD_SHA" > "$changed_file"
           has_path() { grep -Eq "$1" "$changed_file"; }
 
-          for output in go access admin sdk_client_java integration; do
+          for output in go admin sdk_client_java integration; do
             echo "$output=false" >> "$GITHUB_OUTPUT"
           done
 
           if has_path '^(config-center/|shared/|\.github/workflows/build\.yml$)'; then
             echo "go=true" >> "$GITHUB_OUTPUT"
-          fi
-          if has_path '^(config-center-access/|shared/|\.github/workflows/build\.yml$)'; then
-            echo "access=true" >> "$GITHUB_OUTPUT"
           fi
           if has_path '^(admin/|\.github/workflows/build\.yml$)'; then
             echo "admin=true" >> "$GITHUB_OUTPUT"
@@ -74,7 +70,7 @@ jobs:
           if has_path '^(sdk-client/x-game-java/|\.github/workflows/build\.yml$)'; then
             echo "sdk_client_java=true" >> "$GITHUB_OUTPUT"
           fi
-          if has_path '^(config-center/|config-center-access/|shared/|db/|scripts/ci_smoke\.py$|scripts/ci_schema_sql_smoke\.py$|\.github/workflows/build\.yml$)'; then
+          if has_path '^(config-center/|shared/|db/|scripts/ci_smoke\.py$|scripts/ci_schema_sql_smoke\.py$|\.github/workflows/build\.yml$)'; then
             echo "integration=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -118,33 +114,6 @@ jobs:
       - run: go test -race -count=1 ./...
       - run: go vet ./...
       - run: go build ./cmd/config-center
-
-  access:
-    name: Go access
-    needs: changes
-    if: ${{ always() && (github.event_name == 'workflow_dispatch' || needs.changes.outputs.access == 'true') }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    env:
-      GOWORK: off
-    defaults:
-      run:
-        working-directory: config-center-access
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version: "1.27.3"
-          cache-dependency-path: |
-            config-center-access/go.sum
-            shared/go.sum
-      - name: Check module files
-        run: |
-          go mod tidy
-          git diff --exit-code -- go.mod go.sum
-      - run: go test -race -count=1 ./...
-      - run: go vet ./...
-      - run: go build ./cmd/config-center-access
 
   admin:
     name: Vue admin
@@ -199,7 +168,6 @@ jobs:
     timeout-minutes: 18
     env:
       GOWORK: off
-      ACCESS_DB_DSN: root:integration-test@tcp(127.0.0.1:3306)/config_access?parseTime=true&loc=UTC
       CONFIG_CENTER_URL: http://127.0.0.1:8080
       CONFIG_SUBSCRIBER_CODE: ci-access
       CONFIG_SUBSCRIBER_SECRET: ci-subscriber-secret-0123456789abcdef0123456789
@@ -216,7 +184,7 @@ jobs:
           EOF
           sudo systemctl start mysql.service
           mysql -uroot -proot -e "ALTER USER 'root'@'localhost' IDENTIFIED BY 'integration-test';"
-          mysql -uroot -pintegration-test -e "CREATE DATABASE config_center CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci; CREATE DATABASE config_access CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;"
+          mysql -uroot -pintegration-test -e "CREATE DATABASE config_center CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;"
       - uses: actions/setup-go@v7
         with:
           go-version: "1.27.3"
@@ -224,21 +192,19 @@ jobs:
       - name: Build Go services
         run: |
           (cd config-center && go build -o /tmp/config-center-ci ./cmd/config-center)
-          (cd config-center-access && go build -o /tmp/config-center-access-ci ./cmd/config-center-access)
       - name: Test manual SQL and database safety
         run: python3 scripts/ci_schema_sql_smoke.py
-      - name: Initialize authoritative and replica schemas with SQL
+      - name: Initialize authoritative schema with SQL
         env:
           MYSQL_PWD: integration-test
         run: |
           mysql --protocol=tcp -h 127.0.0.1 -uroot config_center < db/full/config_center.sql
-          mysql --protocol=tcp -h 127.0.0.1 -uroot config_access < db/full/config_access.sql
       - name: Test Go cluster and signed callbacks
         run: python3 scripts/ci_smoke.py
 
   ci-gate:
     name: CI Gate
-    needs: [changes, go, access, admin, integration, sdk-client-java]
+    needs: [changes, go, admin, integration, sdk-client-java]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -251,8 +217,6 @@ jobs:
           CHANGES_REQUIRED: ${{ github.event_name != 'workflow_dispatch' }}
           GO_REQUIRED: ${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.go == 'true' }}
           GO_RESULT: ${{ needs.go.result }}
-          ACCESS_REQUIRED: ${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.access == 'true' }}
-          ACCESS_RESULT: ${{ needs.access.result }}
           ADMIN_REQUIRED: ${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.admin == 'true' }}
           ADMIN_RESULT: ${{ needs.admin.result }}
           JAVA_REQUIRED: ${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.sdk_client_java == 'true' }}
@@ -278,7 +242,6 @@ jobs:
           status=0
           check_job "Changed-path detection" "$CHANGES_REQUIRED" "$CHANGES_RESULT" || status=1
           check_job "Go config center" "$GO_REQUIRED" "$GO_RESULT" || status=1
-          check_job "Go access" "$ACCESS_REQUIRED" "$ACCESS_RESULT" || status=1
           check_job "Vue admin" "$ADMIN_REQUIRED" "$ADMIN_RESULT" || status=1
           check_job "Java SDK client" "$JAVA_REQUIRED" "$JAVA_RESULT" || status=1
           check_job "MySQL/Webhook E2E" "$INTEGRATION_REQUIRED" "$INTEGRATION_RESULT" || status=1

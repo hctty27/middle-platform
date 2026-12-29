@@ -33,7 +33,7 @@ def assert_sql(query, expected):
 
 
 def verify_sql_layout():
-    for name in ("config_center.sql", "config_access.sql", "ops_analytics.sql"):
+    for name in ("config_center.sql", "ops_analytics.sql"):
         if not (ROOT / "db" / "full" / name).is_file():
             raise AssertionError(f"缺少全量 SQL: {name}")
     files = sorted((ROOT / "db" / "incremental").iterdir())
@@ -47,8 +47,7 @@ def verify_sql_layout():
 def main():
     verify_sql_layout()
     mysql("""CREATE DATABASE manual_fresh CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
-CREATE DATABASE manual_existing CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
-CREATE DATABASE manual_replica CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;""")
+CREATE DATABASE manual_existing CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;""")
     mysql("""SET GLOBAL enforce_gtid_consistency=ON;
 SET GLOBAL gtid_mode=OFF_PERMISSIVE;
 SET GLOBAL gtid_mode=ON_PERMISSIVE;
@@ -57,7 +56,6 @@ SET GLOBAL gtid_mode=ON;""")
 
     init = source("db/full/config_center.sql")
     order = source("db/incremental/V0001__add_game_order.sql")
-    replica = source("db/full/config_access.sql")
 
     mysql(database="manual_fresh", script=init)
     # V0035: backfill paid orders only; preserve unrelated channel configuration.
@@ -258,48 +256,9 @@ WHERE constraint_schema='manual_service_current'
 (service_id,channel_app_id,env,enabled,config)
 VALUES (11,900,'test',0,'{}');""", ok=False)
 
-    mysql(database="manual_replica", script=replica)
-    assert_sql("SELECT epoch,revision FROM manual_replica.config_sync_state WHERE id=1", "NULL\t0")
-    assert_sql("""SELECT COUNT(*) FROM information_schema.table_constraints
-      WHERE constraint_schema='manual_replica' AND table_name='config_node'
-        AND constraint_name='chk_replica_node_market_type'""", "1")
-    mysql("""INSERT INTO manual_replica.config_node
-      (id,node_type,market_type,code,name,status,config,created_at,updated_at)
-      VALUES (1,'game','overseas','g','Game',1,'{}',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6));
-      INSERT INTO manual_replica.config_node
-      (id,game_id,node_type,env_type,code,name,status,config,created_at,updated_at)
-      VALUES (2,1,'region','prod','r','Region',1,'{}',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6));""")
-    assert_sql("SELECT market_type FROM manual_replica.config_node WHERE id=1", "overseas")
-    assert_sql("SELECT market_type FROM manual_replica.config_node WHERE id=2", "NULL")
-    mysql("""INSERT INTO manual_replica.config_node
-      (id,node_type,code,name,status,config,created_at,updated_at)
-      VALUES (3,'game','bad','Bad',1,'{}',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6));""", ok=False)
-    mysql("""INSERT INTO manual_replica.config_node
-      (id,game_id,node_type,env_type,market_type,code,name,status,config,created_at,updated_at)
-      VALUES (4,1,'region','test','domestic','r2','Region',1,'{}',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6));""", ok=False)
-    mysql(database="manual_replica", script=replica, ok=False)
-
-    # 已有接入副本补上游戏运营地区：旧游戏回填国内，非游戏保持为空，重复执行被拒绝。
-    mysql("CREATE DATABASE manual_replica_upgrade CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;")
-    mysql(database="manual_replica_upgrade", script=replica)
-    mysql("""ALTER TABLE manual_replica_upgrade.config_node DROP CHECK chk_replica_node_market_type;
-      ALTER TABLE manual_replica_upgrade.config_node DROP COLUMN market_type;
-      INSERT INTO manual_replica_upgrade.config_node
-      (id,node_type,code,name,status,config,created_at,updated_at)
-      VALUES (11,'game','legacy','Legacy',1,'{}',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6));
-      INSERT INTO manual_replica_upgrade.config_node
-      (id,game_id,node_type,env_type,code,name,status,config,created_at,updated_at)
-      VALUES (12,11,'region','test','r','Region',1,'{}',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6));""")
-    access_market = source("db/incremental/V0018__add_config_access_game_market_type.sql")
-    mysql(database="manual_replica_upgrade", script=access_market)
-    assert_sql("SELECT market_type FROM manual_replica_upgrade.config_node WHERE id=11", "domestic")
-    assert_sql("SELECT market_type FROM manual_replica_upgrade.config_node WHERE id=12", "NULL")
-    mysql(database="manual_replica_upgrade", script=access_market, ok=False)
-    # 秒级时间迁移：模拟 V0016/V0017 后的 DATETIME(3) 结构，验证历史小数秒截断而非四舍五入。
-    mysql("""CREATE DATABASE manual_seconds_center CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
-CREATE DATABASE manual_seconds_access CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;""")
+    # 秒级时间迁移：模拟 V0016 后的 DATETIME(3) 结构，验证历史小数秒截断而非四舍五入。
+    mysql("""CREATE DATABASE manual_seconds_center CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;""")
     mysql(database="manual_seconds_center", script=init)
-    mysql(database="manual_seconds_access", script=replica)
     mysql(database="manual_seconds_center", script="""ALTER TABLE config_node
       MODIFY created_at DATETIME(3) NOT NULL, MODIFY updated_at DATETIME(3) NOT NULL;
     ALTER TABLE sdk_node_config
@@ -337,16 +296,7 @@ CREATE DATABASE manual_seconds_access CHARACTER SET utf8mb4 COLLATE utf8mb4_0900
               '2026-11-16 04:05:06.900','2026-11-16 04:05:07.600',
               '2026-11-16 04:05:08.700','2026-11-16 04:05:09.800',
               '2026-11-16 04:05:10.900','2026-11-16 04:05:11.900');""")
-    mysql(database="manual_seconds_access", script="""ALTER TABLE config_node
-      MODIFY created_at DATETIME(3) NOT NULL, MODIFY updated_at DATETIME(3) NOT NULL;
-    ALTER TABLE config_sync_state MODIFY updated_at DATETIME(3) NOT NULL;
-    INSERT INTO config_node
-      (id,node_type,market_type,code,name,status,config,created_at,updated_at)
-      VALUES (1001,'game','domestic','seconds-check','Seconds',1,'{}',
-              '2026-11-16 04:05:06.600','2026-11-16 04:05:06.900');
-    UPDATE config_sync_state SET updated_at='2026-11-16 04:05:07.900' WHERE id=1;""")
     mysql(database="manual_seconds_center", script=source("db/incremental/V0019__config_center_second_timestamps.sql"))
-    mysql(database="manual_seconds_access", script=source("db/incremental/V0020__config_access_second_timestamps.sql"))
     assert_sql("""SELECT DATE_FORMAT(created_at,'%Y-%m-%d %H:%i:%s.%f')
       FROM manual_seconds_center.config_node WHERE id=1001""", "2026-11-16 04:05:06.000000")
     assert_sql("""SELECT DATE_FORMAT(paid_at,'%Y-%m-%d %H:%i:%s.%f'),
@@ -359,16 +309,10 @@ CREATE DATABASE manual_seconds_access CHARACTER SET utf8mb4 COLLATE utf8mb4_0900
           'config_subscriber','config_subscriber_delivery_state','sdk_channel_app',
           'game_order','sdk_service','sdk_service_channel')
         AND datetime_precision=0""", "22")
-    assert_sql("""SELECT DATE_FORMAT(updated_at,'%Y-%m-%d %H:%i:%s.%f')
-      FROM manual_seconds_access.config_sync_state WHERE id=1""", "2026-11-16 04:05:07.000000")
-    assert_sql("""SELECT COUNT(*) FROM information_schema.columns
-      WHERE table_schema='manual_seconds_access' AND data_type='datetime'
-        AND datetime_precision=0""", "3")
     # 秒级迁移允许安全重跑，已截断的数据不会再次改变。
     mysql(database="manual_seconds_center", script=source("db/incremental/V0019__config_center_second_timestamps.sql"))
-    mysql(database="manual_seconds_access", script=source("db/incremental/V0020__config_access_second_timestamps.sql"))
 
-    # 从上一版真实约束形态重建旧库，验证冲突拦截、数据保留与副本全量刷新。
+    # 从上一版真实约束形态重建旧库，验证冲突拦截与数据保留。
     mysql("CREATE DATABASE manual_review CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;")
     mysql(database="manual_review", script=init)
     mysql(database="manual_review", script=source("db/incremental/V0022__config_center_test_review_region_type.sql"))
@@ -422,18 +366,6 @@ CREATE DATABASE manual_seconds_access CHARACTER SET utf8mb4 COLLATE utf8mb4_0900
     assert_sql("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='manual_review' AND table_name='sdk_channel_app' AND column_name='review_server_group_id'", "0")
     mysql("UPDATE manual_review.config_node SET env_type='review' WHERE id=3", ok=False)
     mysql("UPDATE manual_review.sdk_service_channel SET env='review' WHERE channel_app_id=101", ok=False)
-
-    mysql("CREATE DATABASE manual_review_access CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;")
-    mysql(database="manual_review_access", script=replica)
-    mysql(database="manual_review_access", script=source("db/incremental/V0023__config_access_test_review_region_type.sql"))
-    mysql(database="manual_review_access", script="""INSERT INTO config_node
-      (id,game_id,region_id,node_type,env_type,market_type,code,name,status,config,created_at,updated_at)
-      VALUES(3,1,NULL,'region','review',NULL,'r','Review',1,'{}',UTC_TIMESTAMP(),UTC_TIMESTAMP());
-      UPDATE config_sync_state SET epoch=UUID(),revision=5 WHERE id=1;""")
-    mysql(database="manual_review_access", script=source("db/incremental/V0027__config_access_test_prod.sql"))
-    assert_sql("SELECT env_type FROM manual_review_access.config_node WHERE id=3", "test")
-    assert_sql("SELECT epoch,revision FROM manual_review_access.config_sync_state WHERE id=1", "NULL\t0")
-    mysql("UPDATE manual_review_access.config_node SET env_type='test_review' WHERE id=3", ok=False)
 
     # V0028：独立旧库升级，验证新旧库的种子一致性、已有数据与约束。
     event_migration = source("db/incremental/V0028__event_mapping_engine.sql")

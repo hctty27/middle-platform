@@ -17,8 +17,6 @@ SDK Service 所有已启用的游戏事件、区服事件与 `role_chat` 统一�
 
 四个服务组均只监听 `127.0.0.1`，由本机 Nginx 接收外部流量。多个 Config Center 和 SDK Core 实例通过共享 MySQL 协调：Webhook 投递使用数据库租约，SDK Core 订单发货使用行锁、`SKIP LOCKED` 和租约。SDK Core 的 `orderNotify.workers` 是每进程配置，2 个实例会把总 Worker 数放大为单实例值的 2 倍，请按 MySQL 与游戏回调承载能力配置。
 
-`config-center-access` 不属于当前 2/2/4/1 拓扑，保持可选且默认不启用。
-
 ### MySQL 连接池容量
 
 示例配置的每实例连接池上限为 Config Center 20、SDK Core 30、SDK Service 10、SDK Admin 10。按 2/2/4/1 计算，理论最大连接数为：
@@ -94,7 +92,7 @@ Nginx 站点配置统一为 [`nginx/middle-platform.conf`](nginx/middle-platform
 
 SSH 发布用户必须拥有动态 upstream 状态目录和共享发布锁的写权限，并拥有受限的免密 sudo 权限，只允许执行实际路径下的 `nginx -t`、`nginx -T` 和 `systemctl reload nginx`。不要授予部署用户不受限制的 sudo。
 
-发布前在本地 `publish/publish.config.json` 配置 SSH 连接信息，`remoteDirectory` 使用 `/data/middle-platform`。固定的 2/2/4/1 实例清单由发布脚本定义，无需重复配置；可选的 `config-center-access` 可通过 `services` 配置。默认发布会按实例逐个滚动，不执行 `supervisorctl restart all`。发布前可自动恢复选中范围内已标记 down 且 Supervisor RUNNING、连续 3 次 Ready 返回 HTTP 200 的实例，并确认 Nginx worker 换代；健康、配置或恢复检查失败则在替换应用文件前停止。维护期间不要发布仍需人为摘除的服务。若实例重启或 Ready 失败，发布停止并保持该实例从 Nginx 摘除；不会自动回滚二进制。请手动同步新版 `ops/nginx/upstream-control.sh` 以启用恢复功能。
+发布前在本地 `publish/publish.config.json` 配置 SSH 连接信息，`remoteDirectory` 使用 `/data/middle-platform`。固定的 2/2/4/1 实例清单由发布脚本定义，无需重复配置。默认发布会按实例逐个滚动，不执行 `supervisorctl restart all`。发布前可自动恢复选中范围内已标记 down 且 Supervisor RUNNING、连续 3 次 Ready 返回 HTTP 200 的实例，并确认 Nginx worker 换代；健康、配置或恢复检查失败则在替换应用文件前停止。维护期间不要发布仍需人为摘除的服务。若实例重启或 Ready 失败，发布停止并保持该实例从 Nginx 摘除；不会自动回滚二进制。请手动同步新版 `ops/nginx/upstream-control.sh` 以启用恢复功能。
 
 ## 测试提审大区类型升级
 
@@ -105,12 +103,9 @@ SSH 发布用户必须拥有动态 upstream 状态目录和共享发布锁的写
 ```bash
 # 权威配置库：必须执行一次
 mysql -u your_admin_user -p config_center < /data/middle-platform/sql/incremental/V0022__config_center_test_review_region_type.sql
-
-# 只有部署了可选 config-center-access 时，才在副本库执行一次
-mysql -u your_admin_user -p config_access < /data/middle-platform/sql/incremental/V0023__config_access_test_review_region_type.sql
 ```
 
-V0022 只修改 `config_center.config_node` 的 `chk_config_node_env_type` CHECK 约束；V0023 只修改 `config_access.config_node` 的 `chk_replica_node_env_type` 约束，不迁移或改写节点数据。执行前确认目标表存在对应约束。两个脚本分别只执行一次，不要交叉库执行，也不要按版本号把所有增量 SQL 盲目连续执行。新建空库使用 `sql/full/config_center.sql` / `sql/full/config_access.sql`，全量结构已包含 `test_review`，无需再执行对应增量。新版服务启动会校验约束，DDL 不会由应用自动执行。
+V0022 只修改 `config_center.config_node` 的 `chk_config_node_env_type` CHECK 约束，不迁移或改写节点数据。执行前确认目标表存在对应约束，只执行一次，不要按版本号把所有增量 SQL 盲目连续执行。新建空库使用 `sql/full/config_center.sql`，全量结构已包含 `test_review`，无需再执行对应增量。新版服务启动会校验约束，DDL 不会由应用自动执行。
 
 ## 上报渠道配置键升级
 
@@ -118,7 +113,7 @@ V0022 只修改 `config_center.config_node` 的 `chk_config_node_env_type` CHECK
 
 ## 日志时间规范
 
-五个 Go 服务（Config Center、可选 Config Center Access、SDK Core、SDK Service）共用 `shared/logging`：日志记录自身的时间统一输出为北京时间（`Asia/Shanghai`，`+08:00`），精确到毫秒。Supervisor 收集的应用 stdout 日志保留该时间文本。Nginx access log 使用 `$time_iso8601`，并通过 `ops/systemd/nginx.service.d/10-timezone.conf` 将 `TZ=Asia/Shanghai` 仅设置给 Nginx 进程；安装步骤见 [Nginx 运维说明](nginx/README.md)。这不会修改服务器全局时区。
+四个 Go 服务（Config Center、SDK Core、SDK Service、SDK Admin）共用 `shared/logging`：日志记录自身的时间统一输出为北京时间（`Asia/Shanghai`，`+08:00`），精确到毫秒。Supervisor 收集的应用 stdout 日志保留该时间文本。Nginx access log 使用 `$time_iso8601`，并通过 `ops/systemd/nginx.service.d/10-timezone.conf` 将 `TZ=Asia/Shanghai` 仅设置给 Nginx 进程；安装步骤见 [Nginx 运维说明](nginx/README.md)。这不会修改服务器全局时区。
 
 systemd journal 的时间显示遵循主机本地时区；如果主机时区不是北京时间，可在查看时临时指定，不必修改系统设置：
 
@@ -130,7 +125,7 @@ TZ=Asia/Shanghai journalctl -u nginx -u supervisor -u supervisord -u monit -n 10
 
 ## 健康检查与数据库边界
 
-五个 Go 服务都提供 `/health/live` 和 `/health/ready`。当前 2/2/4/1 对外流量由 Nginx 路由：
+四个 Go 服务都提供 `/health/live` 和 `/health/ready`。当前 2/2/4/1 对外流量由 Nginx 路由：
 
 - `/api/config/` → Config Center
 - `/api/core/` → SDK Core

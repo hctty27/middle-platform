@@ -28,11 +28,10 @@ class ConfigPatchTests(unittest.TestCase):
             core_settings(fixture, 10, 32)
 
 
-    def test_all_five_yaml_logging_templates_match_confirmed_plan(self):
+    def test_all_four_yaml_logging_templates_match_confirmed_plan(self):
         root = pathlib.Path(__file__).resolve().parents[2]
         expected = {
             "config-center": "true",
-            "config-center-access": "true",
             "sdk-core": "false",
             "sdk-service": "false",
             "sdk-admin": "false",

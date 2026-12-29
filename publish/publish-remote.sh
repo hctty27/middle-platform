@@ -13,7 +13,7 @@ restart=${4:-0}
 service=${5:-all}
 plan=${6:--}
 case "$service" in
-    all|config-center|config-center-access|sdk-core|sdk-service|sdk-admin|admin) ;;
+    all|config-center|sdk-core|sdk-service|sdk-admin|admin) ;;
     *) printf 'Invalid service selector\n' >&2; exit 2 ;;
 esac
 [[ "$restart" == 0 || "$restart" == 1 ]] || { printf 'Invalid restart flag\n' >&2; exit 2; }
@@ -72,7 +72,7 @@ done < "$stage/types"
 mkdir -- "$stage/unpacked"
 tar --no-same-owner -xzpf "$archive" -C "$stage/unpacked"
 has_binary=0
-for binary in config-center config-center-access sdk-core sdk-service sdk-admin; do
+for binary in config-center sdk-core sdk-service sdk-admin; do
     if [[ -e "$stage/unpacked/bin/$binary" ]]; then
         if [[ ! -f "$stage/unpacked/bin/$binary" || ! -x "$stage/unpacked/bin/$binary" ]]; then
             printf 'Missing or non-executable binary: %s\n' "$binary" >&2
@@ -80,7 +80,7 @@ for binary in config-center config-center-access sdk-core sdk-service sdk-admin;
         fi
         has_binary=1
     fi
-    if [[ "$service" == all && "$binary" != config-center-access && ! -x "$stage/unpacked/bin/$binary" ]]; then
+    if [[ "$service" == all && ! -x "$stage/unpacked/bin/$binary" ]]; then
         printf 'Full package is missing binary: %s\n' "$binary" >&2
         exit 1
     fi
@@ -148,7 +148,6 @@ if [[ "$restart" == 1 && "$service" != admin ]]; then
                 plan='config-center-1:8201,config-center-2:8202,sdk-core-1:8211,sdk-core-2:8212,sdk-service-1:8221,sdk-service-2:8222,sdk-service-3:8223,sdk-service-4:8224,sdk-admin-1:8231'
                 ;;
             config-center) plan='config-center-1:8201,config-center-2:8202' ;;
-            config-center-access) plan='config-center-access:8291' ;;
             sdk-core) plan='sdk-core-1:8211,sdk-core-2:8212' ;;
             sdk-service) plan='sdk-service-1:8221,sdk-service-2:8222,sdk-service-3:8223,sdk-service-4:8224' ;;
             sdk-admin) plan='sdk-admin-1:8231' ;;
@@ -161,14 +160,14 @@ if [[ "$restart" == 1 && "$service" != admin ]]; then
     declare -A seen=()
     IFS=',' read -r -a requested <<< "$plan"
     for entry in "${requested[@]}"; do
-        if [[ ! "$entry" =~ ^(config-center-access|config-center|sdk-core|sdk-service|sdk-admin)(-[1-9][0-9]*)?:([0-9]{1,5})$ ]]; then
+        if [[ ! "$entry" =~ ^(config-center|sdk-core|sdk-service|sdk-admin)(-[1-9][0-9]*)?:([0-9]{1,5})$ ]]; then
             printf 'Invalid Supervisor plan entry: %s\n' "$entry" >&2
             exit 1
         fi
         module="${BASH_REMATCH[1]}"
         program="${module}${BASH_REMATCH[2]:-}"
         port="${BASH_REMATCH[3]}"
-        if [[ ( "$service" != all && "$module" != "$service" ) || ( "$service" == all && "$module" == config-center-access ) ]]; then
+        if [[ "$service" != all && "$module" != "$service" ]]; then
             printf 'Supervisor plan entry outside selected service: %s\n' "$program" >&2
             exit 1
         fi
@@ -176,7 +175,6 @@ if [[ "$restart" == 1 && "$service" != admin ]]; then
             config-center-1:8201|config-center-2:8202) group=config-center ;;
             sdk-core-1:8211|sdk-core-2:8212) group=sdk-core ;;
             sdk-service-1:8221|sdk-service-2:8222|sdk-service-3:8223|sdk-service-4:8224) group=sdk-service ;;
-            config-center-access:8291) group=none ;;
             sdk-admin-1:8231) group=sdk-admin ;;
             *) printf 'Supervisor process and health port do not match: %s:%s\n' "$program" "$port" >&2; exit 1 ;;
         esac
@@ -206,7 +204,6 @@ if [[ "$restart" == 1 && "$service" != admin ]]; then
         sdk-core) required=(sdk-core-1 sdk-core-2) ;;
         sdk-service) required=(sdk-service-1 sdk-service-2 sdk-service-3 sdk-service-4) ;;
         sdk-admin) required=(sdk-admin-1) ;;
-        config-center-access) required=(config-center-access) ;;
     esac
     for required_program in "${required[@]}"; do
         if [[ -z "${seen[$required_program]:-}" ]]; then

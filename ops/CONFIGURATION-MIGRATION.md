@@ -37,7 +37,7 @@
 - Core：`adminAuth.secret`、`orderNotify.workers`、`orderNotify.hostConcurrency`、`configCache.ttl`、`configCache.maxEntries`、`configCache.maxInflight`
 - Service：`game.timeout`、`configCache.ttl`、`configCache.maxEntries`、`configCache.maxInflight`、`platform.eventReportURL`、`platform.subscribeMessageURL`、`platform.userCheckURL`、`platform.maxIdlePerHost`、`platform.eventMaxConns`
 - 日志：`log.level`、`log.accessEnabled`
-- 保留原有 `server.address` / 监听环境变量及配置中心、接入端的业务必需字段。Config Center Access 的 `sync.*` 仍然支持自定义，但示例省略默认值。
+- 保留原有 `server.address` / 监听环境变量及配置中心的业务必需字段。
 
 ### 示例 YAML
 
