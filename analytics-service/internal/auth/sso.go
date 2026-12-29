@@ -263,8 +263,8 @@ func (a *SSO) authorize(w http.ResponseWriter, r *http.Request, next http.Handle
 }
 
 func requiredPermission(method, path string) string {
-	if path == "meta/schema-guide" {
-		return "mcp.manage"
+	if path == "meta/schema-guide" || (method == "POST" && (path == "mcp/me" || path == "mcp/me/reset")) {
+		return "dashboard.read"
 	}
 	group, _, _ := strings.Cut(path, "/")
 	read := method == "GET" || method == "HEAD"
@@ -272,7 +272,9 @@ func requiredPermission(method, path string) string {
 	case "users", "auth", "ingest":
 		return "users.manage"
 	case "mcp":
-		return "mcp.manage"
+		if read || method == "DELETE" {
+			return "mcp.manage"
+		}
 	case "monitor":
 		if path == "monitor/channels" && read {
 			return "monitor.manage"

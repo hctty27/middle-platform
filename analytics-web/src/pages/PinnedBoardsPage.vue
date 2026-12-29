@@ -142,9 +142,9 @@ function exportCardCSV(card: PinnedCard) {
 }
 
 watch([() => props.authenticated, () => props.ctx.gameId], loadCards, { immediate: true })
-watch(() => [props.ctx.env, props.ctx.dateRange, props.ctx.channelAppIds, props.ctx.serverIds], () => {
+watch(() => [props.ctx.env, props.ctx.regionIds, props.ctx.serverGroupIds, props.ctx.dateRange, props.ctx.channelAppIds, props.ctx.serverIds], () => {
   for (const card of cards.value) {
-    if (card.source_type === 'standard_api') void runCard(card)
+    void runCard(card)
   }
 }, { deep: true })
 onBeforeUnmount(cancelBoard)
@@ -159,7 +159,7 @@ defineExpose({ reload: loadCards, refreshAll })
         <span style="font-weight: 600; color: var(--aw-ink);">钉选看板</span>
         <el-tag v-if="workspaceMode === 'shared'" size="small" style="margin-left: 8px;" title="持有同一管理密钥的成员可查看和删除本游戏的钉选卡片">团队共享</el-tag>
         <span v-if="hasCards" style="font-size: 12px; color: var(--aw-ink-3); margin-left: 8px;">
-          标准卡跟随顶部筛选，SQL 卡保留原查询条件；刷新不消耗大模型 Token
+          标准卡跟随顶部筛选，SQL 卡在原条件上叠加当前数据范围；刷新不消耗大模型 Token
         </span>
       </div>
       <div class="aw-toolbar">
@@ -185,7 +185,7 @@ defineExpose({ reload: loadCards, refreshAll })
       <div class="aw-panel-head"><div class="aw-panel-title">暂无钉选卡片</div></div>
       <div class="aw-panel-body" style="display: flex; flex-direction: column; gap: 10px; color: var(--aw-ink-2);">
         <template v-if="can('ai.use')">
-          <div>在「AI 分析工作台」得到验证过的数据卡片或 SQL 结果后，点击证据栏上的「钉选到看板」，即可在此重跑。标准卡随顶部筛选更新，SQL 卡固定原查询条件。</div>
+          <div>在「AI 分析工作台」得到验证过的数据卡片或 SQL 结果后，点击证据栏上的「钉选到看板」，即可在此重跑。标准卡随顶部筛选更新，SQL 卡在原条件上叠加当前数据范围。</div>
           <div><el-button type="primary" plain @click="emit('go-ai')">前往 AI 分析工作台</el-button></div>
         </template>
         <div v-else>这个游戏下还没有个人钉选卡片。</div>
@@ -199,7 +199,7 @@ defineExpose({ reload: loadCards, refreshAll })
             <div class="aw-panel-title">{{ card.title }}</div>
             <div class="aw-panel-sub">
               <span v-if="card.source_type === 'standard_api'">标准 API · 跟随顶部筛选</span>
-              <strong v-else style="color: var(--aw-warn);">SQL · 固定查询条件，不随顶部筛选变化</strong>
+              <strong v-else style="color: var(--aw-warn);">SQL · 保留原日期，叠加顶部数据范围</strong>
               <span v-if="card.description"> · {{ card.description }}</span>
             </div>
           </div>

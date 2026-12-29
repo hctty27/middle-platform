@@ -1,6 +1,6 @@
 import axios from 'axios'
 import { apiClient, unwrap } from './client'
-import { authMode, clearAuth, currentUser, ssoState, type Role, type User } from '../auth/authStore'
+import { authMode, clearAuth, currentUser, ssoState, type PermissionGrant, type User } from '../auth/authStore'
 
 export interface AuditLog {
   id: number
@@ -40,8 +40,9 @@ export async function logout() {
 export const userApi = {
   list: () => unwrap<{ users: User[] }>(apiClient.get('/v1/users')),
   audits: () => unwrap<{ logs: AuditLog[] }>(apiClient.get('/v1/auth/audits')),
-  permissions: (id: number, payload: { role: Role; all_games: boolean; allowed_game_ids: number[] }) =>
+  permissions: (id: number, payload: PermissionGrant) =>
     unwrap(apiClient.put(`/v1/users/${id}/permissions`, payload)),
   status: (id: number, status: 'active' | 'disabled') => unwrap(apiClient.put(`/v1/users/${id}/status`, { status })),
+  setMcpKeyEnabled: (id: number, enabled: boolean) => unwrap(apiClient.put(`/v1/users/${id}/mcp-key`, { enabled })),
   revoke: (id: number) => unwrap(apiClient.post(`/v1/users/${id}/revoke`))
 }

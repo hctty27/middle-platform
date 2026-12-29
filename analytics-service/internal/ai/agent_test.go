@@ -31,10 +31,31 @@ func (m *mockLLM) ChatStream(_ context.Context, req ChatCompletionRequest, onDel
 
 type mockSQLExec struct {
 	calls int
+	scope sqlguard.Scope
+}
+
+func TestPinnedSQLFollowsCurrentGrant(t *testing.T) {
+	exec := &mockSQLExec{calls: 1}
+	s := &Service{sqlExec: exec}
+	p := auth.Principal{AllowedGameIDs: []int64{9}, User: &auth.User{Status: "active", SSOStatus: "normal", DataScopes: []auth.DataScope{{GameID: 9, ServerGroupIDs: []int64{111}}}}}
+	run := func(c ChatContext) error {
+		_, _, err := s.RunPinnedTool(context.Background(), p, c, "semantic_sql", "query_semantic_sql", "SELECT * FROM v_orders", nil, nil)
+		return err
+	}
+	if err := run(ChatContext{GameID: 9, Env: "all", ChannelAppIDs: []int64{8}}); err != nil {
+		t.Fatal(err)
+	}
+	if !exec.scope.DataScope.Allows(11, 111) || exec.scope.DataScope.Allows(11, 112) || exec.scope.Env != "all" || len(exec.scope.ChannelAppIDs) != 1 {
+		t.Fatalf("missing scope: %+v", exec.scope)
+	}
+	if err := run(ChatContext{GameID: 9, ServerGroupIDs: []int64{112}}); err == nil || exec.calls != 2 {
+		t.Fatal("unauthorized pin reached SQL executor")
+	}
 }
 
 func (m *mockSQLExec) Execute(_ context.Context, rawSQL string, scope sqlguard.Scope) (sqlguard.QueryResult, error) {
 	m.calls++
+	m.scope = scope
 	if m.calls == 1 {
 		return sqlguard.QueryResult{OriginalSQL: rawSQL}, errors.New("Unknown column bad_col")
 	}
@@ -53,9 +74,9 @@ func (m *mockSQLExec) Execute(_ context.Context, rawSQL string, scope sqlguard.S
 
 func TestResolveChatEndpoint(t *testing.T) {
 	cases := map[string]string{
-		"https://api.deepseek.com":                       "https://api.deepseek.com/v1/chat/completions",
-		"https://dashscope.aliyuncs.com/compatible/v1":   "https://dashscope.aliyuncs.com/compatible/v1/chat/completions",
-		"http://127.0.0.1:8000/v1/chat/completions/":     "http://127.0.0.1:8000/v1/chat/completions",
+		"https://api.deepseek.com":                     "https://api.deepseek.com/v1/chat/completions",
+		"https://dashscope.aliyuncs.com/compatible/v1": "https://dashscope.aliyuncs.com/compatible/v1/chat/completions",
+		"http://127.0.0.1:8000/v1/chat/completions/":   "http://127.0.0.1:8000/v1/chat/completions",
 	}
 	for in, want := range cases {
 		if got := ResolveChatEndpoint(in); got != want {

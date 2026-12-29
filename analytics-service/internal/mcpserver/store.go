@@ -4,10 +4,8 @@ package mcpserver
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +13,7 @@ import (
 	"time"
 
 	"github.com/go-sql-driver/mysql"
+	"hitall.com/middle-platform/analytics-service/internal/auth"
 )
 
 var (
@@ -29,23 +28,27 @@ const (
 )
 
 type APIKey struct {
-	ID               uint64     `json:"id"`
-	Name             string     `json:"name"`
-	KeyPrefix        string     `json:"key_prefix"`
-	KeyHash          string     `json:"-"`
-	Role             string     `json:"role"`
-	AllowedGameIDs   []int64    `json:"allowed_game_ids"`
-	AllowSemanticSQL bool       `json:"allow_semantic_sql"`
-	RateLimitPerMin  int        `json:"rate_limit_per_min"`
-	Enabled          bool       `json:"enabled"`
-	LastUsedAt       *time.Time `json:"last_used_at"`
-	LastUsedIP       string     `json:"last_used_ip"`
-	CreatedBy        string     `json:"created_by"`
-	CreatedAt        time.Time  `json:"created_at"`
-	UpdatedAt        time.Time  `json:"updated_at"`
+	DataScopes       []auth.DataScope `json:"-"`
+	SSOUserID        int64            `json:"-"`
+	AllGames         bool             `json:"-"`
+	ID               uint64           `json:"id"`
+	Name             string           `json:"name"`
+	KeyPrefix        string           `json:"key_prefix"`
+	KeyHash          string           `json:"-"`
+	Role             string           `json:"role"`
+	AllowedGameIDs   []int64          `json:"allowed_game_ids"`
+	AllowSemanticSQL bool             `json:"allow_semantic_sql"`
+	RateLimitPerMin  int              `json:"rate_limit_per_min"`
+	Enabled          bool             `json:"enabled"`
+	LastUsedAt       *time.Time       `json:"last_used_at"`
+	LastUsedIP       string           `json:"last_used_ip"`
+	CreatedBy        string           `json:"created_by"`
+	CreatedAt        time.Time        `json:"created_at"`
+	UpdatedAt        time.Time        `json:"updated_at"`
 }
 
 type AuditLog struct {
+	SSOUserID   int64     `json:"sso_user_id,omitempty"`
 	ID          uint64    `json:"id"`
 	KeyID       uint64    `json:"key_id"`
 	KeyName     string    `json:"key_name"`
@@ -75,8 +78,7 @@ func GenerateRawKey() (rawKey, prefix, hash string, err error) {
 }
 
 func HashKey(rawKey string) string {
-	sum := sha256.Sum256([]byte(strings.TrimSpace(rawKey)))
-	return hex.EncodeToString(sum[:])
+	return auth.MCPKeyHash(rawKey)
 }
 
 func mapDBErr(err error) error {
@@ -102,11 +104,12 @@ func validateRole(role string) string {
 }
 
 type Store struct {
-	db *sql.DB
+	users *auth.Store
+	db    *sql.DB
 }
 
-func NewStore(db *sql.DB) *Store {
-	return &Store{db: db}
+func NewStore(db *sql.DB, users *auth.Store) *Store {
+	return &Store{db: db, users: users}
 }
 
 func scanKey(scanner interface{ Scan(...any) error }) (APIKey, error) {
@@ -187,7 +190,7 @@ func (s *Store) GetKey(ctx context.Context, id uint64) (APIKey, error) {
 	if s == nil || s.db == nil {
 		return APIKey{}, ErrMCPNotInitialized
 	}
-	k, err := scanKey(s.db.QueryRowContext(ctx, "SELECT "+keySelectCols+" FROM analytics_mcp_key WHERE id = ?", id))
+	k, err := scanKey(s.db.QueryRowContext(ctx, "SELECT "+keySelectCols+" FROM analytics_mcp_key WHERE role<>'personal' AND id = ?", id))
 	return k, mapDBErr(err)
 }
 
@@ -196,7 +199,26 @@ func (s *Store) LookupByHash(ctx context.Context, hash string) (APIKey, error) {
 		return APIKey{}, ErrMCPNotInitialized
 	}
 	k, err := scanKey(s.db.QueryRowContext(ctx, "SELECT "+keySelectCols+" FROM analytics_mcp_key WHERE key_hash = ?", hash))
-	// 旧共享服务 Key 不依赖用户表。个人 Key 即使被并发创建或重新启用也不能绕过离职和降权。
+	if err == nil && k.Role == "personal" {
+		if !k.Enabled || s.users == nil {
+			return APIKey{}, ErrNotFound
+		}
+		u, err := s.users.MCPUser(ctx, k.ID, hash)
+		if errors.Is(err, auth.ErrDenied) {
+			return APIKey{}, ErrNotFound
+		}
+		if err != nil {
+			return APIKey{}, mapDBErr(err)
+		}
+		k.SSOUserID, k.AllGames, k.AllowedGameIDs, k.DataScopes = u.SSOUserID, u.AllGames, u.AllowedGameIDs, u.DataScopes
+		k.AllowSemanticSQL = true
+		k.Role = RoleReadonly
+		if u.Can("monitor.manage") {
+			k.Role = RoleMonitorAdmin
+		}
+		return k, nil
+	}
+	// 历史手动 Key 仍要求创建者是有效超管；共享服务 Key 不依赖用户表。
 	if err == nil && k.Enabled && strings.HasPrefix(k.CreatedBy, "sso:") {
 		err = s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM analytics_user WHERE sso_user_id=? AND role='super_admin' AND status='active' AND sso_status='normal')`, strings.TrimPrefix(k.CreatedBy, "sso:")).Scan(&k.Enabled)
 	}
@@ -207,7 +229,7 @@ func (s *Store) ListKeys(ctx context.Context) ([]APIKey, error) {
 	if s == nil || s.db == nil {
 		return nil, ErrMCPNotInitialized
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT "+keySelectCols+" FROM analytics_mcp_key ORDER BY id DESC LIMIT 200")
+	rows, err := s.db.QueryContext(ctx, "SELECT "+keySelectCols+" FROM analytics_mcp_key WHERE role<>'personal' ORDER BY id DESC LIMIT 200")
 	if err != nil {
 		return nil, mapDBErr(err)
 	}
@@ -258,7 +280,7 @@ func (s *Store) UpdateKey(ctx context.Context, id uint64, k APIKey) (APIKey, err
 	_, err = s.db.ExecContext(ctx, `
 		UPDATE analytics_mcp_key
 		SET name = ?, role = ?, allowed_game_ids_json = ?, allow_semantic_sql = ?, rate_limit_per_min = ?, enabled = ?
-		WHERE id = ?`,
+		WHERE role<>'personal' AND id = ?`,
 		name, role, string(gamesJSON), allowSQL, rate, enabled, id)
 	if err != nil {
 		return APIKey{}, mapDBErr(err)
@@ -270,7 +292,7 @@ func (s *Store) DeleteKey(ctx context.Context, id uint64) error {
 	if s == nil || s.db == nil {
 		return ErrMCPNotInitialized
 	}
-	res, err := s.db.ExecContext(ctx, "DELETE FROM analytics_mcp_key WHERE id = ?", id)
+	res, err := s.db.ExecContext(ctx, "DELETE FROM analytics_mcp_key WHERE role<>'personal' AND id = ?", id)
 	if err != nil {
 		return mapDBErr(err)
 	}
@@ -291,13 +313,15 @@ func (s *Store) InsertAudit(ctx context.Context, log AuditLog) error {
 	if s == nil || s.db == nil {
 		return ErrMCPNotInitialized
 	}
-	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO analytics_mcp_audit_log (key_id, key_name, tool_name, game_id, args_summary, status, duration_ms, error_msg, client_ip)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		log.KeyID, truncate(log.KeyName, 120), truncate(log.ToolName, 64), log.GameID,
+	cols := "key_id, key_name, tool_name, game_id, args_summary, status, duration_ms, error_msg, client_ip"
+	args := []any{log.KeyID, truncate(log.KeyName, 120), truncate(log.ToolName, 64), log.GameID,
 		truncate(log.ArgsSummary, 500), truncate(log.Status, 16), log.DurationMs,
-		truncate(log.ErrorMsg, 500), truncate(log.ClientIP, 64),
-	)
+		truncate(log.ErrorMsg, 500), truncate(log.ClientIP, 64)}
+	if log.SSOUserID > 0 {
+		cols += ",sso_user_id"
+		args = append(args, log.SSOUserID)
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO analytics_mcp_audit_log (`+cols+`) VALUES (?`+strings.Repeat(",?", len(args)-1)+`)`, args...)
 	return mapDBErr(err)
 }
 
@@ -308,17 +332,18 @@ func (s *Store) ListAudit(ctx context.Context, keyID uint64, limit int) ([]Audit
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	var q string
+	owner := "0"
+	if s.users != nil {
+		owner = "COALESCE(sso_user_id,0)"
+	}
+	q := `SELECT id,key_id,key_name,tool_name,game_id,args_summary,status,duration_ms,error_msg,client_ip,created_at,` + owner + ` FROM analytics_mcp_audit_log`
 	var args []any
 	if keyID > 0 {
-		q = `SELECT id, key_id, key_name, tool_name, game_id, args_summary, status, duration_ms, error_msg, client_ip, created_at
-			FROM analytics_mcp_audit_log WHERE key_id = ? ORDER BY id DESC LIMIT ?`
-		args = []any{keyID, limit}
-	} else {
-		q = `SELECT id, key_id, key_name, tool_name, game_id, args_summary, status, duration_ms, error_msg, client_ip, created_at
-			FROM analytics_mcp_audit_log ORDER BY id DESC LIMIT ?`
-		args = []any{limit}
+		q += " WHERE key_id = ?"
+		args = append(args, keyID)
 	}
+	q += " ORDER BY id DESC LIMIT ?"
+	args = append(args, limit)
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, mapDBErr(err)
@@ -327,7 +352,7 @@ func (s *Store) ListAudit(ctx context.Context, keyID uint64, limit int) ([]Audit
 	out := make([]AuditLog, 0, 32)
 	for rows.Next() {
 		var l AuditLog
-		if err := rows.Scan(&l.ID, &l.KeyID, &l.KeyName, &l.ToolName, &l.GameID, &l.ArgsSummary, &l.Status, &l.DurationMs, &l.ErrorMsg, &l.ClientIP, &l.CreatedAt); err != nil {
+		if err := rows.Scan(&l.ID, &l.KeyID, &l.KeyName, &l.ToolName, &l.GameID, &l.ArgsSummary, &l.Status, &l.DurationMs, &l.ErrorMsg, &l.ClientIP, &l.CreatedAt, &l.SSOUserID); err != nil {
 			return nil, err
 		}
 		out = append(out, l)

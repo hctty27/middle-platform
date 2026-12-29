@@ -1,3 +1,4 @@
+import { datedFilter } from '../utils/filters.ts'
 import { apiBaseUrl, buildAuthHeaders, authError } from '../auth/authStore'
 import type { GlobalContextState } from '../types/analytics'
 import type { AiChartSpec, AiToolEvidence } from './aiClient'
@@ -88,14 +89,7 @@ export const workspaceApi = {
   deletePinned: (id: number, gameId: number, signal?: AbortSignal) =>
     wsRequest<{ deleted: boolean }>('DELETE', `/pinned/${id}`, signal, `game_id=${gameId}`),
   runPinned: (id: number, ctx: GlobalContextState, signal?: AbortSignal) =>
-    wsRequest<PinnedRunResult>('POST', `/pinned/${id}/run`, signal, '', {
-      game_id: ctx.gameId,
-      env: ctx.env || '',
-      channel_app_ids: ctx.channelAppIds,
-      server_ids: ctx.serverIds,
-      start_date: ctx.dateRange[0],
-      end_date: ctx.dateRange[1]
-    }),
+    wsRequest<PinnedRunResult>('POST', `/pinned/${id}/run`, signal, '', datedFilter(ctx)),
   listSessions: (gameId: number, signal?: AbortSignal) =>
     wsRequest<{ items: AiSessionMeta[] }>('GET', '/sessions', signal, `game_id=${gameId}`),
   getSession: (id: string, gameId: number, signal?: AbortSignal) =>

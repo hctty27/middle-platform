@@ -49,7 +49,8 @@ type OSBreakdown struct {
 }
 
 type TopServerRow struct {
-	ServerID    string `json:"server_id"`
+	ServerIdentity
+	ServerKey   string `json:"server_key"`
 	ServerName  string `json:"server_name"`
 	CCU         uint64 `json:"ccu"`
 	PCU         uint64 `json:"pcu"`
@@ -344,6 +345,7 @@ func buildRealtimeSnapshot(on onlineAgg, act actMini, newReg uint64, ord orderMi
 func (s *Service) queryOnlineWindow(ctx context.Context, f Filter, startTS, endTS, exactSlot string) (onlineAgg, error) {
 	clauses := []string{
 		"game_id = @game_id",
+		f.ScopeClause(""),
 		"stat_time_5m >= toDateTime(@start_ts, 'Asia/Shanghai')",
 		"stat_time_5m <= toDateTime(@end_ts, 'Asia/Shanghai')",
 	}
@@ -353,7 +355,7 @@ func (s *Service) queryOnlineWindow(ctx context.Context, f Filter, startTS, endT
 		clickhouse.Named("end_ts", endTS),
 	}
 	clauses, args = appendEnvFilter(clauses, args, "env", f.Env)
-	clauses, args = appendStringSliceFilter(clauses, args, "server_id", "srv", f.ServerIDs)
+	clauses, args = f.appendServerFilter(clauses, args, "server_id")
 
 	sqlText := fmt.Sprintf(`
 		SELECT
@@ -417,6 +419,7 @@ func (s *Service) queryOnlineWindow(ctx context.Context, f Filter, startTS, endT
 func (s *Service) queryActivityMini(ctx context.Context, f Filter, dateStr string) (actMini, error) {
 	clauses := []string{
 		"game_id = @game_id",
+		f.ScopeClause("original_server_id"),
 		"stat_date = toDate(@stat_date)",
 	}
 	args := []any{
@@ -425,7 +428,7 @@ func (s *Service) queryActivityMini(ctx context.Context, f Filter, dateStr strin
 	}
 	clauses, args = appendEnvFilter(clauses, args, "env", f.Env)
 	clauses, args = appendInt64SliceFilter(clauses, args, "channel_app_id", "ch", f.ChannelAppIDs)
-	clauses, args = appendStringSliceFilter(clauses, args, "original_server_id", "srv", f.ServerIDs)
+	clauses, args = f.appendServerFilter(clauses, args, "original_server_id")
 
 	sqlText := fmt.Sprintf(`
 		SELECT
@@ -460,11 +463,12 @@ func (s *Service) queryNewRegWindow(ctx context.Context, f Filter, startTS, endT
 	innerClauses, args = appendEnvFilter(innerClauses, args, "env", f.Env)
 
 	having := []string{
+		f.ScopeClause("first_srv"),
 		"reg_time >= toDateTime64(@start_ts, 3, 'Asia/Shanghai')",
 		"reg_time <= toDateTime64(@end_ts, 3, 'Asia/Shanghai')",
 	}
 	having, args = appendInt64SliceFilter(having, args, "first_ch", "ch", f.ChannelAppIDs)
-	having, args = appendStringSliceFilter(having, args, "first_srv", "srv", f.ServerIDs)
+	having, args = f.appendServerFilter(having, args, "first_srv")
 
 	sqlText := fmt.Sprintf(`
 		SELECT toUInt64(count())
@@ -491,6 +495,7 @@ func (s *Service) queryNewRegWindow(ctx context.Context, f Filter, startTS, endT
 func (s *Service) queryOrderMini(ctx context.Context, f Filter, startTS, endTS string) (orderMini, error) {
 	clauses := []string{
 		"game_id = @game_id",
+		f.ScopeClause("original_server_id"),
 		"payment_status = 1",
 		"paid_at IS NOT NULL",
 		"assumeNotNull(paid_at) >= toDateTime(@start_ts, 'Asia/Shanghai')",
@@ -503,7 +508,7 @@ func (s *Service) queryOrderMini(ctx context.Context, f Filter, startTS, endTS s
 	}
 	clauses, args = appendEnvFilter(clauses, args, "env", f.Env)
 	clauses, args = appendInt64SliceFilter(clauses, args, "channel_app_id", "ch", f.ChannelAppIDs)
-	clauses, args = appendStringSliceFilter(clauses, args, "original_server_id", "srv", f.ServerIDs)
+	clauses, args = f.appendServerFilter(clauses, args, "original_server_id")
 
 	sqlText := fmt.Sprintf(`
 		SELECT
@@ -521,19 +526,20 @@ func (s *Service) queryOrderMini(ctx context.Context, f Filter, startTS, endTS s
 }
 
 func (s *Service) queryTopServers(ctx context.Context, f Filter, dateStr, slotEnd, paidEnd string) ([]TopServerRow, error) {
-	merged := map[string]*TopServerRow{}
-	onlineNames := map[string]string{}
-	ensure := func(id string) *TopServerRow {
+	merged := map[ServerIdentity]*TopServerRow{}
+	onlineNames := map[ServerIdentity]string{}
+	ensure := func(id ServerIdentity) *TopServerRow {
 		if r, ok := merged[id]; ok {
 			return r
 		}
-		r := &TopServerRow{ServerID: id}
+		r := &TopServerRow{ServerIdentity: id, ServerKey: id.Key()}
 		merged[id] = r
 		return r
 	}
 
 	onClauses := []string{
 		"game_id = @game_id",
+		f.ScopeClause(""),
 		"server_id != ''",
 		"stat_time_5m >= toDateTime(@start_ts, 'Asia/Shanghai')",
 		"stat_time_5m <= toDateTime(@slot_end, 'Asia/Shanghai')",
@@ -544,17 +550,17 @@ func (s *Service) queryTopServers(ctx context.Context, f Filter, dateStr, slotEn
 		clickhouse.Named("slot_end", slotEnd),
 	}
 	onClauses, onArgs = appendEnvFilter(onClauses, onArgs, "env", f.Env)
-	onClauses, onArgs = appendStringSliceFilter(onClauses, onArgs, "server_id", "srv", f.ServerIDs)
+	onClauses, onArgs = f.appendServerFilter(onClauses, onArgs, "server_id")
 
 	onSQL := fmt.Sprintf(`
 		SELECT
-			server_id,
+			env, region_id, server_group_id, server_id,
 			argMaxIf(server_name, stat_time_5m, server_name != '') AS srv_name,
 			toUInt64(argMax(online_count, stat_time_5m)) AS ccu,
 			toUInt64(max(online_count)) AS pcu
 		FROM %s.dwd_server_online FINAL
 		WHERE %s
-		GROUP BY server_id
+		GROUP BY env, region_id, server_group_id, server_id
 		ORDER BY ccu DESC, pcu DESC
 		LIMIT 50`, s.ch.Database(), strings.Join(onClauses, " AND "))
 
@@ -563,9 +569,10 @@ func (s *Service) queryTopServers(ctx context.Context, f Filter, dateStr, slotEn
 		return nil, fmt.Errorf("查询实时区服在线榜失败: %w", err)
 	}
 	for onRows.Next() {
-		var id, name string
+		var id ServerIdentity
+		var name string
 		var ccu, pcu uint64
-		if err := onRows.Scan(&id, &name, &ccu, &pcu); err != nil {
+		if err := onRows.Scan(&id.Env, &id.RegionID, &id.ServerGroupID, &id.ServerID, &name, &ccu, &pcu); err != nil {
 			onRows.Close()
 			return nil, err
 		}
@@ -584,6 +591,7 @@ func (s *Service) queryTopServers(ctx context.Context, f Filter, dateStr, slotEn
 
 	ordClauses := []string{
 		"game_id = @game_id",
+		f.ScopeClause("original_server_id"),
 		"payment_status = 1",
 		"paid_at IS NOT NULL",
 		"original_server_id != ''",
@@ -597,31 +605,32 @@ func (s *Service) queryTopServers(ctx context.Context, f Filter, dateStr, slotEn
 	}
 	ordClauses, ordArgs = appendEnvFilter(ordClauses, ordArgs, "env", f.Env)
 	ordClauses, ordArgs = appendInt64SliceFilter(ordClauses, ordArgs, "channel_app_id", "ch", f.ChannelAppIDs)
-	ordClauses, ordArgs = appendStringSliceFilter(ordClauses, ordArgs, "original_server_id", "srv", f.ServerIDs)
+	ordClauses, ordArgs = f.appendServerFilter(ordClauses, ordArgs, "original_server_id")
 
 	ordSQL := fmt.Sprintf(`
 		SELECT
-			original_server_id,
+			env, %s AS bound_group, original_server_id,
 			toUInt64(sum(if(paid_amount_cent > 0, paid_amount_cent, amount_cent))) AS rev,
 			toUInt64(count()) AS ord_cnt
 		FROM %s.dwd_game_order FINAL
 		WHERE %s
-		GROUP BY original_server_id
+		GROUP BY env, bound_group, original_server_id
+		HAVING bound_group > 0
 		ORDER BY rev DESC
-		LIMIT 50`, s.ch.Database(), strings.Join(ordClauses, " AND "))
+		LIMIT 50`, f.groupExpr("env", "channel_app_id"), s.ch.Database(), strings.Join(ordClauses, " AND "))
 
 	ordRows, err := s.ch.Conn().Query(ctx, ordSQL, ordArgs...)
 	if err != nil {
 		return nil, fmt.Errorf("查询实时区服充值榜失败: %w", err)
 	}
 	for ordRows.Next() {
-		var id string
+		var id ServerIdentity
 		var rev, cnt uint64
-		if err := ordRows.Scan(&id, &rev, &cnt); err != nil {
+		if err := ordRows.Scan(&id.Env, &id.ServerGroupID, &id.ServerID, &rev, &cnt); err != nil {
 			ordRows.Close()
 			return nil, err
 		}
-		item := ensure(id)
+		item := ensure(f.withRegion(id))
 		item.RevenueCent = rev
 		item.PaidOrders = cnt
 	}
@@ -649,7 +658,7 @@ func (s *Service) queryTopServers(ctx context.Context, f Filter, dateStr, slotEn
 		if list[i].RevenueCent != list[j].RevenueCent {
 			return list[i].RevenueCent > list[j].RevenueCent
 		}
-		return list[i].ServerID < list[j].ServerID
+		return list[i].ServerKey < list[j].ServerKey
 	})
 	if len(list) > 15 {
 		list = list[:15]
@@ -659,22 +668,23 @@ func (s *Service) queryTopServers(ctx context.Context, f Filter, dateStr, slotEn
 	for i := range list {
 		ids[i] = list[i].ServerID
 	}
-	openClauses := []string{"game_id = @game_id"}
+	openClauses := []string{"game_id = @game_id", f.ScopeClause("")}
 	openArgs := []any{clickhouse.Named("game_id", f.GameID)}
 	openClauses, openArgs = appendEnvFilter(openClauses, openArgs, "env", f.Env)
 	openClauses, openArgs = appendStringSliceFilter(openClauses, openArgs, "server_id", "top_srv", ids)
 
-	openNames := map[string]string{}
+	openNames := map[ServerIdentity]string{}
 	nameSQL := fmt.Sprintf(`
-		SELECT server_id, argMax(server_name, open_time) AS srv_name
+		SELECT env, region_id, server_group_id, server_id, argMax(server_name, open_time) AS srv_name
 		FROM %s.dwd_server_open FINAL
 		WHERE %s
-		GROUP BY server_id`, s.ch.Database(), strings.Join(openClauses, " AND "))
+		GROUP BY env, region_id, server_group_id, server_id`, s.ch.Database(), strings.Join(openClauses, " AND "))
 	nRows, err := s.ch.Conn().Query(ctx, nameSQL, openArgs...)
 	if err == nil {
 		for nRows.Next() {
-			var id, name string
-			if scanErr := nRows.Scan(&id, &name); scanErr == nil {
+			var id ServerIdentity
+			var name string
+			if scanErr := nRows.Scan(&id.Env, &id.RegionID, &id.ServerGroupID, &id.ServerID, &name); scanErr == nil {
 				openNames[id] = strings.TrimSpace(name)
 			}
 		}
@@ -682,8 +692,8 @@ func (s *Service) queryTopServers(ctx context.Context, f Filter, dateStr, slotEn
 	}
 
 	for i := range list {
-		id := list[i].ServerID
-		list[i].ServerName = displayServerName(id, openNames[id], onlineNames[id])
+		id := list[i].ServerIdentity
+		list[i].ServerName = displayServerName(id.ServerID, openNames[id], onlineNames[id])
 	}
 	return list, nil
 }
@@ -716,13 +726,13 @@ func (s *Service) GetRealtimeTrend(ctx context.Context, f Filter, dateStr, compa
 	defer cancel()
 
 	var (
-		ccuMap     map[string]map[int]uint64
-		reg5mMap   map[string]map[int]uint64
-		rev5mMap   map[string]map[int]uint64
-		orderMap   map[string]map[int]orderMini
-		firstErr   error
-		errOnce    sync.Once
-		wg         sync.WaitGroup
+		ccuMap   map[string]map[int]uint64
+		reg5mMap map[string]map[int]uint64
+		rev5mMap map[string]map[int]uint64
+		orderMap map[string]map[int]orderMini
+		firstErr error
+		errOnce  sync.Once
+		wg       sync.WaitGroup
 	)
 	run := func(fn func() error) {
 		wg.Add(1)
@@ -854,10 +864,11 @@ func (s *Service) queryCCUSlots(ctx context.Context, f Filter, dates []string) (
 	}
 	clauses := []string{
 		"game_id = @game_id",
+		f.ScopeClause(""),
 		fmt.Sprintf("toDate(stat_time_5m) IN (%s)", strings.Join(dateClauses, ", ")),
 	}
 	clauses, args = appendEnvFilter(clauses, args, "env", f.Env)
-	clauses, args = appendStringSliceFilter(clauses, args, "server_id", "srv", f.ServerIDs)
+	clauses, args = f.appendServerFilter(clauses, args, "server_id")
 
 	sqlText := fmt.Sprintf(`
 		SELECT
@@ -903,9 +914,12 @@ func (s *Service) queryNewRegSlots(ctx context.Context, f Filter, dates []string
 		dateClauses[i] = fmt.Sprintf("toDate(@%s)", p)
 		args = append(args, clickhouse.Named(p, d))
 	}
-	having := []string{fmt.Sprintf("toDate(reg_time) IN (%s)", strings.Join(dateClauses, ", "))}
+	having := []string{
+		f.ScopeClause("first_srv"),
+		fmt.Sprintf("toDate(reg_time) IN (%s)", strings.Join(dateClauses, ", ")),
+	}
 	having, args = appendInt64SliceFilter(having, args, "first_ch", "ch", f.ChannelAppIDs)
-	having, args = appendStringSliceFilter(having, args, "first_srv", "srv", f.ServerIDs)
+	having, args = f.appendServerFilter(having, args, "first_srv")
 
 	sqlText := fmt.Sprintf(`
 		SELECT
@@ -960,13 +974,14 @@ func (s *Service) queryRevenueSlots(ctx context.Context, f Filter, dates []strin
 	}
 	clauses := []string{
 		"game_id = @game_id",
+		f.ScopeClause("original_server_id"),
 		"payment_status = 1",
 		"paid_at IS NOT NULL",
 		fmt.Sprintf("toDate(assumeNotNull(paid_at)) IN (%s)", strings.Join(dateClauses, ", ")),
 	}
 	clauses, args = appendEnvFilter(clauses, args, "env", f.Env)
 	clauses, args = appendInt64SliceFilter(clauses, args, "channel_app_id", "ch", f.ChannelAppIDs)
-	clauses, args = appendStringSliceFilter(clauses, args, "original_server_id", "srv", f.ServerIDs)
+	clauses, args = f.appendServerFilter(clauses, args, "original_server_id")
 
 	sqlText := fmt.Sprintf(`
 		SELECT
@@ -1011,13 +1026,14 @@ func (s *Service) queryHourlyOrders(ctx context.Context, f Filter, dates []strin
 	}
 	clauses := []string{
 		"game_id = @game_id",
+		f.ScopeClause("original_server_id"),
 		"payment_status = 1",
 		"paid_at IS NOT NULL",
 		fmt.Sprintf("toDate(assumeNotNull(paid_at)) IN (%s)", strings.Join(dateClauses, ", ")),
 	}
 	clauses, args = appendEnvFilter(clauses, args, "env", f.Env)
 	clauses, args = appendInt64SliceFilter(clauses, args, "channel_app_id", "ch", f.ChannelAppIDs)
-	clauses, args = appendStringSliceFilter(clauses, args, "original_server_id", "srv", f.ServerIDs)
+	clauses, args = f.appendServerFilter(clauses, args, "original_server_id")
 
 	sqlText := fmt.Sprintf(`
 		SELECT

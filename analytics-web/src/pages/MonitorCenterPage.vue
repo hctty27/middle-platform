@@ -1,10 +1,15 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { can } from '../auth/authStore'
-import { extractErrorMessage } from '../api/client'
+import { can, currentUser } from '../auth/authStore'
+import { canTargetScope } from '../auth/dataScopes'
+import { analyticsApi, extractErrorMessage } from '../api/client'
 import { mcpMonitorApi } from '../api/mcpMonitorClient'
-import type { ChannelAppOption, GameOption, GlobalContextState, ServerOption } from '../types/analytics'
+import {
+  channelOptions, clearedRuleFilters, groupOptions, regionLabel, regionOptions,
+  savedServerLabel, serverLabel, serverOptions, serverScopeNote
+} from '../utils/filters'
+import type { ChannelAppOption, GlobalContextState, ScopeOptions, ServerOption } from '../types/analytics'
 import type {
   MonitorEvent,
   MonitorPreviewResult,
@@ -15,11 +20,8 @@ import type {
 } from '../types/mcpMonitor'
 import { formatComparatorLabel, ruleSourceLabel } from '../utils/mcpSnippets'
 
-const props = defineProps<{
+const props = defineProps<ScopeOptions & {
   ctx: GlobalContextState
-  games: GameOption[]
-  channelApps: ChannelAppOption[]
-  servers: ServerOption[]
   authenticated: boolean
 }>()
 
@@ -69,23 +71,41 @@ function fmtTime(raw: string | null | undefined): string {
   return d.toLocaleString('zh-CN', { hour12: false })
 }
 
+function targetLabel(row: MonitorRule | MonitorEvent) {
+  const game = gameNameMap.value[row.game_id] || `游戏 #${row.game_id}`
+  const region = props.regions.find(r => r.id === row.region_id)
+  const group = props.serverGroups.find(g => g.id === row.server_group_id)
+  const area = region ? regionLabel(region) : `大区 #${row.region_id}`
+  return [game, row.region_id ? area : '整款游戏', row.server_group_id ? group?.name || `区服组 #${row.server_group_id}` : ''].filter(Boolean).join(' / ')
+}
+
+const listFilter = computed(() => onlyCurrentGame.value && props.ctx.gameId ? {
+  env: props.ctx.env,
+  game_id: props.ctx.gameId, region_ids: [...props.ctx.regionIds], server_group_ids: [...props.ctx.serverGroupIds]
+} : { env: props.ctx.env })
+let requestSeq = 0
 async function loadAll() {
-  if (!props.authenticated || !can('monitor.read')) return
+  const seq = ++requestSeq
+  if (!props.authenticated || !can('monitor.read') || (onlyCurrentGame.value && !props.ctx.gameId)) {
+    loading.value = false
+    return
+  }
   loading.value = true
   tableNotReady.value = ''
   try {
-    const gid = onlyCurrentGame.value && props.ctx.gameId ? props.ctx.gameId : undefined
     const [tplRes, chRes, rRes, evRes] = await Promise.all([
       mcpMonitorApi.listTemplates(),
       manageRules.value ? mcpMonitorApi.listChannels() : { channels: [] },
-      mcpMonitorApi.listRules(gid),
-      mcpMonitorApi.listEvents({ game_id: gid, limit: 80 })
+      mcpMonitorApi.listRules(listFilter.value),
+      mcpMonitorApi.listEvents({ ...listFilter.value, limit: 80 })
     ])
+    if (seq !== requestSeq) return
     templates.value = tplRes.templates
     channels.value = chRes.channels
     rules.value = rRes.rules
     events.value = evRes.events
   } catch (err) {
+    if (seq !== requestSeq) return
     const msg = extractErrorMessage(err, '加载监控中心失败')
     if (msg.includes('ops_analytics.sql') || msg.includes('V0047') || msg.includes('尚未初始化')) {
       tableNotReady.value = msg
@@ -93,19 +113,21 @@ async function loadAll() {
       ElMessage.error(msg)
     }
   } finally {
-    loading.value = false
+    if (seq === requestSeq) loading.value = false
   }
 }
 
-watch([() => props.ctx.gameId, onlyCurrentGame], () => {
-  if (props.authenticated) void loadAll()
-})
-
-onMounted(() => { void loadAll() })
+watch(listFilter, () => {
+  rules.value = []
+  events.value = []
+  void loadAll()
+}, { immediate: true })
 
 // --- 规则编辑弹窗 ---
 const ruleDialogVisible = ref(false)
-const editingRuleId = ref<number | null>(null)
+const originalRule = ref<MonitorRule | null>(null)
+const editingRuleId = computed(() => originalRule.value?.id ?? null)
+const clearedFiltersConfirmed = ref(false)
 const savingRule = ref(false)
 const previewing = ref(false)
 const previewResult = ref<MonitorPreviewResult | null>(null)
@@ -114,7 +136,9 @@ const ruleForm = reactive<MonitorRuleDraft>({
   name: '',
   description: '',
   game_id: 0,
-  env: '',
+  region_id: 0,
+  server_group_id: 0,
+  env: 'prod',
   channel_app_ids: [],
   server_ids: [],
   rule_type: 'template',
@@ -130,6 +154,80 @@ const ruleForm = reactive<MonitorRuleDraft>({
   notify_on_recover: true,
   notify_channel_ids: [],
   enabled: true
+})
+
+let previewSeq = 0
+watch(ruleForm, () => {
+  ++previewSeq
+  previewResult.value = null
+  previewing.value = false
+})
+const ruleRegions = computed(() => regionOptions(props.regions, ruleForm.game_id, ruleForm.env || 'all'))
+const ruleGroups = computed(() => groupOptions(props.serverGroups, ruleRegions.value, ruleForm.region_id ? [ruleForm.region_id] : []))
+const ruleApps = ref<ChannelAppOption[]>([])
+const ruleServers = ref<ServerOption[]>([])
+const ruleFiltersLoading = ref(false)
+const needsTarget = ref(false)
+const wholeGame = computed(() => canTargetScope(currentUser.value, ruleForm.game_id, 0, 0))
+const wholeRegion = computed(() => canTargetScope(currentUser.value, ruleForm.game_id, ruleForm.region_id, 0))
+const targetValid = computed(() => !needsTarget.value
+  && (!ruleForm.region_id || ruleRegions.value.some(r => r.id === ruleForm.region_id))
+  && (!ruleForm.server_group_id || ruleGroups.value.some(g => g.id === ruleForm.server_group_id))
+  && canTargetScope(currentUser.value, ruleForm.game_id, ruleForm.region_id, ruleForm.server_group_id))
+
+// 只补充当前选中的历史值，不能因候选列表截断或加载失败而丢失规则限制。
+const unlistedServerIds = computed(() => ruleForm.server_ids.filter(id => !ruleServers.value.some(s => s.server_key === id)))
+const hasLegacyServers = computed(() => ruleForm.server_ids.some(id => !id.startsWith('@srv:')))
+const clearedFilters = computed(() => clearedRuleFilters(originalRule.value, ruleForm))
+const ruleScopeReady = computed(() => targetValid.value && (!clearedFilters.value || clearedFiltersConfirmed.value))
+watch(() => [ruleForm.env, ruleForm.channel_app_ids, ruleForm.server_ids], () => {
+  clearedFiltersConfirmed.value = false
+}, { deep: true })
+
+function resetRuleFilters() {
+  ruleForm.channel_app_ids = []
+  ruleForm.server_ids = []
+}
+function changeRuleRegion(id: number) {
+  needsTarget.value = false
+  ruleForm.region_id = id
+  ruleForm.server_group_id = 0
+  resetRuleFilters()
+}
+function changeRuleEnv() {
+  if (!editingRuleId.value && ruleForm.region_id && !ruleRegions.value.some(r => r.id === ruleForm.region_id)) {
+    changeRuleRegion(0)
+    needsTarget.value = true
+  }
+  resetRuleFilters()
+}
+
+// 编辑其他游戏或历史规则时不能复用顶部游戏的渠道与具体区服选项。
+watch(() => {
+  if (!ruleDialogVisible.value || !targetValid.value) return null
+  return {
+    game_id: ruleForm.game_id, env: ruleForm.env || 'all' as const,
+    region_ids: ruleForm.region_id ? [ruleForm.region_id] : [],
+    server_group_ids: ruleForm.server_group_id ? [ruleForm.server_group_id] : [],
+    channel_app_ids: [...ruleForm.channel_app_ids]
+  }
+}, async (filter, _, onCleanup) => {
+  let current = true
+  onCleanup(() => { current = false })
+  ruleApps.value = []
+  ruleServers.value = []
+  ruleFiltersLoading.value = !!filter
+  if (!filter) return
+  try {
+    const options = await analyticsApi.getFilters(filter)
+    if (!current) return
+    ruleApps.value = channelOptions(options.channel_apps ?? [], ruleGroups.value, filter.server_group_ids, filter.env)
+    ruleServers.value = serverOptions(options.servers ?? [], ruleApps.value, filter)
+  } catch (err) {
+    if (current) ElMessage.error(extractErrorMessage(err, '加载规则筛选项失败'))
+  } finally {
+    if (current) ruleFiltersLoading.value = false
+  }
 })
 
 const selectedTemplate = computed(() =>
@@ -149,14 +247,20 @@ function applyTemplateDefaults(code: string) {
 }
 
 function openCreateRule() {
-  editingRuleId.value = null
+  originalRule.value = null
   previewResult.value = null
   ruleForm.name = ''
   ruleForm.description = ''
   ruleForm.game_id = props.ctx.gameId ?? (props.games[0]?.id || 0)
-  ruleForm.env = props.ctx.env || ''
-  ruleForm.channel_app_ids = [...props.ctx.channelAppIds]
-  ruleForm.server_ids = [...props.ctx.serverIds]
+  ruleForm.env = props.ctx.env
+  const { regionIds, serverGroupIds } = props.ctx
+  const group = serverGroupIds.length === 1 ? props.serverGroups.find(g => g.id === serverGroupIds[0]) : undefined
+  needsTarget.value = serverGroupIds.length > 1 || (!group && (regionIds.length > 1 || serverGroupIds.length > 0))
+  ruleForm.region_id = group?.region_id ?? (regionIds.length === 1 ? regionIds[0] : 0)
+  ruleForm.server_group_id = group?.id ?? 0
+  ruleForm.channel_app_ids = targetValid.value ? [...props.ctx.channelAppIds] : []
+  ruleForm.server_ids = targetValid.value ? [...props.ctx.serverIds] : []
+  ruleForm.muted_until = null
   ruleForm.rule_type = 'template'
   ruleForm.template_code = 'burst_registration'
   ruleForm.custom_sql = ''
@@ -171,11 +275,14 @@ function openCreateRule() {
 }
 
 function openEditRule(r: MonitorRule) {
-  editingRuleId.value = r.id
+  originalRule.value = r
   previewResult.value = null
   ruleForm.name = r.name
   ruleForm.description = r.description
+  needsTarget.value = false
   ruleForm.game_id = r.game_id
+  ruleForm.region_id = r.region_id
+  ruleForm.server_group_id = r.server_group_id
   ruleForm.env = r.env
   ruleForm.channel_app_ids = [...(r.channel_app_ids || [])]
   ruleForm.server_ids = [...(r.server_ids || [])]
@@ -197,22 +304,25 @@ function openEditRule(r: MonitorRule) {
 }
 
 async function doPreviewRule() {
-  if (!ruleForm.game_id) { ElMessage.warning('请选择目标游戏'); return }
+  if (!ruleScopeReady.value) return
+  const seq = ++previewSeq
   previewing.value = true
   previewResult.value = null
   try {
-    previewResult.value = await mcpMonitorApi.previewRule({
+    const result = await mcpMonitorApi.previewRule({
       ...ruleForm,
       name: ruleForm.name || '试跑预览'
     })
+    if (seq === previewSeq) previewResult.value = result
   } catch (err) {
-    ElMessage.error(extractErrorMessage(err, '试跑回测失败'))
+    if (seq === previewSeq) ElMessage.error(extractErrorMessage(err, '试跑回测失败'))
   } finally {
-    previewing.value = false
+    if (seq === previewSeq) previewing.value = false
   }
 }
 
 async function saveRule() {
+  if (!ruleScopeReady.value) return
   if (!ruleForm.name.trim()) { ElMessage.warning('请填写规则名称'); return }
   savingRule.value = true
   try {
@@ -238,6 +348,8 @@ async function toggleRuleEnabled(r: MonitorRule, enabled: boolean) {
       name: r.name,
       description: r.description,
       game_id: r.game_id,
+      region_id: r.region_id,
+      server_group_id: r.server_group_id,
       env: r.env,
       channel_app_ids: r.channel_app_ids,
       server_ids: r.server_ids,
@@ -270,6 +382,8 @@ async function muteRule(r: MonitorRule, hours: number) {
       name: r.name,
       description: r.description,
       game_id: r.game_id,
+      region_id: r.region_id,
+      server_group_id: r.server_group_id,
       env: r.env,
       channel_app_ids: r.channel_app_ids,
       server_ids: r.server_ids,
@@ -497,7 +611,7 @@ defineExpose({ reload: loadAll })
       <div class="aw-panel-head">
         <div>
           <div class="aw-panel-title">监控规则总控台</div>
-          <div v-if="can('mcp.manage')" class="aw-panel-sub">通过 OpenCode / Claude Code / Codex 连 MCP 用自然语言创建的规则也会实时出现在此处，随时可暂停、调阈值或手动试跑。</div>
+          <div v-if="manageRules" class="aw-panel-sub">通过 OpenCode / Claude Code / Codex 连 MCP 用自然语言创建的规则也会实时出现在此处，随时可暂停、调阈值或手动试跑。</div>
         </div>
       </div>
       <div class="aw-panel-body aw-table-fill">
@@ -507,8 +621,10 @@ defineExpose({ reload: loadAll })
             <template #default="{ row }">
               <div style="font-weight: 600; color: var(--aw-ink);">{{ row.name }}</div>
               <div style="font-size: 11px; color: var(--aw-ink-3);">
-                {{ gameNameMap[row.game_id] || `游戏#${row.game_id}` }} · {{ row.env || '全部环境' }}
-                <span v-if="row.server_ids?.length"> · {{ row.server_ids.length }}服</span>
+                {{ targetLabel(row) }} · {{ row.env === 'prod' ? '正式服' : row.env === 'test' ? '测试服' : '全部环境' }}
+                <span v-if="row.server_ids?.length" :title="row.server_ids.map(savedServerLabel).join('\n')">
+                  · {{ row.server_ids.length === 1 ? savedServerLabel(row.server_ids[0]) : `${row.server_ids.length} 项区服条件` }}
+                </span>
                 <span v-if="row.channel_app_ids?.length"> · {{ row.channel_app_ids.length }}渠道</span>
               </div>
             </template>
@@ -610,7 +726,7 @@ defineExpose({ reload: loadAll })
           <template #empty>
             <div class="aw-empty">
               <div class="aw-empty-title">暂无监控规则</div>
-              <div v-if="can('mcp.manage')" class="aw-empty-desc">可以点击右上角「新建监控规则」手动配置，也可以在客户端连接 monitor_admin 权限的 MCP Key 后，用自然语言让 Agent 自动创建。</div>
+              <div v-if="manageRules" class="aw-empty-desc">可以点击右上角「新建监控规则」手动配置，也可以用具备监控权限的 MCP Key 连接客户端，让 Agent 创建规则。</div>
               <el-button v-if="manageRules" type="primary" size="small" @click="openCreateRule">新建第一条规则</el-button>
             </div>
           </template>
@@ -628,7 +744,12 @@ defineExpose({ reload: loadAll })
           <el-table-column label="类型" width="95">
             <template #default="{ row }"><el-tag size="small" :type="eventTagType(row.event_type)">{{ row.event_type }}</el-tag></template>
           </el-table-column>
-          <el-table-column prop="rule_name" label="规则名称" min-width="170" />
+          <el-table-column label="规则名称 / 监控范围" min-width="190">
+            <template #default="{ row }">
+              {{ row.rule_name }}
+              <div class="aw-panel-sub">{{ targetLabel(row) }} · {{ row.env === 'prod' ? '正式服' : row.env === 'test' ? '测试服' : '混合或历史' }}</div>
+            </template>
+          </el-table-column>
           <el-table-column label="数值 / 阈值" width="130">
             <template #default="{ row }"><span class="aw-mono">{{ row.metric_value ?? '—' }} / {{ row.threshold ?? '—' }}</span></template>
           </el-table-column>
@@ -716,22 +837,60 @@ defineExpose({ reload: loadAll })
     </section>
 
     <!-- 新建/编辑规则弹窗 -->
-    <el-dialog v-if="manageRules" v-model="ruleDialogVisible" :title="editingRuleId ? '编辑监控规则' : '新建监控规则'" width="680px">
+    <el-dialog v-if="manageRules" v-model="ruleDialogVisible" :title="editingRuleId ? '编辑监控规则' : '新建监控规则'" width="min(680px, 96vw)">
       <el-form label-width="110px" size="small">
         <el-form-item label="规则名称" required>
           <el-input v-model="ruleForm.name" placeholder="例如：测试服 5 分钟瞬时批量注册 > 50" />
         </el-form-item>
         <el-form-item label="游戏与环境" required>
           <div class="aw-toolbar" style="width: 100%;">
-            <el-select v-model="ruleForm.game_id" :disabled="editingRuleId !== null" filterable style="width: 180px;">
+            <el-select v-model="ruleForm.game_id" @change="changeRuleRegion(0)" :disabled="editingRuleId !== null" filterable style="width: 180px;">
               <el-option v-for="g in games" :key="g.id" :value="g.id" :label="g.name" />
             </el-select>
-            <el-select v-model="ruleForm.env" style="width: 140px;">
-              <el-option value="" label="全部环境" />
+            <el-select v-model="ruleForm.env" @change="changeRuleEnv" style="width: 150px;">
+              <el-option v-if="ruleForm.env === ''" value="" label="全部环境（历史）" />
+              <el-option value="all" label="正式服 + 测试服" />
               <el-option value="prod" label="正式服 (prod)" />
               <el-option value="test" label="测试服 (test)" />
             </el-select>
           </div>
+        </el-form-item>
+        <el-form-item label="监控范围" required>
+          <div class="aw-toolbar" style="width: 100%;">
+            <el-select :model-value="needsTarget || (!wholeGame && !ruleForm.region_id) ? undefined : ruleForm.region_id"
+              aria-label="监控大区" filterable placeholder="请选择大区" :disabled="!!editingRuleId" style="width: 180px;" @change="changeRuleRegion">
+              <el-option v-if="wholeGame" :value="0" label="全部大区" />
+              <el-option v-for="r in ruleRegions" :key="r.id" :value="r.id" :label="regionLabel(r)" />
+            </el-select>
+            <el-select v-if="ruleForm.region_id && !needsTarget" :model-value="ruleForm.server_group_id || (wholeRegion ? 0 : undefined)"
+              aria-label="监控区服组" filterable placeholder="请选择区服组" :disabled="!!editingRuleId" style="width: 185px;"
+              @change="ruleForm.server_group_id = $event; resetRuleFilters()">
+              <el-option v-if="wholeRegion" :value="0" label="全部区服组" />
+              <el-option v-for="g in ruleGroups" :key="g.id" :value="g.id" :label="g.name || g.code" />
+            </el-select>
+          </div>
+          <div v-if="!targetValid" class="aw-panel-sub">请在授权范围内选择一个大区或区服组，确认环境与大区一致。</div>
+          <div v-else-if="editingRuleId" class="aw-panel-sub">已保存的规则不能更换游戏、大区或区服组。</div>
+        </el-form-item>
+        <el-form-item label="渠道包与区服">
+          <div class="aw-toolbar" style="width: 100%;">
+            <el-select v-model="ruleForm.channel_app_ids" :disabled="!targetValid" multiple filterable clearable collapse-tags collapse-tags-tooltip
+              :loading="ruleFiltersLoading" placeholder="全部渠道包" style="width: 180px;" @change="ruleForm.server_ids = []">
+              <el-option v-for="a in ruleApps" :key="a.id" :value="a.id" :label="a.name || a.code" />
+            </el-select>
+            <el-select v-model="ruleForm.server_ids" :disabled="!targetValid" multiple filterable clearable collapse-tags collapse-tags-tooltip
+              :loading="ruleFiltersLoading" placeholder="全部区服" aria-label="监控具体区服" style="width: 300px;">
+              <el-option v-for="id in unlistedServerIds" :key="id" :value="id" :label="savedServerLabel(id)" />
+              <el-option v-for="s in ruleServers" :key="s.server_key" :value="s.server_key" :label="serverLabel(s, ruleRegions, ruleGroups)" />
+            </el-select>
+          </div>
+          <div class="aw-panel-sub">{{ serverScopeNote }}</div>
+          <div v-if="hasLegacyServers" class="aw-panel-sub" style="color: var(--aw-warn);">
+            旧服号匹配监控范围内所有同号服。如需精确到单服，请先移除旧服号，再选择具体区服。
+          </div>
+          <el-checkbox v-if="clearedFilters" v-model="clearedFiltersConfirmed">
+            确认取消原有的{{ clearedFilters }}限制，按当前范围内全部匹配
+          </el-checkbox>
         </el-form-item>
         <el-form-item label="规则类型">
           <el-radio-group v-model="ruleForm.rule_type">
@@ -810,9 +969,9 @@ defineExpose({ reload: loadAll })
       </div>
 
       <template #footer>
-        <el-button :loading="previewing" @click="doPreviewRule">试跑回测 24h</el-button>
+        <el-button :disabled="!ruleScopeReady" :loading="previewing" @click="doPreviewRule">试跑回测 24h</el-button>
         <el-button @click="ruleDialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="savingRule" @click="saveRule">保存规则</el-button>
+        <el-button type="primary" :disabled="!ruleScopeReady" :loading="savingRule" @click="saveRule">保存规则</el-button>
       </template>
     </el-dialog>
 

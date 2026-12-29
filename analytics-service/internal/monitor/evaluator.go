@@ -41,6 +41,9 @@ func (e *Evaluator) AllowedViews() []string {
 }
 
 func (e *Evaluator) Evaluate(ctx context.Context, r MonitorRule, now time.Time) (EvalOutput, error) {
+	if err := r.ValidateNode(e.meta); err != nil {
+		return EvalOutput{}, err
+	}
 	started := time.Now()
 	nowSH := now.In(ch.ShanghaiLoc)
 	var out EvalOutput
@@ -95,20 +98,30 @@ func (e *Evaluator) Preview(ctx context.Context, r MonitorRule, now time.Time) (
 	return res, nil
 }
 
-func baseRuleClauses(r MonitorRule, serverCol string, includeChannel bool) ([]string, []any) {
+// 在线快照自带大区和服组；订单和角色事件按环境及渠道包限定范围。明细、对比窗口与回测共用此条件。
+func baseRuleClauses(r MonitorRule, cache *meta.Cache, serverCol string) ([]string, []any) {
 	clauses := []string{"game_id = @game_id"}
 	args := []any{clickhouse.Named("game_id", r.GameID)}
-	if strings.TrimSpace(r.Env) != "" {
-		clauses = append(clauses, "env = @env")
-		args = append(args, clickhouse.Named("env", strings.TrimSpace(r.Env)))
+	f := query.Filter{GameID: r.GameID, Env: r.Env, Scope: r.DataScope(), Bindings: cache.Bindings(r.GameID), ServerIDs: r.ServerIDs}
+	if f.Scope.Restricted() {
+		clauses = append(clauses, f.ScopeClause(serverCol))
 	}
-	if includeChannel && len(r.ChannelAppIDs) > 0 {
+	switch r.Env {
+	case "": // 旧规则不限制环境
+	case "all":
+		clauses = append(clauses, "env IN ('prod', 'test')")
+	default:
+		clauses = append(clauses, "env = @env")
+		args = append(args, clickhouse.Named("env", r.Env))
+	}
+	if serverCol == "" {
+		serverCol = "server_id"
+	} else if len(r.ChannelAppIDs) > 0 {
 		clauses = append(clauses, "channel_app_id IN @ch_ids")
 		args = append(args, clickhouse.Named("ch_ids", r.ChannelAppIDs))
 	}
-	if serverCol != "" && len(r.ServerIDs) > 0 {
-		clauses = append(clauses, serverCol+" IN @srv_ids")
-		args = append(args, clickhouse.Named("srv_ids", r.ServerIDs))
+	if len(r.ServerIDs) > 0 {
+		clauses = append(clauses, f.ServerClause(serverCol))
 	}
 	return clauses, args
 }
@@ -119,7 +132,7 @@ func (e *Evaluator) evalBurstRegistration(ctx context.Context, r MonitorRule, no
 	startTS := nowSH.Add(-time.Duration(winMin) * time.Minute).Format("2006-01-02 15:04:05")
 	endTS := nowSH.Format("2006-01-02 15:04:05")
 
-	clauses, args := baseRuleClauses(r, "original_server_id", true)
+	clauses, args := baseRuleClauses(r, e.meta, "original_server_id")
 	clauses = append(clauses, "event_type = 'role_create'", "event_time >= @start_ts", "event_time <= @end_ts")
 	args = append(args, clickhouse.Named("start_ts", startTS), clickhouse.Named("end_ts", endTS))
 	where := strings.Join(clauses, " AND ")
@@ -139,19 +152,19 @@ func (e *Evaluator) evalBurstRegistration(ctx context.Context, r MonitorRule, no
 	details := make([]map[string]any, 0, 5)
 	if cnt > 0 {
 		dq := fmt.Sprintf(`
-			SELECT original_server_id, channel_app_id, ip, count() AS cnt, uniqExact(open_id) AS open_ids
+			SELECT env, original_server_id, channel_app_id, ip, count() AS cnt, uniqExact(open_id) AS open_ids
 			FROM %s.dwd_role_event
 			WHERE %s
-			GROUP BY original_server_id, channel_app_id, ip
+			GROUP BY env, original_server_id, channel_app_id, ip
 			ORDER BY cnt DESC
 			LIMIT 5`, e.ch.Database(), where)
 		if rows, err := e.ch.Conn().Query(ctx, dq, args...); err == nil {
 			defer rows.Close()
 			for rows.Next() {
-				var srvID, ip string
+				var env, srvID, ip string
 				var chID int64
 				var c, o uint64
-				if err := rows.Scan(&srvID, &chID, &ip, &c, &o); err == nil {
+				if err := rows.Scan(&env, &srvID, &chID, &ip, &c, &o); err == nil {
 					chName := strconv.FormatInt(chID, 10)
 					if e.meta != nil {
 						if info, ok := e.meta.ChannelApp(chID); ok && info.Name != "" {
@@ -159,11 +172,11 @@ func (e *Evaluator) evalBurstRegistration(ctx context.Context, r MonitorRule, no
 						}
 					}
 					details = append(details, map[string]any{
-						"server_id": srvID,
-						"channel":   chName,
-						"ip":        ip,
-						"creates":   c,
-						"open_ids":  o,
+						"env": env, "channel_app_id": chID, "server_id": srvID,
+						"channel":  chName,
+						"ip":       ip,
+						"creates":  c,
+						"open_ids": o,
 					})
 				}
 			}
@@ -183,7 +196,7 @@ func (e *Evaluator) evalOnlineZeroOrDrop(ctx context.Context, r MonitorRule, now
 	mode := cfgString(r.Config, "mode", "total_zero")
 	compareMin := cfgInt(r.Config, "compare_minutes", 15, 5, 180)
 	staleMin := cfgInt(r.Config, "stale_minutes", 15, 5, 180)
-	clauses, args := baseRuleClauses(r, "server_id", false)
+	clauses, args := baseRuleClauses(r, e.meta, "")
 	where := strings.Join(clauses, " AND ")
 
 	var latestTS time.Time
@@ -237,17 +250,18 @@ func (e *Evaluator) evalOnlineZeroOrDrop(ctx context.Context, r MonitorRule, now
 	details := make([]map[string]any, 0, 5)
 	if mode == "any_server_zero" {
 		dq := fmt.Sprintf(`
-			SELECT server_id, server_name, online_count
+			SELECT env, region_id, server_group_id, server_id, server_name, toUInt64(online_count)
 			FROM %s.dwd_server_online FINAL
 			WHERE %s AND online_count = 0
 			LIMIT 10`, e.ch.Database(), strings.Join(slotClauses, " AND "))
 		if rows, err := e.ch.Conn().Query(ctx, dq, slotArgs...); err == nil {
 			defer rows.Close()
 			for rows.Next() {
-				var sid, sname string
+				var id query.ServerIdentity
+				var sname string
 				var oc uint64
-				if err := rows.Scan(&sid, &sname, &oc); err == nil {
-					details = append(details, map[string]any{"server_id": sid, "server_name": sname, "online_count": oc})
+				if err := rows.Scan(&id.Env, &id.RegionID, &id.ServerGroupID, &id.ServerID, &sname, &oc); err == nil {
+					details = append(details, map[string]any{"env": id.Env, "region_id": id.RegionID, "server_group_id": id.ServerGroupID, "server_id": id.ServerID, "server_key": id.Key(), "server_name": sname, "online_count": oc})
 				}
 			}
 		}
@@ -301,7 +315,7 @@ func (e *Evaluator) evalOnlineZeroOrDrop(ctx context.Context, r MonitorRule, now
 
 	// default: total_zero
 	dq := fmt.Sprintf(`
-		SELECT server_id, server_name, online_count
+		SELECT env, region_id, server_group_id, server_id, server_name, toUInt64(online_count)
 		FROM %s.dwd_server_online FINAL
 		WHERE %s
 		ORDER BY online_count DESC
@@ -309,10 +323,11 @@ func (e *Evaluator) evalOnlineZeroOrDrop(ctx context.Context, r MonitorRule, now
 	if rows, err := e.ch.Conn().Query(ctx, dq, slotArgs...); err == nil {
 		defer rows.Close()
 		for rows.Next() {
-			var sid, sname string
+			var id query.ServerIdentity
+			var sname string
 			var oc uint64
-			if err := rows.Scan(&sid, &sname, &oc); err == nil {
-				details = append(details, map[string]any{"server_id": sid, "server_name": sname, "online_count": oc})
+			if err := rows.Scan(&id.Env, &id.RegionID, &id.ServerGroupID, &id.ServerID, &sname, &oc); err == nil {
+				details = append(details, map[string]any{"env": id.Env, "region_id": id.RegionID, "server_group_id": id.ServerGroupID, "server_id": id.ServerID, "server_key": id.Key(), "server_name": sname, "online_count": oc})
 			}
 		}
 	}
@@ -331,7 +346,7 @@ func (e *Evaluator) evalRevenueStallOrDrop(ctx context.Context, r MonitorRule, n
 	startTS := nowSH.Add(-time.Duration(winMin) * time.Minute)
 
 	sumWindow := func(s, ed time.Time) (float64, uint64, error) {
-		clauses, args := baseRuleClauses(r, "original_server_id", true)
+		clauses, args := baseRuleClauses(r, e.meta, "original_server_id")
 		clauses = append(clauses, "payment_status = 1", "paid_at IS NOT NULL",
 			"assumeNotNull(paid_at) >= @start_ts", "assumeNotNull(paid_at) <= @end_ts")
 		args = append(args,
@@ -378,14 +393,14 @@ func (e *Evaluator) evalBigOrder(ctx context.Context, r MonitorRule, nowSH time.
 	winMin := cfgInt(r.Config, "window_minutes", 5, 1, 120)
 	startTS := nowSH.Add(-time.Duration(winMin) * time.Minute).Format("2006-01-02 15:04:05")
 	endTS := nowSH.Format("2006-01-02 15:04:05")
-	clauses, args := baseRuleClauses(r, "original_server_id", true)
+	clauses, args := baseRuleClauses(r, e.meta, "original_server_id")
 	clauses = append(clauses, "payment_status = 1", "paid_at IS NOT NULL",
 		"assumeNotNull(paid_at) >= @start_ts", "assumeNotNull(paid_at) <= @end_ts")
 	args = append(args, clickhouse.Named("start_ts", startTS), clickhouse.Named("end_ts", endTS))
 	where := strings.Join(clauses, " AND ")
 
 	q := fmt.Sprintf(`
-		SELECT order_id, open_id, role_id, original_server_id, product_name,
+		SELECT toString(order_id), env, channel_app_id, role_id, original_server_id, product_name,
 		       round(if(paid_amount_cent > 0, paid_amount_cent, amount_cent) / 100.0, 2) AS amt
 		FROM %s.dwd_game_order FINAL
 		WHERE %s
@@ -400,16 +415,18 @@ func (e *Evaluator) evalBigOrder(ctx context.Context, r MonitorRule, nowSH time.
 	var maxAmt float64
 	details := make([]map[string]any, 0, 5)
 	for rows.Next() {
-		var oid, openID, roleID, srvID, pname string
+		var oid, env, roleID, srvID, pname string
+		var channel int64
 		var amt float64
-		if err := rows.Scan(&oid, &openID, &roleID, &srvID, &pname, &amt); err != nil {
+		if err := rows.Scan(&oid, &env, &channel, &roleID, &srvID, &pname, &amt); err != nil {
 			return EvalOutput{}, err
 		}
 		if amt > maxAmt {
 			maxAmt = amt
 		}
 		details = append(details, map[string]any{
-			"order_id":     oid,
+			"order_id": oid,
+			"env":      env, "channel_app_id": channel,
 			"role_id":      roleID,
 			"server_id":    srvID,
 			"product_name": pname,
@@ -428,7 +445,7 @@ func (e *Evaluator) evalBigOrder(ctx context.Context, r MonitorRule, nowSH time.
 }
 
 func (e *Evaluator) evalIngestHealth(ctx context.Context, r MonitorRule, nowSH time.Time) (EvalOutput, error) {
-	clauses, args := baseRuleClauses(r, "original_server_id", true)
+	clauses, args := baseRuleClauses(r, e.meta, "original_server_id")
 	q := fmt.Sprintf("SELECT max(event_time) FROM %s.dwd_role_event WHERE %s", e.ch.Database(), strings.Join(clauses, " AND "))
 	var latest time.Time
 	if err := e.ch.Conn().QueryRow(ctx, q, args...).Scan(&latest); err != nil {
@@ -457,6 +474,8 @@ func (e *Evaluator) evalDailyDigest(ctx context.Context, r MonitorRule, nowSH ti
 	yDate := nowSH.AddDate(0, 0, -1).Format("2006-01-02")
 	f := query.Filter{
 		GameID:        r.GameID,
+		Scope:         r.DataScope(),
+		Bindings:      e.meta.Bindings(r.GameID),
 		Env:           r.Env,
 		ChannelAppIDs: r.ChannelAppIDs,
 		ServerIDs:     r.ServerIDs,
@@ -499,7 +518,9 @@ func (e *Evaluator) evalSemanticSQL(ctx context.Context, r MonitorRule) (EvalOut
 	if e.sqlExec == nil {
 		return EvalOutput{}, fmt.Errorf("自定义语义 SQL 执行器未启用（请先配置 clickhouse.readOnlyDsn）")
 	}
-	qRes, err := e.sqlExec.Execute(ctx, r.CustomSQL, sqlguard.Scope{GameID: r.GameID})
+	scope := r.sqlScope()
+	scope.Bindings = e.meta.Bindings(r.GameID)
+	qRes, err := e.sqlExec.Execute(ctx, r.CustomSQL, scope)
 	if err != nil {
 		return EvalOutput{}, err
 	}
@@ -570,7 +591,7 @@ func (e *Evaluator) backtest24h(ctx context.Context, r MonitorRule, nowSH time.T
 	case TplBurstRegistration:
 		winMin := cfgInt(r.Config, "window_minutes", 5, 1, 120)
 		mode := cfgString(r.Config, "entity_mode", "role_create")
-		clauses, args := baseRuleClauses(r, "original_server_id", true)
+		clauses, args := baseRuleClauses(r, e.meta, "original_server_id")
 		clauses = append(clauses, "event_type = 'role_create'", "event_time >= @start_ts", "event_time <= @end_ts")
 		args = append(args, clickhouse.Named("start_ts", startTS), clickhouse.Named("end_ts", endTS))
 		metricExpr := "count()"
@@ -611,7 +632,7 @@ func (e *Evaluator) backtest24h(ctx context.Context, r MonitorRule, nowSH time.T
 		if mode != "total_zero" {
 			return 0, 0, nil, "当前在线检测模式仅展示实时值，暂不做 24h 分桶回测", false, nil
 		}
-		clauses, args := baseRuleClauses(r, "server_id", false)
+		clauses, args := baseRuleClauses(r, e.meta, "")
 		clauses = append(clauses, "stat_time_5m >= @start_ts", "stat_time_5m <= @end_ts")
 		args = append(args, clickhouse.Named("start_ts", startTS), clickhouse.Named("end_ts", endTS))
 		q := fmt.Sprintf(`
@@ -645,7 +666,7 @@ func (e *Evaluator) backtest24h(ctx context.Context, r MonitorRule, nowSH time.T
 
 	case TplBigOrder:
 		winMin := cfgInt(r.Config, "window_minutes", 5, 1, 120)
-		clauses, args := baseRuleClauses(r, "original_server_id", true)
+		clauses, args := baseRuleClauses(r, e.meta, "original_server_id")
 		clauses = append(clauses, "payment_status = 1", "paid_at IS NOT NULL",
 			"assumeNotNull(paid_at) >= @start_ts", "assumeNotNull(paid_at) <= @end_ts")
 		args = append(args, clickhouse.Named("start_ts", startTS), clickhouse.Named("end_ts", endTS))
@@ -684,7 +705,7 @@ func (e *Evaluator) backtest24h(ctx context.Context, r MonitorRule, nowSH time.T
 			return 0, 0, nil, "同比跌幅模式暂不做 24h 分桶回测", false, nil
 		}
 		winMin := cfgInt(r.Config, "window_minutes", 60, 5, 1440)
-		clauses, args := baseRuleClauses(r, "original_server_id", true)
+		clauses, args := baseRuleClauses(r, e.meta, "original_server_id")
 		clauses = append(clauses, "payment_status = 1", "paid_at IS NOT NULL",
 			"assumeNotNull(paid_at) >= @start_ts", "assumeNotNull(paid_at) <= @end_ts")
 		args = append(args, clickhouse.Named("start_ts", startTS), clickhouse.Named("end_ts", endTS))

@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox, type TreeInstance } from 'element-plus'
 import { userApi, type AuditLog } from '../api/authClient'
 import { extractErrorMessage } from '../api/client'
-import { can, currentUser, roleLabels, type Role, type User } from '../auth/authStore'
-import type { GameOption } from '../types/analytics'
+import { can, currentUser, permissionGrant, roleLabels, type Role, type User } from '../auth/authStore'
+import { checkedScopes, describeGrant, scopeTree, selectedScopes, toggleScope, type ScopeNode } from '../auth/dataScopes'
+import type { ScopeOptions } from '../types/analytics'
 
-const props = defineProps<{ games: GameOption[] }>()
+const props = defineProps<ScopeOptions>()
 const emit = defineEmits<{ (e: 'session-changed'): void }>()
 const tab = ref<'users' | 'logs'>('users')
 const users = ref<User[]>([])
@@ -18,16 +19,17 @@ const status = ref<User['status'] | 'all' | 'banned' | 'resigned'>('all')
 const roleFilter = ref<Role | 'all'>('all')
 const statusLabels = { pending: '待授权', active: '已启用', disabled: '已禁用' }
 const ssoLabels = { normal: '正常', banned: '已封禁', resigned: '已离职' }
-const roleHints: Record<Role, string> = {
-  viewer: '查看参考看板、监控规则和告警历史。',
-  operator: '可管理监控规则、导出汇总报表和使用 AI。',
-  super_admin: '还可管理账号、MCP 和通知渠道，并导出明细底表。'
-}
+const keyLabels = { none: '未领取', enabled: '已启用', disabled: '已停用' }
 const actionLabels: Record<string, string> = {
   login: '登录', logout: '退出登录', login_denied: '登录被拒绝', permissions: '分配权限',
-  status: '修改状态', revoke: '强制退出', user_banned: 'SSO 停用'
+  status: '修改状态', revoke: '强制退出', user_banned: 'SSO 停用',
+  mcp_issue: '领取个人 MCP Key', mcp_reset: '重置个人 MCP Key', mcp_key: '管理个人 MCP Key'
 }
 function auditDetail(log: AuditLog) {
+  if (log.action === 'mcp_key') {
+    if (log.detail === 'enabled') return '重新开放领取'
+    if (log.detail === 'disabled') return '停用并使旧 Key 失效'
+  }
   if (log.action === 'permissions') {
     try {
       const grant = JSON.parse(log.detail) as User
@@ -44,10 +46,8 @@ const filteredUsers = computed(() => {
     && (roleFilter.value === 'all' || roleFilter.value === u.role)
     && `${u.name} ${u.username} ${u.sso_user_id}`.toLowerCase().includes(q))
 })
-const gameNames = computed(() => new Map(props.games.map(g => [g.id, g.name])))
 function gameScope(user: User) {
-  if (user.all_games) return '全部游戏'
-  return user.allowed_game_ids?.map(id => gameNames.value.get(id) || `游戏 #${id}`).join('、') || '未分配'
+  return describeGrant(user, props)
 }
 
 const clock = new Intl.DateTimeFormat('zh-CN', {
@@ -85,11 +85,33 @@ defineExpose({ reload })
 
 const editing = ref<User | null>(null)
 const saving = ref(false)
-const form = reactive({ role: 'viewer' as Role, scope: 'selected' as 'selected' | 'all' | 'none', allowed_game_ids: [] as number[] })
+const form = reactive({ superAdmin: false, monitor: false, allGames: false })
+const tree = computed(() => scopeTree(props))
+const treeRef = ref<TreeInstance>()
+const scopeSearch = ref('')
+const checked = ref(new Set<string>())
+const selection = computed(() => selectedScopes(tree.value, checked.value))
+const grant = computed(() => {
+  if (!form.superAdmin && !form.allGames && selection.value.missing.size) return null
+  return permissionGrant({ ...form, ...selection.value })
+})
+const gameScopePreview = computed(() => grant.value ? describeGrant(grant.value, props) : '')
+function inherited(node: ScopeNode) {
+  return node.parents.some(k => checked.value.has(k))
+}
+function partiallyChecked(node: ScopeNode): boolean {
+  return node.children.some(child => checked.value.has(child.key) || partiallyChecked(child))
+}
+function matchScope(value: string, node: ScopeNode) {
+  return node.search.includes(value.trim().toLowerCase())
+}
+watch(scopeSearch, value => treeRef.value?.filter(value))
 function openEditor(user: User) {
-  form.role = user.role || 'viewer'
-  form.scope = user.all_games ? 'all' : user.role && !user.allowed_game_ids?.length ? 'none' : 'selected'
-  form.allowed_game_ids = [...(user.allowed_game_ids ?? [])]
+  form.superAdmin = user.role === 'super_admin'
+  form.monitor = user.role === 'operator'
+  form.allGames = user.all_games
+  scopeSearch.value = ''
+  checked.value = checkedScopes(user)
   editing.value = user
 }
 
@@ -111,25 +133,19 @@ async function apply(user: User, perform: () => Promise<unknown>, message: strin
 
 function savePermissions() {
   const user = editing.value
-  if (!user) return
-  const allGames = form.role === 'super_admin' || form.scope === 'all'
-  if (!allGames && form.scope === 'selected' && !form.allowed_game_ids.length) {
-    ElMessage.warning('请选择至少一款游戏，或选择“不分配”')
-    return
-  }
-  const payload = {
-    role: form.role, all_games: allGames,
-    allowed_game_ids: allGames || form.scope === 'none' ? [] : [...form.allowed_game_ids]
-  }
+  const payload = grant.value
+  if (!user || !payload) return
   void apply(user, () => userApi.permissions(user.id, payload), user.status === 'pending' ? '已授权并启用账号' : '权限已更新')
 }
 
-async function confirmAction(user: User, action: 'active' | 'disabled' | 'revoke') {
-  const label = { active: '启用', disabled: '禁用', revoke: '强制退出' }[action]
+async function confirmAction(user: User, action: 'active' | 'disabled' | 'revoke' | 'stopKey' | 'allowKey') {
+  const label = { active: '启用', disabled: '禁用', revoke: '强制退出', stopKey: '停用个人 MCP Key', allowKey: '重新开放个人 MCP Key' }[action]
   const effect = {
-    active: '账号将按已分配的角色和游戏范围访问工作台。',
-    disabled: '禁用后，该账号将无法访问工作台，已创建的 MCP 密钥也将停用。',
-    revoke: '该账号的现有会话将失效，再次访问时需重新登录。'
+    active: '账号将按已分配的权限和数据范围访问工作台。已停用的个人 Key 需另行开放。',
+    disabled: '该账号将无法访问工作台，个人 MCP Key 将永久失效，已创建的历史 Key 也会停用。',
+    revoke: '该账号的现有会话将失效，再次访问时需重新登录。',
+    stopKey: '旧 Key 将永久失效，用户不能自行重置或重新领取。',
+    allowKey: '用户下次打开「我的 MCP」时将领取新 Key，旧 Key 不会恢复。'
   }[action]
   try {
     await ElMessageBox.confirm(`确认${label}「${user.name || user.username}」（SSO ID ${user.sso_user_id}）？${effect}`, label, {
@@ -138,7 +154,10 @@ async function confirmAction(user: User, action: 'active' | 'disabled' | 'revoke
   } catch {
     return
   }
-  await apply(user, () => action === 'revoke' ? userApi.revoke(user.id) : userApi.status(user.id, action), `已${label}`)
+  await apply(user, () => {
+    if (action === 'stopKey' || action === 'allowKey') return userApi.setMcpKeyEnabled(user.id, action === 'allowKey')
+    return action === 'revoke' ? userApi.revoke(user.id) : userApi.status(user.id, action)
+  }, `已${label}`)
 }
 </script>
 
@@ -158,8 +177,8 @@ async function confirmAction(user: User, action: 'active' | 'disabled' | 'revoke
       <div class="aw-panel-head">
         <div class="aw-panel-title">用户列表（{{ filteredUsers.length }} / {{ users.length }}）</div>
         <div class="aw-toolbar">
-          <el-select v-model="roleFilter" size="small" aria-label="角色" style="width: 120px;">
-            <el-option value="all" label="全部角色" />
+          <el-select v-model="roleFilter" size="small" aria-label="权限" style="width: 120px;">
+            <el-option value="all" label="全部权限" />
             <el-option v-for="(label, role) in roleLabels" :key="role" :value="role" :label="label" />
           </el-select>
           <el-select v-model="status" size="small" aria-label="账号状态" style="width: 110px;">
@@ -186,11 +205,20 @@ async function confirmAction(user: User, action: 'active' | 'disabled' | 'revoke
               <span v-else class="aw-status-pill" :class="{ 'is-ok': row.status === 'active', 'is-muted': row.status === 'disabled', pending: row.status === 'pending' }">{{ statusLabels[row.status] }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="角色" width="104">
+          <el-table-column label="权限" width="104">
             <template #default="{ row }: { row: User }">{{ row.role ? roleLabels[row.role] : '未分配' }}</template>
           </el-table-column>
-          <el-table-column label="游戏范围" min-width="160" show-overflow-tooltip>
+          <el-table-column label="数据范围" min-width="160" show-overflow-tooltip>
             <template #default="{ row }">{{ gameScope(row) }}</template>
+          </el-table-column>
+          <el-table-column v-if="can('mcp.manage')" label="个人 MCP Key" width="146">
+            <template #default="{ row }: { row: User }">
+              <div class="aw-actions">
+                <span>{{ keyLabels[row.mcp_key_status] || '—' }}</span>
+                <el-button v-if="row.mcp_key_status === 'enabled'" link type="danger" size="small" :disabled="saving || loading || row.sso_status !== 'normal' || row.status !== 'active'" @click="confirmAction(row, 'stopKey')">停用</el-button>
+                <el-button v-else-if="row.mcp_key_status === 'disabled'" link type="primary" size="small" :disabled="saving || loading || row.sso_status !== 'normal' || row.status !== 'active'" @click="confirmAction(row, 'allowKey')">重新开放</el-button>
+              </div>
+            </template>
           </el-table-column>
           <el-table-column label="最近登录" width="178">
             <template #default="{ row }"><span class="aw-num">{{ formatTime(row.last_login_at) }}</span></template>
@@ -228,34 +256,59 @@ async function confirmAction(user: User, action: 'active' | 'disabled' | 'revoke
       </div>
     </section>
 
-    <el-dialog :model-value="!!editing" :title="editing?.status === 'pending' ? '授权并启用账号' : '修改权限'" width="min(480px, 94vw)"
+    <el-dialog :model-value="!!editing" :title="editing?.status === 'pending' ? '授权并启用账号' : '修改权限'" width="min(610px, 94vw)" style="margin-top: 5vh; margin-bottom: 5vh;"
       :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving" @close="editing = null">
-      <el-form v-if="editing" label-width="82px" :disabled="saving">
+      <el-form v-if="editing" size="small" label-width="82px" :disabled="saving">
         <el-form-item label="账号">
           <strong>{{ editing.name || editing.username }}（SSO ID {{ editing.sso_user_id }}）</strong>
         </el-form-item>
-        <el-form-item label="角色">
-          <el-select v-model="form.role">
-            <el-option v-for="(label, role) in roleLabels" :key="role" :value="role" :label="label" />
-          </el-select>
-          <div class="aw-panel-sub">{{ roleHints[form.role] }}</div>
+        <el-form-item label="业务权限">
+          <div>
+            <el-checkbox :model-value="true" disabled>查询（必选）</el-checkbox>
+            <div class="aw-panel-sub">看板、AI、汇总导出、语义 SQL、个人 MCP 和监控记录。</div>
+            <el-checkbox v-if="form.superAdmin" :model-value="true" disabled>监控</el-checkbox>
+            <el-checkbox v-else v-model="form.monitor">监控</el-checkbox>
+            <div class="aw-panel-sub">可创建、编辑和运行监控规则，包括自定义 SQL 规则。</div>
+          </div>
         </el-form-item>
-        <el-form-item v-if="form.role === 'super_admin'" label="游戏范围">超级管理员可访问全部游戏</el-form-item>
-        <el-form-item v-else label="游戏范围">
-          <el-radio-group v-model="form.scope" size="small">
-            <el-radio-button value="selected">指定游戏</el-radio-button>
-            <el-radio-button value="all">全部游戏</el-radio-button>
-            <el-radio-button value="none">不分配</el-radio-button>
+        <el-form-item label="管理权限">
+          <el-checkbox v-model="form.superAdmin">超级管理员</el-checkbox>
+          <div class="aw-panel-sub">包含查询和监控，可管理用户、MCP 和通知渠道，导出明细底表。</div>
+        </el-form-item>
+        <el-form-item v-if="form.superAdmin" label="数据范围">超级管理员可访问全部游戏（含未来新增）</el-form-item>
+        <el-form-item v-else label="数据范围" required>
+          <el-radio-group v-model="form.allGames" size="small">
+            <el-radio-button :value="false">按范围授权</el-radio-button>
+            <el-radio-button :value="true">全部游戏</el-radio-button>
           </el-radio-group>
-          <el-select v-if="form.scope === 'selected'" v-model="form.allowed_game_ids" multiple filterable placeholder="搜索并选择游戏" class="game-picker">
-            <el-option v-for="game in games" :key="game.id" :value="game.id" :label="`${game.name} (#${game.id})`" />
-          </el-select>
+          <div v-if="form.allGames" class="aw-panel-sub">包括未来新增的游戏、大区和区服组。</div>
+          <div v-else class="scope-picker">
+            <div class="aw-panel-sub">选中游戏或大区会包含未来新增的下级。逐项勾选只授权所选项。</div>
+            <el-input v-model="scopeSearch" size="small" clearable placeholder="搜索游戏、大区、区服组名称 / 编码 / ID" />
+            <el-tree ref="treeRef" :data="tree" node-key="key" class="scope-tree" default-expand-all
+              :expand-on-click-node="false" :filter-node-method="matchScope">
+              <template #default="{ data }">
+                <el-checkbox :indeterminate="partiallyChecked(data)" :disabled="inherited(data)" :model-value="checked.has(data.key) || inherited(data)"
+                  @click.stop @change="toggleScope(checked, data)">
+                  {{ data.label }}
+                  <span v-if="inherited(data)" class="aw-panel-sub">上级已包含</span>
+                  <span v-else-if="data.parents.length < 2" class="aw-panel-sub">{{ data.parents.length ? '整区' : '整款游戏' }} · 含未来新增</span>
+                </el-checkbox>
+              </template>
+              <template #empty>{{ scopeSearch ? '未找到匹配的范围' : '暂无游戏，请刷新重试' }}</template>
+            </el-tree>
+            <div v-if="selection.missing.size" class="blocked">有 {{ selection.missing.size }} 项旧授权未匹配，请刷新或清空后重新选择。</div>
+            <div class="scope-summary">
+              <span class="aw-panel-sub">{{ grant ? gameScopePreview : '请至少选择一个授权范围' }}</span>
+              <el-button size="small" link type="primary" :disabled="!checked.size" @click="checked.clear()">清空</el-button>
+            </div>
+          </div>
         </el-form-item>
-        <el-alert v-if="editing.role === 'super_admin' && form.role !== 'super_admin'" type="warning" :closable="false" title="降低超级管理员权限将停用该账号创建的 MCP 密钥。" />
+        <el-alert v-if="editing.role === 'super_admin' && !form.superAdmin" type="warning" :closable="false" title="降级将停用该账号创建的历史 Key，个人 MCP Key 按新权限生效。" />
       </el-form>
       <template #footer>
         <el-button :disabled="saving" @click="editing = null">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="savePermissions">{{ editing?.status === 'pending' ? '授权并启用' : '保存权限' }}</el-button>
+        <el-button type="primary" :loading="saving" :disabled="!grant" @click="savePermissions">{{ editing?.status === 'pending' ? '授权并启用' : '保存权限' }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -266,7 +319,11 @@ async function confirmAction(user: User, action: 'active' | 'disabled' | 'revoke
 .pending { color: #92400e; background: var(--aw-warn-soft); }
 .self { color: var(--aw-accent); }
 .blocked { color: var(--aw-danger); }
-.game-picker { margin-top: 8px; }
+.scope-picker { display: grid; gap: 8px; width: 100%; min-width: 0; margin-top: 6px; line-height: 1.5; }
+.scope-tree { max-height: min(32vh, 290px); overflow: auto; border: 1px solid var(--aw-line); border-radius: var(--aw-radius); }
+.scope-tree :deep(.el-tree-node__content) { width: max-content; min-width: 100%; height: 28px; }
+.scope-tree .aw-panel-sub { margin-left: 6px; }
+.scope-summary { display: flex; align-items: start; justify-content: space-between; gap: 12px; max-height: 70px; overflow: auto; }
 @media (max-width: 820px) {
   .system-page .aw-panel-fill { flex: none; height: 70vh; }
 }

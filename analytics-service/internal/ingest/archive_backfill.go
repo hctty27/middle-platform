@@ -200,7 +200,7 @@ func ParseArchiveRecord(
 		if parseErr != nil {
 			return "invalid", role, online, open, parseErr
 		}
-		dedupKey := fmt.Sprintf("%d|%s|%s|%d", row.GameID, row.Env, row.ServerID, row.StatTime5m.Unix())
+		dedupKey := fmt.Sprintf("%d|%s|%d|%d|%s|%d", row.GameID, row.Env, row.RegionID, row.ServerGroupID, row.ServerID, row.StatTime5m.Unix())
 		if seenOnline != nil {
 			if _, dup := seenOnline[dedupKey]; dup {
 				return "dedup_online", role, online, open, nil

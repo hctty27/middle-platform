@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { test } from 'node:test'
+import { effectScope, ref } from 'vue'
 
 // 跟随 Vite 的相对路径解析，使用真实请求拦截器，但不发送网络请求。
 globalThis.window = {
@@ -21,22 +22,24 @@ const { checkSession, logout, userApi } = await import('../src/api/authClient.ts
 const { mcpMonitorApi } = await import('../src/api/mcpMonitorClient.ts')
 const { workspaceApi } = await import('../src/api/workspaceClient.ts')
 const { getAiStatus, streamAiChat } = await import('../src/api/aiClient.ts')
+const { usePersonalMcp } = await import('../src/pages/usePersonalMcp.ts')
+const { buildMcpSnippets } = await import('../src/utils/mcpSnippets.ts')
 hooks.deregister()
 
-const viewer = ['dashboard.read', 'monitor.read']
-const operator = [...viewer, 'monitor.manage', 'report.export', 'ai.use']
+const viewer = ['dashboard.read', 'monitor.read', 'report.export', 'ai.use']
+const operator = [...viewer, 'monitor.manage']
 const admin = [...operator, 'users.manage', 'channels.manage', 'mcp.manage', 'raw.export']
-const account = { id: 4, sso_user_id: 31, role: 'viewer', status: 'active', sso_status: 'normal', permissions: viewer }
+const account = { id: 4, sso_user_id: 31, role: 'viewer', status: 'active', sso_status: 'normal', permissions: viewer, all_games: false, allowed_game_ids: [8], mcp_key_status: 'none' }
 const filter = { game_id: 8, report: 'overview_daily' }
 const me = '/v1/auth/me'
 const userHeader = 'X-Analytics-User'
 const writeHeader = 'X-Analytics-Request'
 
-function mockApi(user = account) {
+function mockApi(user = account, respond = () => ({})) {
   const requests = []
   apiClient.defaults.adapter = async config => {
     requests.push(config)
-    const data = config.url === me ? user : {}
+    const data = config.url === me ? user : await respond(config)
     return { config, status: 200, headers: {}, data: { code: 0, data } }
   }
   return requests
@@ -87,36 +90,51 @@ test('待授权、禁用、封禁和离职账号不能发业务请求，即使�
   }
 })
 
-test('只读仅查询看板、规则和历史，不请求渠道、导出、AI 和管理接口', async t => {
-  const fetch = t.mock.method(globalThis, 'fetch', () => assert.fail('不可发出 AI 请求'))
+test('授权按必选查询、可选监控和独立超管映射到原角色；指定游戏非空，超管始终全部游戏', () => {
+  assert.deepEqual(auth.roleLabels, { viewer: '查询', operator: '查询+监控', super_admin: '超级管理员' })
+  const form = { superAdmin: false, monitor: false, allGames: false, gameIds: [], dataScopes: [] }
+  assert.equal(auth.permissionGrant(form), null)
+  form.gameIds = [8, 10]
+  assert.deepEqual(auth.permissionGrant(form), { role: 'viewer', all_games: false, allowed_game_ids: [8, 10], data_scopes: [] })
+  form.monitor = true
+  assert.deepEqual(auth.permissionGrant(form), { role: 'operator', all_games: false, allowed_game_ids: [8, 10], data_scopes: [] })
+  assert.deepEqual(auth.permissionGrant({ ...form, allGames: true }), { role: 'operator', all_games: true, allowed_game_ids: [], data_scopes: [] })
+  for (const monitor of [true, false]) {
+    assert.deepEqual(auth.permissionGrant({ ...form, monitor, superAdmin: true }), { role: 'super_admin', all_games: true, allowed_game_ids: [], data_scopes: [] })
+  }
+})
+
+test('查询可读看板、监控、字段指南，可用 AI 和汇总导出；不能管理规则、渠道、用户或历史 Key', async () => {
   const calls = mockApi()
   await checkSession()
   await analyticsApi.getFilters({})
   await mcpMonitorApi.listRules(8)
   await mcpMonitorApi.listEvents({ game_id: 8 })
+  await mcpMonitorApi.getSchemaGuide()
+  await analyticsApi.downloadExportCSV(filter)
   await assert.rejects(mcpMonitorApi.listChannels(), /无权/)
   await assert.rejects(mcpMonitorApi.runRule(8), /无权/)
-  await assert.rejects(analyticsApi.downloadExportCSV(filter), /无权/)
-  await assert.rejects(workspaceApi.listSessions(8), /无权/)
-  await assert.rejects(apiClient.post('/v1/ai/chat/stream'), /无权/)
-  for (const route of ['ai/status', 'workspace/pinned']) {
+  await assert.rejects(mcpMonitorApi.listKeys(), /无权/)
+  await assert.rejects(mcpMonitorApi.listAudit(), /无权/)
+  await assert.rejects(userApi.setMcpKeyEnabled(42, true), /无权/)
+  await assert.rejects(analyticsApi.downloadRawCSV(filter), /无权/)
+  for (const route of ['ai/status', 'workspace/pinned', 'workspace/sessions']) {
     assertHeaders(await auth.buildAuthHeaders({ method: 'GET', path: `/api/analytics/v1/${route}` }))
   }
+  assertHeaders(await auth.buildAuthHeaders({ method: 'POST', path: '/api/analytics/v1/ai/chat/stream' }), true)
   await assert.rejects(apiClient.get('https://other.invalid/v1/users'), /同源/)
-  assert.equal(fetch.mock.calls.length, 0)
-  assert.deepEqual(calls.map(c => c.url), [me, '/v1/meta/filters', '/v1/monitor/rules', '/v1/monitor/events'])
+  assert.deepEqual(calls.map(c => c.url), [me, '/v1/meta/filters', '/v1/monitor/rules', '/v1/monitor/events', '/v1/meta/schema-guide', '/v1/export/csv'])
   for (const call of calls.slice(1)) assertHeaders(call.headers)
 })
 
-test('运营可以选择渠道、编辑规则和下载汇总报表，不能写渠道、管 MCP、管理用户或下载底表', async () => {
+test('查询+监控可以选择渠道、编辑 SQL 规则和下载汇总报表，不能写渠道、管 MCP、管理用户或下载底表', async () => {
   const calls = mockApi({ ...account, role: 'operator', permissions: operator })
   await checkSession()
   await mcpMonitorApi.listChannels()
-  await mcpMonitorApi.updateRule(8, { enabled: true })
+  await mcpMonitorApi.updateRule(8, { rule_type: 'semantic_sql', enabled: true })
   await analyticsApi.downloadExportCSV(filter)
   await assert.rejects(mcpMonitorApi.testChannel(9), /无权/)
   await assert.rejects(analyticsApi.getIngestStatus(), /无权/)
-  await assert.rejects(mcpMonitorApi.getSchemaGuide(), /无权/)
   await assert.rejects(mcpMonitorApi.listKeys(), /无权/)
   await assert.rejects(mcpMonitorApi.listAudit(), /无权/)
   await assert.rejects(userApi.list(), /无权/)
@@ -148,6 +166,150 @@ test('超管用户接口使用本地用户 ID，所有写操作都携带当前 S
   assert.deepEqual(JSON.parse(calls[3].data), { status: 'disabled' })
   for (const call of calls) assert.equal(call.baseURL, '/api/analytics')
   for (const call of calls.slice(1)) assertHeaders(call.headers, call.method !== 'get')
+})
+
+test('SSO 超管可切换个人 Key、查看和吊销历史 Key、查审计，不能手动创建或修改历史 Key', async () => {
+  const calls = mockApi({ ...account, role: 'super_admin', permissions: admin })
+  await checkSession()
+  await userApi.setMcpKeyEnabled(42, false)
+  await userApi.setMcpKeyEnabled(42, true)
+  await mcpMonitorApi.listKeys()
+  await mcpMonitorApi.deleteKey(7)
+  await mcpMonitorApi.listAudit()
+  await assert.rejects(mcpMonitorApi.createKey({}), /只能查看和吊销/)
+  await assert.rejects(mcpMonitorApi.updateKey(7, {}), /只能查看和吊销/)
+  assert.deepEqual(calls.slice(1).map(c => [c.method, c.url]), [
+    ['put', '/v1/users/42/mcp-key'], ['put', '/v1/users/42/mcp-key'],
+    ['get', '/v1/mcp/keys'], ['delete', '/v1/mcp/keys/7'], ['get', '/v1/mcp/audit']
+  ])
+  assert.deepEqual(calls.slice(1, 3).map(c => JSON.parse(c.data)), [{ enabled: false }, { enabled: true }])
+  for (const call of calls.slice(1)) assertHeaders(call.headers, call.method !== 'get')
+})
+
+const guide = '/v1/meta/schema-guide'
+const mine = '/v1/mcp/me'
+const reset = '/v1/mcp/me/reset'
+const key = { enabled: true, key_prefix: 'oap_' + 'a'.repeat(16), last_used_at: null }
+const issued = { key, raw_key: key.key_prefix + 'b'.repeat(48) }
+
+test('数据中心初始加载、刷新、看其他页不领取；切入我的 MCP 才自动领取，切走和卸载都清空', async () => {
+  const calls = mockApi(account, c => c.url === guide ? { mcp_enabled: true } : issued)
+  await checkSession()
+  const tab = ref('reports')
+  const scope = effectScope()
+  const personal = scope.run(() => usePersonalMcp(() => tab.value === 'mine', () => true))
+  for (const other of ['reports', 'metrics', 'audit']) {
+    tab.value = other
+    await personal.load()
+  }
+  assert.deepEqual(calls.map(c => c.url), [me])
+  tab.value = 'mine'
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(calls.map(c => c.url), [me, guide, mine])
+  assert.equal(personal.state.rawKey, issued.raw_key)
+  tab.value = 'reports'
+  assert.equal(personal.state.rawKey, '')
+  tab.value = 'mine'
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(personal.state.rawKey, issued.raw_key)
+  scope.stop()
+  assert.equal(personal.state.rawKey, '')
+})
+
+test('查询可领取个人 Key；重置须确认，且只发送当前前缀；离开清空，后续模板使用占位符', async () => {
+  let result = issued
+  const calls = mockApi({ ...account, permissions: ['dashboard.read'] }, c => c.url === guide ? { mcp_enabled: true } : result)
+  await checkSession()
+  const personal = usePersonalMcp(() => true, () => true)
+  const state = personal.state
+  const snippets = () => buildMcpSnippets('https://example.invalid/mcp', state.rawKey)
+  await mcpMonitorApi.getSchemaGuide()
+  assert.deepEqual(calls.map(c => c.url), [me, guide])
+  await Promise.all([personal.load(), personal.load()])
+  assert.deepEqual(calls.map(c => c.url), [me, guide, guide, mine])
+  assert.equal(calls.at(-1).method, 'post')
+  assertHeaders(calls.at(-1).headers, true)
+  assert.equal(state.rawKey, issued.raw_key)
+  assert.ok(snippets().every(s => s.content.includes(issued.raw_key)))
+  assert.ok(!JSON.stringify(auth.currentUser.value).includes(issued.raw_key))
+  await personal.load(async () => false)
+  assert.equal(calls.length, 4)
+  assert.equal(state.rawKey, issued.raw_key)
+  result = { key: { ...key, key_prefix: 'oap_' + 'c'.repeat(16) }, raw_key: 'oap_' + 'c'.repeat(64) }
+  await personal.load(async () => true)
+  const request = calls.at(-1)
+  assert.equal(request.url, reset)
+  assert.equal(request.method, 'post')
+  assertHeaders(request.headers, true)
+  assert.deepEqual(JSON.parse(request.data), { key_prefix: key.key_prefix })
+  assert.equal(state.rawKey, result.raw_key)
+  personal.leave()
+  assert.equal(state.rawKey, '')
+  assert.equal(state.key, null)
+  result = { key: result.key }
+  await personal.load()
+  assert.equal(state.key.key_prefix, result.key.key_prefix)
+  assert.equal(state.rawKey, '')
+  assert.ok(snippets().every(s => s.content.includes('<YOUR_MCP_API_KEY>')))
+})
+
+test('无授权游戏、游戏列表为空、服务关闭或指南请求失败时不发 Key；已停用不能自行重置', async () => {
+  let enabled = false
+  let hasGames = false
+  const calls = mockApi(account, c => c.url === guide ? { mcp_enabled: enabled } : { key: { ...key, enabled: false } })
+  await checkSession()
+  const personal = usePersonalMcp(() => true, () => hasGames)
+  await personal.load()
+  hasGames = true
+  auth.currentUser.value = { ...account, allowed_game_ids: [] }
+  await personal.load()
+  assert.equal(calls.length, 1)
+  auth.currentUser.value = { ...account, all_games: true, allowed_game_ids: [] }
+  await personal.load()
+  assert.match(personal.state.notice, /未开启/)
+  enabled = true
+  await personal.load()
+  assert.equal(personal.state.key.enabled, false)
+  await personal.load(() => assert.fail('已停用，不能确认重置'))
+  assert.deepEqual(calls.map(c => c.url), [me, guide, guide, mine])
+  const failed = mockApi(account, () => { throw new Error('failed') })
+  await personal.load()
+  assert.deepEqual(failed.map(c => c.url), [guide])
+  assert.match(personal.state.notice, /失败/)
+})
+
+test('离开后不再续发领取请求，旧响应不会将明文带回新页面', async () => {
+  for (const blocked of [guide, mine]) {
+    const started = Promise.withResolvers()
+    const reply = Promise.withResolvers()
+    const calls = mockApi(account, c => {
+      if (c.url !== blocked) return { mcp_enabled: true }
+      started.resolve()
+      return reply.promise
+    })
+    await checkSession()
+    const personal = usePersonalMcp(() => true, () => true)
+    const old = personal.load()
+    await started.promise
+    personal.leave()
+    reply.resolve(blocked === guide ? { mcp_enabled: true } : issued)
+    await old
+    assert.equal(calls.at(-1).url, blocked)
+    assert.equal(personal.state.rawKey, '')
+    assert.equal(personal.state.key, null)
+  }
+})
+
+test('AI 请求拦截误粘贴的个人 Key、含明文模板和历史消息', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', () => assert.fail('不应发出 AI 请求'))
+  mockApi()
+  await checkSession()
+  const ctx = { gameId: 8, dateRange: [] }
+  for (const message of [issued.raw_key, 'oam_' + 'A'.repeat(43), ...buildMcpSnippets('https://example.invalid/mcp', issued.raw_key).map(s => s.content)]) {
+    await assert.rejects(streamAiChat({ ctx, history: [], message }, {}), /请勿将 MCP Key/)
+  }
+  await assert.rejects(streamAiChat({ ctx, history: [{ role: 'user', content: issued.raw_key }], message: '继续' }, {}), /请勿将 MCP Key/)
+  assert.equal(fetch.mock.calls.length, 0)
 })
 
 test('fetch 和 SSE 使用同源 Cookie；403 不重定向，401 清空会话并阻止后续请求', async t => {
@@ -197,8 +359,14 @@ test('HMAC 保持签名和自定义地址，不调用 SSO，不展示用户管�
   assert.equal(auth.can('mcp.manage'), true)
   assert.equal(auth.can('users.manage'), false)
   await mcpMonitorApi.listChannels()
+  await usePersonalMcp(() => true, () => true).load()
+  await mcpMonitorApi.createKey({ name: 'test' })
+  await mcpMonitorApi.updateKey(8, { enabled: false })
+  await mcpMonitorApi.deleteKey(8)
   await logout()
-  assert.equal(calls.length, 1)
+  assert.deepEqual(calls.map(c => [c.method, c.url]), [
+    ['get', '/v1/monitor/channels'], ['post', '/v1/mcp/keys'], ['put', '/v1/mcp/keys/8'], ['delete', '/v1/mcp/keys/8']
+  ])
   assert.equal(calls[0].baseURL, 'https://other.invalid')
   assert.ok(calls[0].headers['X-Signature'])
   assert.equal(calls[0].headers[userHeader], undefined)

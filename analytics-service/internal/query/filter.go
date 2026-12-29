@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"hitall.com/middle-platform/analytics-service/internal/auth"
 	"hitall.com/middle-platform/analytics-service/internal/ch"
 	"hitall.com/middle-platform/analytics-service/internal/meta"
@@ -24,7 +25,7 @@ const (
 
 var (
 	ErrBadRequest = errors.New("请求参数不合法")
-	ErrForbidden  = errors.New("无权访问所选游戏")
+	ErrForbidden  = errors.New("无权访问所选游戏或数据范围")
 	validEnvRe    = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
 )
 
@@ -40,15 +41,22 @@ func badReq(msg string) error { return &BadRequestError{Msg: msg} }
 
 // Filter 描述运营分析查询的公共筛选条件。
 type Filter struct {
-	GameID        int64
-	Env           string
-	ChannelAppIDs []int64
-	ServerIDs     []string
+	Bindings       []meta.ChannelBinding `json:"-"`
+	RegionIDs      []int64
+	ServerGroupIDs []int64
+	Scope          auth.DataScope `json:"-"`
+	GameID         int64
+	Env            string
+	ChannelAppIDs  []int64
+	ServerIDs      []string
 }
 
 // Service 提供基于 ClickHouse 与只读 MySQL 元数据缓存的分析查询能力。
 type Service struct {
-	ch   *ch.Client
+	ch interface {
+		Database() string
+		Conn() driver.Conn
+	}
 	meta *meta.Cache
 	now  func() time.Time
 }
@@ -93,28 +101,27 @@ func ParseFilter(q url.Values, requireGame bool) (Filter, error) {
 		f.Env = rawEnv
 	}
 
-	if rawCh := strings.TrimSpace(q.Get("channel_app_ids")); rawCh != "" {
-		seen := map[int64]struct{}{}
-		for _, part := range strings.Split(rawCh, ",") {
-			p := strings.TrimSpace(part)
-			if p == "" {
+	for name, out := range map[string]*[]int64{"channel_app_ids": &f.ChannelAppIDs, "region_ids": &f.RegionIDs, "server_group_ids": &f.ServerGroupIDs} {
+		seen := map[int64]bool{}
+		for _, raw := range q[name] {
+			if raw == "" {
 				continue
 			}
-			id, err := strconv.ParseInt(p, 10, 64)
-			if err != nil || id <= 0 {
-				return f, badReq("channel_app_ids 必须为逗号分隔的正整数")
-			}
-			if _, ok := seen[id]; ok {
-				continue
-			}
-			seen[id] = struct{}{}
-			f.ChannelAppIDs = append(f.ChannelAppIDs, id)
-			if len(f.ChannelAppIDs) > MaxSliceFilterItems {
-				return f, badReq(fmt.Sprintf("channel_app_ids 最多支持 %d 项", MaxSliceFilterItems))
+			for _, part := range strings.Split(raw, ",") {
+				id, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64)
+				if err != nil || id <= 0 {
+					return f, badReq(name + " 必须为逗号分隔的正整数")
+				}
+				if !seen[id] {
+					*out = append(*out, id)
+					seen[id] = true
+				}
+				if len(*out) > MaxSliceFilterItems {
+					return f, badReq(fmt.Sprintf("%s 最多支持 %d 项", name, MaxSliceFilterItems))
+				}
 			}
 		}
 	}
-
 	if rawSrv := strings.TrimSpace(q.Get("server_ids")); rawSrv != "" {
 		seen := map[string]struct{}{}
 		for _, part := range strings.Split(rawSrv, ",") {
@@ -122,8 +129,8 @@ func ParseFilter(q url.Values, requireGame bool) (Filter, error) {
 			if p == "" {
 				continue
 			}
-			if len(p) > 64 {
-				return f, badReq("server_ids 单项长度不能超过 64")
+			if _, _, err := ParseServerKey(p); err != nil {
+				return f, err
 			}
 			if _, ok := seen[p]; ok {
 				continue
@@ -227,6 +234,9 @@ func listDates(startStr, endStr string) []string {
 }
 
 func appendEnvFilter(clauses []string, args []any, col, env string) ([]string, []any) {
+	if env == "all" {
+		return append(clauses, col+" IN ('prod','test')"), args
+	}
 	if env == "" {
 		return clauses, args
 	}

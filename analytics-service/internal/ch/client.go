@@ -95,16 +95,19 @@ func (c *Client) Close() error {
 // VerifySchema 检查 9 张核心表是否均已创建（不自动建表）。
 func (c *Client) VerifySchema(ctx context.Context) error {
 	rows, err := c.conn.Query(ctx,
-		"SELECT name FROM system.tables WHERE database = ?", c.database)
+		"SELECT name, sorting_key FROM system.tables WHERE database = ?", c.database)
 	if err != nil {
 		return fmt.Errorf("检查 ClickHouse 表结构失败: %w", err)
 	}
 	defer rows.Close()
 	existing := make(map[string]bool, len(RequiredTables))
 	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
+		var name, key string
+		if err := rows.Scan(&name, &key); err != nil {
 			return err
+		}
+		if !validServerKey(name, key) {
+			return fmt.Errorf("ClickHouse %s.%s 排序键缺少完整区服身份，请按 OPS-ANALYTICS-SERVER-KEY.md 完成迁移", c.database, name)
 		}
 		existing[name] = true
 	}
@@ -122,4 +125,16 @@ func (c *Client) VerifySchema(ctx context.Context) error {
 			c.database, strings.Join(missing, ", "))
 	}
 	return nil
+}
+
+func validServerKey(table, key string) bool {
+	want := "game_id,env,region_id,server_group_id,server_id"
+	switch table {
+	case "dwd_server_online":
+		want += ",stat_time_5m"
+	case "dwd_server_open":
+	default:
+		return true
+	}
+	return strings.NewReplacer(" ", "", "`", "").Replace(key) == want
 }

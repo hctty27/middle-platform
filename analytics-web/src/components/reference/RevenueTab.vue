@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { datedFilter } from '../../utils/filters'
 import { can } from '../../auth/authStore'
 import { computed, ref } from 'vue'
 import { useReferenceQuery } from './useReferenceQuery'
@@ -49,13 +50,8 @@ async function exportCurrent() {
   try {
     const report = subTab.value === 'monthly' ? 'monthly_revenue' : 'channel_revenue'
     const res = await analyticsApi.downloadExportCSV({
-      game_id: props.ctx.gameId,
-      env: props.ctx.env || undefined,
-      channel_app_ids: props.ctx.channelAppIds,
-      server_ids: props.ctx.serverIds,
+      ...datedFilter(props.ctx),
       report,
-      start_date: props.ctx.dateRange[0],
-      end_date: props.ctx.dateRange[1],
       months: months.value
     })
     saveBlob(res.blob, res.filename)

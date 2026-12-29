@@ -9,6 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"hitall.com/middle-platform/analytics-service/internal/auth"
+	"hitall.com/middle-platform/analytics-service/internal/meta"
+	"hitall.com/middle-platform/analytics-service/internal/query"
 	"hitall.com/middle-platform/analytics-service/internal/sqlguard"
 )
 
@@ -78,6 +81,8 @@ type MonitorRule struct {
 	Name             string         `json:"name"`
 	Description      string         `json:"description"`
 	GameID           int64          `json:"game_id"`
+	RegionID         int64          `json:"region_id"`
+	ServerGroupID    int64          `json:"server_group_id"`
 	Env              string         `json:"env"`
 	ChannelAppIDs    []int64        `json:"channel_app_ids"`
 	ServerIDs        []string       `json:"server_ids"`
@@ -109,19 +114,22 @@ type MonitorRule struct {
 }
 
 type MonitorEvent struct {
-	ID           uint64           `json:"id"`
-	RuleID       uint64           `json:"rule_id"`
-	RuleName     string           `json:"rule_name"`
-	GameID       int64            `json:"game_id"`
-	EventType    string           `json:"event_type"`
-	Severity     string           `json:"severity"`
-	MetricValue  *float64         `json:"metric_value"`
-	Threshold    *float64         `json:"threshold"`
-	Summary      string           `json:"summary"`
-	Details      []map[string]any `json:"details"`
-	NotifyStatus string           `json:"notify_status"`
-	NotifyError  string           `json:"notify_error"`
-	CreatedAt    time.Time        `json:"created_at"`
+	Env           string           `json:"env"`
+	ID            uint64           `json:"id"`
+	RuleID        uint64           `json:"rule_id"`
+	RuleName      string           `json:"rule_name"`
+	GameID        int64            `json:"game_id"`
+	RegionID      int64            `json:"region_id"`
+	ServerGroupID int64            `json:"server_group_id"`
+	EventType     string           `json:"event_type"`
+	Severity      string           `json:"severity"`
+	MetricValue   *float64         `json:"metric_value"`
+	Threshold     *float64         `json:"threshold"`
+	Summary       string           `json:"summary"`
+	Details       []map[string]any `json:"details"`
+	NotifyStatus  string           `json:"notify_status"`
+	NotifyError   string           `json:"notify_error"`
+	CreatedAt     time.Time        `json:"created_at"`
 }
 
 type EvalOutput struct {
@@ -304,6 +312,49 @@ func badReq(msg string) error {
 	return fmt.Errorf("%w: %s", ErrBadRequest, msg)
 }
 
+// DataScope 只绑定最具体的节点。服组所属的大区仅用于校验，不能作为并集授权。
+func (r MonitorRule) DataScope() auth.DataScope {
+	scope := auth.DataScope{GameID: r.GameID}
+	if r.ServerGroupID > 0 {
+		scope.ServerGroupIDs = []int64{r.ServerGroupID}
+	} else if r.RegionID > 0 {
+		scope.RegionIDs = []int64{r.RegionID}
+	}
+	return scope
+}
+
+func (r MonitorRule) validateBinding() error {
+	if r.GameID <= 0 {
+		return badReq("game_id 必须为正整数")
+	}
+	if r.RegionID < 0 || r.ServerGroupID < 0 || (r.ServerGroupID != 0 && r.RegionID == 0) {
+		return badReq("region_id 和 server_group_id 不能为负，指定服组必须同时指定大区")
+	}
+	return nil
+}
+
+// ValidateNode 在保存和执行前校验祖先链；元数据不可用时不能降级成整个游戏。
+func (r MonitorRule) ValidateNode(cache *meta.Cache) error {
+	if err := r.validateBinding(); err != nil {
+		return err
+	}
+	if r.RegionID > 0 && (cache == nil || !cache.ValidNode(r.GameID, r.RegionID, r.ServerGroupID)) {
+		return badReq("大区或服组不属于所选游戏或大区")
+	}
+	f := query.Filter{GameID: r.GameID, Env: r.Env, Scope: r.DataScope(), ServerIDs: r.ServerIDs}
+	if err := f.ValidateServers(cache); err != nil {
+		return badReq("具体区服与规则范围不匹配")
+	}
+	return nil
+}
+
+func (r MonitorRule) sqlScope() sqlguard.Scope {
+	return sqlguard.Scope{
+		GameID: r.GameID, DataScope: r.DataScope(), Env: r.Env,
+		ChannelAppIDs: r.ChannelAppIDs, ServerIDs: r.ServerIDs,
+	}
+}
+
 func ValidateRule(r *MonitorRule, minIntervalSec int, allowedViews []string) error {
 	if r == nil {
 		return badReq("规则不能为空")
@@ -320,11 +371,11 @@ func ValidateRule(r *MonitorRule, minIntervalSec int, allowedViews []string) err
 	if r.Name == "" || len([]rune(r.Name)) > 160 {
 		return badReq("规则名称不能为空且不超过 160 字")
 	}
-	if r.GameID <= 0 {
-		return badReq("game_id 必须为正整数")
+	if err := r.validateBinding(); err != nil {
+		return err
 	}
-	if r.Env != "" && r.Env != "prod" && r.Env != "test" {
-		return badReq("env 仅支持空、prod 或 test")
+	if r.Env != "" && r.Env != "prod" && r.Env != "all" && r.Env != "test" {
+		return badReq("env 仅支持空、prod、all 或 test")
 	}
 	if r.Config == nil {
 		r.Config = map[string]any{}
@@ -357,9 +408,7 @@ func ValidateRule(r *MonitorRule, minIntervalSec int, allowedViews []string) err
 		if len(allowedViews) == 0 {
 			allowedViews = append(append([]string(nil), sqlguard.AllowedViews...), sqlguard.OptionalViews...)
 		}
-		if _, _, err := sqlguard.ValidateAndRewriteWithViews(r.CustomSQL, sqlguard.Scope{
-			GameID: r.GameID,
-		}, 100, allowedViews); err != nil {
+		if _, _, err := sqlguard.ValidateAndRewriteWithViews(r.CustomSQL, r.sqlScope(), 100, allowedViews); err != nil {
 			return badReq("custom_sql 未通过只读安全校验: " + err.Error())
 		}
 	default:

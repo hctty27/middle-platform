@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"hitall.com/middle-platform/analytics-service/internal/auth"
 )
 
 func TestParseEntityAndRetentionType(t *testing.T) {
@@ -119,6 +121,31 @@ func TestRoleNewRegUsesAccountFirstRole(t *testing.T) {
 	}
 }
 
+func TestCohortScopeSQL(t *testing.T) {
+	f := Filter{GameID: 7, Env: "all", Bindings: metricBindings, Scope: auth.DataScope{GameID: 7, RegionIDs: []int64{12}}}
+	for _, tc := range []struct {
+		entity, cohort, firstServer, eventServer string
+	}{
+		{EntityOpenID, CohortNewReg, "argMinMerge(first_server_id)", ""},
+		{EntityRoleID, CohortNewReg, "first_srv", ""},
+		{EntityOpenID, CohortRollingReg, "first_srv", "a.original_server_id"},
+		{EntityRoleID, CohortRollingReg, "first_srv", "original_server_id"},
+		{EntityOpenID, CohortAllCreate, "", "original_server_id"},
+		{EntityRoleID, CohortAllCreate, "", "original_server_id"},
+	} {
+		sql, _ := buildEntityCohortCTE("db", f, "2026-12-01", "2026-12-10", tc.cohort, tc.entity)
+		if tc.firstServer != "" {
+			_, having, grouped := strings.Cut(sql, "GROUP BY env, open_id")
+			if !grouped || !strings.Contains(having, f.ScopeClause(tc.firstServer)) {
+				t.Fatalf("%s/%s: unscoped first registration: %s", tc.entity, tc.cohort, sql)
+			}
+		}
+		if tc.eventServer != "" && !strings.Contains(sql, f.ScopeClause(tc.eventServer)) {
+			t.Fatalf("%s/%s: unscoped cohort activity: %s", tc.entity, tc.cohort, sql)
+		}
+	}
+}
+
 func TestRetentionBucketD0Membership(t *testing.T) {
 	for mode, join := range map[string]string{
 		RetentionActive: "LEFT JOIN", RetentionPayingActive: "INNER JOIN", RetentionPayingRepurchase: "INNER JOIN",
@@ -149,6 +176,27 @@ func TestOverviewD0RevenueAndPayers(t *testing.T) {
 	finalizeOverviewRow(&row, orderAgg{newRegPayingUsers: 1, newRegRevenueCent: 500})
 	if row.NewRegARPU != 0 || row.NewRegARPPU != 0 || row.NewRegPayRate != 0 || row.NewRegRevenueCent != 0 {
 		t.Fatalf("only post-registration payments should be excluded from D0 metrics: %+v", row)
+	}
+}
+
+func TestOverviewOrdersScopeSQL(t *testing.T) {
+	f := Filter{
+		GameID: 7, Env: "all", Bindings: metricBindings, ServerIDs: []string{"s1"}, ChannelAppIDs: []int64{3},
+		Scope: auth.DataScope{GameID: 7, RegionIDs: []int64{12}, ServerGroupIDs: []int64{35}},
+	}
+	for _, entity := range []string{EntityOpenID, EntityRoleID} {
+		sql, _ := buildOverviewOrdersSQLWithEntity("db", f, "2026-12-01", "2026-12-10", entity, true)
+		want := []string{f.ScopeClause("o.original_server_id"), "o.original_server_id IN (@srv_0)", "o.channel_app_id IN (@ch_0)"}
+		if entity == EntityOpenID {
+			want = append(want, "HAVING "+f.ScopeClause("argMinMerge(first_pay_server_id)"), "HAVING "+f.ScopeClause("argMinMerge(first_server_id)"))
+		} else {
+			want = append(want, f.ScopeClause("original_server_id"), "HAVING "+f.ScopeClause("argMaxMerge(original_server_id)"))
+		}
+		for _, condition := range want {
+			if !strings.Contains(sql, condition) {
+				t.Fatalf("%s: missing %s in %s", entity, condition, sql)
+			}
+		}
 	}
 }
 

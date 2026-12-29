@@ -16,6 +16,7 @@ func BuildSchemaGuideMarkdown(allowedViews []string) string {
 	var sb strings.Builder
 	sb.WriteString("# 游戏运营分析 MCP 语义视图与口径指南\n\n")
 	sb.WriteString("## 1. 通用口径与避坑规范\n")
+	sb.WriteString("- **数据范围**：查询默认正式服，`env=all` 包含测试服。用 `region_ids` 和 `server_group_ids` 进一步缩小范围。每个视图均强制按授权过滤；角色、订单和活跃按游戏及环境下的渠道包当前绑定归属。开服、在线按原生大区和组统计，不按渠道包拆分。具体服请将 get_filters 返回的 server_key 原样传入 server_ids，裸服号会匹配授权范围内所有同号服。限定大区或区服组时无归属数据不计入。监控使用单个 `region_id` 和可选的 `server_group_id`。\n")
 	sb.WriteString("- **时区**：全部时间字段统一使用 `Asia/Shanghai`。\n")
 	sb.WriteString("- **账号 vs 角色**：`open_id` 代表玩家账号（跨服/滚服去重）；`role_id` 代表具体角色。\n")
 	sb.WriteString("- **合服区服语义**：`original_server_id` 为创角/订单发生时的原始区服（合服不变，归因/留存统计首选）；`current_server_id` 为合服后的当前所在区服。\n")
@@ -59,7 +60,7 @@ func BuildSchemaGuideMarkdown(allowedViews []string) string {
 	sb.WriteString("| `online_duration_sec` / `online_minutes` | 当日在线时长（秒/分钟） |\n")
 	sb.WriteString("| `max_role_level` / `max_stage_num` / `active_role_count` | 最高等级 / 最高关卡 / 活跃角色数 |\n\n")
 
-	sb.WriteString("### `v_server_open`（开服记录视图，主键 `(env, server_id)`）\n")
+	sb.WriteString("### `v_server_open`（开服记录视图，主键 `(game_id, env, region_id, server_group_id, server_id)`）\n")
 	sb.WriteString("| 字段 | 说明 |\n|---|---|\n")
 	sb.WriteString("| `game_id` / `region_id` / `server_group_id` / `env` | 游戏/大区/服组/环境 |\n")
 	sb.WriteString("| `server_id` / `server_name` / `server_open_type` | 区服 ID / 区服名 / 开服类型 |\n")
@@ -77,7 +78,7 @@ func BuildSchemaGuideMarkdown(allowedViews []string) string {
 
 	sb.WriteString("## 3. 指令式监控规则创建标准流程\n")
 	sb.WriteString("当用户通过自然语言要求创建监控告警（如“监控测试服瞬时批量注册”“监控微信大区在线降 0 并推飞书”）时，请严格按以下 4 步执行：\n")
-	sb.WriteString("1. **范围消歧**：依次调用 `list_games`、`get_filters`（查 `channel_apps` / `servers` / `envs`）与 `list_notify_channels`（获取飞书群 `id`/`code`），绝不臆测 ID。\n")
+	sb.WriteString("1. **范围消歧**：依次调用 `list_games`、`get_filters`（查 `regions` / `server_groups` / `channel_apps` / `servers` / `envs`）与 `list_notify_channels`（获取飞书群 `id`/`code`），绝不臆测 ID。\n")
 	sb.WriteString("2. **模板匹配**：优先调用 `list_monitor_templates` 选用内置模板（`burst_registration` / `online_zero_or_drop` / `revenue_stall_or_drop` / `big_order` / `ingest_health` / `daily_digest`）；模板不覆盖时才使用 `rule_type: \"semantic_sql\"`。\n")
 	sb.WriteString("3. **强制试跑回测**：先调用 `preview_monitor_rule` 检查当前实测值及过去 24 小时模拟命中次数，向用户汇报是否容易误报或刷屏。\n")
 	sb.WriteString("4. **创建并回显摘要**：调用 `create_monitor_rule` 保存规则，清晰回显规则 ID、范围、阈值、检测周期、连续命中防抖次数、冷却时间及推送群名。\n\n")

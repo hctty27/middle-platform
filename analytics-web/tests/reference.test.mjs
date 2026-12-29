@@ -63,6 +63,19 @@ test('更换游戏、筛选和刷新均清除旧数据，过期请求不能覆�
   assert.equal(data.value, null)
 })
 
+test('切换同号服按完整区服键重新查询，旧服响应不能覆盖新服', async t => {
+  const { data, props, calls } = setupQuery(t)
+  props.ctx.serverIds = ['@srv:prod:11:111:31']
+  await nextTick()
+  props.ctx.serverIds[0] = '@srv:prod:11:112:31'
+  await nextTick()
+  assert.deepEqual(calls.map(c => c.filter.server_ids), [[], ['@srv:prod:11:111:31'], ['@srv:prod:11:112:31']])
+  calls[2].resolve('二区组')
+  calls[1].resolve('一区组')
+  await nextTick()
+  assert.equal(data.value, '二区组')
+})
+
 test('清空游戏、切换至子看板、退出登录和卸载都使在途请求失效', async t => {
   const { data, error, loading, calls, props, tab, scope } = setupQuery(t)
   props.ctx.gameId = null

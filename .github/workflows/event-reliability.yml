@@ -35,3 +35,5 @@ jobs:
       - name: Replay duplicates on disposable ClickHouse
         run: |
           cat db/clickhouse/ops_analytics_standalone.sql db/clickhouse/tests/test_replay.sql | docker run --rm -i --entrypoint clickhouse clickhouse/clickhouse-server:26.8 local --multiquery
+      - name: Verify same-number servers on fresh and migrated ClickHouse
+        run: python3 -I db/clickhouse/tests/test_server_key.py --docker

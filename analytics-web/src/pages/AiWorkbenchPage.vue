@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
+  containsMcpKey,
   getAiStatus,
   streamAiChat,
   type AiChartSpec,
@@ -11,6 +12,7 @@ import {
 } from '../api/aiClient'
 import { workspaceApi, type AiSessionMeta } from '../api/workspaceClient'
 import type { GlobalContextState } from '../types/analytics'
+import { datedFilter } from '../utils/filters'
 import { buildAiChartOption } from '../utils/chart'
 import { saveBlob } from '../utils/format'
 import AnalyticsChart from '../components/AnalyticsChart.vue'
@@ -270,6 +272,7 @@ function stopStreaming() {
 async function sendMessage(textOverride?: string) {
   const text = (textOverride ?? draftPrompt.value).trim()
   if (!text) return
+  if (containsMcpKey(text)) { ElMessage.warning('请勿将 MCP Key 或含密钥的配置发送给 AI'); return }
   if (!props.ctx.gameId) { ElMessage.warning('请先在顶部选择游戏'); return }
   if (!aiEnabled.value) { ElMessage.warning('AI 引擎尚未启用，请先在 analytics-service.yaml 配置模型参数'); return }
   if (deletingCurrent.value || sending.value || opening.value || saving.value || statusLoading.value) return
@@ -278,8 +281,7 @@ async function sendMessage(textOverride?: string) {
     sessionMode.value = workspaceMode.value
   }
   if (!sessionTitle.value) sessionTitle.value = text.slice(0, 40)
-  const { env, dateRange, channelAppIds, serverIds } = props.ctx
-  sessionContext = { env, dateRange: [...dateRange], channelAppIds: [...channelAppIds], serverIds: [...serverIds] }
+  sessionContext = datedFilter(props.ctx)
 
   const history: AiChatTurn[] = messages.value
     .filter(m => m.content.trim().length > 0 && !m.error)
@@ -398,7 +400,7 @@ onBeforeUnmount(cancelWorkspace)
           <el-button size="small" link @click="showHistory = !showHistory">{{ showHistory ? '隐藏历史' : '历史会话' }}</el-button>
           <span style="font-weight: 600; color: var(--aw-ink);">AI 分析工作台</span>
           <span style="font-size: 12px; color: var(--aw-ink-3);">
-            {{ gameName || '未选游戏' }} · {{ ctx.env || '全部环境' }} · {{ ctx.dateRange[0] }} 至 {{ ctx.dateRange[1] }}
+            {{ gameName || '未选游戏' }} · {{ ctx.env === 'all' ? '含测试服' : '正式服' }} · {{ ctx.dateRange[0] }} 至 {{ ctx.dateRange[1] }}
           </span>
           <span v-if="!statusLoading && ctx.gameId" class="aw-ai-pill" :class="aiEnabled ? 'is-on' : 'is-off'">
             {{ aiEnabled ? `● 已就绪 · ${status?.model}` : status ? '○ 未启用模型' : '状态检测失败' }}

@@ -1,5 +1,7 @@
 # 正式服不间断升级与 `ops_analytics` 历史迁移手册
 
+> **已在运行运营分析的存量库**：本手册的五阶段无停机说明针对初次接入。升级三级数据范围前先阅读 [SSO 与 MySQL 增量](OPS-ANALYTICS-SSO.md) 和 [ClickHouse 开服/在线迁移](OPS-ANALYTICS-SERVER-KEY.md)。旧排序键必须安排停写窗口迁移，不能只覆盖前后端或重跑全量 DDL。使用新版历史回填工具前也须完成迁移。
+
 > **适用范围**：从正式服基线版本 **`e7a860d2caf2`**（`middle-platform-git-e7a860d2caf2-20261222-103436-linux-amd64.tar.gz`，且 MySQL `config_center` 已执行 `V0041`–`V0043`）不间断升级至 **`9dbe0a70b972` 及以上**版本。
 >
 > **核心变化**：全量启用事件与 `role_chat` 统一经 NATS `SDK_OPS_ANALYTICS` 由 `analytics-service` 结构化写入 ClickHouse `ops_analytics`（含隐私隔离的 `dwd_chat_message`，不存 `raw_data`）；上线运营分析台 `/analytics/`、Streamable HTTP MCP 与飞书确定性监控引擎；废除 `sdk_event_archive`、`eventArchive` 开关、`defaultArchive` 开关、「事件记录」页及 `sdk-event-worker`。
@@ -86,7 +88,7 @@ CREATE DATABASE IF NOT EXISTS ops_analytics
   CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 ```
 
-导入 12 张 `analytics_*` 表（含 5 张 MCP/监控核心表、2 张工作区表及 5 张 SSO 表）。已有运营分析库同样可以重复执行此脚本。切换单点登录请见 [运营分析 SSO 接入](OPS-ANALYTICS-SSO.md)。
+导入 12 张 `analytics_*` 表（含 5 张 MCP/监控核心表、2 张工作区表及 5 张 SSO 表）。全量脚本只创建缺失的表。已有库还需按 [SSO 升级说明](OPS-ANALYTICS-SSO.md#2-数据库和服务) 执行个人 Key、用户三级授权和监控告警范围增量脚本。使用旧 HMAC 模式的监控也需执行 `sql/ops_analytics_monitor_scope.sql`。切换单点登录请见 [运营分析 SSO 接入](OPS-ANALYTICS-SSO.md)。
 
 ```bash
 mysql -h <mysql-host> -P <mysql-port> -u <admin_user> -p ops_analytics \

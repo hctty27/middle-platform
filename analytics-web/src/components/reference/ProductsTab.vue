@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { datedFilter } from '../../utils/filters'
 import { can } from '../../auth/authStore'
 import { computed, ref } from 'vue'
 import { useReferenceQuery } from './useReferenceQuery'
@@ -113,13 +114,8 @@ async function handleExport() {
   exporting.value = true
   try {
     const res = await analyticsApi.downloadExportCSV({
-      game_id: props.ctx.gameId,
-      env: props.ctx.env || undefined,
-      channel_app_ids: props.ctx.channelAppIds,
-      server_ids: props.ctx.serverIds,
+      ...datedFilter(props.ctx),
       report: 'revenue_products',
-      start_date: props.ctx.dateRange[0],
-      end_date: props.ctx.dateRange[1],
       granularity: granularity.value,
       search: appliedKeyword.value
     })

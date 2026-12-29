@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { contextFilter, datedFilter, serverScopeNote } from '../utils/filters'
+import { describeGrant } from '../auth/dataScopes'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { authMode, can } from '../auth/authStore'
+import { authMode, can, currentUser, roleLabels } from '../auth/authStore'
 import { analyticsApi, extractErrorMessage } from '../api/client'
 import { mcpMonitorApi } from '../api/mcpMonitorClient'
 import type {
   CohortType,
   EntityType,
   ExportReportType,
-  GameOption,
+  ScopeOptions,
   GlobalContextState,
   IngestStatusPayload,
   MetricDefinition,
@@ -20,12 +22,12 @@ import type { McpApiKey, McpAuditLog, McpRole, SchemaGuidePayload } from '../typ
 import { saveBlob } from '../utils/format'
 import { copyToClipboard } from '../utils/clipboard'
 import { buildMcpEndpoint, buildMcpSnippets, EXAMPLE_MONITOR_PROMPTS, EXAMPLE_QUERY_PROMPTS } from '../utils/mcpSnippets'
+import { usePersonalMcp } from './usePersonalMcp'
 
-export type DataCenterTabKey = 'mcp' | 'audit' | 'raw' | 'reports' | 'metrics'
+export type DataCenterTabKey = 'mine' | 'mcp' | 'audit' | 'raw' | 'reports' | 'metrics'
 
-const props = defineProps<{
+const props = defineProps<ScopeOptions & {
   ctx: GlobalContextState
-  games: GameOption[]
   authenticated: boolean
 }>()
 
@@ -33,7 +35,10 @@ const emit = defineEmits<{
   (e: 'tab-change', tab: DataCenterTabKey): void
 }>()
 
-const activeTab = ref<DataCenterTabKey>(can('mcp.manage') ? 'mcp' : can('report.export') ? 'reports' : 'metrics')
+const isSso = authMode() === 'sso'
+const activeTab = ref<DataCenterTabKey>(!isSso ? 'mcp' : can('report.export') ? 'reports' : 'metrics')
+const personal = usePersonalMcp(() => activeTab.value === 'mine', () => props.games.length > 0)
+const mine = personal.state
 const promptCategory = ref<'query' | 'monitor'>('query')
 const auditStatusFilter = ref<'all' | 'ok' | 'abnormal'>('all')
 const auditKeyFilter = ref<string>('all')
@@ -48,7 +53,10 @@ const schemaGuide = ref<SchemaGuidePayload | null>(null)
 const keyword = ref('')
 const groupFilter = ref('all')
 
-watch(activeTab, tab => { emit('tab-change', tab) })
+watch(activeTab, tab => {
+  emit('tab-change', tab)
+  if (!isSso) clearAccess()
+})
 watch([auditStatusFilter, auditKeyFilter, auditKeyword], () => { auditPage.value = 1 })
 
 const activeExamplePrompts = computed(() =>
@@ -79,7 +87,7 @@ const filteredAudits = computed(() => {
     if (auditStatusFilter.value === 'abnormal' && l.status === 'ok') return false
     if (auditKeyFilter.value !== 'all' && l.key_name !== auditKeyFilter.value) return false
     if (kw) {
-      const hay = `${l.tool_name || ''} ${l.args_summary || ''} ${l.error_msg || ''} ${l.key_name || ''}`.toLowerCase()
+      const hay = `${l.sso_user_id || ''} ${l.tool_name || ''} ${l.args_summary || ''} ${l.error_msg || ''} ${l.key_name || ''}`.toLowerCase()
       if (!hay.includes(kw)) return false
     }
     return true
@@ -98,6 +106,8 @@ function formatGameScope(ids: number[] | undefined): { text: string; full: strin
   return { text: `${names.slice(0, 2).join('、')} 等 ${names.length} 款`, full: names.join('、') }
 }
 
+const personalScope = computed(() => currentUser.value ? describeGrant(currentUser.value, props) : '')
+
 // MCP state
 const mcpLoading = ref(false)
 const mcpKeys = ref<McpApiKey[]>([])
@@ -115,9 +125,40 @@ const keyForm = reactive({
   rate_limit_per_min: 60
 })
 
-const mcpEndpoint = computed(() => buildMcpEndpoint(window.location.origin))
-const mcpSnippets = computed(() => buildMcpSnippets(mcpEndpoint.value, newlyCreatedKey.value))
-const activeSnippet = computed(() => mcpSnippets.value.find(s => s.id === snippetClient.value) ?? mcpSnippets.value[0])
+const mcpEndpoint = buildMcpEndpoint(window.location.origin)
+// 只缓存占位模板，明文配置按需生成，切走时不在 computed 缓存中保留副本。
+const mcpSnippets = buildMcpSnippets(mcpEndpoint, '')
+const activeSnippet = computed(() => mcpSnippets.find(s => s.id === snippetClient.value) ?? mcpSnippets[0])
+function rawKey() { return isSso ? mine.rawKey : newlyCreatedKey.value }
+function snippetContent() {
+  if (!rawKey()) return activeSnippet.value.content
+  return buildMcpSnippets(mcpEndpoint, rawKey()).find(s => s.id === snippetClient.value)!.content
+}
+function hideKey() {
+  mine.rawKey = ''
+  newlyCreatedKey.value = ''
+}
+let accessRevision = 0
+function clearAccess() {
+  ++accessRevision
+  personal.leave()
+  newlyCreatedKey.value = ''
+}
+function onVisibilityChange() {
+  if (!document.hidden) return
+  if (mine.busy) clearAccess()
+  else hideKey()
+}
+function resetPersonalKey() {
+  void personal.load(async () => {
+    try {
+      await ElMessageBox.confirm('重置后旧 Key 将立即失效，请保存新 Key 并更新所有客户端配置。', '重置个人 MCP Key', {
+        type: 'warning', confirmButtonText: '确认重置', cancelButtonText: '取消'
+      })
+      return true
+    } catch { return false }
+  })
+}
 
 const bundling = ref(false)
 const rawLoading = ref<Record<string, boolean>>({})
@@ -133,7 +174,7 @@ const rawTables: Array<{ table: RawTableType; title: string; pk: string; desc: s
   { table: 'v_roles', title: '角色/用户宽表 (roles.csv)', pk: '(env, role_id)', desc: '同时包含账号 open_id 与角色 role_id、创角/末活时间、等级、VIP、关卡、累计充值(元)' },
   { table: 'v_orders', title: '成功充值订单表 (orders.csv)', pk: 'order_id', desc: '已去重成功支付订单，含商品 ID/名称、实付金额(元)、支付时间、区服与账号角色' },
   { table: 'v_daily_activity', title: '每日活跃宽表 (daily_activity.csv)', pk: '(env, stat_date, ch, srv, open_id)', desc: '按日×渠道×创角服×账号汇总登录次数、在线时长(秒/分钟)、最高等级/关卡' },
-  { table: 'v_server_open', title: '开服记录表 (server_open.csv)', pk: '(env, server_id)', desc: '区服名称、开服时间、合服/开服类型，用于关联翻译区服名' }
+  { table: 'v_server_open', title: '开服记录表 (server_open.csv)', pk: '(env, region_id, server_group_id, server_id)', desc: `区服名称、开服时间、合服/开服类型。请按完整主键关联同号服。${serverScopeNote}` }
 ]
 
 const groupLabels: Record<string, string> = {
@@ -193,8 +234,8 @@ async function loadMcp() {
       mcpMonitorApi.listKeys(),
       mcpMonitorApi.listAudit({ limit: 200 })
     ])
-    mcpKeys.value = kRes.keys
-    mcpAudits.value = aRes.logs
+    mcpKeys.value = kRes.keys ?? []
+    mcpAudits.value = aRes.logs ?? []
   } catch (err) {
     const msg = extractErrorMessage(err, '加载 MCP 管控信息失败')
     if (msg.includes('ops_analytics.sql') || msg.includes('V0047') || msg.includes('尚未初始化')) {
@@ -208,6 +249,8 @@ async function loadMcp() {
 }
 
 async function createMcpKey() {
+  if (isSso) return
+  const revision = accessRevision
   if (!keyForm.name.trim()) { ElMessage.warning('请填写 Key 名称'); return }
   creatingKey.value = true
   try {
@@ -218,6 +261,7 @@ async function createMcpKey() {
       allow_semantic_sql: keyForm.allow_semantic_sql,
       rate_limit_per_min: keyForm.rate_limit_per_min
     })
+    if (revision !== accessRevision) return
     newlyCreatedKey.value = res.raw_key
     createKeyVisible.value = false
     keyForm.name = ''
@@ -231,6 +275,7 @@ async function createMcpKey() {
 }
 
 async function toggleKeyEnabled(k: McpApiKey, enabled: boolean) {
+  if (isSso) return
   try {
     await mcpMonitorApi.updateKey(k.id, {
       name: k.name,
@@ -264,12 +309,12 @@ async function loadMeta() {
   try {
     const [mRes, stRes, sgRes] = await Promise.all([
       analyticsApi.getMetrics(),
-      authMode() === 'hmac' || can('users.manage') ? analyticsApi.getIngestStatus().catch(() => null) : null,
-      can('mcp.manage') ? mcpMonitorApi.getSchemaGuide().catch(() => null) : null
+      !isSso || can('users.manage') ? analyticsApi.getIngestStatus().catch(() => null) : null,
+      mcpMonitorApi.getSchemaGuide().catch(() => null)
     ])
     metrics.value = mRes.metrics
     ingestStatus.value = stRes
-    if (sgRes) schemaGuide.value = sgRes
+    schemaGuide.value = sgRes
   } catch (err) {
     ElMessage.error(extractErrorMessage(err, '加载口径手册失败'))
   } finally {
@@ -278,6 +323,7 @@ async function loadMeta() {
 }
 
 async function loadAll() {
+  if (activeTab.value === 'mine') return personal.load()
   await Promise.all([loadMcp(), loadMeta()])
 }
 
@@ -285,14 +331,7 @@ async function downloadBundle() {
   if (!props.ctx.gameId) { ElMessage.warning('请先在顶部选择游戏'); return }
   bundling.value = true
   try {
-    const res = await analyticsApi.downloadAiBundle({
-      game_id: props.ctx.gameId,
-      env: props.ctx.env || undefined,
-      channel_app_ids: props.ctx.channelAppIds,
-      server_ids: props.ctx.serverIds,
-      start_date: props.ctx.dateRange[0],
-      end_date: props.ctx.dateRange[1]
-    })
+    const res = await analyticsApi.downloadAiBundle(datedFilter(props.ctx))
     saveBlob(res.blob, res.filename)
     ElMessage.success(`已导出 AI 分析包 ${res.filename}`)
   } catch (err) {
@@ -306,15 +345,7 @@ async function downloadRaw(table: RawTableType) {
   if (!props.ctx.gameId) { ElMessage.warning('请先在顶部选择游戏'); return }
   rawLoading.value[table] = true
   try {
-    const res = await analyticsApi.downloadRawCSV({
-      game_id: props.ctx.gameId,
-      env: props.ctx.env || undefined,
-      channel_app_ids: props.ctx.channelAppIds,
-      server_ids: props.ctx.serverIds,
-      table,
-      start_date: props.ctx.dateRange[0],
-      end_date: props.ctx.dateRange[1]
-    })
+    const res = await analyticsApi.downloadRawCSV({ ...datedFilter(props.ctx), table })
     saveBlob(res.blob, res.filename)
     ElMessage.success(`已导出 ${res.filename}`)
   } catch (err) {
@@ -329,10 +360,7 @@ async function doExport() {
   exporting.value = true
   try {
     const res = await analyticsApi.downloadExportCSV({
-      game_id: props.ctx.gameId,
-      env: props.ctx.env || undefined,
-      channel_app_ids: props.ctx.channelAppIds,
-      server_ids: props.ctx.serverIds,
+      ...contextFilter(props.ctx),
       report: exportReport.value,
       ...(exportReport.value === 'monthly_revenue'
         ? { start_month: props.ctx.dateRange[0].slice(0, 7), end_month: props.ctx.dateRange[1].slice(0, 7) }
@@ -358,8 +386,15 @@ function fmtTime(raw: string | null | undefined): string {
 }
 
 onMounted(() => {
+  window.addEventListener('pagehide', clearAccess)
+  document.addEventListener('visibilitychange', onVisibilityChange)
   emit('tab-change', activeTab.value)
   void loadAll()
+})
+onBeforeUnmount(() => {
+  clearAccess()
+  window.removeEventListener('pagehide', clearAccess)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
 })
 defineExpose({ reload: loadAll })
 </script>
@@ -368,8 +403,11 @@ defineExpose({ reload: loadAll })
   <div class="aw-fill-col">
     <div class="aw-toolbar" style="justify-content: space-between; flex-shrink: 0;">
       <div class="aw-tabs" style="flex-wrap: wrap;">
+        <button v-if="isSso && can('dashboard.read')" type="button" class="aw-tab-btn" :class="{ 'is-active': activeTab === 'mine' }" @click="activeTab = 'mine'">
+          我的 MCP
+        </button>
         <button v-if="can('mcp.manage')" type="button" class="aw-tab-btn" :class="{ 'is-active': activeTab === 'mcp' }" @click="activeTab = 'mcp'">
-          MCP 接入与管控
+          {{ isSso ? '历史 MCP Key' : 'MCP 接入与管控' }}
         </button>
         <button v-if="can('mcp.manage')" type="button" class="aw-tab-btn" :class="{ 'is-active': activeTab === 'audit' }" @click="activeTab = 'audit'">
           MCP 调用审计（{{ mcpAudits.length }}）
@@ -386,48 +424,67 @@ defineExpose({ reload: loadAll })
       </div>
     </div>
 
-    <!-- MCP 接入与管控 -->
-    <template v-if="activeTab === 'mcp' && can('mcp.manage')">
-      <el-alert v-if="mcpTableNotReady" type="warning" show-icon :closable="false" :title="mcpTableNotReady" />
-
+    <el-alert v-if="activeTab === 'mcp' && mcpTableNotReady" type="warning" show-icon :closable="false" :title="mcpTableNotReady" />
+    <!-- SSO 个人接入和 HMAC 手动接入共用客户端模板，不在历史 Key 页展示。 -->
+    <template v-if="isSso ? activeTab === 'mine' && can('dashboard.read') : activeTab === 'mcp' && can('mcp.manage')">
       <section class="aw-panel aw-panel--accent aw-panel--compact" style="flex-shrink: 0;">
         <div class="aw-panel-head" style="flex-wrap: wrap;">
           <div>
-            <div class="aw-panel-title">远程 Streamable HTTP MCP 服务</div>
-            <div class="aw-panel-sub">兼容 OpenCode、Claude Code、Codex、Workbuddy、ChatGPT 等远程 MCP 客户端；服务端统一管控权限、限流与审计。</div>
+            <div class="aw-panel-title">{{ isSso ? '个人 MCP Key' : '远程 Streamable HTTP MCP 服务' }}</div>
+            <div v-if="isSso && currentUser" class="aw-panel-sub">
+              {{ currentUser.name || currentUser.username }} · {{ currentUser.role && roleLabels[currentUser.role] }} ·
+              <span>{{ personalScope }}</span>
+              <span v-if="mine.key?.enabled && !mine.sqlEnabled"> · 服务端未配置语义 SQL，标准查询仍可用</span>
+            </div>
+            <div v-else class="aw-panel-sub">兼容 OpenCode、Claude Code、Codex、Workbuddy、ChatGPT 等远程 MCP 客户端；服务端统一管控权限、限流与审计。</div>
           </div>
           <div class="aw-toolbar">
             <span class="aw-mono" style="font-size: 12px; background: var(--aw-surface-muted); border: 1px solid var(--aw-line-strong); padding: 4px 10px; border-radius: 6px; color: var(--aw-ink);">{{ mcpEndpoint }}</span>
             <el-button size="small" plain @click="copyText(mcpEndpoint, 'MCP 地址已复制')">复制地址</el-button>
-            <el-button size="small" type="primary" @click="createKeyVisible = true">生成 MCP API Key</el-button>
+            <el-button v-if="!isSso" size="small" type="primary" @click="createKeyVisible = true">生成 MCP API Key</el-button>
           </div>
         </div>
-        <div v-if="newlyCreatedKey" class="aw-panel-body" style="padding: 10px 16px; border-top: 0;">
+        <div v-if="isSso" class="aw-panel-body" aria-live="polite">
+          <div v-if="mine.busy" class="aw-panel-sub">正在确认个人 Key 状态…</div>
+          <el-alert v-else-if="mine.notice" type="warning" :closable="false" :title="mine.notice" />
+          <div v-else-if="mine.key" class="aw-toolbar">
+            <span class="aw-status-pill" :class="mine.key.enabled ? 'is-ok' : 'is-muted'">{{ mine.key.enabled ? '已启用' : '已停用' }}</span>
+            <span class="aw-mono">{{ mine.key.key_prefix }}…</span>
+            <span class="aw-panel-sub">最近调用：{{ fmtTime(mine.key.last_used_at) }}</span>
+            <template v-if="mine.key.enabled">
+              <el-button size="small" plain type="danger" @click="resetPersonalKey">重置 Key</el-button>
+              <span v-if="!mine.rawKey" class="aw-panel-sub">明文不再显示。请在本地替换模板中的占位符；如已遗失，请重置。</span>
+            </template>
+            <span v-else class="aw-panel-sub">旧 Key 已失效，无法自行重置。请联系管理员重新开放领取。</span>
+          </div>
+          <div v-else class="aw-panel-sub">请点击右上角「刷新」重新确认 Key 状态。</div>
+        </div>
+        <div v-if="rawKey()" class="aw-panel-body" style="padding: 10px 16px; border-top: 0;">
           <div style="border: 1px solid #86efac; background: #f0fdf4; border-radius: 8px; padding: 10px 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
             <div style="font-size: 12.5px; color: #166534;">
-              <strong>新 Key 已生成（仅展示一次，已自动填入下方配置模板）：</strong>
-              <span class="aw-mono" style="margin-left: 4px; word-break: break-all;">{{ newlyCreatedKey }}</span>
+              <strong>请立即保存新 Key。离开或切换页面后不再显示。请勿将 Key 或下方配置发给 AI。</strong>
+              <span class="aw-mono" style="margin-left: 4px; word-break: break-all;">{{ rawKey() }}</span>
             </div>
             <div class="aw-toolbar">
-              <el-button size="small" type="success" @click="copyText(newlyCreatedKey, 'API Key 已复制')">复制 Key</el-button>
-              <el-button size="small" link @click="newlyCreatedKey = ''">隐藏</el-button>
+              <el-button size="small" type="success" @click="copyText(rawKey(), 'API Key 已复制')">复制 Key</el-button>
+              <el-button size="small" link @click="hideKey">隐藏</el-button>
             </div>
           </div>
         </div>
       </section>
 
-      <div class="aw-mcp-grid" style="flex-shrink: 0;">
+      <div v-if="!isSso || mine.key?.enabled" class="aw-mcp-grid" style="flex-shrink: 0;">
         <section class="aw-panel aw-panel--compact" style="display: flex; flex-direction: column;">
           <div class="aw-panel-head" style="flex-wrap: wrap;">
-            <div class="aw-tabs">
+            <div class="aw-tabs" style="flex-wrap: wrap;">
               <button v-for="s in mcpSnippets" :key="s.id" type="button" class="aw-tab-btn" :class="{ 'is-active': snippetClient === s.id }" @click="snippetClient = s.id">
                 {{ s.label }}
               </button>
             </div>
-            <el-button size="small" plain @click="copyText(activeSnippet.content, `已复制 ${activeSnippet.label} 配置`)">复制配置（{{ activeSnippet.filenameHint }}）</el-button>
+            <el-button size="small" plain @click="copyText(snippetContent(), `已复制 ${activeSnippet.label} 配置`)">复制配置（{{ activeSnippet.filenameHint }}）</el-button>
           </div>
           <div class="aw-panel-body" style="flex: 1; display: flex; flex-direction: column;">
-            <pre class="aw-mono" style="margin: 0; padding: 10px 12px; background: #0f172a; color: #e2e8f0; border-radius: 8px; font-size: 12px; overflow: auto; line-height: 1.55; flex: 1; max-height: 205px;">{{ activeSnippet.content }}</pre>
+            <pre class="aw-mono" style="margin: 0; padding: 10px 12px; background: #0f172a; color: #e2e8f0; border-radius: 8px; font-size: 12px; overflow: auto; line-height: 1.55; flex: 1; max-height: 205px;">{{ snippetContent() }}</pre>
           </div>
         </section>
 
@@ -439,7 +496,7 @@ defineExpose({ reload: loadAll })
             </div>
             <div class="aw-tabs">
               <button type="button" class="aw-tab-btn" :class="{ 'is-active': promptCategory === 'query' }" @click="promptCategory = 'query'">数据查询</button>
-              <button type="button" class="aw-tab-btn" :class="{ 'is-active': promptCategory === 'monitor' }" @click="promptCategory = 'monitor'">监控与推送</button>
+              <button v-if="can('monitor.manage')" type="button" class="aw-tab-btn" :class="{ 'is-active': promptCategory === 'monitor' }" @click="promptCategory = 'monitor'">监控与推送</button>
             </div>
           </div>
           <div class="aw-panel-body" style="display: flex; flex-direction: column; gap: 6px; flex: 1; overflow: auto;">
@@ -455,11 +512,15 @@ defineExpose({ reload: loadAll })
         </section>
       </div>
 
+    </template>
+
+    <template v-if="activeTab === 'mcp' && can('mcp.manage')">
       <section class="aw-panel aw-panel--compact aw-panel-fill" style="min-height: 168px;">
         <div class="aw-panel-head">
           <div>
-            <div class="aw-panel-title">API Key 管理（{{ mcpKeys.length }}）</div>
-            <div class="aw-panel-sub">建监控规则需要选择「监控管理员」角色；仅查数分析建议用「只读查询」。</div>
+            <div class="aw-panel-title">{{ isSso ? '历史 MCP Key' : 'API Key 管理' }}（{{ mcpKeys.length }}）</div>
+            <div v-if="isSso" class="aw-panel-sub">历史手动 Key 仅可吊销。请在「系统管理」中停用或重新开放个人 Key。</div>
+            <div v-else class="aw-panel-sub">建监控规则需要选择「监控管理员」角色；仅查数分析建议用「只读查询」。</div>
           </div>
         </div>
         <div class="aw-panel-body aw-table-fill">
@@ -488,15 +549,19 @@ defineExpose({ reload: loadAll })
             </el-table-column>
             <el-table-column label="操作" width="130" fixed="right">
               <template #default="{ row }">
-                <el-switch :model-value="row.enabled" size="small" style="margin-right: 8px;" @change="(v: any) => toggleKeyEnabled(row, Boolean(v))" />
+                <span v-if="isSso" class="aw-panel-sub" style="margin-right: 8px;">{{ row.enabled ? '已启用' : '已停用' }}</span>
+                <el-switch v-else :model-value="row.enabled" size="small" style="margin-right: 8px;" @change="(v: any) => toggleKeyEnabled(row, Boolean(v))" />
                 <el-button link type="danger" size="small" @click="deleteMcpKey(row)">吊销</el-button>
               </template>
             </el-table-column>
             <template #empty>
               <div class="aw-empty">
-                <div class="aw-empty-title">暂无 MCP API Key</div>
-                <div class="aw-empty-desc">点击上方「生成 MCP API Key」创建访问令牌，填入 OpenCode / Claude Code / Codex 即可开始查数或配置监控。</div>
-                <el-button type="primary" size="small" @click="createKeyVisible = true">生成第一个 Key</el-button>
+                <div v-if="isSso" class="aw-empty-title">暂无历史 MCP Key</div>
+                <template v-else>
+                  <div class="aw-empty-title">暂无 MCP API Key</div>
+                  <div class="aw-empty-desc">点击上方「生成 MCP API Key」创建访问令牌，填入 OpenCode / Claude Code / Codex 即可开始查数或配置监控。</div>
+                  <el-button type="primary" size="small" @click="createKeyVisible = true">生成第一个 Key</el-button>
+                </template>
               </div>
             </template>
           </el-table>
@@ -511,14 +576,14 @@ defineExpose({ reload: loadAll })
         <div class="aw-panel-head" style="flex-wrap: wrap;">
           <div>
             <div class="aw-panel-title">MCP 调用审计（{{ filteredAudits.length }} / 最近 {{ mcpAudits.length }} 条）</div>
-            <div class="aw-panel-sub">服务端保留最近 200 条调用记录，支持按 Key、工具/参数关键字与状态筛选分页查看。</div>
+            <div class="aw-panel-sub">展示最近 200 条调用记录，可按 Key、SSO ID、工具、参数或状态筛选。</div>
           </div>
           <div class="aw-toolbar">
             <el-select v-model="auditKeyFilter" size="small" style="width: 140px;">
               <el-option value="all" label="全部 Key" />
               <el-option v-for="name in auditKeyOptions" :key="name" :value="name" :label="name" />
             </el-select>
-            <el-input v-model="auditKeyword" size="small" clearable placeholder="搜索工具 / 参数 / 错误" style="width: 210px;" />
+            <el-input v-model="auditKeyword" size="small" clearable :placeholder="isSso ? 'SSO ID / 工具 / 参数 / 错误' : '搜索工具 / 参数 / 错误'" style="width: 210px;" />
             <el-radio-group v-model="auditStatusFilter" size="small">
               <el-radio-button value="all">全部</el-radio-button>
               <el-radio-button value="ok">仅成功</el-radio-button>
@@ -529,6 +594,7 @@ defineExpose({ reload: loadAll })
         <div class="aw-panel-body aw-table-fill">
           <el-table :data="pagedAudits" v-loading="mcpLoading" size="small" stripe height="100%" style="width: 100%;">
             <el-table-column label="时间" width="160"><template #default="{ row }">{{ fmtTime(row.created_at) }}</template></el-table-column>
+            <el-table-column v-if="isSso" label="SSO ID" width="110"><template #default="{ row }">{{ row.sso_user_id || '—' }}</template></el-table-column>
             <el-table-column prop="key_name" label="Key" width="125" show-overflow-tooltip />
             <el-table-column prop="tool_name" label="工具" width="180"><template #default="{ row }"><span class="aw-mono">{{ row.tool_name }}</span></template></el-table-column>
             <el-table-column label="游戏" width="100" show-overflow-tooltip>
@@ -574,7 +640,7 @@ defineExpose({ reload: loadAll })
           <el-button type="primary" :loading="bundling" @click="downloadBundle">下载 AI 分析包 (.zip)</el-button>
         </div>
         <div class="aw-panel-body" style="font-size: 12.5px; color: var(--aw-ink-2); line-height: 1.65;">
-          适用范围：顶部所选游戏 / 环境 / 渠道 / 区服 / 日期（单次最多 90 天）。超过行数上限或需要高频分析时，请改用「MCP 接入与管控」让 Agent 直接调用服务端聚合查询，避免压垮服务器或截断上下文。
+          适用范围：顶部所选游戏 / 大区 / 区服组 / 渠道包 / 环境 / 具体区服 / 日期（单次最多 90 天）。超过行数上限或需要高频分析时，请改用「{{ isSso ? '我的 MCP' : 'MCP 接入与管控' }}」让 Agent 直接调用服务端聚合查询，避免压垮服务器或截断上下文。
         </div>
       </section>
 
@@ -646,7 +712,7 @@ defineExpose({ reload: loadAll })
       </div>
     </section>
 
-    <template v-else>
+    <template v-else-if="activeTab === 'metrics'">
       <div v-if="ingestStatus" class="aw-ledger aw-ledger--4 aw-ledger--compact" style="flex-shrink: 0;">
         <div class="aw-ledger-cell">
           <div class="aw-ledger-label">鉴权模式</div>
@@ -721,7 +787,7 @@ defineExpose({ reload: loadAll })
     </template>
 
     <!-- 创建 MCP API Key 弹窗 -->
-    <el-dialog v-if="can('mcp.manage')" v-model="createKeyVisible" title="生成 MCP API Key" width="520px">
+    <el-dialog v-if="!isSso && can('mcp.manage')" v-model="createKeyVisible" title="生成 MCP API Key" width="520px">
       <el-form label-width="115px" size="small">
         <el-form-item label="名称 / 使用人" required>
           <el-input v-model="keyForm.name" placeholder="例如：运营-张三-OpenCode" />

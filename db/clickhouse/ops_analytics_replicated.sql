@@ -66,7 +66,7 @@ CREATE TABLE IF NOT EXISTS ops_analytics.dwd_server_online
 )
 ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/ops_analytics/{table}', '{replica}', ingested_at)
 PARTITION BY toYYYYMM(stat_time_5m)
-ORDER BY (game_id, env, server_id, stat_time_5m);
+ORDER BY (game_id, env, region_id, server_group_id, server_id, stat_time_5m);
 
 CREATE TABLE IF NOT EXISTS ops_analytics.dwd_server_open
 (
@@ -81,7 +81,7 @@ CREATE TABLE IF NOT EXISTS ops_analytics.dwd_server_open
     ingested_at DateTime64(3, 'Asia/Shanghai')
 )
 ENGINE = ReplicatedReplacingMergeTree('/clickhouse/tables/{shard}/ops_analytics/{table}', '{replica}', ingested_at)
-ORDER BY (game_id, env, server_id);
+ORDER BY (game_id, env, region_id, server_group_id, server_id);
 
 CREATE TABLE IF NOT EXISTS ops_analytics.dwd_game_order
 (

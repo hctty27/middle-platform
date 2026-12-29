@@ -484,6 +484,7 @@ func (s *Service) queryActivityByDate(ctx context.Context, f Filter, startDate, 
 	}
 	actClauses := []string{
 		"game_id = @game_id",
+		f.ScopeClause("original_server_id"),
 		"stat_date >= toDate(@start_date)",
 		"stat_date <= toDate(@end_date)",
 	}
@@ -496,7 +497,7 @@ func (s *Service) queryActivityByDate(ctx context.Context, f Filter, startDate, 
 	actClauses, args = appendEnvFilter(actClauses, args, "env", f.Env)
 	fsClauses, _ = appendEnvFilter(fsClauses, nil, "env", f.Env)
 	actClauses, args = appendInt64SliceFilter(actClauses, args, "channel_app_id", "ch", f.ChannelAppIDs)
-	actClauses, args = appendStringSliceFilter(actClauses, args, "original_server_id", "srv", f.ServerIDs)
+	actClauses, args = f.appendServerFilter(actClauses, args, "original_server_id")
 
 	bucketExpr := "'__total__'"
 	groupBy := ""
@@ -513,33 +514,37 @@ func (s *Service) queryActivityByDate(ctx context.Context, f Filter, startDate, 
 			toUInt64(uniqExact(a.open_id)) AS dau,
 			toUInt64(uniqExactIf(a.open_id, %s)) AS old_active,
 			toUInt64(uniqExactIf(a.open_id, a.has_eff > 0)) AS effective_create,
-			toUInt64(uniqExactIf(a.open_id, a.has_create_m > 0 AND fs.first_srv != '' AND a.original_server_id != fs.first_srv)) AS rolling_reg,
-			toUInt64(uniqExactIf(a.open_id, fs.first_srv != '' AND a.original_server_id != fs.first_srv)) AS rolling_dau,
+			toUInt64(uniqExactIf(a.open_id, a.has_create_m > 0 AND fs.first_srv != '' AND %[3]s)) AS rolling_reg,
+			toUInt64(uniqExactIf(a.open_id, fs.first_srv != '' AND %[3]s)) AS rolling_dau,
 			toUInt64(sum(a.dur_sec)) AS total_online_sec
 		FROM (
 			SELECT
 				env,
 				stat_date,
 				original_server_id,
+				channel_app_id,
 				open_id,
 				max(has_create) AS has_create_m,
 				max(has_effective_create) AS has_eff,
 				sum(online_duration_sec) AS dur_sec
 			FROM %s.v_daily_activity
 			WHERE %s
-			GROUP BY env, stat_date, original_server_id, open_id
+			GROUP BY env, stat_date, original_server_id, channel_app_id, open_id
 		) a
 		LEFT JOIN (
 			SELECT
 				env,
 				open_id,
 				min(first_reg_time) AS first_reg_time,
+				argMinMerge(first_channel_app_id) AS first_ch,
 				argMinMerge(first_server_id) AS first_srv
 			FROM %s.dim_user_first_seen
 			WHERE %s
 			GROUP BY env, open_id
+			HAVING %s
 		) fs ON a.env = fs.env AND a.open_id = fs.open_id
-		%s`, bucketExpr, oldCond, s.ch.Database(), strings.Join(actClauses, " AND "), s.ch.Database(), strings.Join(fsClauses, " AND "), groupBy)
+		%s`, bucketExpr, oldCond, f.changedServer("a.original_server_id", "a.env", "a.channel_app_id"), s.ch.Database(), strings.Join(actClauses, " AND "),
+		s.ch.Database(), strings.Join(fsClauses, " AND "), f.ScopeClause("first_srv"), groupBy)
 
 	out := map[string]activityAgg{}
 	rows, err := s.ch.Conn().Query(ctx, sqlText, args...)
@@ -561,6 +566,7 @@ func (s *Service) queryActivityByDate(ctx context.Context, f Filter, startDate, 
 func (s *Service) queryRoleActivityByDate(ctx context.Context, f Filter, startDate, endDate string, byDate bool) (map[string]activityAgg, error) {
 	evClauses := []string{
 		"game_id = @game_id",
+		f.ScopeClause("original_server_id"),
 		"role_id != ''",
 		"toDate(event_time) >= toDate(@start_date)",
 		"toDate(event_time) <= toDate(@end_date)",
@@ -574,7 +580,7 @@ func (s *Service) queryRoleActivityByDate(ctx context.Context, f Filter, startDa
 	evClauses, args = appendEnvFilter(evClauses, args, "env", f.Env)
 	fsClauses, _ = appendEnvFilter(fsClauses, nil, "env", f.Env)
 	evClauses, args = appendInt64SliceFilter(evClauses, args, "channel_app_id", "ch", f.ChannelAppIDs)
-	evClauses, args = appendStringSliceFilter(evClauses, args, "original_server_id", "srv", f.ServerIDs)
+	evClauses, args = f.appendServerFilter(evClauses, args, "original_server_id")
 
 	bucketExpr := "'__total__'"
 	groupBy := ""
@@ -591,14 +597,15 @@ func (s *Service) queryRoleActivityByDate(ctx context.Context, f Filter, startDa
 			toUInt64(uniqExact(a.role_id)) AS dau,
 			toUInt64(uniqExactIf(a.role_id, %s)) AS old_active,
 			toUInt64(uniqExactIf(a.role_id, a.has_eff > 0)) AS effective_create,
-			toUInt64(uniqExactIf(a.role_id, a.has_create_m > 0 AND fs.first_srv != '' AND a.original_server_id != fs.first_srv)) AS rolling_reg,
-			toUInt64(uniqExactIf(a.role_id, fs.first_srv != '' AND a.original_server_id != fs.first_srv)) AS rolling_dau,
+			toUInt64(uniqExactIf(a.role_id, a.has_create_m > 0 AND fs.first_srv != '' AND %[3]s)) AS rolling_reg,
+			toUInt64(uniqExactIf(a.role_id, fs.first_srv != '' AND %[3]s)) AS rolling_dau,
 			toUInt64(sum(a.dur_sec)) AS total_online_sec
 		FROM (
 			SELECT
 				env,
 				toDate(event_time) AS stat_date,
 				original_server_id,
+				channel_app_id,
 				open_id,
 				role_id,
 				max(toUInt8(event_type = 'role_create')) AS has_create_m,
@@ -606,16 +613,18 @@ func (s *Service) queryRoleActivityByDate(ctx context.Context, f Filter, startDa
 				sum(toUInt64(online_duration_sec)) AS dur_sec
 			FROM %s.dwd_role_event FINAL
 			WHERE %s
-			GROUP BY env, stat_date, original_server_id, open_id, role_id
+			GROUP BY env, stat_date, original_server_id, channel_app_id, open_id, role_id
 		) a
 		LEFT JOIN (
 			SELECT
 				env,
 				open_id,
+				argMinMerge(first_channel_app_id) AS first_ch,
 				argMinMerge(first_server_id) AS first_srv
 			FROM %s.dim_user_first_seen
 			WHERE %s
 			GROUP BY env, open_id
+			HAVING %s
 		) fs ON a.env = fs.env AND a.open_id = fs.open_id
 		LEFT JOIN (
 			SELECT
@@ -625,8 +634,11 @@ func (s *Service) queryRoleActivityByDate(ctx context.Context, f Filter, startDa
 			FROM %s.dim_role_profile
 			WHERE %s
 			GROUP BY env, role_id
+			HAVING %s
 		) rp ON a.env = rp.env AND a.role_id = rp.role_id
-		%s`, bucketExpr, oldCond, s.ch.Database(), strings.Join(evClauses, " AND "), s.ch.Database(), strings.Join(fsClauses, " AND "), s.ch.Database(), strings.Join(fsClauses, " AND "), groupBy)
+		%s`, bucketExpr, oldCond, f.changedServer("a.original_server_id", "a.env", "a.channel_app_id"), s.ch.Database(), strings.Join(evClauses, " AND "),
+		s.ch.Database(), strings.Join(fsClauses, " AND "), f.ScopeClause("first_srv"),
+		s.ch.Database(), strings.Join(fsClauses, " AND "), f.ScopeClause("argMaxMerge(original_server_id)"), groupBy)
 
 	out := map[string]activityAgg{}
 	rows, err := s.ch.Conn().Query(ctx, sqlText, args...)
@@ -655,11 +667,12 @@ func (s *Service) queryNewRegByDate(ctx context.Context, f Filter, startDate, en
 	innerClauses, args = appendEnvFilter(innerClauses, args, "env", f.Env)
 
 	having := []string{
+		f.ScopeClause("first_srv"),
 		"toDate(reg_time) >= toDate(@start_date)",
 		"toDate(reg_time) <= toDate(@end_date)",
 	}
 	having, args = appendInt64SliceFilter(having, args, "first_ch", "ch", f.ChannelAppIDs)
-	having, args = appendStringSliceFilter(having, args, "first_srv", "srv", f.ServerIDs)
+	having, args = f.appendServerFilter(having, args, "first_srv")
 
 	bucketExpr := "'__total__'"
 	groupBy := ""
@@ -704,6 +717,7 @@ func (s *Service) queryNewRegByDate(ctx context.Context, f Filter, startDate, en
 func (s *Service) queryNewRolesByDate(ctx context.Context, f Filter, startDate, endDate string, byDate bool) (map[string]uint64, error) {
 	clauses := []string{
 		"game_id = @game_id",
+		f.ScopeClause("original_server_id"),
 		"event_type = 'role_create'",
 		"toDate(event_time) >= toDate(@start_date)",
 		"toDate(event_time) <= toDate(@end_date)",
@@ -715,7 +729,7 @@ func (s *Service) queryNewRolesByDate(ctx context.Context, f Filter, startDate, 
 	}
 	clauses, args = appendEnvFilter(clauses, args, "env", f.Env)
 	clauses, args = appendInt64SliceFilter(clauses, args, "channel_app_id", "ch", f.ChannelAppIDs)
-	clauses, args = appendStringSliceFilter(clauses, args, "original_server_id", "srv", f.ServerIDs)
+	clauses, args = f.appendServerFilter(clauses, args, "original_server_id")
 
 	bucketExpr := "'__total__'"
 	groupBy := ""
@@ -755,6 +769,7 @@ func buildOverviewOrdersSQLWithEntity(database string, f Filter, startDate, endD
 	entityType = normalizeOverviewEntityType(entityType)
 	ordClauses := []string{
 		"o.game_id = @game_id",
+		f.ScopeClause("o.original_server_id"),
 		"o.payment_status = 1",
 		"o.paid_at IS NOT NULL",
 		"toDate(assumeNotNull(o.paid_at)) >= toDate(@start_date)",
@@ -769,33 +784,38 @@ func buildOverviewOrdersSQLWithEntity(database string, f Filter, startDate, endD
 	ordClauses, args = appendEnvFilter(ordClauses, args, "o.env", f.Env)
 	dimClauses, _ = appendEnvFilter(dimClauses, nil, "env", f.Env)
 	ordClauses, args = appendInt64SliceFilter(ordClauses, args, "o.channel_app_id", "ch", f.ChannelAppIDs)
-	ordClauses, args = appendStringSliceFilter(ordClauses, args, "o.original_server_id", "srv", f.ServerIDs)
+	ordClauses, args = f.appendServerFilter(ordClauses, args, "o.original_server_id")
 
-	entityCol := "open_id"
-	fpSubquery := fmt.Sprintf(`
-			SELECT env, open_id AS entity_id, min(first_pay_time) AS pay_time
-			FROM %s.dim_user_first_pay
-			WHERE %s
-			GROUP BY env, open_id`, database, strings.Join(dimClauses, " AND "))
-	fsSubquery := fmt.Sprintf(`
-			SELECT env, open_id AS entity_id, min(first_reg_time) AS reg_time
-			FROM %s.dim_user_first_seen
-			WHERE %s
-			GROUP BY env, open_id`, database, strings.Join(dimClauses, " AND "))
-
+	// 维表的服字段是聚合状态，需按环境和主体合并后再检查归属；角色首充则直接过滤订单事实。
+	dimWhere := strings.Join(dimClauses, " AND ")
+	var entityCol, fpSubquery, fsSubquery string
 	if entityType == EntityRoleID {
 		entityCol = "role_id"
-		fpClauses := append(append([]string{}, dimClauses...), "payment_status = 1", "paid_at IS NOT NULL", "role_id != ''")
 		fpSubquery = fmt.Sprintf(`
 			SELECT env, role_id AS entity_id, min(assumeNotNull(paid_at)) AS pay_time
 			FROM %s.dwd_game_order FINAL
-			WHERE %s
-			GROUP BY env, role_id`, database, strings.Join(fpClauses, " AND "))
+			WHERE %s AND payment_status = 1 AND paid_at IS NOT NULL AND role_id != '' AND %s
+			GROUP BY env, role_id`, database, dimWhere, f.ScopeClause("original_server_id"))
 		fsSubquery = fmt.Sprintf(`
 			SELECT env, role_id AS entity_id, min(created_at) AS reg_time
 			FROM %s.dim_role_profile
 			WHERE %s
-			GROUP BY env, role_id`, database, strings.Join(dimClauses, " AND "))
+			GROUP BY env, role_id
+			HAVING %s`, database, dimWhere, f.ScopeClause("argMaxMerge(original_server_id)"))
+	} else {
+		entityCol = "open_id"
+		fpSubquery = fmt.Sprintf(`
+			SELECT env, open_id AS entity_id, min(first_pay_time) AS pay_time
+			FROM %s.dim_user_first_pay
+			WHERE %s
+			GROUP BY env, open_id
+			HAVING %s`, database, dimWhere, f.ScopeClause("argMinMerge(first_pay_server_id)"))
+		fsSubquery = fmt.Sprintf(`
+			SELECT env, open_id AS entity_id, min(first_reg_time) AS reg_time
+			FROM %s.dim_user_first_seen
+			WHERE %s
+			GROUP BY env, open_id
+			HAVING %s`, database, dimWhere, f.ScopeClause("argMinMerge(first_server_id)"))
 	}
 
 	bucketExpr := "'__total__'"
@@ -869,6 +889,7 @@ func (s *Service) queryOrdersByDate(ctx context.Context, f Filter, startDate, en
 func (s *Service) queryOnlineByDate(ctx context.Context, f Filter, startDate, endDate string, byDate bool) (map[string]onlineDailyAgg, error) {
 	clauses := []string{
 		"game_id = @game_id",
+		f.ScopeClause(""),
 		"toDate(stat_time_5m) >= toDate(@start_date)",
 		"toDate(stat_time_5m) <= toDate(@end_date)",
 	}
@@ -878,7 +899,7 @@ func (s *Service) queryOnlineByDate(ctx context.Context, f Filter, startDate, en
 		clickhouse.Named("end_date", endDate),
 	}
 	clauses, args = appendEnvFilter(clauses, args, "env", f.Env)
-	clauses, args = appendStringSliceFilter(clauses, args, "server_id", "srv", f.ServerIDs)
+	clauses, args = f.appendServerFilter(clauses, args, "server_id")
 
 	bucketExpr := "'__total__'"
 	groupBy := ""
@@ -928,6 +949,7 @@ func (s *Service) queryNewRegShortRetention(ctx context.Context, f Filter, start
 	innerClauses := []string{"game_id = @game_id"}
 	actClauses := []string{
 		"game_id = @game_id",
+		f.ScopeClause("original_server_id"),
 		"stat_date >= toDate(@start_date)",
 		"stat_date <= toDate(@end_date)",
 	}
@@ -940,11 +962,12 @@ func (s *Service) queryNewRegShortRetention(ctx context.Context, f Filter, start
 	actClauses, _ = appendEnvFilter(actClauses, nil, "env", f.Env)
 
 	having := []string{
+		f.ScopeClause("first_srv"),
 		"reg_date >= toDate(@start_date)",
 		"reg_date <= toDate(@end_date)",
 	}
 	having, args = appendInt64SliceFilter(having, args, "first_ch", "ch", f.ChannelAppIDs)
-	having, args = appendStringSliceFilter(having, args, "first_srv", "srv", f.ServerIDs)
+	having, args = f.appendServerFilter(having, args, "first_srv")
 
 	bucketExpr := "'__total__'"
 	groupBy := ""
@@ -1003,6 +1026,7 @@ func (s *Service) queryNewRegShortRetention(ctx context.Context, f Filter, start
 func (s *Service) queryRoleShortRetention(ctx context.Context, f Filter, startDate, endDate string, byDate bool) (map[string]shortRetAgg, error) {
 	createClauses := []string{
 		"game_id = @game_id",
+		f.ScopeClause("original_server_id"),
 		"event_type = 'role_create'",
 		"role_id != ''",
 		"toDate(event_time) >= toDate(@start_date)",
@@ -1010,6 +1034,7 @@ func (s *Service) queryRoleShortRetention(ctx context.Context, f Filter, startDa
 	}
 	actClauses := []string{
 		"game_id = @game_id",
+		f.ScopeClause("original_server_id"),
 		"role_id != ''",
 		"toDate(event_time) >= toDate(@start_date)",
 		"toDate(event_time) <= toDate(@end_date)",
@@ -1022,7 +1047,7 @@ func (s *Service) queryRoleShortRetention(ctx context.Context, f Filter, startDa
 	createClauses, args = appendEnvFilter(createClauses, args, "env", f.Env)
 	actClauses, _ = appendEnvFilter(actClauses, nil, "env", f.Env)
 	createClauses, args = appendInt64SliceFilter(createClauses, args, "channel_app_id", "ch", f.ChannelAppIDs)
-	createClauses, args = appendStringSliceFilter(createClauses, args, "original_server_id", "srv", f.ServerIDs)
+	createClauses, args = f.appendServerFilter(createClauses, args, "original_server_id")
 
 	bucketExpr := "'__total__'"
 	groupBy := ""

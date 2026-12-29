@@ -127,7 +127,21 @@ func Run(configPath string) error {
 		analyticsDB = adb
 	}
 	wsStore := workspace.NewStore(analyticsDB)
-	mcpStore := mcpserver.NewStore(analyticsDB)
+	var users *auth.Store
+	if cfg.Auth.Mode == "sso" {
+		users = auth.NewStore(analyticsDB, cfg.Auth.SSO)
+		if err := users.Check(initCtx); err != nil {
+			return fmt.Errorf("初始化 SSO: %w", err)
+		}
+	}
+	mcpStore := mcpserver.NewStore(analyticsDB, users)
+	if dedicatedAnalyticsDB && (cfg.Monitor.Enabled || cfg.Auth.Mode == "sso") {
+		rows, err := analyticsDB.QueryContext(initCtx, `SELECT r.region_id,r.server_group_id,e.region_id,e.server_group_id,e.env FROM analytics_monitor_rule r LEFT JOIN analytics_monitor_event e ON e.rule_id=r.id LIMIT 0`)
+		if err != nil {
+			return fmt.Errorf("请在运营分析库执行 db/ops_analytics_monitor_scope.sql: %w", err)
+		}
+		rows.Close()
+	}
 	monStore := monitor.NewStore(analyticsDB)
 	monEval := monitor.NewEvaluator(chClient, querySvc, metaCache, sqlExec)
 	tickDur, _ := time.ParseDuration(cfg.Monitor.TickInterval)
@@ -164,12 +178,7 @@ func Run(configPath string) error {
 	}
 
 	var authenticator auth.Authenticator
-	var users *auth.Store
-	if cfg.Auth.Mode == "sso" {
-		users = auth.NewStore(analyticsDB, cfg.Auth.SSO)
-		if err := users.Check(initCtx); err != nil {
-			return fmt.Errorf("初始化 SSO: %w", err)
-		}
+	if users != nil {
 		authenticator = auth.NewSSO(cfg.Auth.SSO, users)
 	} else {
 		authenticator = auth.NewHMAC(cfg.Auth.AdminSecret)

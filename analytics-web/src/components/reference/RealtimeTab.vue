@@ -4,6 +4,7 @@ import { useReferenceQuery } from './useReferenceQuery'
 import { analyticsApi, extractErrorMessage } from '../../api/client'
 import type { ECOption } from '../../echarts'
 import type { GlobalContextState } from '../../types/analytics'
+import { serverLabel, serverScopeNote } from '../../utils/filters'
 import { formatDelta, formatInt, formatYuan, formatYuanFromCent, shanghaiDateString } from '../../utils/format'
 import AnalyticsChart from '../AnalyticsChart.vue'
 
@@ -188,7 +189,7 @@ defineExpose({ reload })
             <button type="button" class="aw-tab-btn" :class="{ 'is-active': metricMode === 'new_reg' }" @click="metricMode = 'new_reg'">五分钟注册</button>
           </div>
           <span style="font-size: 11.5px; color: var(--aw-ink-3);">
-            {{ metricMode === 'revenue' ? '每 5 分钟实付金额（元）' : metricMode === 'new_reg' ? '每 5 分钟新增注册账号数' : '每 5 分钟全服同时在线（CCU）' }}
+            {{ metricMode === 'revenue' ? '每 5 分钟实付金额（元）' : metricMode === 'new_reg' ? '每 5 分钟新增注册账号数' : '所选区服每 5 分钟同时在线（CCU）' }}
           </span>
         </div>
         <div class="aw-panel-body" style="flex: 1; min-height: 0; display: flex;">
@@ -196,11 +197,14 @@ defineExpose({ reload })
         </div>
       </section>
       <section class="aw-panel aw-panel--compact aw-panel-fill">
-        <div class="aw-panel-head"><div class="aw-panel-title">活跃区服榜 (Top 15)</div></div>
+        <div class="aw-panel-head" style="flex-wrap: wrap;">
+          <div class="aw-panel-title">活跃区服榜 (Top 15)</div>
+          <span class="aw-panel-sub">{{ serverScopeNote }}</span>
+        </div>
         <div class="aw-panel-body aw-table-fill">
-          <el-table :data="overview?.top_servers ?? []" v-loading="loading" size="small" height="100%" style="width: 100%;">
-            <el-table-column prop="server_name" label="区服" min-width="130">
-              <template #default="{ row }">{{ row.server_name || row.server_id }}</template>
+          <el-table :data="overview?.top_servers ?? []" row-key="server_key" v-loading="loading" size="small" height="100%" style="width: 100%;">
+            <el-table-column label="区服" min-width="185">
+              <template #default="{ row }">{{ serverLabel(row) }}</template>
             </el-table-column>
             <el-table-column prop="ccu" label="在线" align="right" width="76"><template #default="{ row }"><span class="aw-num">{{ formatInt(row.ccu) }}</span></template></el-table-column>
             <el-table-column prop="pcu" label="峰值" align="right" width="76"><template #default="{ row }"><span class="aw-num">{{ formatInt(row.pcu) }}</span></template></el-table-column>

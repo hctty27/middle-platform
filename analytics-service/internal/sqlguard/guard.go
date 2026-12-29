@@ -7,6 +7,10 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"hitall.com/middle-platform/analytics-service/internal/auth"
+	"hitall.com/middle-platform/analytics-service/internal/meta"
+	"hitall.com/middle-platform/analytics-service/internal/query"
 )
 
 // ErrSQLRejected 表示 AI 生成的 SQL 未通过只读安全校验。
@@ -38,9 +42,58 @@ func makeAllowedViewSet(views []string) map[string]bool {
 
 // Scope 定义本次 SQL 执行的数据库与强制租户隔离范围。
 type Scope struct {
+	Bindings       []meta.ChannelBinding `json:"-"`
+	ChannelAppIDs  []int64
+	ServerIDs      []string
+	DataScope      auth.DataScope
+	Env            string
 	Database       string
 	GameID         int64
 	AllowedGameIDs []int64
+}
+
+// 只拼接已验证的视图名、整数和编码后的服务器标识。每个 JOIN 和 CTE 源单独过滤。
+func (scope Scope) viewSQL(db, view string) (string, error) {
+	body := fmt.Sprintf("SELECT * FROM %s.%s WHERE game_id = %d", db, view, scope.GameID)
+	switch scope.Env {
+	case "prod", "test":
+		body += " AND env = '" + scope.Env + "'"
+	case "all":
+		body += " AND env IN ('prod','test')"
+	case "":
+	default:
+		return "", reject("无效的环境")
+	}
+	column := "original_server_id"
+	if view == "v_server_open" || view == "v_server_online" {
+		column = ""
+	}
+	f := query.Filter{GameID: scope.GameID, Env: scope.Env, Scope: scope.DataScope, Bindings: scope.Bindings, ServerIDs: scope.ServerIDs}
+	if scope.DataScope.Restricted() {
+		body += " AND " + f.ScopeClause(column)
+	}
+	if column != "" && len(scope.ChannelAppIDs) > 0 {
+		values := make([]string, len(scope.ChannelAppIDs))
+		for i, id := range scope.ChannelAppIDs {
+			if id <= 0 {
+				return "", reject("渠道包 ID 无效")
+			}
+			values[i] = strconv.FormatInt(id, 10)
+		}
+		body += " AND channel_app_id IN (" + strings.Join(values, ",") + ")"
+	}
+	if len(scope.ServerIDs) > 0 {
+		if column == "" {
+			column = "server_id"
+		}
+		for _, id := range scope.ServerIDs {
+			if _, _, err := query.ParseServerKey(id); err != nil {
+				return "", reject("区服 ID 无效")
+			}
+		}
+		body += " AND " + f.ServerClause(column)
+	}
+	return body, nil
 }
 
 var forbiddenKeywords = map[string]bool{
@@ -301,7 +354,7 @@ func isAllowedGameID(scope Scope) bool {
 
 // 只接受顶层、顺序定义的非递归 CTE。把已校验的定义展开为子查询，
 // 不依赖数据库对同名物理表、嵌套 WITH 或 UNION 分支的名称解析规则。
-func rewriteQuery(sql string, toks []token, db string, gameID int64, views []string, viewSet map[string]bool) (string, error) {
+func rewriteQuery(sql string, toks []token, db string, scope Scope, views []string, viewSet map[string]bool) (string, error) {
 	ctes := make(map[string]string)
 	if toks[0].upper == "WITH" {
 		toks = toks[1:]
@@ -328,7 +381,7 @@ func rewriteQuery(sql string, toks []token, db string, gameID int64, views []str
 			if i+1 >= len(toks) {
 				return "", reject("CTE 缺少结束括号或主查询")
 			}
-			body, err := rewriteSelect(sql, toks[3:i], db, gameID, ctes, views, viewSet)
+			body, err := rewriteSelect(sql, toks[3:i], db, scope, ctes, views, viewSet)
 			if err != nil {
 				return "", err
 			}
@@ -340,10 +393,10 @@ func rewriteQuery(sql string, toks []token, db string, gameID int64, views []str
 			toks = toks[1:]
 		}
 	}
-	return rewriteSelect(sql, toks, db, gameID, ctes, views, viewSet)
+	return rewriteSelect(sql, toks, db, scope, ctes, views, viewSet)
 }
 
-func rewriteSelect(sql string, toks []token, db string, gameID int64, ctes map[string]string, views []string, viewSet map[string]bool) (string, error) {
+func rewriteSelect(sql string, toks []token, db string, scope Scope, ctes map[string]string, views []string, viewSet map[string]bool) (string, error) {
 	if len(toks) == 0 || toks[0].upper != "SELECT" {
 		return "", reject("缺少 SELECT 查询")
 	}
@@ -406,7 +459,11 @@ func rewriteSelect(sql string, toks []token, db string, gameID int64, ctes map[s
 			view := strings.ToLower(unquoteIdent(name))
 			var body string
 			if viewSet[view] {
-				body = fmt.Sprintf("SELECT * FROM %s.%s WHERE game_id = %d", db, view, gameID)
+				var err error
+				body, err = scope.viewSQL(db, view)
+				if err != nil {
+					return "", err
+				}
 			} else if !qualified && ctes[name] != "" {
 				body = ctes[name]
 			} else {
@@ -452,7 +509,7 @@ func ValidateAndRewriteWithViews(rawSQL string, scope Scope, maxRows int, views 
 		views = AllowedViews
 	}
 	viewSet := makeAllowedViewSet(views)
-	if !isAllowedGameID(scope) {
+	if !isAllowedGameID(scope) || scope.DataScope.Restricted() && scope.DataScope.GameID != scope.GameID {
 		return "", "", reject("未授权的游戏 ID")
 	}
 	db := strings.TrimSpace(scope.Database)
@@ -522,7 +579,7 @@ func ValidateAndRewriteWithViews(rawSQL string, scope Scope, maxRows int, views 
 		}
 		cursor = tk.end
 	}
-	rewritten, err := rewriteQuery(string(clean), toks, db, scope.GameID, views, viewSet)
+	rewritten, err := rewriteQuery(string(clean), toks, db, scope, views, viewSet)
 	if err != nil {
 		return "", "", err
 	}

@@ -20,7 +20,7 @@ const { getAiStatus, streamAiChat } = await import('../src/api/aiClient.ts')
 const { workspaceApi } = await import('../src/api/workspaceClient.ts')
 hooks.deregister()
 
-const ctx = { gameId: 7, env: 'prod', channelAppIds: [2], serverIds: ['s1'], dateRange: ['2026-01-01', '2026-01-02'] }
+const ctx = { gameId: 7, env: 'prod', regionIds: [11], serverGroupIds: [111], channelAppIds: [2], serverIds: ['s1'], dateRange: ['2026-01-01', '2026-01-02'] }
 const params = { ctx, history: [], message: '测试' }
 const delta = 'event: delta\r\ndata: {"content":"测试"}\r\n\r\n'
 const done = 'event: done\ndata: {"duration_ms":2,"total_steps":1}\n\n'
@@ -53,7 +53,7 @@ test('会话与钉选按 ID 读删的签名和 URL 都带 game_id；重跑发送
     assert.equal(init.signal, signal)
   }
   assert.deepEqual(JSON.parse(calls[3][1].body), {
-    game_id: 7, env: 'prod', channel_app_ids: [2], server_ids: ['s1'], start_date: '2026-01-01', end_date: '2026-01-02'
+    game_id: 7, env: 'prod', region_ids: [11], server_group_ids: [111], channel_app_ids: [2], server_ids: ['s1'], start_date: '2026-01-01', end_date: '2026-01-02'
   })
 })
 

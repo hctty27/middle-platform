@@ -16,8 +16,14 @@ export interface McpApiKey {
   updated_at: string
 }
 
+export interface PersonalMcpPayload {
+  key: Pick<McpApiKey, 'key_prefix' | 'enabled' | 'last_used_at'>
+  raw_key?: string
+}
+
 export interface McpAuditLog {
   id: number
+  sso_user_id?: number | null
   key_id: number
   key_name: string
   tool_name: string
@@ -34,6 +40,7 @@ export interface SchemaGuidePayload {
   markdown: string
   allowed_views: string[]
   mcp_enabled: boolean
+  semantic_sql_enabled: boolean
 }
 
 export interface NotifyChannel {
@@ -74,7 +81,9 @@ export interface MonitorRule {
   name: string
   description: string
   game_id: number
-  env: string
+  region_id: number
+  server_group_id: number
+  env: '' | 'prod' | 'all' | 'test'
   channel_app_ids: number[]
   server_ids: string[]
   rule_type: 'template' | 'semantic_sql'
@@ -108,7 +117,9 @@ export interface MonitorRuleDraft {
   name: string
   description: string
   game_id: number
-  env: string
+  region_id: number
+  server_group_id: number
+  env: '' | 'prod' | 'all' | 'test'
   channel_app_ids: number[]
   server_ids: string[]
   rule_type: 'template' | 'semantic_sql'
@@ -143,10 +154,13 @@ export interface MonitorPreviewResult {
 }
 
 export interface MonitorEvent {
+  env: '' | 'prod' | 'all' | 'test'
   id: number
   rule_id: number
   rule_name: string
   game_id: number
+  region_id: number
+  server_group_id: number
   event_type: 'firing' | 'recovered' | 'digest' | 'test' | 'eval_error'
   severity: string
   metric_value: number | null

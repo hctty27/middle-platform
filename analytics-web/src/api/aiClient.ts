@@ -1,3 +1,4 @@
+import { datedFilter } from '../utils/filters.ts'
 import { apiBaseUrl, buildAuthHeaders, authError } from '../auth/authStore'
 import type { GlobalContextState } from '../types/analytics'
 
@@ -71,6 +72,11 @@ export async function getAiStatus(signal?: AbortSignal): Promise<AiStatusPayload
   return { ...json.data, workspace_mode: mode === 'personal' || mode === 'shared' ? mode : 'disabled' }
 }
 
+// 也拦截误粘贴的客户端配置和历史消息；不保存 Key 来做比对。
+export function containsMcpKey(text: string): boolean {
+  return /oap_[a-f0-9]{64}|oam_[A-Za-z0-9_-]{43}/.test(text)
+}
+
 export async function streamAiChat(
   params: {
     ctx: GlobalContextState
@@ -80,17 +86,13 @@ export async function streamAiChat(
   handlers: AiStreamHandlers,
   signal?: AbortSignal
 ): Promise<void> {
+  if (containsMcpKey(params.message) || params.history.some(turn => containsMcpKey(turn.content))) {
+    throw new Error('请勿将 MCP Key 或含密钥的配置发送给 AI')
+  }
   const signPath = '/api/analytics/v1/ai/chat/stream'
   const url = `${apiBaseUrl()}/v1/ai/chat/stream`
   const body = JSON.stringify({
-    context: {
-      game_id: params.ctx.gameId,
-      env: params.ctx.env || '',
-      channel_app_ids: params.ctx.channelAppIds,
-      server_ids: params.ctx.serverIds,
-      start_date: params.ctx.dateRange[0],
-      end_date: params.ctx.dateRange[1]
-    },
+    context: datedFilter(params.ctx),
     history: params.history,
     message: params.message
   })

@@ -587,6 +587,31 @@ CREATE DATABASE manual_seconds_access CHARACTER SET utf8mb4 COLLATE utf8mb4_0900
         'analytics_auth_session','analytics_sso_event','analytics_auth_audit'
       )""", "12")
 
+    migration = source("db/ops_analytics_personal_mcp.sql")
+    mysql(database="manual_ops_analytics", script="""
+      ALTER TABLE analytics_user DROP COLUMN data_scopes_json;
+      ALTER TABLE analytics_monitor_rule DROP INDEX idx_game_scope, DROP COLUMN region_id, DROP COLUMN server_group_id;
+      ALTER TABLE analytics_monitor_event DROP INDEX idx_game_scope, DROP COLUMN region_id, DROP COLUMN server_group_id, DROP COLUMN env;
+      INSERT INTO analytics_user (sso_user_id,role,status) VALUES (17,'viewer','active');
+      INSERT INTO analytics_user_game (user_id,game_id,created_by) SELECT id,7,'admin' FROM analytics_user WHERE sso_user_id=17;
+      ALTER TABLE analytics_mcp_key DROP INDEX uk_mcp_owner, DROP COLUMN owner_user_id;
+      ALTER TABLE analytics_mcp_audit_log DROP COLUMN sso_user_id;
+      INSERT INTO analytics_mcp_key(name,key_prefix,key_hash,allowed_game_ids_json) VALUES
+        ('legacy1','one',REPEAT('a',64),'[]'),('legacy2','two',REPEAT('b',64),'[5]');""")
+    for _ in range(2):
+        mysql(database="manual_ops_analytics", script=migration)
+        mysql(database="manual_ops_analytics", script=source("db/ops_analytics_data_scope.sql"))
+        mysql(database="manual_ops_analytics", script=source("db/ops_analytics_monitor_scope.sql"))
+    assert_sql("""SELECT COUNT(*) FROM manual_ops_analytics.analytics_user u
+      JOIN manual_ops_analytics.analytics_user_game g ON u.id=g.user_id
+      WHERE u.sso_user_id=17 AND u.data_scopes_json IS NULL AND g.game_id=7""", "1")
+    assert_sql("""SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='manual_ops_analytics'
+      AND table_name IN ('analytics_monitor_rule','analytics_monitor_event')
+      AND column_name IN ('region_id','server_group_id','env')""", "6")
+    assert_sql("SELECT COUNT(*) FROM manual_ops_analytics.analytics_mcp_key WHERE owner_user_id IS NULL", "2")
+    mysql("UPDATE manual_ops_analytics.analytics_mcp_key SET owner_user_id=42", ok=False)
+    assert_sql("SELECT COUNT(sso_user_id) FROM manual_ops_analytics.analytics_mcp_audit_log", "0")
+
     print("通过：手动 SQL 初始化、升级、现有事件绑定保留、GTID 与数据库约束", flush=True)
 
 

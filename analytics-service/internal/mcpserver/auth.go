@@ -8,12 +8,17 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"hitall.com/middle-platform/analytics-service/internal/auth"
 )
 
 type ctxKey struct{}
 
 // KeyPrincipal 描述经 MCP Bearer Token 认证后的调用方上下文。
 type KeyPrincipal struct {
+	DataScopes       []auth.DataScope
+	SSOUserID        int64
+	AllGames         bool
 	KeyID            uint64
 	KeyName          string
 	Role             string
@@ -27,7 +32,7 @@ func (p KeyPrincipal) CanAccessGame(gameID int64) bool {
 	if gameID <= 0 {
 		return false
 	}
-	if len(p.AllowedGameIDs) == 0 {
+	if p.AllGames {
 		return true
 	}
 	for _, id := range p.AllowedGameIDs {
@@ -116,6 +121,10 @@ func authMiddleware(resolver KeyResolver, limiter *RateLimiter, next http.Handle
 			writeMCPError(w, http.StatusInternalServerError, "校验 MCP API Key 失败")
 			return
 		}
+		if strings.HasPrefix(rawKey, "oap_") != (key.SSOUserID > 0) {
+			writeMCPError(w, http.StatusUnauthorized, "MCP API Key 无效")
+			return
+		}
 		if !key.Enabled {
 			writeMCPError(w, http.StatusForbidden, "该 MCP API Key 已被禁用")
 			return
@@ -126,12 +135,13 @@ func authMiddleware(resolver KeyResolver, limiter *RateLimiter, next http.Handle
 				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 				defer cancel()
 				_ = resolver.InsertAudit(ctx, AuditLog{
-					KeyID:      key.ID,
-					KeyName:    key.Name,
-					ToolName:   "http_request",
-					Status:     "rate_limited",
-					ErrorMsg:   "超过每分钟请求限流",
-					ClientIP:   ip,
+					SSOUserID: key.SSOUserID,
+					KeyID:     key.ID,
+					KeyName:   key.Name,
+					ToolName:  "http_request",
+					Status:    "rate_limited",
+					ErrorMsg:  "超过每分钟请求限流",
+					ClientIP:  ip,
 				})
 			}()
 			writeMCPError(w, http.StatusTooManyRequests, "请求频率超过该 MCP API Key 的每分钟限流")
@@ -144,6 +154,9 @@ func authMiddleware(resolver KeyResolver, limiter *RateLimiter, next http.Handle
 		}(key.ID, ip)
 
 		principal := KeyPrincipal{
+			SSOUserID:        key.SSOUserID,
+			DataScopes:       key.DataScopes,
+			AllGames:         key.AllGames || (key.SSOUserID == 0 && len(key.AllowedGameIDs) == 0),
 			KeyID:            key.ID,
 			KeyName:          key.Name,
 			Role:             validateRole(key.Role),
@@ -154,4 +167,16 @@ func authMiddleware(resolver KeyResolver, limiter *RateLimiter, next http.Handle
 		}
 		next.ServeHTTP(w, r.WithContext(WithPrincipal(r.Context(), principal)))
 	})
+}
+
+func (p KeyPrincipal) principal() auth.Principal {
+	a := auth.Principal{Subject: p.KeyName, AllowedGameIDs: p.AllowedGameIDs}
+	if p.SSOUserID > 0 {
+		a.User = &auth.User{Status: "active", SSOStatus: "normal", AllGames: p.AllGames, AllowedGameIDs: p.AllowedGameIDs, DataScopes: p.DataScopes}
+	}
+	return a
+}
+
+func (p KeyPrincipal) allowsNode(game, region, group int64) bool {
+	return p.CanAccessGame(game) && auth.ScopeFor(p.DataScopes, game).Allows(region, group)
 }

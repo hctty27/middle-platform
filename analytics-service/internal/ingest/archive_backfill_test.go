@@ -9,6 +9,8 @@ func TestParseArchiveRecord(t *testing.T) {
 	meta := map[int64]ChannelMeta{
 		10: {GameID: 1, ProdServerGroupID: 100, ProdRegionID: 20, TestServerGroupID: 101, TestRegionID: 21},
 		11: {GameID: 1}, // unbound channel app
+		12: {GameID: 1, ProdRegionID: 20, ProdServerGroupID: 100},
+		13: {GameID: 1, ProdRegionID: 20, ProdServerGroupID: 102},
 	}
 	seen := map[string]struct{}{}
 	now := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
@@ -42,11 +44,19 @@ func TestParseArchiveRecord(t *testing.T) {
 		t.Fatalf("first server_online failed: kind=%s err=%v on=%+v", kind, err, on)
 	}
 	kind, _, _, _, err = ParseArchiveRecord(rawArchiveRecord{
-		ID: "22222222222222222222222222222222", ChannelAppID: 11, EventType: "server_online", Env: "prod",
+		ID: "22222222222222222222222222222222", ChannelAppID: 12, EventType: "server_online", Env: "prod",
 		Data: onlineJSON, CreatedAt: now,
 	}, meta, seen)
 	if err != nil || kind != "dedup_online" {
 		t.Fatalf("duplicate server_online should dedup: kind=%s err=%v", kind, err)
+	}
+
+	kind, _, on, _, err = ParseArchiveRecord(rawArchiveRecord{
+		ID: "44444444444444444444444444444444", ChannelAppID: 13, EventType: "server_online", Env: "prod",
+		Data: onlineJSON, CreatedAt: now,
+	}, meta, seen)
+	if err != nil || kind != "server_online" || on.ServerGroupID != 102 {
+		t.Fatalf("same number in sibling group dropped: %s %v", kind, err)
 	}
 
 	// server_open on unbound channel app still parses with region_id=0

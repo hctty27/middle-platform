@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS analytics_mcp_key (
     name VARCHAR(120) NOT NULL COMMENT 'Key 名称/用途',
     key_prefix VARCHAR(24) COLLATE utf8mb4_bin NOT NULL COMMENT 'Key 前缀（展示用）',
     key_hash CHAR(64) COLLATE utf8mb4_bin NOT NULL COMMENT '原始 Key 的 SHA-256 hex',
-    role VARCHAR(32) COLLATE utf8mb4_bin NOT NULL DEFAULT 'readonly' COMMENT 'readonly 或 monitor_admin',
+    role VARCHAR(32) COLLATE utf8mb4_bin NOT NULL DEFAULT 'readonly' COMMENT 'personal 动态继承用户权限；历史 Key 为 readonly 或 monitor_admin',
     allowed_game_ids_json TEXT NOT NULL COMMENT 'JSON 数组：授权游戏 ID，空数组表示全部',
     allow_semantic_sql TINYINT(1) NOT NULL DEFAULT 1 COMMENT '是否允许执行只读语义 SQL',
     rate_limit_per_min INT NOT NULL DEFAULT 60 COMMENT '每分钟请求限流',
@@ -24,8 +24,10 @@ CREATE TABLE IF NOT EXISTS analytics_mcp_key (
     created_by VARCHAR(128) NOT NULL DEFAULT '' COMMENT '创建人',
     created_at DATETIME(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME(0) NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    owner_user_id BIGINT NULL COMMENT '个人 Key 所属 analytics_user.id，历史手动 Key 为 NULL',
     PRIMARY KEY (id),
-    UNIQUE KEY uk_key_hash (key_hash)
+    UNIQUE KEY uk_key_hash (key_hash),
+    UNIQUE KEY uk_mcp_owner (owner_user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='运营分析 MCP API Key';
 
 CREATE TABLE IF NOT EXISTS analytics_mcp_audit_log (
@@ -40,6 +42,7 @@ CREATE TABLE IF NOT EXISTS analytics_mcp_audit_log (
     error_msg VARCHAR(500) NOT NULL DEFAULT '' COMMENT '错误信息',
     client_ip VARCHAR(64) NOT NULL DEFAULT '' COMMENT '客户端 IP',
     created_at DATETIME(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    sso_user_id BIGINT NULL COMMENT '个人 Key 调用人的 SSO 数字 ID，历史 Key 为 NULL',
     PRIMARY KEY (id),
     KEY idx_created (created_at),
     KEY idx_key_created (key_id, created_at)
@@ -65,6 +68,8 @@ CREATE TABLE IF NOT EXISTS analytics_monitor_rule (
     name VARCHAR(160) NOT NULL COMMENT '规则名称',
     description VARCHAR(500) NOT NULL DEFAULT '' COMMENT '规则说明',
     game_id BIGINT NOT NULL COMMENT '游戏 ID',
+    region_id BIGINT NOT NULL DEFAULT 0,
+    server_group_id BIGINT NOT NULL DEFAULT 0,
     env VARCHAR(32) COLLATE utf8mb4_bin NOT NULL DEFAULT '' COMMENT '环境筛选，空为全部',
     channel_app_ids_json TEXT NOT NULL COMMENT 'JSON 数组：渠道包 ID',
     server_ids_json TEXT NOT NULL COMMENT 'JSON 数组：区服 ID',
@@ -94,6 +99,7 @@ CREATE TABLE IF NOT EXISTS analytics_monitor_rule (
     created_at DATETIME(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME(0) NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
+    KEY idx_game_scope (game_id, region_id, server_group_id, id),
     KEY idx_game_enabled (game_id, enabled),
     KEY idx_enabled_eval (enabled, last_eval_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='运营分析监控规则';
@@ -103,6 +109,9 @@ CREATE TABLE IF NOT EXISTS analytics_monitor_event (
     rule_id BIGINT UNSIGNED NOT NULL COMMENT '规则 ID',
     rule_name VARCHAR(160) NOT NULL DEFAULT '' COMMENT '规则名称快照',
     game_id BIGINT NOT NULL COMMENT '游戏 ID',
+    region_id BIGINT NOT NULL DEFAULT 0,
+    server_group_id BIGINT NOT NULL DEFAULT 0,
+    env VARCHAR(32) COLLATE utf8mb4_bin NOT NULL DEFAULT '' COMMENT '环境快照，空为历史或全部',
     event_type VARCHAR(16) COLLATE utf8mb4_bin NOT NULL COMMENT 'firing/recovered/digest/test/eval_error',
     severity VARCHAR(16) COLLATE utf8mb4_bin NOT NULL DEFAULT 'warning' COMMENT '严重级别',
     metric_value DOUBLE NULL COMMENT '检测指标值',
@@ -113,6 +122,7 @@ CREATE TABLE IF NOT EXISTS analytics_monitor_event (
     notify_error VARCHAR(500) NOT NULL DEFAULT '' COMMENT '通知失败原因',
     created_at DATETIME(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
+    KEY idx_game_scope (game_id, region_id, server_group_id, id),
     KEY idx_rule_created (rule_id, created_at),
     KEY idx_game_created (game_id, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='运营分析监控事件历史';
@@ -160,6 +170,7 @@ CREATE TABLE IF NOT EXISTS analytics_user (
     status VARCHAR(16) NOT NULL DEFAULT 'pending',
     sso_status VARCHAR(16) NOT NULL DEFAULT 'normal',
     all_games TINYINT(1) NOT NULL DEFAULT 0,
+    data_scopes_json JSON NULL COMMENT '部分游戏的大区和区服组授权',
     last_login_at DATETIME NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,

@@ -28,7 +28,7 @@ func TestBuildDataGuideMarkdown(t *testing.T) {
 	rate := 42.5
 	d1 := &RetentionCell{Day: 1, Retained: 85, Base: 200, Rate: &rate, Matured: true}
 	md := buildDataGuideMarkdown(
-		Filter{GameID: 7, Env: "prod"},
+		Filter{GameID: 7, Env: "prod", RegionIDs: []int64{12}, ServerGroupIDs: []int64{35}},
 		"测试游戏",
 		"2026-12-01",
 		"2026-12-14",
@@ -40,7 +40,7 @@ func TestBuildDataGuideMarkdown(t *testing.T) {
 			{FileName: "orders.csv", Table: RawTableOrders, Rows: 88, Truncated: false, Limit: 100000},
 		},
 	)
-	for _, want := range []string{"¥1234.56", "88", "42.50% (85/200)", "未到期 / 无数据", "orders.csv", "encoding='utf-8-sig'", "dtype=str"} {
+	for _, want := range []string{"大区筛选**：`[12]`", "区服组筛选**：`[35]`", "¥1234.56", "88", "42.50% (85/200)", "未到期 / 无数据", "orders.csv", "encoding='utf-8-sig'", "dtype=str"} {
 		if !strings.Contains(md, want) {
 			t.Fatalf("DATA_GUIDE.md missing %q:\n%s", want, md)
 		}

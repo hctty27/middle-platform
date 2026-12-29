@@ -6,11 +6,14 @@ import { checkSession, logout } from './api/authClient'
 import { authMode, can, clearAuth, currentUser, isAuthenticated, roleLabels, ssoState } from './auth/authStore'
 import type {
   ChannelAppOption,
-  EnvOption,
   GameOption,
   GlobalContextState,
+  RegionOption,
+  ServerGroupOption,
   ServerOption
 } from './types/analytics'
+import { channelOptions, contextFilter, groupLabel, groupOptions, regionLabel, regionOptions, serverLabel, serverOptions, serverScopeNote } from './utils/filters'
+import { describeGrant } from './auth/dataScopes'
 import { shanghaiDateString } from './utils/format'
 import { copyToClipboard } from './utils/clipboard'
 import AuthGateDialog from './components/AuthGateDialog.vue'
@@ -32,8 +35,8 @@ const accountName = computed(() => currentUser.value?.name || currentUser.value?
 const noGames = computed(() => currentUser.value && !currentUser.value.all_games && !currentUser.value.allowed_game_ids?.length)
 const gateText = computed(() => ({
   checking: ['正在确认登录状态', '请稍候…'],
-  anonymous: ['登录运营分析工作台', '首次登录后，请联系管理员分配角色和游戏。'],
-  pending: ['等待管理员授权', '请联系管理员分配角色和游戏。授权后，点击下方按钮刷新权限。'],
+  anonymous: ['登录运营分析工作台', '首次登录后，请联系管理员分配权限和游戏。'],
+  pending: ['等待管理员授权', '请联系管理员分配权限和游戏。授权后，点击下方按钮刷新权限。'],
   denied: ['无权访问运营分析工作台', '请联系管理员确认账号状态与访问权限，或使用其他账号登录。'],
   failed: ['SSO 登录失败', '未能确认登录状态，请检查网络或重新登录。'],
   active: ['', '']
@@ -45,21 +48,42 @@ const authDialogVisible = ref(false)
 
 const ctx = reactive<GlobalContextState>({
   gameId: null,
-  env: '',
+  env: 'prod',
+  regionIds: [],
+  serverGroupIds: [],
   channelAppIds: [],
   serverIds: [],
   dateRange: [shanghaiDateString(-13), shanghaiDateString(0)]
 })
 
 const games = ref<GameOption[]>([])
-const envs = ref<EnvOption[]>([
-  { value: '', label: '全部环境' },
-  { value: 'prod', label: '正式服 (prod)' },
-  { value: 'test', label: '测试服 (test)' }
-])
+const regions = ref<RegionOption[]>([])
+const serverGroups = ref<ServerGroupOption[]>([])
+const scopeOptions = computed(() => ({ games: games.value, regions: regions.value, serverGroups: serverGroups.value }))
+const accountScope = computed(() => currentUser.value ? describeGrant(currentUser.value, scopeOptions.value) : '')
 const channelApps = ref<ChannelAppOption[]>([])
 const servers = ref<ServerOption[]>([])
 const filtersLoading = ref(false)
+const filterError = ref(false)
+const visibleRegions = computed(() => regionOptions(regions.value, ctx.gameId, ctx.env))
+const visibleGroups = computed(() => groupOptions(serverGroups.value, visibleRegions.value, ctx.regionIds))
+const visibleApps = computed(() => channelOptions(channelApps.value, visibleGroups.value, ctx.serverGroupIds, ctx.env))
+const lastGameKey = computed(() => `analytics_last_game:${currentUser.value?.sso_user_id ?? 'hmac'}`)
+
+function rememberedGame() {
+  try { return Number(localStorage.getItem(lastGameKey.value)) } catch { return null }
+}
+
+function pruneSelections() {
+  ctx.regionIds = ctx.regionIds.filter(id => visibleRegions.value.some(r => r.id === id))
+  ctx.serverGroupIds = ctx.serverGroupIds.filter(id => visibleGroups.value.some(g => g.id === id))
+  ctx.channelAppIds = ctx.channelAppIds.filter(id => visibleApps.value.some(a => a.id === id))
+}
+
+function toggleTest(include: boolean) {
+  ctx.env = include ? 'all' : 'prod'
+  pruneSelections()
+}
 
 const systemPageRef = ref<InstanceType<typeof SystemPage> | null>(null)
 const refPageRef = ref<InstanceType<typeof ReferenceDashboardPage> | null>(null)
@@ -69,7 +93,6 @@ const pinnedPageRef = ref<InstanceType<typeof PinnedBoardsPage> | null>(null)
 
 const currentGameName = computed(() => games.value.find(g => g.id === ctx.gameId)?.name ?? '')
 
-const showEnvFilter = computed(() => activeNav.value !== 'data' || dataSubTab.value === 'raw' || dataSubTab.value === 'reports')
 const showFullFilters = computed(() =>
   activeNav.value === 'reference'
   || activeNav.value === 'ai'
@@ -78,9 +101,11 @@ const showFullFilters = computed(() =>
 )
 
 const contextHint = computed(() => {
-  if (activeNav.value === 'monitor') return '服务端确定性巡检 · 30s 周期'
-  if (activeNav.value === 'data' && (dataSubTab.value === 'mcp' || dataSubTab.value === 'audit' || dataSubTab.value === 'metrics')) {
-    return can('mcp.manage') ? '全局 MCP 与口径配置' : '指标口径'
+  if (activeNav.value === 'monitor') return '勾选「包含测试服」可查看混合环境和旧告警'
+  if (activeNav.value === 'data') {
+    if (dataSubTab.value === 'mine') return '个人 Key 继承账号的数据范围'
+    if (dataSubTab.value === 'metrics') return '指标口径'
+    if (dataSubTab.value === 'mcp' || dataSubTab.value === 'audit') return '全局 MCP 管理'
   }
   return ''
 })
@@ -112,7 +137,7 @@ const navItems = computed(() => {
   const base: Array<{ key: WorkspaceKey; label: string }> = []
   if (can('dashboard.read')) base.push({ key: 'reference', label: '参考看板' })
   if (can('monitor.read')) base.push({ key: 'monitor', label: '监控中心' })
-  if (can('dashboard.read')) base.push({ key: 'data', label: can('mcp.manage') ? 'MCP 与数据中心' : '数据中心' })
+  if (can('dashboard.read')) base.push({ key: 'data', label: 'MCP 与数据中心' })
   if (can('users.manage')) base.push({ key: 'system', label: '系统管理' })
   if (showLegacyAi.value) base.push({ key: 'ai', label: 'AI 工作台(旧)' })
   if (params.get('legacy_ai') === '1' && can('dashboard.read')) base.push({ key: 'pinned', label: '钉选看板(旧)' })
@@ -125,27 +150,29 @@ async function loadFilters(keepGame = true) {
   const curSeq = ++filterSeq
   filtersLoading.value = true
   try {
-    const res = await analyticsApi.getFilters({
-      game_id: keepGame && ctx.gameId ? ctx.gameId : undefined,
-      env: ctx.env || undefined
-    })
+    const filter = keepGame && ctx.gameId ? {
+      game_id: ctx.gameId, env: ctx.env,
+      region_ids: ctx.regionIds, server_group_ids: ctx.serverGroupIds, channel_app_ids: ctx.channelAppIds
+    } : { env: ctx.env }
+    const res = await analyticsApi.getFilters(filter)
     if (curSeq !== filterSeq) return
     const user = currentUser.value
     games.value = user && !user.all_games
       ? res.games.filter(g => user.allowed_game_ids?.includes(g.id))
       : res.games
-    if (res.envs.length) {
-      const hasAll = res.envs.some(e => e.value === '')
-      envs.value = hasAll ? res.envs : [{ value: '', label: '全部环境' }, ...res.envs]
-    }
-    channelApps.value = res.channel_apps
-    servers.value = res.servers
+    regions.value = res.regions ?? []
+    serverGroups.value = res.server_groups ?? []
+    channelApps.value = res.channel_apps ?? []
+    servers.value = serverOptions(res.servers ?? [], visibleApps.value, filter)
+    filterError.value = false
     if (!games.value.some(g => g.id === ctx.gameId)) {
-      ctx.gameId = games.value[0]?.id ?? null
+      const last = rememberedGame()
+      ctx.gameId = games.value.find(g => g.id === last)?.id ?? games.value[0]?.id ?? null
     }
   } catch (err) {
     if (curSeq !== filterSeq) return
-    ElMessage.error(extractErrorMessage(err, '加载筛选维度失败'))
+    filterError.value = true
+    ElMessage.error(extractErrorMessage(err, '加载筛选维度失败，请刷新重试'))
   } finally {
     if (curSeq === filterSeq) filtersLoading.value = false
   }
@@ -164,7 +191,8 @@ async function handleAskAi(prompt: string) {
     activeNav.value = 'ai'
     return
   }
-  const ok = await copyToClipboard(prompt)
+  if (!ctx.gameId) return
+  const ok = await copyToClipboard(`${prompt}\n查询范围（空数组表示授权范围内全部）：${JSON.stringify(contextFilter(ctx))}`)
   if (ok) {
     ElMessage.success('分析指令已复制，可直接粘贴给你的 Agent 查询')
   } else {
@@ -177,8 +205,14 @@ function handleRefresh() {
     authDialogVisible.value = true
     return
   }
-  if (noGames.value && (activeNav.value === 'reference' || activeNav.value === 'monitor')) void refreshSession()
-  else if (activeNav.value === 'system') void systemPageRef.value?.reload()
+  const missingMcpGames = activeNav.value === 'data' && dataSubTab.value === 'mine' && !games.value.length
+  if (missingMcpGames || (noGames.value && (activeNav.value === 'reference' || activeNav.value === 'monitor'))) void refreshSession()
+  else if (activeNav.value === 'system') {
+    void loadFilters(true)
+    void systemPageRef.value?.reload()
+  }
+  else if (filterError.value && isSso) void refreshSession()
+  else if (filterError.value) void loadFilters(true)
   else if (activeNav.value === 'reference') refPageRef.value?.reload()
   else if (activeNav.value === 'monitor') void monitorPageRef.value?.reload()
   else if (activeNav.value === 'data') void dataPageRef.value?.reload()
@@ -191,21 +225,30 @@ watch(isAuthenticated, connected => {
   ++filterSeq
   filtersLoading.value = false
   games.value = []
+  regions.value = []
+  serverGroups.value = []
+  filterError.value = false
   aiPrefill.value = ''
   ctx.gameId = null
-  ctx.env = ''
+  ctx.env = 'prod'
   authDialogVisible.value = !isSso
 })
 
-watch(() => [ctx.gameId, ctx.env], () => {
+watch(() => ctx.gameId, gameId => {
   channelApps.value = []
-  servers.value = []
+  ctx.regionIds = []
+  ctx.serverGroupIds = []
   ctx.channelAppIds = []
-  ctx.serverIds = []
-  if (isAuthenticated.value && ctx.gameId) {
-    void loadFilters(true)
+  if (gameId) {
+    try { localStorage.setItem(lastGameKey.value, String(gameId)) } catch { /* 禁用本地存储时仍可查询 */ }
   }
 })
+
+watch(() => [ctx.gameId, ctx.env, ctx.regionIds, ctx.serverGroupIds, ctx.channelAppIds], () => {
+  servers.value = []
+  ctx.serverIds = []
+  if (isAuthenticated.value && ctx.gameId) void loadFilters(true)
+}, { deep: true })
 
 async function refreshSession(callback?: string | null) {
   await checkSession(callback)
@@ -271,7 +314,7 @@ onMounted(() => {
         <div class="aw-brand-mark">OA</div>
         <div>
           <div class="aw-brand-title">运营分析工作台</div>
-          <div class="aw-brand-sub">参考看板 · 监控{{ can('mcp.manage') ? ' · MCP' : '' }}</div>
+          <div class="aw-brand-sub">参考看板 · 监控 · MCP</div>
         </div>
       </div>
 
@@ -317,7 +360,7 @@ onMounted(() => {
             <span class="aw-status-dot is-ok" />
             <div class="account" :title="currentUser.username">
               <strong>{{ accountName }}</strong>
-              <div class="aw-panel-sub">{{ currentUser.role && roleLabels[currentUser.role] }}</div>
+              <div class="aw-panel-sub" :title="accountScope">{{ currentUser.role && roleLabels[currentUser.role] }}{{ currentUser.data_scopes?.length ? ' · 部分授权' : '' }}</div>
             </div>
           </div>
           <el-button link size="small" :loading="signingOut" @click="signOut">退出登录</el-button>
@@ -339,21 +382,36 @@ onMounted(() => {
     <div class="aw-main">
       <header class="aw-topbar">
         <strong v-if="activeNav === 'system'">系统管理</strong>
-        <div v-else class="aw-topbar-group">
-          <el-select v-model="ctx.gameId" size="small" filterable placeholder="选择游戏" style="width: 152px;" :loading="filtersLoading" :no-data-text="isSso ? '暂无可访问的游戏，请联系管理员' : '暂无数据'">
+        <div v-else class="aw-topbar-group scope-filters">
+          <el-select v-model="ctx.gameId" size="small" filterable placeholder="选择游戏" aria-label="游戏" style="width: 142px;" :loading="filtersLoading && !games.length" :no-data-text="isSso ? '暂无可访问的游戏，请联系管理员' : '暂无数据'">
             <el-option v-for="g in games" :key="g.id" :value="g.id" :label="g.name" />
           </el-select>
-          <el-select v-if="showEnvFilter" v-model="ctx.env" size="small" placeholder="全部环境" style="width: 122px;">
-            <el-option v-for="e in envs" :key="e.value" :value="e.value" :label="e.label" />
-          </el-select>
+          <template v-if="showFullFilters || activeNav === 'monitor'">
+            <el-select v-model="ctx.regionIds" size="small" multiple filterable clearable collapse-tags collapse-tags-tooltip
+              placeholder="全部大区" aria-label="大区" style="width: 120px;" @change="pruneSelections">
+              <el-option v-for="r in visibleRegions" :key="r.id" :value="r.id" :label="regionLabel(r)" />
+            </el-select>
+            <el-select v-model="ctx.serverGroupIds" size="small" multiple filterable clearable collapse-tags collapse-tags-tooltip
+              placeholder="全部区服组" aria-label="区服组" style="width: 162px;" @change="pruneSelections">
+              <el-option v-for="g in visibleGroups" :key="g.id" :value="g.id" :label="groupLabel(g, visibleRegions)" />
+            </el-select>
+            <el-select v-if="showFullFilters" v-model="ctx.channelAppIds" size="small" multiple filterable clearable collapse-tags collapse-tags-tooltip
+              placeholder="全部渠道包" aria-label="渠道包" style="width: 165px;">
+              <el-option v-for="c in visibleApps" :key="c.id" :value="c.id" :label="c.name || c.code" />
+            </el-select>
+            <el-checkbox :model-value="ctx.env === 'all'" size="small" style="margin-right: 0;" @change="toggleTest(Boolean($event))">包含测试服</el-checkbox>
+          </template>
           <template v-if="showFullFilters">
-            <span class="aw-topbar-divider" aria-hidden="true" />
-            <el-select v-model="ctx.channelAppIds" size="small" multiple filterable collapse-tags collapse-tags-tooltip placeholder="全部渠道包" style="width: 152px;">
-              <el-option v-for="c in channelApps" :key="c.id" :value="c.id" :label="c.name || c.code" />
-            </el-select>
-            <el-select v-model="ctx.serverIds" size="small" multiple filterable collapse-tags collapse-tags-tooltip placeholder="全部区服" style="width: 152px;">
-              <el-option v-for="s in servers" :key="s.server_id" :value="s.server_id" :label="s.server_name || s.server_id" />
-            </el-select>
+            <el-popover trigger="click" placement="bottom-start" :width="360">
+              <template #reference>
+                <el-button size="small" :type="ctx.serverIds.length ? 'primary' : 'default'" plain>更多{{ ctx.serverIds.length ? `（${ctx.serverIds.length}）` : '' }}</el-button>
+              </template>
+              <div class="aw-panel-sub" style="margin-bottom: 6px;">具体区服</div>
+              <el-select v-model="ctx.serverIds" size="small" multiple filterable clearable collapse-tags collapse-tags-tooltip aria-label="具体区服" placeholder="全部区服" :loading="filtersLoading">
+                <el-option v-for="s in servers" :key="s.server_key" :value="s.server_key" :label="serverLabel(s, visibleRegions, visibleGroups)" />
+              </el-select>
+              <div class="aw-panel-sub">{{ serverScopeNote }}</div>
+            </el-popover>
             <el-date-picker
               v-model="ctx.dateRange"
               type="daterange"
@@ -396,7 +454,7 @@ onMounted(() => {
           <div class="aw-empty-desc">请联系管理员分配可访问的游戏，然后点击右上角的「刷新」。</div>
         </section>
         <template v-else>
-          <SystemPage v-if="activeNav === 'system' && can('users.manage')" ref="systemPageRef" :games="games" @session-changed="refreshSession()" />
+          <SystemPage v-if="activeNav === 'system' && can('users.manage')" ref="systemPageRef" v-bind="scopeOptions" @session-changed="refreshSession()" />
           <AiWorkbenchPage
             v-if="showLegacyAi"
             v-show="activeNav === 'ai'"
@@ -420,9 +478,7 @@ onMounted(() => {
             v-else-if="activeNav === 'monitor' && can('monitor.read')"
             ref="monitorPageRef"
             :ctx="ctx"
-            :games="games"
-            :channel-apps="channelApps"
-            :servers="servers"
+            v-bind="scopeOptions"
             :authenticated="isAuthenticated"
           />
           <PinnedBoardsPage v-else-if="activeNav === 'pinned' && can('dashboard.read')" ref="pinnedPageRef" :ctx="ctx" :authenticated="isAuthenticated" @go-ai="activeNav = 'ai'" />
@@ -430,7 +486,7 @@ onMounted(() => {
             v-else-if="activeNav === 'data' && can('dashboard.read')"
             ref="dataPageRef"
             :ctx="ctx"
-            :games="games"
+            v-bind="scopeOptions"
             :authenticated="isAuthenticated"
             @tab-change="dataSubTab = $event"
           />
@@ -453,6 +509,9 @@ onMounted(() => {
 .sso-gate .aw-panel-head { justify-content: flex-start; }
 .sso-gate h1 { margin: 0; font-size: 16px; font-weight: 600; }
 .sso-gate p { color: var(--aw-ink-2); margin: 6px 0 16px; }
+.scope-filters { flex: 1 1 240px; }
+.scope-filters + .aw-topbar-spacer { display: none; }
+.scope-filters :deep(.el-date-editor) { flex: 0 0 232px; max-width: 100%; }
 .account { min-width: 0; }
 .account strong { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 </style>

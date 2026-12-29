@@ -36,12 +36,25 @@ type StatusInfo struct {
 }
 
 type ChatContext struct {
-	GameID        int64    `json:"game_id"`
-	Env           string   `json:"env"`
-	ChannelAppIDs []int64  `json:"channel_app_ids"`
-	ServerIDs     []string `json:"server_ids"`
-	StartDate     string   `json:"start_date"`
-	EndDate       string   `json:"end_date"`
+	RegionIDs      []int64  `json:"region_ids"`
+	ServerGroupIDs []int64  `json:"server_group_ids"`
+	GameID         int64    `json:"game_id"`
+	Env            string   `json:"env"`
+	ChannelAppIDs  []int64  `json:"channel_app_ids"`
+	ServerIDs      []string `json:"server_ids"`
+	StartDate      string   `json:"start_date"`
+	EndDate        string   `json:"end_date"`
+}
+
+func (c ChatContext) Filter() query.Filter {
+	return query.Filter{
+		GameID:         c.GameID,
+		Env:            c.Env,
+		RegionIDs:      c.RegionIDs,
+		ServerGroupIDs: c.ServerGroupIDs,
+		ChannelAppIDs:  c.ChannelAppIDs,
+		ServerIDs:      c.ServerIDs,
+	}
 }
 
 type ChatTurn struct {
@@ -378,7 +391,7 @@ type PinnedChartMeta struct {
 	YLabels   []string `json:"y_labels"`
 }
 
-// RunPinnedTool 只对标准报表绑定全局筛选；SQL 卡片固定原查询条件，重新校验游戏权限。
+// RunPinnedTool 只对标准报表绑定全局筛选；SQL 卡片也必须叠加当前授权、环境与区域筛选。
 func (s *Service) RunPinnedTool(
 	ctx context.Context,
 	principal auth.Principal,

@@ -9,12 +9,30 @@ import type {
   MonitorRuleDraft,
   MonitorTemplateInfo,
   NotifyChannel,
+  PersonalMcpPayload,
   SchemaGuidePayload
 } from '../types/mcpMonitor'
+
+interface MonitorFilter {
+  env?: 'prod' | 'all' | 'test'
+  game_id?: number
+  region_ids?: number[]
+  server_group_ids?: number[]
+}
+
+function monitorParams({ region_ids, server_group_ids, ...rest }: MonitorFilter) {
+  return {
+    ...rest,
+    ...(region_ids?.length ? { region_ids: region_ids.join(',') } : {}),
+    ...(server_group_ids?.length ? { server_group_ids: server_group_ids.join(',') } : {})
+  }
+}
 
 export const mcpMonitorApi = {
   getSchemaGuide: () => unwrap<SchemaGuidePayload>(apiClient.get('/v1/meta/schema-guide')),
 
+  myKey: () => unwrap<PersonalMcpPayload>(apiClient.post('/v1/mcp/me')),
+  resetMyKey: (key_prefix: string) => unwrap<PersonalMcpPayload>(apiClient.post('/v1/mcp/me/reset', { key_prefix })),
   listKeys: () => unwrap<{ keys: McpApiKey[] }>(apiClient.get('/v1/mcp/keys')),
   createKey: (payload: {
     name: string
@@ -56,10 +74,8 @@ export const mcpMonitorApi = {
   deleteChannel: (id: number) => unwrap<{ deleted: boolean }>(apiClient.delete(`/v1/monitor/channels/${id}`)),
   testChannel: (id: number) => unwrap<{ sent: boolean }>(apiClient.post(`/v1/monitor/channels/${id}/test`)),
 
-  listRules: (gameId?: number) =>
-    unwrap<{ rules: MonitorRule[] }>(apiClient.get('/v1/monitor/rules', {
-      params: gameId && gameId > 0 ? { game_id: gameId } : {}
-    })),
+  listRules: (filter: MonitorFilter = {}) =>
+    unwrap<{ rules: MonitorRule[] }>(apiClient.get('/v1/monitor/rules', { params: monitorParams(filter) })),
   previewRule: (draft: MonitorRuleDraft) =>
     unwrap<MonitorPreviewResult>(apiClient.post('/v1/monitor/rules/preview', draft)),
   createRule: (draft: MonitorRuleDraft) =>
@@ -73,6 +89,6 @@ export const mcpMonitorApi = {
       params: { notify: notify ? 'true' : 'false' }
     })),
 
-  listEvents: (params?: { game_id?: number; rule_id?: number; limit?: number }) =>
-    unwrap<{ events: MonitorEvent[] }>(apiClient.get('/v1/monitor/events', { params }))
+  listEvents: (filter: MonitorFilter & { rule_id?: number; limit?: number } = {}) =>
+    unwrap<{ events: MonitorEvent[] }>(apiClient.get('/v1/monitor/events', { params: monitorParams(filter) }))
 }

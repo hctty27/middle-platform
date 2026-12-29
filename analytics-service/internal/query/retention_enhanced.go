@@ -146,10 +146,11 @@ entity_cohort AS (
 		"cohort_date <= toDate(@end_date)",
 	}
 	having, args = appendInt64SliceFilter(having, args, "first_ch", "ch", f.ChannelAppIDs)
-	having, args = appendStringSliceFilter(having, args, "first_srv", "srv", f.ServerIDs)
+	having, args = f.appendServerFilter(having, args, "first_srv")
 
 	if cohortType != CohortRollingReg && cohortType != CohortAllCreate {
 		// 先在账号全历史上合并首次创角状态，再按首创日期、渠道和区服筛选。
+		having = append(having, f.ScopeClause("first_srv"))
 		cte := fmt.Sprintf(`entity_cohort AS (
     SELECT
         env,
@@ -165,13 +166,14 @@ entity_cohort AS (
 		return cte, args
 	}
 
-	evWhere := append(where, "event_type = 'role_create'", "role_id != ''")
+	evWhere := append(where, f.ScopeClause("original_server_id"), "event_type = 'role_create'", "role_id != ''")
 	if cohortType == CohortRollingReg {
 		cte := fmt.Sprintf(`first_seen AS (
-    SELECT env, open_id, argMinMerge(first_server_id) AS first_srv
+    SELECT env, open_id, argMinMerge(first_channel_app_id) AS first_ch, argMinMerge(first_server_id) AS first_srv
     FROM %s.dim_user_first_seen
     WHERE %s
     GROUP BY env, open_id
+    HAVING %s
 ),
 role_created AS (
     SELECT
@@ -190,8 +192,9 @@ entity_cohort AS (
     SELECT rc.env AS env, rc.entity_id AS entity_id, rc.cohort_date AS cohort_date
     FROM role_created AS rc
     LEFT JOIN first_seen AS fs ON rc.env = fs.env AND rc.owner_id = fs.open_id
-    WHERE fs.first_srv != '' AND rc.first_srv != fs.first_srv
-)`, db, strings.Join(where, " AND "), db, strings.Join(evWhere, " AND "), strings.Join(having, " AND "))
+    WHERE fs.first_srv != '' AND %s
+)`, db, strings.Join(where, " AND "), f.ScopeClause("first_srv"),
+			db, strings.Join(evWhere, " AND "), strings.Join(having, " AND "), f.changedServer("rc.first_srv", "rc.env", "rc.first_ch"))
 		return cte, args
 	}
 
@@ -210,7 +213,6 @@ entity_cohort AS (
 	return cte, args
 }
 
-
 func (s *Service) buildEntityFollowCTE(f Filter, startDate, actEndStr, entityType, retentionType string, args []any) (string, []any) {
 	entityCol := "open_id"
 	if entityType == EntityRoleID {
@@ -220,6 +222,7 @@ func (s *Service) buildEntityFollowCTE(f Filter, startDate, actEndStr, entityTyp
 	if retentionType == RetentionPayingRepurchase {
 		ordWhere := []string{
 			"game_id = @game_id",
+			f.ScopeClause("original_server_id"),
 			"payment_status = 1",
 			"paid_at IS NOT NULL",
 			entityCol + " != ''",
@@ -241,6 +244,7 @@ func (s *Service) buildEntityFollowCTE(f Filter, startDate, actEndStr, entityTyp
 	if entityType == EntityRoleID {
 		evWhere := []string{
 			"game_id = @game_id",
+			f.ScopeClause("original_server_id"),
 			"role_id != ''",
 			"toDate(event_time) > toDate(@start_date)",
 			"toDate(event_time) <= toDate(@act_end_date)",
@@ -256,6 +260,7 @@ func (s *Service) buildEntityFollowCTE(f Filter, startDate, actEndStr, entityTyp
 
 	actWhere := []string{
 		"game_id = @game_id",
+		f.ScopeClause("original_server_id"),
 		"stat_date > toDate(@start_date)",
 		"stat_date <= toDate(@act_end_date)",
 	}
@@ -302,6 +307,7 @@ func (s *Service) GetRetentionCohortWithOptions(ctx context.Context, f Filter, s
 	if isPayingRetention(retentionType) {
 		d0OrdWhere := []string{
 			"game_id = @game_id",
+			f.ScopeClause("original_server_id"),
 			"payment_status = 1",
 			"paid_at IS NOT NULL",
 			entityCol + " != ''",
@@ -426,6 +432,7 @@ func (s *Service) GetRetentionByPayBucket(ctx context.Context, f Filter, startDa
 
 	d0OrdWhere := []string{
 		"game_id = @game_id",
+		f.ScopeClause("original_server_id"),
 		"payment_status = 1",
 		"paid_at IS NOT NULL",
 		entityCol + " != ''",

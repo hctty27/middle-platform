@@ -1,6 +1,7 @@
 package api
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"hitall.com/middle-platform/analytics-service/internal/ai"
+	"hitall.com/middle-platform/analytics-service/internal/auth"
 	"hitall.com/middle-platform/analytics-service/internal/ch"
 	"hitall.com/middle-platform/analytics-service/internal/query"
 	"hitall.com/middle-platform/analytics-service/internal/sqlguard"
@@ -34,6 +36,17 @@ func writeWorkspaceErr(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 func subjectOf(r *http.Request) string { return strings.TrimSpace(principalFrom(r).Subject) }
+
+// 历史会话包含查询结果快照。缩小授权后，不能再用旧会话 ID 读到整款游戏的数据。
+func workspaceOwner(r *http.Request, game int64) string {
+	owner := subjectOf(r)
+	scope := auth.ScopeFor(principalFrom(r).Scopes(), game)
+	if !scope.Restricted() {
+		return owner
+	}
+	raw, _ := json.Marshal(scope)
+	return fmt.Sprintf("%s:scope:%x", owner, sha256.Sum256(raw))
+}
 
 func (s StatusProvider) workspaceMode(r *http.Request) string {
 	if subjectOf(r) == "" || s.Workspace == nil {
@@ -106,7 +119,7 @@ func registerR3Routes(mux *http.ServeMux, status StatusProvider, requireQuery fu
 			writeErr(w, r, err)
 			return
 		}
-		if err := query.CheckGameAccess(principalFrom(r), f.GameID); err != nil {
+		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
@@ -155,7 +168,7 @@ func registerR3Routes(mux *http.ServeMux, status StatusProvider, requireQuery fu
 		if !ok {
 			return
 		}
-		cards, err := status.Workspace.ListPinned(r.Context(), subjectOf(r), gameID)
+		cards, err := status.Workspace.ListPinned(r.Context(), workspaceOwner(r, gameID), gameID)
 		if err != nil {
 			writeWorkspaceErr(w, r, err)
 			return
@@ -201,13 +214,15 @@ func registerR3Routes(mux *http.ServeMux, status StatusProvider, requireQuery fu
 			if _, _, err := sqlguard.ValidateAndRewrite(in.Payload.SQL, sqlguard.Scope{
 				GameID:         in.GameID,
 				AllowedGameIDs: principalFrom(r).AllowedGameIDs,
+				DataScope:      auth.ScopeFor(principalFrom(r).Scopes(), in.GameID),
+				Bindings:       status.MetaCache.Bindings(in.GameID),
 			}, 500); err != nil {
 				writeWorkspaceErr(w, r, err)
 				return
 			}
 		}
 		card, err := status.Workspace.CreatePinned(r.Context(), workspace.PinnedCard{
-			OwnerSubject: subjectOf(r),
+			OwnerSubject: workspaceOwner(r, in.GameID),
 			GameID:       in.GameID,
 			Title:        in.Title,
 			Description:  in.Description,
@@ -232,7 +247,7 @@ func registerR3Routes(mux *http.ServeMux, status StatusProvider, requireQuery fu
 		if !ok {
 			return
 		}
-		if err := status.Workspace.DeletePinned(r.Context(), subjectOf(r), gameID, id); err != nil {
+		if err := status.Workspace.DeletePinned(r.Context(), workspaceOwner(r, gameID), gameID, id); err != nil {
 			writeWorkspaceErr(w, r, err)
 			return
 		}
@@ -254,7 +269,7 @@ func registerR3Routes(mux *http.ServeMux, status StatusProvider, requireQuery fu
 			writeErr(w, r, err)
 			return
 		}
-		card, err := status.Workspace.GetPinned(r.Context(), subjectOf(r), ctxIn.GameID, id)
+		card, err := status.Workspace.GetPinned(r.Context(), workspaceOwner(r, ctxIn.GameID), ctxIn.GameID, id)
 		if err != nil {
 			writeWorkspaceErr(w, r, err)
 			return
@@ -302,7 +317,7 @@ func registerR3Routes(mux *http.ServeMux, status StatusProvider, requireQuery fu
 		if !ok {
 			return
 		}
-		items, err := status.Workspace.ListSessions(r.Context(), subjectOf(r), gameID)
+		items, err := status.Workspace.ListSessions(r.Context(), workspaceOwner(r, gameID), gameID)
 		if err != nil {
 			writeWorkspaceErr(w, r, err)
 			return
@@ -320,7 +335,7 @@ func registerR3Routes(mux *http.ServeMux, status StatusProvider, requireQuery fu
 		if !ok {
 			return
 		}
-		sess, err := status.Workspace.GetSession(r.Context(), subjectOf(r), gameID, id)
+		sess, err := status.Workspace.GetSession(r.Context(), workspaceOwner(r, gameID), gameID, id)
 		if err != nil {
 			writeWorkspaceErr(w, r, err)
 			return
@@ -359,7 +374,7 @@ func registerR3Routes(mux *http.ServeMux, status StatusProvider, requireQuery fu
 		}
 		if err := status.Workspace.SaveSession(r.Context(), workspace.AISession{
 			ID:           id,
-			OwnerSubject: subjectOf(r),
+			OwnerSubject: workspaceOwner(r, in.GameID),
 			GameID:       in.GameID,
 			Title:        in.Title,
 			ContextJSON:  in.Context,
@@ -381,7 +396,7 @@ func registerR3Routes(mux *http.ServeMux, status StatusProvider, requireQuery fu
 		if !ok {
 			return
 		}
-		if err := status.Workspace.DeleteSession(r.Context(), subjectOf(r), gameID, id); err != nil {
+		if err := status.Workspace.DeleteSession(r.Context(), workspaceOwner(r, gameID), gameID, id); err != nil {
 			writeWorkspaceErr(w, r, err)
 			return
 		}

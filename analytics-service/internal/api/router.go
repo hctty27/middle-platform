@@ -132,7 +132,8 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: err.Error()})
 			return
 		}
-		if err := query.CheckGameAccess(principalFrom(r), req.Context.GameID); err != nil {
+		filter := req.Context.Filter()
+		if err := filter.Authorize(principalFrom(r), status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
@@ -193,21 +194,12 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 		if !requireQuery(w) {
 			return
 		}
-		var gameID int64
-		if raw := strings.TrimSpace(r.URL.Query().Get("game_id")); raw != "" {
-			id, err := strconv.ParseInt(raw, 10, 64)
-			if err != nil || id <= 0 {
-				writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: "game_id 必须为正整数"})
-				return
-			}
-			gameID = id
-		}
 		f, err := query.ParseFilter(r.URL.Query(), false)
 		if err != nil {
 			writeErr(w, r, err)
 			return
 		}
-		data, err := status.Query.GetFilterOptions(r.Context(), principalFrom(r), gameID, f.Env)
+		data, err := status.Query.GetFilterOptions(r.Context(), principalFrom(r), f)
 		if err != nil {
 			writeErr(w, r, err)
 			return
@@ -225,7 +217,7 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		if err := query.CheckGameAccess(principalFrom(r), f.GameID); err != nil {
+		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
@@ -252,7 +244,7 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		if err := query.CheckGameAccess(principalFrom(r), f.GameID); err != nil {
+		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
@@ -281,7 +273,7 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		if err := query.CheckGameAccess(principalFrom(r), f.GameID); err != nil {
+		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
@@ -314,7 +306,7 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		if err := query.CheckGameAccess(principalFrom(r), f.GameID); err != nil {
+		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
@@ -347,7 +339,7 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		if err := query.CheckGameAccess(principalFrom(r), f.GameID); err != nil {
+		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
@@ -390,7 +382,7 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		if err := query.CheckGameAccess(principalFrom(r), f.GameID); err != nil {
+		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
@@ -433,7 +425,7 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		if err := query.CheckGameAccess(principalFrom(r), f.GameID); err != nil {
+		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
@@ -476,7 +468,7 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		if err := query.CheckGameAccess(principalFrom(r), f.GameID); err != nil {
+		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
@@ -514,7 +506,7 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		if err := query.CheckGameAccess(principalFrom(r), f.GameID); err != nil {
+		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
@@ -552,7 +544,7 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		if err := query.CheckGameAccess(principalFrom(r), f.GameID); err != nil {
+		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
@@ -580,7 +572,7 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		if err := query.CheckGameAccess(principalFrom(r), f.GameID); err != nil {
+		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
@@ -613,7 +605,7 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		if err := query.CheckGameAccess(principalFrom(r), f.GameID); err != nil {
+		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
@@ -643,7 +635,7 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		if err := query.CheckGameAccess(principalFrom(r), f.GameID); err != nil {
+		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
@@ -671,7 +663,7 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		if err := query.CheckGameAccess(principalFrom(r), f.GameID); err != nil {
+		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
@@ -719,7 +711,7 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		if err := query.CheckGameAccess(principalFrom(r), f.GameID); err != nil {
+		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
@@ -762,7 +754,7 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		if err := query.CheckGameAccess(principalFrom(r), f.GameID); err != nil {
+		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
@@ -805,7 +797,7 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		if err := query.CheckGameAccess(principalFrom(r), f.GameID); err != nil {
+		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}

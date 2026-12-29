@@ -43,36 +43,55 @@ func readJSONBody(r *http.Request, maxBytes int64, dst any) error {
 
 func monitorListScope(r *http.Request) (monitor.GameScope, error) {
 	p := principalFrom(r)
-	raw := strings.TrimSpace(r.URL.Query().Get("game_id"))
-	if raw != "" {
+	q := r.URL.Query()
+	scope := monitor.GameScope{All: len(p.AllowedGameIDs) == 0, IDs: p.AllowedGameIDs}
+	if p.User != nil {
+		scope.All = p.User.AllGames
+		scope.DataScopes = p.Scopes()
+		if !scope.All && len(scope.IDs) == 0 {
+			return monitor.GameScope{}, query.ErrForbidden
+		}
+	}
+	if raw := strings.TrimSpace(q.Get("game_id")); raw != "" {
 		gameID, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil && p.User != nil {
+		if err != nil {
 			return monitor.GameScope{}, fmt.Errorf("%w: 无效的游戏 ID", query.ErrBadRequest)
 		}
 		if err := query.CheckGameAccess(p, gameID); err != nil {
 			return monitor.GameScope{}, err
 		}
 		if gameID > 0 {
-			return monitor.GameScope{IDs: []int64{gameID}}, nil
+			scope.All = false
+			scope.IDs = []int64{gameID}
 		}
 	}
-	// 不传 game_id 时仍在 SQL 分页前限定游戏；SSO 空授权不能解释成全部。
-	all := len(p.AllowedGameIDs) == 0
-	if p.User != nil {
-		all = p.User.AllGames
-		if !all && len(p.AllowedGameIDs) == 0 {
-			return monitor.GameScope{}, query.ErrForbidden
-		}
+	q.Del("game_id") // 兼容旧 HMAC 请求的 game_id=0
+	filter, err := query.ParseFilter(q, false)
+	if err != nil {
+		return monitor.GameScope{}, err
 	}
-	return monitor.GameScope{All: all, IDs: p.AllowedGameIDs}, nil
+	scope.Env = filter.Env
+	scope.RegionIDs = filter.RegionIDs
+	scope.ServerGroupIDs = filter.ServerGroupIDs
+	return scope, nil
 }
 
-func authorizedRuleGame(r *http.Request, store *monitor.Store, id uint64) (int64, error) {
-	gameID, err := store.RuleGameID(r.Context(), id)
-	if err != nil {
-		return 0, err
+func checkRuleAccess(p auth.Principal, rule monitor.MonitorRule) error {
+	if err := query.CheckGameAccess(p, rule.GameID); err != nil {
+		return err
 	}
-	return gameID, query.CheckGameAccess(principalFrom(r), gameID)
+	if !auth.ScopeFor(p.Scopes(), rule.GameID).Allows(rule.RegionID, rule.ServerGroupID) {
+		return query.ErrForbidden
+	}
+	return nil
+}
+
+func authorizedRuleBinding(r *http.Request, store *monitor.Store, id uint64) (monitor.MonitorRule, error) {
+	rule, err := store.RuleBinding(r.Context(), id)
+	if err != nil {
+		return monitor.MonitorRule{}, err
+	}
+	return rule, checkRuleAccess(principalFrom(r), rule)
 }
 
 func registerMCPMonitorRoutes(mux *http.ServeMux, status StatusProvider) {
@@ -95,9 +114,10 @@ func registerMCPMonitorRoutes(mux *http.ServeMux, status StatusProvider) {
 			guide = mcpserver.BuildSchemaGuideMarkdown(views)
 		}
 		writeOK(w, map[string]any{
-			"markdown":      guide,
-			"allowed_views": views,
-			"mcp_enabled":   status.MCP != nil && status.MCP.Enabled(),
+			"markdown":             guide,
+			"allowed_views":        views,
+			"mcp_enabled":          status.MCP != nil && status.MCP.Enabled(),
+			"semantic_sql_enabled": status.MCP.SemanticSQLEnabled(),
 		})
 	})
 
@@ -385,6 +405,13 @@ func registerMCPMonitorRoutes(mux *http.ServeMux, status StatusProvider) {
 		return 60
 	}
 
+	validateRule := func(rule *monitor.MonitorRule) error {
+		if err := rule.ValidateNode(status.MetaCache); err != nil {
+			return err
+		}
+		return monitor.ValidateRule(rule, minInterval(), allowedViews())
+	}
+
 	mux.HandleFunc("GET /api/analytics/v1/monitor/rules", func(w http.ResponseWriter, r *http.Request) {
 		if status.MonitorStore == nil {
 			writeMCPMonitorErr(w, r, monitor.ErrMonitorNotInitialized)
@@ -417,11 +444,11 @@ func registerMCPMonitorRoutes(mux *http.ServeMux, status StatusProvider) {
 			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: err.Error()})
 			return
 		}
-		if err := query.CheckGameAccess(principalFrom(r), rule.GameID); err != nil {
+		if err := checkRuleAccess(principalFrom(r), rule); err != nil {
 			writeErr(w, r, err)
 			return
 		}
-		if err := monitor.ValidateRule(&rule, minInterval(), allowedViews()); err != nil {
+		if err := validateRule(&rule); err != nil {
 			writeMCPMonitorErr(w, r, err)
 			return
 		}
@@ -443,12 +470,12 @@ func registerMCPMonitorRoutes(mux *http.ServeMux, status StatusProvider) {
 			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: err.Error()})
 			return
 		}
-		if err := query.CheckGameAccess(principalFrom(r), rule.GameID); err != nil {
+		if err := checkRuleAccess(principalFrom(r), rule); err != nil {
 			writeErr(w, r, err)
 			return
 		}
 		rule.CreatedBy = "admin:" + subjectOf(r)
-		if err := monitor.ValidateRule(&rule, minInterval(), allowedViews()); err != nil {
+		if err := validateRule(&rule); err != nil {
 			writeMCPMonitorErr(w, r, err)
 			return
 		}
@@ -475,21 +502,21 @@ func registerMCPMonitorRoutes(mux *http.ServeMux, status StatusProvider) {
 			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: err.Error()})
 			return
 		}
-		if err := query.CheckGameAccess(principalFrom(r), rule.GameID); err != nil {
+		if err := checkRuleAccess(principalFrom(r), rule); err != nil {
 			writeErr(w, r, err)
 			return
 		}
-		gameID, err := authorizedRuleGame(r, status.MonitorStore, id)
+		binding, err := authorizedRuleBinding(r, status.MonitorStore, id)
 		if err != nil {
 			writeMCPMonitorErr(w, r, err)
 			return
 		}
-		if gameID != rule.GameID {
-			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: "不能更改规则所属游戏"})
+		if binding.GameID != rule.GameID || binding.RegionID != rule.RegionID || binding.ServerGroupID != rule.ServerGroupID {
+			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: "不能更改规则所属游戏、大区或服组"})
 			return
 		}
 		rule.ID = id
-		if err := monitor.ValidateRule(&rule, minInterval(), allowedViews()); err != nil {
+		if err := validateRule(&rule); err != nil {
 			writeMCPMonitorErr(w, r, err)
 			return
 		}
@@ -511,12 +538,12 @@ func registerMCPMonitorRoutes(mux *http.ServeMux, status StatusProvider) {
 			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: "无效的规则 ID"})
 			return
 		}
-		gameID, err := authorizedRuleGame(r, status.MonitorStore, id)
+		binding, err := authorizedRuleBinding(r, status.MonitorStore, id)
 		if err != nil {
 			writeMCPMonitorErr(w, r, err)
 			return
 		}
-		if err := status.MonitorStore.DeleteRuleInGame(r.Context(), id, gameID); err != nil {
+		if err := status.MonitorStore.DeleteRuleInScope(r.Context(), binding); err != nil {
 			writeMCPMonitorErr(w, r, err)
 			return
 		}
@@ -533,13 +560,13 @@ func registerMCPMonitorRoutes(mux *http.ServeMux, status StatusProvider) {
 			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: "无效的规则 ID"})
 			return
 		}
-		gameID, err := authorizedRuleGame(r, status.MonitorStore, id)
+		binding, err := authorizedRuleBinding(r, status.MonitorStore, id)
 		if err != nil {
 			writeMCPMonitorErr(w, r, err)
 			return
 		}
 		force := strings.EqualFold(r.URL.Query().Get("notify"), "true") || r.URL.Query().Get("notify") == "1"
-		ev, err := status.Monitor.RunRuleOnce(r.Context(), id, gameID, force)
+		ev, err := status.Monitor.RunRuleOnce(r.Context(), binding, force)
 		if err != nil {
 			writeMCPMonitorErr(w, r, err)
 			return
@@ -558,9 +585,9 @@ func registerMCPMonitorRoutes(mux *http.ServeMux, status StatusProvider) {
 			return
 		}
 		ruleID, _ := strconv.ParseUint(strings.TrimSpace(r.URL.Query().Get("rule_id")), 10, 64)
-		if ruleID > 0 && !scope.All {
-			// 规则删除后历史仍可读；始终按事件自身的游戏范围过滤。
-			if _, err := authorizedRuleGame(r, status.MonitorStore, ruleID); err != nil && !errors.Is(err, monitor.ErrNotFound) {
+		if ruleID > 0 && (!scope.All || len(scope.DataScopes) > 0) {
+			// 规则删除后历史仍可读；始终按事件自身的三级范围快照过滤。
+			if _, err := authorizedRuleBinding(r, status.MonitorStore, ruleID); err != nil && !errors.Is(err, monitor.ErrNotFound) {
 				writeMCPMonitorErr(w, r, err)
 				return
 			}

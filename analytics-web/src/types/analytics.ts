@@ -24,20 +24,44 @@ export interface EnvOption {
   label: string
 }
 
-export interface ChannelAppOption {
-  id: number
-  code: string
-  name: string
+export interface RegionOption extends GameOption {
+  game_id: number
+  env_type: string
 }
 
-export interface ServerOption {
+export interface ServerGroupOption extends GameOption {
+  game_id: number
+  region_id: number
+}
+
+export interface ChannelAppOption extends GameOption {
+  prod_server_group_id: number
+  test_server_group_id: number
+}
+
+export interface ServerIdentity {
+  server_key: string
+  env: 'prod' | 'test'
+  region_id: number
+  server_group_id: number
   server_id: string
   server_name: string
-  open_time: string
+}
+
+export interface ServerOption extends ServerIdentity {
+  open_time?: string
+}
+
+export interface ScopeOptions {
+  games: GameOption[]
+  regions: RegionOption[]
+  serverGroups: ServerGroupOption[]
 }
 
 export interface FilterOptionsPayload {
   games: GameOption[]
+  regions: RegionOption[]
+  server_groups: ServerGroupOption[]
   envs: EnvOption[]
   channel_apps: ChannelAppOption[]
   servers: ServerOption[]
@@ -45,14 +69,18 @@ export interface FilterOptionsPayload {
 
 export interface CommonFilter {
   game_id: number
-  env?: string
+  env: 'prod' | 'all' | 'test'
+  region_ids?: number[]
+  server_group_ids?: number[]
   channel_app_ids?: number[]
   server_ids?: string[]
 }
 
 export interface GlobalContextState {
   gameId: number | null
-  env: string
+  env: 'prod' | 'all'
+  regionIds: number[]
+  serverGroupIds: number[]
   channelAppIds: number[]
   serverIds: string[]
   dateRange: [string, string]
@@ -300,9 +328,7 @@ export interface RealtimeOverviewPayload {
     paid_orders: number | null
     paying_users: number | null
   }
-  top_servers: Array<{
-    server_id: string
-    server_name: string
+  top_servers: Array<ServerIdentity & {
     ccu: number
     pcu: number
     revenue_cent: number

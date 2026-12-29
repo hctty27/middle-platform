@@ -107,7 +107,7 @@ func getRawTableSpec(table string) rawTableSpec {
 			dateCol:    "",
 			hasChannel: false,
 			orderBy:    "open_time DESC",
-			primaryKey: "(env, server_id)",
+			primaryKey: "(env, region_id, server_group_id, server_id)",
 			desc:       "开服记录与区服名称映射",
 		}
 	}
@@ -127,8 +127,11 @@ func (s *Service) buildRawSQL(f Filter, spec rawTableSpec, startDate, endDate st
 	srvCol := "original_server_id"
 	if spec.table == RawTableServerOpen {
 		srvCol = "server_id"
+		where = append(where, f.ScopeClause(""))
+	} else {
+		where = append(where, f.ScopeClause(srvCol))
 	}
-	where, args = appendStringSliceFilter(where, args, srvCol, "srv", f.ServerIDs)
+	where, args = f.appendServerFilter(where, args, srvCol)
 
 	sqlText := fmt.Sprintf(
 		"SELECT %s FROM %s.%s WHERE %s ORDER BY %s LIMIT %d",
@@ -267,7 +270,7 @@ type BundleExportStat struct {
 func buildDataGuideMarkdown(f Filter, gameName, startDate, endDate string, generatedAt time.Time, overview OverviewRow, d1Cell, d7Cell *RetentionCell, stats []BundleExportStat) string {
 	var b strings.Builder
 	envLabel := f.Env
-	if envLabel == "" {
+	if envLabel == "" || envLabel == "all" {
 		envLabel = "全部环境"
 	}
 	if gameName == "" {
@@ -287,6 +290,12 @@ func buildDataGuideMarkdown(f Filter, gameName, startDate, endDate string, gener
 	b.WriteString(fmt.Sprintf("- **日期范围**：`%s` 至 `%s`（时区：`Asia/Shanghai`）\n", startDate, endDate))
 	if len(f.ChannelAppIDs) > 0 {
 		b.WriteString(fmt.Sprintf("- **渠道包筛选**：`%v`\n", f.ChannelAppIDs))
+	}
+	if len(f.RegionIDs) > 0 {
+		b.WriteString(fmt.Sprintf("- **大区筛选**：`%v`\n", f.RegionIDs))
+	}
+	if len(f.ServerGroupIDs) > 0 {
+		b.WriteString(fmt.Sprintf("- **区服组筛选**：`%v`\n", f.ServerGroupIDs))
 	}
 	if len(f.ServerIDs) > 0 {
 		b.WriteString(fmt.Sprintf("- **区服筛选**：`%s`\n", strings.Join(f.ServerIDs, ", ")))

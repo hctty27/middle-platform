@@ -119,11 +119,12 @@ func buildRoleProfileCTE(db string, f Filter, startDate, endDate, scope string) 
 		timeCol = "toDate(r_last_active_at)"
 	}
 	having := []string{
+		f.ScopeClause("r_orig_srv"),
 		timeCol + " >= toDate(@start_date)",
 		timeCol + " <= toDate(@end_date)",
 	}
 	having, args = appendInt64SliceFilter(having, args, "r_ch_id", "ch", f.ChannelAppIDs)
-	having, args = appendStringSliceFilter(having, args, "r_orig_srv", "srv", f.ServerIDs)
+	having, args = f.appendServerFilter(having, args, "r_orig_srv")
 
 	cte := fmt.Sprintf(`roles AS (
     SELECT
@@ -202,13 +203,14 @@ func (s *Service) GetOnlineDuration(ctx context.Context, f Filter, startDate, en
 		}
 		where := []string{
 			"game_id = @game_id",
+			f.ScopeClause("original_server_id"),
 			"stat_date >= toDate(@start_date)",
 			"stat_date <= toDate(@end_date)",
 			"open_id != ''",
 		}
 		where, args = appendEnvFilter(where, args, "env", f.Env)
 		where, args = appendInt64SliceFilter(where, args, "channel_app_id", "ch", f.ChannelAppIDs)
-		where, args = appendStringSliceFilter(where, args, "original_server_id", "srv", f.ServerIDs)
+		where, args = f.appendServerFilter(where, args, "original_server_id")
 
 		cte := fmt.Sprintf(`user_day AS (
     SELECT
@@ -225,12 +227,12 @@ func (s *Service) GetOnlineDuration(ctx context.Context, f Filter, startDate, en
 	}
 
 	var (
-		summary    OnlineDurationSummary
-		bucketMap  = map[string]struct{ count, sec, logins uint64 }{}
-		dailyMap   = map[string]OnlineDurationDailyRow{}
-		wg         sync.WaitGroup
-		errMu      sync.Mutex
-		firstErr   error
+		summary   OnlineDurationSummary
+		bucketMap = map[string]struct{ count, sec, logins uint64 }{}
+		dailyMap  = map[string]OnlineDurationDailyRow{}
+		wg        sync.WaitGroup
+		errMu     sync.Mutex
+		firstErr  error
 	)
 	recordErr := func(err error) {
 		if err == nil {
@@ -986,6 +988,7 @@ func (s *Service) GetProfessionStats(ctx context.Context, f Filter, startDate, e
 
 		ordWhere := []string{
 			"game_id = @game_id",
+			f.ScopeClause("original_server_id"),
 			"payment_status = 1",
 			"paid_at IS NOT NULL",
 			"role_id != ''",
@@ -1039,7 +1042,7 @@ GROUP BY p_id`, roleCTE, s.ch.Database(), strings.Join(ordWhere, " AND "))
 	go func() {
 		defer wg.Done()
 		args := []any{clickhouse.Named("game_id", f.GameID)}
-		where := []string{"game_id = @game_id", "profession_id != ''"}
+		where := []string{"game_id = @game_id", f.ScopeClause("original_server_id"), "profession_id != ''"}
 		where, args = appendEnvFilter(where, args, "env", f.Env)
 
 		sqlText := fmt.Sprintf(`SELECT

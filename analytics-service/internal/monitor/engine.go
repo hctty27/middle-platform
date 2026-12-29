@@ -133,9 +133,9 @@ func isDigestDue(r MonitorRule, now time.Time) bool {
 	return nowSH.Format("15:04") >= st
 }
 
-// RunRuleOnce 只加载已授权游戏下的规则，防止鉴权与执行之间读到其他游戏的 SQL。
-func (e *Engine) RunRuleOnce(ctx context.Context, ruleID uint64, gameID int64, forceNotify bool) (MonitorEvent, error) {
-	r, err := e.store.getRuleInGame(ctx, ruleID, gameID)
+// RunRuleOnce 只按已授权的完整归属回读，防止鉴权与执行之间读到其他范围的 SQL。
+func (e *Engine) RunRuleOnce(ctx context.Context, binding MonitorRule, forceNotify bool) (MonitorEvent, error) {
+	r, err := e.store.getBoundRule(ctx, binding)
 	if err != nil {
 		return MonitorEvent{}, err
 	}
@@ -165,13 +165,13 @@ func (e *Engine) TestChannel(ctx context.Context, channelID uint64) error {
 
 // DecideTransition 暴露纯状态机判定逻辑（方便单元测试覆盖）。
 type Transition struct {
-	NewState        string
-	NewConsecutive  int
-	EventType       string // "" / firing / recovered / digest
-	ShouldNotify    bool
-	SkippedReason   string // "" / skipped_muted / skipped_cooldown
-	UpdateFiredAt   bool
-	UpdateNotified  bool
+	NewState       string
+	NewConsecutive int
+	EventType      string // "" / firing / recovered / digest
+	ShouldNotify   bool
+	SkippedReason  string // "" / skipped_muted / skipped_cooldown
+	UpdateFiredAt  bool
+	UpdateNotified bool
 }
 
 func DecideTransition(r MonitorRule, triggered bool, now time.Time, forceNotify bool) Transition {
@@ -249,20 +249,19 @@ func DecideTransition(r MonitorRule, triggered bool, now time.Time, forceNotify 
 }
 
 func (e *Engine) processRule(ctx context.Context, r MonitorRule, now time.Time, forceNotify bool) (MonitorEvent, error) {
+	ev := MonitorEvent{
+		RuleID: r.ID, RuleName: r.Name, GameID: r.GameID,
+		RegionID: r.RegionID, ServerGroupID: r.ServerGroupID, Env: r.Env,
+		NotifyStatus: NotifyNone,
+	}
 	out, err := e.evaluator.Evaluate(ctx, r, now)
 	r.LastEvalAt = &now
 	if err != nil {
 		r.LastError = truncate(err.Error(), 500)
 		_ = e.store.UpdateRuleRuntimeState(ctx, r)
-		ev := MonitorEvent{
-			RuleID:       r.ID,
-			RuleName:     r.Name,
-			GameID:       r.GameID,
-			EventType:    EventEvalError,
-			Severity:     SeverityWarning,
-			Summary:      "规则评估失败: " + err.Error(),
-			NotifyStatus: NotifyNone,
-		}
+		ev.EventType = EventEvalError
+		ev.Severity = SeverityWarning
+		ev.Summary = "规则评估失败: " + err.Error()
 		_ = e.store.InsertEvent(ctx, ev)
 		return ev, err
 	}
@@ -284,18 +283,12 @@ func (e *Engine) processRule(ctx context.Context, r MonitorRule, now time.Time, 
 	if eventType == "" && forceNotify {
 		eventType = EventTest
 	}
-	ev := MonitorEvent{
-		RuleID:       r.ID,
-		RuleName:     r.Name,
-		GameID:       r.GameID,
-		EventType:    eventType,
-		Severity:     r.Severity,
-		MetricValue:  &val,
-		Threshold:    &r.Threshold,
-		Summary:      out.Summary,
-		Details:      out.Details,
-		NotifyStatus: NotifyNone,
-	}
+	ev.EventType = eventType
+	ev.Severity = r.Severity
+	ev.MetricValue = &val
+	ev.Threshold = &r.Threshold
+	ev.Summary = out.Summary
+	ev.Details = out.Details
 
 	shouldSend := tr.ShouldNotify || (forceNotify && tr.EventType == "")
 	if shouldSend {
@@ -367,8 +360,16 @@ func (e *Engine) buildCard(r MonitorRule, ev MonitorEvent, out EvalOutput, now t
 	envLabel := r.Env
 	if envLabel == "" {
 		envLabel = "全部环境"
+	} else if envLabel == "all" {
+		envLabel = "prod + test"
 	}
 	scopeParts := []string{envLabel}
+	if r.RegionID > 0 {
+		scopeParts = append(scopeParts, fmt.Sprintf("大区#%d", r.RegionID))
+	}
+	if r.ServerGroupID > 0 {
+		scopeParts = append(scopeParts, fmt.Sprintf("服组#%d", r.ServerGroupID))
+	}
 	if len(r.ServerIDs) > 0 {
 		scopeParts = append(scopeParts, fmt.Sprintf("%d个区服", len(r.ServerIDs)))
 	}

@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/go-sql-driver/mysql"
+	"hitall.com/middle-platform/analytics-service/internal/auth"
 	"hitall.com/middle-platform/analytics-service/internal/notify"
 )
 
@@ -221,7 +223,7 @@ func scanRule(scanner interface{ Scan(...any) error }) (MonitorRule, error) {
 	var mutedAt, lastEvalAt, lastFiredAt, lastNotifiedAt sql.NullTime
 	var lastValue sql.NullFloat64
 	err := scanner.Scan(
-		&r.ID, &r.Name, &r.Description, &r.GameID, &r.Env,
+		&r.ID, &r.Name, &r.Description, &r.GameID, &r.RegionID, &r.ServerGroupID, &r.Env,
 		&chAppJSON, &srvJSON, &r.RuleType, &r.TemplateCode, &cfgJSON, &r.CustomSQL,
 		&r.Comparator, &r.Threshold, &r.Severity, &r.IntervalSeconds,
 		&r.ConsecutiveHits, &r.CooldownMinutes, &notifyRecover, &notifyJSON,
@@ -274,7 +276,7 @@ func scanRule(scanner interface{ Scan(...any) error }) (MonitorRule, error) {
 }
 
 const ruleSelectCols = `
-	id, name, description, game_id, env,
+	id, name, description, game_id, region_id, server_group_id, env,
 	channel_app_ids_json, server_ids_json, rule_type, template_code, config_json, custom_sql,
 	comparator, threshold, severity, interval_seconds,
 	consecutive_hits, cooldown_minutes, notify_on_recover, notify_channel_ids_json,
@@ -284,8 +286,12 @@ const ruleSelectCols = `
 
 // GameScope 在 LIMIT 之前限制规则和事件范围。零值不授权任何游戏。
 type GameScope struct {
-	All bool
-	IDs []int64
+	Env            string
+	All            bool
+	IDs            []int64
+	DataScopes     []auth.DataScope
+	RegionIDs      []int64
+	ServerGroupIDs []int64
 }
 
 func gameFilter(gameID int64) GameScope {
@@ -295,21 +301,58 @@ func gameFilter(gameID int64) GameScope {
 	return GameScope{All: true}
 }
 
+func (scope GameScope) allows(gameID, regionID, groupID int64) bool {
+	return (scope.All || slices.Contains(scope.IDs, gameID)) &&
+		auth.ScopeFor(scope.DataScopes, gameID).Allows(regionID, groupID) &&
+		(len(scope.RegionIDs) == 0 || slices.Contains(scope.RegionIDs, regionID)) &&
+		(len(scope.ServerGroupIDs) == 0 || slices.Contains(scope.ServerGroupIDs, groupID))
+}
+
 func (scope GameScope) conditions() ([]string, []any) {
-	if scope.All {
-		return nil, nil
+	var conds []string
+	var args []any
+	match := func(column string, ids []int64) string {
+		for _, id := range ids {
+			args = append(args, id)
+		}
+		if len(ids) == 1 {
+			return column + " = ?"
+		}
+		return column + " IN (?" + strings.Repeat(",?", len(ids)-1) + ")"
 	}
-	if len(scope.IDs) == 0 {
-		return []string{"1 = 0"}, nil
+	if !scope.All {
+		if len(scope.IDs) == 0 {
+			return []string{"1 = 0"}, nil
+		}
+		conds = append(conds, match("game_id", scope.IDs))
 	}
-	if len(scope.IDs) == 1 {
-		return []string{"game_id = ?"}, []any{scope.IDs[0]}
+	// 每条授权仅约束对应游戏，内部大区和服组取并集；前端筛选只能再缩小范围。
+	for _, data := range scope.DataScopes {
+		if !data.Restricted() || (!scope.All && !slices.Contains(scope.IDs, data.GameID)) {
+			continue
+		}
+		alternatives := []string{"game_id <> ?"}
+		args = append(args, data.GameID)
+		if len(data.RegionIDs) > 0 {
+			alternatives = append(alternatives, match("region_id", data.RegionIDs))
+		}
+		if len(data.ServerGroupIDs) > 0 {
+			alternatives = append(alternatives, "(region_id > 0 AND "+match("server_group_id", data.ServerGroupIDs)+")")
+		}
+		conds = append(conds, "("+strings.Join(alternatives, " OR ")+")")
 	}
-	args := make([]any, len(scope.IDs))
-	for i, id := range scope.IDs {
-		args[i] = id
+	if len(scope.RegionIDs) > 0 {
+		conds = append(conds, match("region_id", scope.RegionIDs))
 	}
-	return []string{"game_id IN (?" + strings.Repeat(",?", len(args)-1) + ")"}, args
+	if len(scope.ServerGroupIDs) > 0 {
+		conds = append(conds, match("server_group_id", scope.ServerGroupIDs))
+	}
+	// 混合环境和未留存环境的历史记录只在包含测试服时展示。
+	if scope.Env == "prod" || scope.Env == "test" {
+		conds = append(conds, "env = ?")
+		args = append(args, scope.Env)
+	}
+	return conds, args
 }
 
 func (s *Store) ListRules(ctx context.Context, gameID int64, onlyEnabled bool) ([]MonitorRule, error) {
@@ -342,7 +385,9 @@ func (s *Store) ListRulesInScope(ctx context.Context, scope GameScope, onlyEnabl
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, r)
+		if scope.allows(r.GameID, r.RegionID, r.ServerGroupID) {
+			out = append(out, r)
+		}
 	}
 	return out, rows.Err()
 }
@@ -370,6 +415,9 @@ func (s *Store) CreateRule(ctx context.Context, r MonitorRule) (MonitorRule, err
 	if s == nil || s.db == nil {
 		return MonitorRule{}, ErrMonitorNotInitialized
 	}
+	if err := r.validateBinding(); err != nil {
+		return MonitorRule{}, err
+	}
 	chAppJSON, _ := json.Marshal(r.ChannelAppIDs)
 	srvJSON, _ := json.Marshal(r.ServerIDs)
 	cfgJSON, _ := json.Marshal(r.Config)
@@ -388,13 +436,13 @@ func (s *Store) CreateRule(ctx context.Context, r MonitorRule) (MonitorRule, err
 	}
 	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO analytics_monitor_rule (
-			name, description, game_id, env,
+			name, description, game_id, region_id, server_group_id, env,
 			channel_app_ids_json, server_ids_json, rule_type, template_code, config_json, custom_sql,
 			comparator, threshold, severity, interval_seconds,
 			consecutive_hits, cooldown_minutes, notify_on_recover, notify_channel_ids_json,
 			enabled, muted_until, created_by
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		r.Name, r.Description, r.GameID, r.Env,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.Name, r.Description, r.GameID, r.RegionID, r.ServerGroupID, r.Env,
 		string(chAppJSON), string(srvJSON), r.RuleType, r.TemplateCode, string(cfgJSON), r.CustomSQL,
 		r.Comparator, r.Threshold, r.Severity, r.IntervalSeconds,
 		r.ConsecutiveHits, r.CooldownMinutes, notifyRecover, string(notifyJSON),
@@ -407,22 +455,29 @@ func (s *Store) CreateRule(ctx context.Context, r MonitorRule) (MonitorRule, err
 	if err != nil {
 		return MonitorRule{}, err
 	}
-	return s.getRuleInGame(ctx, uint64(id), r.GameID)
+	r.ID = uint64(id)
+	return s.getBoundRule(ctx, r)
 }
 
-func (s *Store) getRuleInGame(ctx context.Context, id uint64, gameID int64) (MonitorRule, error) {
+const ruleBindingWhere = " WHERE id = ? AND game_id = ? AND region_id = ? AND server_group_id = ?"
+
+func (s *Store) getBoundRule(ctx context.Context, binding MonitorRule) (MonitorRule, error) {
 	if s == nil || s.db == nil {
 		return MonitorRule{}, ErrMonitorNotInitialized
 	}
 	r, err := scanRule(s.db.QueryRowContext(ctx,
-		"SELECT "+ruleSelectCols+" FROM analytics_monitor_rule WHERE id = ? AND game_id = ?", id, gameID))
+		"SELECT "+ruleSelectCols+" FROM analytics_monitor_rule"+ruleBindingWhere,
+		binding.ID, binding.GameID, binding.RegionID, binding.ServerGroupID))
 	return r, mapDBError(err)
 }
 
-// UpdateRule 禁止改绑游戏，包括 MCP 在内的所有写入者都必须匹配原归属。
+// UpdateRule 禁止改绑游戏、大区或服组，包括 MCP 在内的所有写入者都必须匹配原归属。
 func (s *Store) UpdateRule(ctx context.Context, r MonitorRule) (MonitorRule, error) {
 	if s == nil || s.db == nil {
 		return MonitorRule{}, ErrMonitorNotInitialized
+	}
+	if err := r.validateBinding(); err != nil {
+		return MonitorRule{}, err
 	}
 	chAppJSON, _ := json.Marshal(r.ChannelAppIDs)
 	srvJSON, _ := json.Marshal(r.ServerIDs)
@@ -446,19 +501,18 @@ func (s *Store) UpdateRule(ctx context.Context, r MonitorRule) (MonitorRule, err
 			channel_app_ids_json = ?, server_ids_json = ?, rule_type = ?, template_code = ?, config_json = ?, custom_sql = ?,
 			comparator = ?, threshold = ?, severity = ?, interval_seconds = ?,
 			consecutive_hits = ?, cooldown_minutes = ?, notify_on_recover = ?, notify_channel_ids_json = ?,
-			enabled = ?, muted_until = ?
-		WHERE id = ? AND game_id = ?`,
+			enabled = ?, muted_until = ?`+ruleBindingWhere,
 		r.Name, r.Description, r.Env,
 		string(chAppJSON), string(srvJSON), r.RuleType, r.TemplateCode, string(cfgJSON), r.CustomSQL,
 		r.Comparator, r.Threshold, r.Severity, r.IntervalSeconds,
 		r.ConsecutiveHits, r.CooldownMinutes, notifyRecover, string(notifyJSON),
-		enabled, muted, r.ID, r.GameID,
+		enabled, muted, r.ID, r.GameID, r.RegionID, r.ServerGroupID,
 	)
 	if err != nil {
 		return MonitorRule{}, mapDBError(err)
 	}
 	// 无变化的 UPDATE 也可能返回 0 行；按同一范围回读，不能退回仅按 ID 查找。
-	return s.getRuleInGame(ctx, r.ID, r.GameID)
+	return s.getBoundRule(ctx, r)
 }
 
 func (s *Store) UpdateRuleRuntimeState(ctx context.Context, r MonitorRule) error {
@@ -481,36 +535,30 @@ func (s *Store) UpdateRuleRuntimeState(ctx context.Context, r MonitorRule) error
 	_, err := s.db.ExecContext(ctx, `
 		UPDATE analytics_monitor_rule SET
 			state = ?, consecutive_count = ?, last_eval_at = ?, last_metric_value = ?,
-			last_summary = ?, last_error = ?, last_fired_at = ?, last_notified_at = ?
-		WHERE id = ? AND game_id = ?`,
+			last_summary = ?, last_error = ?, last_fired_at = ?, last_notified_at = ?`+ruleBindingWhere,
 		r.State, r.ConsecutiveCount, lastEval, lastVal,
-		truncate(r.LastSummary, 500), truncate(r.LastError, 500), lastFired, lastNotified, r.ID, r.GameID,
+		truncate(r.LastSummary, 500), truncate(r.LastError, 500), lastFired, lastNotified, r.ID, r.GameID, r.RegionID, r.ServerGroupID,
 	)
 	return mapDBError(err)
 }
 
-func (s *Store) RuleGameID(ctx context.Context, id uint64) (int64, error) {
+// RuleBinding 仅加载鉴权需要的归属字段，不读取未授权规则的 SQL 和运行结果。
+func (s *Store) RuleBinding(ctx context.Context, id uint64) (MonitorRule, error) {
 	if s == nil || s.db == nil {
-		return 0, ErrMonitorNotInitialized
+		return MonitorRule{}, ErrMonitorNotInitialized
 	}
-	var gameID int64
-	err := s.db.QueryRowContext(ctx, `SELECT game_id FROM analytics_monitor_rule WHERE id = ?`, id).Scan(&gameID)
-	return gameID, mapDBError(err)
+	r := MonitorRule{ID: id}
+	err := s.db.QueryRowContext(ctx, `SELECT game_id, region_id, server_group_id FROM analytics_monitor_rule WHERE id = ?`, id).
+		Scan(&r.GameID, &r.RegionID, &r.ServerGroupID)
+	return r, mapDBError(err)
 }
 
-func (s *Store) DeleteRule(ctx context.Context, id uint64) error {
-	gameID, err := s.RuleGameID(ctx, id)
-	if err != nil {
-		return err
-	}
-	return s.DeleteRuleInGame(ctx, id, gameID)
-}
-
-func (s *Store) DeleteRuleInGame(ctx context.Context, id uint64, gameID int64) error {
+func (s *Store) DeleteRuleInScope(ctx context.Context, r MonitorRule) error {
 	if s == nil || s.db == nil {
 		return ErrMonitorNotInitialized
 	}
-	res, err := s.db.ExecContext(ctx, `DELETE FROM analytics_monitor_rule WHERE id = ? AND game_id = ?`, id, gameID)
+	res, err := s.db.ExecContext(ctx, `DELETE FROM analytics_monitor_rule`+ruleBindingWhere,
+		r.ID, r.GameID, r.RegionID, r.ServerGroupID)
 	if err != nil {
 		return mapDBError(err)
 	}
@@ -539,10 +587,10 @@ func (s *Store) InsertEvent(ctx context.Context, ev MonitorEvent) error {
 	}
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO analytics_monitor_event (
-			rule_id, rule_name, game_id, event_type, severity,
+			rule_id, rule_name, game_id, region_id, server_group_id, env, event_type, severity,
 			metric_value, threshold, summary, detail_json, notify_status, notify_error
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		ev.RuleID, truncate(ev.RuleName, 160), ev.GameID, ev.EventType, ev.Severity,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		ev.RuleID, truncate(ev.RuleName, 160), ev.GameID, ev.RegionID, ev.ServerGroupID, ev.Env, ev.EventType, ev.Severity,
 		mv, th, ev.Summary, detailsJSON, ev.NotifyStatus, truncate(ev.NotifyError, 500),
 	)
 	return mapDBError(err)
@@ -564,7 +612,7 @@ func (s *Store) ListEventsInScope(ctx context.Context, scope GameScope, ruleID u
 		conds = append(conds, "rule_id = ?")
 		args = append(args, ruleID)
 	}
-	q := `SELECT id, rule_id, rule_name, game_id, event_type, severity,
+	q := `SELECT id, rule_id, rule_name, game_id, region_id, server_group_id, env, event_type, severity,
 		metric_value, threshold, summary, detail_json, notify_status, notify_error, created_at
 		FROM analytics_monitor_event`
 	if len(conds) > 0 {
@@ -584,10 +632,13 @@ func (s *Store) ListEventsInScope(ctx context.Context, scope GameScope, ruleID u
 		var mv, th sql.NullFloat64
 		var detailStr string
 		if err := rows.Scan(
-			&ev.ID, &ev.RuleID, &ev.RuleName, &ev.GameID, &ev.EventType, &ev.Severity,
+			&ev.ID, &ev.RuleID, &ev.RuleName, &ev.GameID, &ev.RegionID, &ev.ServerGroupID, &ev.Env, &ev.EventType, &ev.Severity,
 			&mv, &th, &ev.Summary, &detailStr, &ev.NotifyStatus, &ev.NotifyError, &ev.CreatedAt,
 		); err != nil {
 			return nil, err
+		}
+		if !scope.allows(ev.GameID, ev.RegionID, ev.ServerGroupID) {
+			continue
 		}
 		// 旧事件可能存有 HTTP 客户端错误中的完整 Webhook，MCP 也会读取这里。
 		if strings.Contains(ev.NotifyError, "://") {

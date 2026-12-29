@@ -131,20 +131,22 @@ func buildCohortCTE(db string, f Filter, startDate, endDate, cohortType string) 
 
 		aWhere := []string{
 			"a.game_id = @game_id",
+			f.ScopeClause("a.original_server_id"),
 			"a.stat_date >= toDate(@start_date)",
 			"a.stat_date <= toDate(@end_date)",
 			"fs.first_srv != ''",
-			"a.original_server_id != fs.first_srv",
+			f.changedServer("a.original_server_id", "a.env", "a.channel_app_id"),
 		}
 		aWhere, args = appendEnvFilter(aWhere, args, "a.env", f.Env)
 		aWhere, args = appendInt64SliceFilter(aWhere, args, "a.channel_app_id", "ch", f.ChannelAppIDs)
-		aWhere, args = appendStringSliceFilter(aWhere, args, "a.original_server_id", "srv", f.ServerIDs)
+		aWhere, args = f.appendServerFilter(aWhere, args, "a.original_server_id")
 
 		cte := fmt.Sprintf(`first_seen AS (
-    SELECT env, open_id, argMinMerge(first_server_id) AS first_srv
+    SELECT env, open_id, argMinMerge(first_channel_app_id) AS first_ch, argMinMerge(first_server_id) AS first_srv
     FROM %s.dim_user_first_seen
     WHERE %s
     GROUP BY env, open_id
+    HAVING %s
 ),
 cohort AS (
     SELECT DISTINCT a.env AS env, a.open_id AS open_id, a.stat_date AS cohort_date
@@ -153,18 +155,19 @@ cohort AS (
     WHERE %s
     GROUP BY a.env, a.open_id, a.stat_date, a.original_server_id, fs.first_srv
     HAVING max(a.has_create) = 1
-)`, db, strings.Join(fsWhere, " AND "), db, strings.Join(aWhere, " AND "))
+)`, db, strings.Join(fsWhere, " AND "), f.ScopeClause("first_srv"), db, strings.Join(aWhere, " AND "))
 		return cte, args
 
 	case CohortAllCreate:
 		aWhere := []string{
 			"game_id = @game_id",
+			f.ScopeClause("original_server_id"),
 			"stat_date >= toDate(@start_date)",
 			"stat_date <= toDate(@end_date)",
 		}
 		aWhere, args = appendEnvFilter(aWhere, args, "env", f.Env)
 		aWhere, args = appendInt64SliceFilter(aWhere, args, "channel_app_id", "ch", f.ChannelAppIDs)
-		aWhere, args = appendStringSliceFilter(aWhere, args, "original_server_id", "srv", f.ServerIDs)
+		aWhere, args = f.appendServerFilter(aWhere, args, "original_server_id")
 
 		cte := fmt.Sprintf(`cohort AS (
     SELECT env, open_id, stat_date AS cohort_date
@@ -180,11 +183,12 @@ cohort AS (
 		fsWhere, args = appendEnvFilter(fsWhere, args, "env", f.Env)
 
 		having := []string{
+			f.ScopeClause("argMinMerge(first_server_id)"),
 			"cohort_date >= toDate(@start_date)",
 			"cohort_date <= toDate(@end_date)",
 		}
 		having, args = appendInt64SliceFilter(having, args, "argMinMerge(first_channel_app_id)", "ch", f.ChannelAppIDs)
-		having, args = appendStringSliceFilter(having, args, "argMinMerge(first_server_id)", "srv", f.ServerIDs)
+		having, args = f.appendServerFilter(having, args, "argMinMerge(first_server_id)")
 
 		cte := fmt.Sprintf(`cohort AS (
     SELECT env, open_id, toDate(min(first_reg_time)) AS cohort_date
@@ -607,6 +611,7 @@ func (s *Service) getLegacyRetentionCohort(ctx context.Context, f Filter, startD
 	cohortCTE, args := buildCohortCTE(s.ch.Database(), f, startDate, endDate, cohortType)
 	actWhere := []string{
 		"game_id = @game_id",
+		f.ScopeClause("original_server_id"),
 		"stat_date > toDate(@start_date)",
 		"stat_date <= toDate(@act_end_date)",
 	}
@@ -683,6 +688,7 @@ func (s *Service) GetLTVCohortWithOptions(ctx context.Context, f Filter, startDa
 
 	ordWhere := []string{
 		"game_id = @game_id",
+		f.ScopeClause("original_server_id"),
 		"payment_status = 1",
 		"paid_at IS NOT NULL",
 		entityCol + " != ''",
@@ -774,6 +780,7 @@ func (s *Service) GetLTVByPayBucket(ctx context.Context, f Filter, startDate, en
 
 	ordWhere := []string{
 		"game_id = @game_id",
+		f.ScopeClause("original_server_id"),
 		"payment_status = 1",
 		"paid_at IS NOT NULL",
 		entityCol + " != ''",

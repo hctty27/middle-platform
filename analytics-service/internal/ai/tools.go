@@ -232,13 +232,10 @@ func (s *Service) executeTool(
 		rawArgs = "{}"
 	}
 
-	filter := query.Filter{
-		GameID:        chatCtx.GameID,
-		Env:           chatCtx.Env,
-		ChannelAppIDs: chatCtx.ChannelAppIDs,
-		ServerIDs:     chatCtx.ServerIDs,
+	filter := chatCtx.Filter()
+	if err := filter.Authorize(principal, s.meta); err != nil {
+		return nil, nil, "", err
 	}
-
 	start := time.Now()
 	switch name {
 	case "get_overview":
@@ -775,6 +772,11 @@ func (s *Service) executeTool(
 		scope := sqlguard.Scope{
 			GameID:         chatCtx.GameID,
 			AllowedGameIDs: principal.AllowedGameIDs,
+			DataScope:      filter.Scope,
+			Bindings:       filter.Bindings,
+			Env:            filter.Env,
+			ChannelAppIDs:  filter.ChannelAppIDs,
+			ServerIDs:      filter.ServerIDs,
 		}
 		res, err := s.sqlExec.Execute(ctx, in.SQL, scope)
 		if err != nil {

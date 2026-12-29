@@ -189,6 +189,7 @@ func productOrderClause(granularity, sortBy, sortOrder string) string {
 func (s *Service) productBaseClauses(f Filter, startDate, endDate string) ([]string, []any) {
 	clauses := []string{
 		"game_id = @game_id",
+		f.ScopeClause("original_server_id"),
 		"payment_status = 1",
 		"paid_at IS NOT NULL",
 		"toDate(assumeNotNull(paid_at)) >= toDate(@start_date)",
@@ -201,7 +202,7 @@ func (s *Service) productBaseClauses(f Filter, startDate, endDate string) ([]str
 	}
 	clauses, args = appendEnvFilter(clauses, args, "env", f.Env)
 	clauses, args = appendInt64SliceFilter(clauses, args, "channel_app_id", "ch", f.ChannelAppIDs)
-	clauses, args = appendStringSliceFilter(clauses, args, "original_server_id", "srv", f.ServerIDs)
+	clauses, args = f.appendServerFilter(clauses, args, "original_server_id")
 	return clauses, args
 }
 

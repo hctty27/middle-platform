@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { datedFilter, serverScopeNote } from '../../utils/filters'
 import { can } from '../../auth/authStore'
 import { computed, ref } from 'vue'
 import { useReferenceQuery } from './useReferenceQuery'
@@ -178,13 +179,8 @@ async function handleExport() {
   exporting.value = true
   try {
     const res = await analyticsApi.downloadExportCSV({
-      game_id: props.ctx.gameId,
-      env: props.ctx.env || undefined,
-      channel_app_ids: props.ctx.channelAppIds,
-      server_ids: props.ctx.serverIds,
+      ...datedFilter(props.ctx),
       report: 'overview_daily',
-      start_date: props.ctx.dateRange[0],
-      end_date: props.ctx.dateRange[1],
       entity_type: entityType.value
     })
     saveBlob(res.blob, res.filename)
@@ -253,6 +249,7 @@ defineExpose({ reload })
       <div class="aw-panel-head" style="flex-wrap: wrap;">
         <div class="aw-toolbar" style="gap: 10px;">
           <span class="aw-panel-title">核心大盘每日明细（首行置顶精确去重汇总）</span>
+          <span v-if="ctx.channelAppIds.length" class="aw-panel-sub">{{ serverScopeNote }}</span>
           <span v-if="summaryData?.prev_start_date" class="aw-panel-sub" style="margin-top: 0;">
             环比周期：{{ summaryData.prev_start_date }} ~ {{ summaryData.prev_end_date }}
           </span>

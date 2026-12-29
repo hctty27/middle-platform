@@ -18,15 +18,49 @@ type GameInfo struct {
 	Status     int    `json:"status"`
 }
 
+type Region struct {
+	ID      int64  `json:"id"`
+	GameID  int64  `json:"game_id"`
+	Code    string `json:"code"`
+	Name    string `json:"name"`
+	EnvType string `json:"env_type"`
+}
+
+type ServerGroup struct {
+	ID       int64  `json:"id"`
+	GameID   int64  `json:"game_id"`
+	RegionID int64  `json:"region_id"`
+	Code     string `json:"code"`
+	Name     string `json:"name"`
+}
+
 type ChannelAppInfo struct {
-	ID     int64  `json:"id"`
-	GameID int64  `json:"game_id"`
-	Code   string `json:"code"`
-	Name   string `json:"name"`
-	Status int    `json:"status"`
+	ProdServerGroupID int64  `json:"prod_server_group_id"`
+	TestServerGroupID int64  `json:"test_server_group_id"`
+	ID                int64  `json:"id"`
+	GameID            int64  `json:"game_id"`
+	Code              string `json:"code"`
+	Name              string `json:"name"`
+	Status            int    `json:"status"`
+}
+
+type ChannelBinding struct {
+	GameID, AppID, RegionID, GroupID int64
+	Env                              string
+}
+
+// Bindings 从同一版快照获取正式与测试的绑定，避免一次查询混用两个刷新周期。
+func (c *Cache) Bindings(gameID int64) []ChannelBinding {
+	if c == nil {
+		return nil
+	}
+	return append([]ChannelBinding(nil), c.snap.Load().bindings[gameID]...)
 }
 
 type snapshot struct {
+	bindings   map[int64][]ChannelBinding
+	regions    map[int64]Region
+	groups     map[int64]ServerGroup
 	games      map[int64]GameInfo
 	appsByID   map[int64]ChannelAppInfo
 	appsByKey  map[string]ChannelAppInfo
@@ -53,7 +87,7 @@ func NewCache(db *sql.DB) *Cache {
 	return c
 }
 
-// Refresh 从 config_center 全量加载 config_node(game) 与 sdk_channel_app。
+// Refresh 从 config_center 全量加载 config_node 与 sdk_channel_app。
 func (c *Cache) Refresh(ctx context.Context) error {
 	c.refreshMu.Lock()
 	defer c.refreshMu.Unlock()
@@ -78,17 +112,47 @@ func (c *Cache) Refresh(ctx context.Context) error {
 	}
 	rows.Close()
 
+	regions := map[int64]Region{}
+	groups := map[int64]ServerGroup{}
+	nodes, err := c.db.QueryContext(ctx, `SELECT id,game_id,COALESCE(region_id,0),node_type,code,name,COALESCE(env_type,'') FROM config_node WHERE node_type IN ('region','server_group')`)
+	if err != nil {
+		return err
+	}
+	defer nodes.Close()
+	for nodes.Next() {
+		var id, game, parent int64
+		var kind, code, name, env string
+		if err := nodes.Scan(&id, &game, &parent, &kind, &code, &name, &env); err != nil {
+			return err
+		}
+		if _, ok := games[game]; !ok || id <= 0 {
+			continue
+		}
+		if kind == "region" {
+			regions[id] = Region{ID: id, GameID: game, Code: code, Name: name, EnvType: env}
+		} else {
+			groups[id] = ServerGroup{ID: id, GameID: game, RegionID: parent, Code: code, Name: name}
+		}
+	}
+	if err := nodes.Err(); err != nil {
+		return err
+	}
+	for id, group := range groups {
+		if regions[group.RegionID].GameID != group.GameID {
+			delete(groups, id)
+		}
+	}
 	appsByID := map[int64]ChannelAppInfo{}
 	appsByKey := map[string]ChannelAppInfo{}
 	gameHasApp := map[int64]bool{}
 	aRows, err := c.db.QueryContext(ctx,
-		"SELECT id, game_id, code, name, status FROM sdk_channel_app")
+		"SELECT id, game_id, code, name, status, COALESCE(prod_server_group_id,0), COALESCE(test_server_group_id,0) FROM sdk_channel_app")
 	if err != nil {
 		return err
 	}
 	for aRows.Next() {
 		var a ChannelAppInfo
-		if err := aRows.Scan(&a.ID, &a.GameID, &a.Code, &a.Name, &a.Status); err != nil {
+		if err := aRows.Scan(&a.ID, &a.GameID, &a.Code, &a.Name, &a.Status, &a.ProdServerGroupID, &a.TestServerGroupID); err != nil {
 			aRows.Close()
 			return err
 		}
@@ -104,10 +168,34 @@ func (c *Cache) Refresh(ctx context.Context) error {
 	}
 	aRows.Close()
 
+	bindings := make(map[int64][]ChannelBinding)
+	for id, app := range appsByID {
+		for env, gid := range map[string]int64{"prod": app.ProdServerGroupID, "test": app.TestServerGroupID} {
+			group, ok := groups[gid]
+			if !ok || id <= 0 || group.GameID != app.GameID || regions[group.RegionID].EnvType != env {
+				if env == "prod" {
+					app.ProdServerGroupID = 0
+				} else {
+					app.TestServerGroupID = 0
+				}
+				continue
+			}
+			bindings[app.GameID] = append(bindings[app.GameID], ChannelBinding{GameID: app.GameID, AppID: id, RegionID: group.RegionID, GroupID: gid, Env: env})
+		}
+		appsByID[id] = app
+	}
+	for _, list := range bindings {
+		sort.Slice(list, func(i, j int) bool {
+			if list[i].Env != list[j].Env {
+				return list[i].Env < list[j].Env
+			}
+			return list[i].AppID < list[j].AppID
+		})
+	}
 	now := time.Now().UTC()
 	c.lastRefresh = now
 	c.snap.Store(&snapshot{
-		games:      games,
+		games: games, regions: regions, groups: groups, bindings: bindings,
 		appsByID:   appsByID,
 		appsByKey:  appsByKey,
 		gameHasApp: gameHasApp,
@@ -211,4 +299,55 @@ func (c *Cache) Stats() Stats {
 		ChannelAppCount: len(s.appsByID),
 		LoadedAt:        s.loadedAt,
 	}
+}
+
+func (c *Cache) ValidNode(gameID, regionID, groupID int64) bool {
+	if c == nil || gameID <= 0 || regionID < 0 || groupID < 0 {
+		return false
+	}
+	snap := c.snap.Load()
+	if groupID > 0 {
+		group, ok := snap.groups[groupID]
+		return ok && group.GameID == gameID && regionID == group.RegionID
+	}
+	if regionID > 0 {
+		return snap.regions[regionID].GameID == gameID
+	}
+	_, ok := snap.games[gameID]
+	return ok
+}
+
+func (c *Cache) ServerGroup(id int64) (ServerGroup, bool) {
+	if c == nil {
+		return ServerGroup{}, false
+	}
+	g, ok := c.snap.Load().groups[id]
+	return g, ok
+}
+
+func (c *Cache) Nodes() ([]Region, []ServerGroup) {
+	if c == nil {
+		return nil, nil
+	}
+	snap := c.snap.Load()
+	regions := make([]Region, 0, len(snap.regions))
+	groups := make([]ServerGroup, 0, len(snap.groups))
+	for _, v := range snap.regions {
+		regions = append(regions, v)
+	}
+	for _, v := range snap.groups {
+		groups = append(groups, v)
+	}
+	sort.Slice(regions, func(i, j int) bool { return regions[i].ID < regions[j].ID })
+	sort.Slice(groups, func(i, j int) bool { return groups[i].ID < groups[j].ID })
+	return regions, groups
+}
+
+func (c *Cache) ValidServerGroup(gameID, regionID, groupID int64, env string) bool {
+	if c == nil {
+		return false
+	}
+	snap := c.snap.Load()
+	group, ok := snap.groups[groupID]
+	return ok && group.GameID == gameID && group.RegionID == regionID && snap.regions[regionID].EnvType == env
 }

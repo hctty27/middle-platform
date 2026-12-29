@@ -214,6 +214,17 @@ try {
             }
         }
         Get-ChildItem -LiteralPath $fullSource -File -Filter '*.sql' | Copy-Item -Destination $fullDir
+        if ($Service -eq 'analytics-service') {
+            Copy-Item -LiteralPath (Join-Path $repoRoot 'db/ops_analytics_personal_mcp.sql') -Destination $sqlDir
+            Copy-Item -LiteralPath (Join-Path $repoRoot 'db/ops_analytics_data_scope.sql') -Destination $sqlDir
+            Copy-Item -LiteralPath (Join-Path $repoRoot 'db/ops_analytics_monitor_scope.sql') -Destination $sqlDir
+            $clickhouseDir = Join-Path $stageDir 'clickhouse'
+            New-Item -ItemType Directory -Force -Path $clickhouseDir | Out-Null
+            Copy-Item -LiteralPath (Join-Path $repoRoot 'ops/OPS-ANALYTICS-SERVER-KEY.md') -Destination $clickhouseDir
+            $serverKeyFiles = @(Get-ChildItem -LiteralPath (Join-Path $repoRoot 'db/clickhouse/migrations') -File -Filter '20261229_server_key*.sql')
+            if ($serverKeyFiles.Count -eq 0) { throw '缺少 ClickHouse 区服排序键迁移脚本' }
+            $serverKeyFiles | Copy-Item -Destination $clickhouseDir
+        }
 
         $incrementalFiles = @(Get-ChildItem -LiteralPath $incrementalSource -File | Sort-Object Name)
         $expectedVersion = 1

@@ -27,15 +27,18 @@ const semanticViewsSchemaDoc = `可查询的 4 张 ClickHouse 只读语义视图
    - has_create (UInt8), has_effective_create (UInt8), has_login (UInt8), has_active (UInt8)
    - login_count (UInt64), online_duration_sec (UInt64, 秒), online_minutes (Float64, 分钟)
    - max_role_level (Int32), max_stage_num (Int64), active_role_count (UInt64)
-4. v_server_open（开服记录）：
+4. v_server_open（开服记录，不按渠道包拆分；不同大区或区服组允许同号，不能凭裸服号关联业务数据）：
    - game_id (Int64), region_id (Int64), server_group_id (Int64), env (String)
    - server_id (String), server_name (String), server_open_type (UInt8), open_time (DateTime64), open_date (Date)`
 
 func buildSystemPrompt(c ChatContext, gameName string) string {
 	now := time.Now().In(ch.ShanghaiLoc).Format("2006-01-02 15:04:05")
 	envDesc := c.Env
+	if envDesc == "all" {
+		envDesc = "正式服及测试服"
+	}
 	if envDesc == "" {
-		envDesc = "全部环境"
+		envDesc = "正式服"
 	}
 	chDesc := "全部渠道包"
 	if len(c.ChannelAppIDs) > 0 {
@@ -70,5 +73,5 @@ func buildSystemPrompt(c ChatContext, gameName string) string {
 5. 【SQL 报错自愈】：若 query_semantic_sql 返回语法或列名错误，请根据报错信息修正 SQL 后重试（单次提问最多重试 2 次）。
 6. 【输出规范】：使用简洁、专业、结构化的中文（先给核心结论，再列关键数据依据，最后给 1~3 条可执行建议）。不要编造后台不存在的功能。
 
-%s`, now, gameName, c.GameID, envDesc, chDesc, srvDesc, c.StartDate, c.EndDate, semanticViewsSchemaDoc)
+%s`, now, gameName, c.GameID, fmt.Sprintf("%s；大区 ID %v，区服组 ID %v（空表示全部已授权范围，服务端已强制过滤）", envDesc, c.RegionIDs, c.ServerGroupIDs), chDesc, srvDesc, c.StartDate, c.EndDate, semanticViewsSchemaDoc)
 }

@@ -10,7 +10,6 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"hitall.com/middle-platform/analytics-service/internal/ai"
-	"hitall.com/middle-platform/analytics-service/internal/auth"
 	"hitall.com/middle-platform/analytics-service/internal/ch"
 	"hitall.com/middle-platform/analytics-service/internal/meta"
 	"hitall.com/middle-platform/analytics-service/internal/monitor"
@@ -32,6 +31,7 @@ type Service struct {
 	monitorStore   *monitor.Store
 	monitorEval    *monitor.Evaluator
 	monitorEngine  *monitor.Engine
+	queryServer    *mcp.Server
 	readonlyServer *mcp.Server
 	adminServer    *mcp.Server
 	httpHandler    http.Handler
@@ -58,7 +58,9 @@ func NewService(
 		monitorEval:   monitorEval,
 		monitorEngine: monitorEngine,
 	}
+	s.queryServer = s.buildServer(false)
 	s.readonlyServer = s.buildServer(false)
+	s.registerMonitorDiscovery(s.readonlyServer)
 	s.adminServer = s.buildServer(true)
 
 	streamHandler := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
@@ -68,6 +70,9 @@ func NewService(
 		}
 		if p.IsMonitorAdmin() {
 			return s.adminServer
+		}
+		if p.SSOUserID != 0 {
+			return s.queryServer
 		}
 		return s.readonlyServer
 	}, &mcp.StreamableHTTPOptions{
@@ -81,6 +86,8 @@ func NewService(
 }
 
 func (s *Service) Enabled() bool { return s != nil && s.cfg.Enabled }
+
+func (s *Service) SemanticSQLEnabled() bool { return s.Enabled() && s.sqlExec != nil }
 
 func (s *Service) HTTPHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -105,11 +112,15 @@ func (s *Service) SchemaGuide() string {
 }
 
 func (s *Service) buildServer(includeMonitorWrite bool) *mcp.Server {
+	instructions := "研发中台游戏运营分析 MCP 服务。请先调用 list_games / get_filters 确认游戏、大区、区服组、环境、渠道包与区服 ID。"
+	if includeMonitorWrite {
+		instructions += "创建监控规则前务必先调用 list_notify_channels 与 preview_monitor_rule（24h 回测）。"
+	}
 	srv := mcp.NewServer(&mcp.Implementation{
 		Name:    "ops-analytics-mcp",
 		Version: "v1.0.0",
 	}, &mcp.ServerOptions{
-		Instructions: "研发中台游戏运营分析 MCP 服务。请先调用 list_games / get_filters 确认游戏、环境、渠道包与区服 ID；创建监控规则前务必先调用 list_notify_channels 与 preview_monitor_rule（24h 回测）。",
+		Instructions: instructions,
 	})
 
 	s.registerResources(srv)
@@ -117,6 +128,7 @@ func (s *Service) buildServer(includeMonitorWrite bool) *mcp.Server {
 	s.registerQueryTools(srv)
 	s.registerMonitorReadTools(srv)
 	if includeMonitorWrite {
+		s.registerMonitorDiscovery(srv)
 		s.registerMonitorWriteTools(srv)
 	}
 	return srv
@@ -153,39 +165,27 @@ func (s *Service) registerResources(srv *mcp.Server) {
 			}},
 		}, nil
 	})
-
-	srv.AddResource(&mcp.Resource{
-		URI:         "analytics://monitor-templates",
-		Name:        "监控规则内置模板清单",
-		Description: "6 种内置监控模板编码、默认阈值与参数说明",
-		MIMEType:    "application/json",
-	}, func(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
-		b, _ := json.MarshalIndent(monitor.Templates(), "", "  ")
-		return &mcp.ReadResourceResult{
-			Contents: []*mcp.ResourceContents{{
-				URI:      req.Params.URI,
-				MIMEType: "application/json",
-				Text:     string(b),
-			}},
-		}, nil
-	})
 }
 
 // --- 共用工具辅助 ---
 
 type commonScopeArgs struct {
-	GameID        int64    `json:"game_id" jsonschema:"游戏 ID（先调 list_games 获取）"`
-	Env           string   `json:"env,omitempty" jsonschema:"环境筛选：prod / test，留空表示全部环境"`
-	ChannelAppIDs []int64  `json:"channel_app_ids,omitempty" jsonschema:"可选：渠道包 ID 列表"`
-	ServerIDs     []string `json:"server_ids,omitempty" jsonschema:"可选：区服 ID 列表"`
+	RegionIDs      []int64  `json:"region_ids,omitempty" jsonschema:"可选：大区 ID 列表"`
+	ServerGroupIDs []int64  `json:"server_group_ids,omitempty" jsonschema:"可选：区服组 ID 列表"`
+	GameID         int64    `json:"game_id" jsonschema:"游戏 ID（先调 list_games 获取）"`
+	Env            string   `json:"env,omitempty" jsonschema:"环境：prod（默认）/ test / all（包含测试服）"`
+	ChannelAppIDs  []int64  `json:"channel_app_ids,omitempty" jsonschema:"可选：渠道包 ID 列表"`
+	ServerIDs      []string `json:"server_ids,omitempty" jsonschema:"可选：get_filters 的 server_key 列表；裸服号匹配所有可见同号服"`
 }
 
 func (a commonScopeArgs) toFilter() query.Filter {
 	return query.Filter{
-		GameID:        a.GameID,
-		Env:           strings.TrimSpace(a.Env),
-		ChannelAppIDs: a.ChannelAppIDs,
-		ServerIDs:     a.ServerIDs,
+		GameID:         a.GameID,
+		RegionIDs:      a.RegionIDs,
+		ServerGroupIDs: a.ServerGroupIDs,
+		Env:            strings.TrimSpace(a.Env),
+		ChannelAppIDs:  a.ChannelAppIDs,
+		ServerIDs:      a.ServerIDs,
 	}
 }
 
@@ -220,6 +220,7 @@ func (s *Service) audit(ctx context.Context, p KeyPrincipal, toolName string, ga
 		aCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		_ = s.resolver.InsertAudit(aCtx, AuditLog{
+			SSOUserID:   p.SSOUserID,
 			KeyID:       p.KeyID,
 			KeyName:     p.KeyName,
 			ToolName:    toolName,
@@ -269,14 +270,10 @@ func (s *Service) registerDiscoveryTools(srv *mcp.Server) {
 		return jsonTextResult(map[string]any{"games": games}), nil, nil
 	})
 
-	type filtersArgs struct {
-		GameID int64  `json:"game_id" jsonschema:"游戏 ID"`
-		Env    string `json:"env,omitempty" jsonschema:"可选：prod / test"`
-	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "get_filters",
-		Description: "获取指定游戏可用的环境、渠道包（channel_app_id 与名称）和区服列表（server_id 与名称），用于消歧“测试服”“微信大区”等自然语言描述。",
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, args filtersArgs) (*mcp.CallToolResult, any, error) {
+		Description: "获取指定游戏可用的大区、区服组、环境、渠道包（channel_app_id 与名称）和区服列表（server_key、server_id 与名称），用于消歧“测试服”“微信大区”等自然语言描述。",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args commonScopeArgs) (*mcp.CallToolResult, any, error) {
 		started := time.Now()
 		p, deny := s.checkGame(ctx, "get_filters", args.GameID, args, started)
 		if deny != nil {
@@ -285,14 +282,30 @@ func (s *Service) registerDiscoveryTools(srv *mcp.Server) {
 		if s.query == nil {
 			return errTextResult("查询服务未初始化"), nil, nil
 		}
-		res, err := s.query.GetFilterOptions(ctx, auth.Principal{
-			Subject:        p.KeyName,
-			AllowedGameIDs: p.AllowedGameIDs,
-		}, args.GameID, strings.TrimSpace(args.Env))
+		filter := args.toFilter()
+		principal := p.principal()
+		if err := filter.Authorize(principal, s.meta); err != nil {
+			return errTextResult(err.Error()), nil, nil
+		}
+		res, err := s.query.GetFilterOptions(ctx, principal, filter)
 		if err != nil {
 			s.audit(ctx, p, "get_filters", args.GameID, args, "error", started, err.Error())
 			return errTextResult(err.Error()), nil, nil
 		}
+		apps := res.ChannelApps[:0]
+		for _, app := range res.ChannelApps {
+			match := func(id int64) bool { g, ok := s.meta.ServerGroup(id); return ok && filter.Scope.Allows(g.RegionID, id) }
+			if filter.Env == "test" || !match(app.ProdServerGroupID) {
+				app.ProdServerGroupID = 0
+			}
+			if filter.Env == "prod" || !match(app.TestServerGroupID) {
+				app.TestServerGroupID = 0
+			}
+			if app.ProdServerGroupID > 0 || app.TestServerGroupID > 0 {
+				apps = append(apps, app)
+			}
+		}
+		res.ChannelApps = apps
 		s.audit(ctx, p, "get_filters", args.GameID, args, "ok", started, "")
 		return jsonTextResult(res), nil, nil
 	})
@@ -329,7 +342,24 @@ func (s *Service) registerDiscoveryTools(srv *mcp.Server) {
 			Content: []mcp.Content{&mcp.TextContent{Text: s.SchemaGuide()}},
 		}, nil, nil
 	})
+}
 
+func (s *Service) registerMonitorDiscovery(srv *mcp.Server) {
+	srv.AddResource(&mcp.Resource{
+		URI:         "analytics://monitor-templates",
+		Name:        "监控规则内置模板清单",
+		Description: "6 种内置监控模板编码、默认阈值与参数说明",
+		MIMEType:    "application/json",
+	}, func(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+		b, _ := json.MarshalIndent(monitor.Templates(), "", "  ")
+		return &mcp.ReadResourceResult{
+			Contents: []*mcp.ResourceContents{{
+				URI:      req.Params.URI,
+				MIMEType: "application/json",
+				Text:     string(b),
+			}},
+		}, nil
+	})
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "list_notify_channels",
 		Description: "列出平台已配置好的飞书/通知群渠道别名（不含 Webhook 密钥），创建监控规则时通过 notify_channel_ids 引用。",
@@ -346,14 +376,11 @@ func (s *Service) registerDiscoveryTools(srv *mcp.Server) {
 		}
 		pub := make([]monitor.PublicChannelInfo, 0, len(chs))
 		for _, c := range chs {
-			pub = append(pub, monitor.PublicChannelInfo{
-				ID:          c.ID,
-				Code:        c.Code,
-				Name:        c.Name,
-				ChannelType: c.ChannelType,
-				Enabled:     c.Enabled,
-				Description: c.Description,
-			})
+			option := monitor.PublicChannelInfo{ID: c.ID, Name: c.Name, Enabled: c.Enabled}
+			if p.SSOUserID == 0 {
+				option.Code, option.ChannelType, option.Description = c.Code, c.ChannelType, c.Description
+			}
+			pub = append(pub, option)
 		}
 		s.audit(ctx, p, "list_notify_channels", 0, nil, "ok", started, "")
 		return jsonTextResult(map[string]any{"channels": pub}), nil, nil
@@ -385,6 +412,10 @@ func (s *Service) registerQueryTools(srv *mcp.Server) {
 		if deny != nil {
 			return deny, nil, nil
 		}
+		filter := args.toFilter()
+		if err := filter.Authorize(p.principal(), s.meta); err != nil {
+			return errTextResult(err.Error()), nil, nil
+		}
 		d, err := query.ParseDate(args.Date, time.Now().In(ch.ShanghaiLoc))
 		if err != nil {
 			return errTextResult(err.Error()), nil, nil
@@ -393,12 +424,12 @@ func (s *Service) registerQueryTools(srv *mcp.Server) {
 		if cmp == "" {
 			cmp = "yesterday"
 		}
-		ov, err := s.query.GetRealtimeOverview(ctx, args.toFilter(), d, cmp)
+		ov, err := s.query.GetRealtimeOverview(ctx, filter, d, cmp)
 		if err != nil {
 			s.audit(ctx, p, "get_realtime", args.GameID, args, "error", started, err.Error())
 			return errTextResult(err.Error()), nil, nil
 		}
-		trend, _ := s.query.GetRealtimeTrend(ctx, args.toFilter(), d, cmp)
+		trend, _ := s.query.GetRealtimeTrend(ctx, filter, d, cmp)
 		s.audit(ctx, p, "get_realtime", args.GameID, args, "ok", started, "")
 		return jsonTextResult(map[string]any{"overview": ov, "trend": trend}), nil, nil
 	})
@@ -417,16 +448,20 @@ func (s *Service) registerQueryTools(srv *mcp.Server) {
 		if deny != nil {
 			return deny, nil, nil
 		}
+		filter := args.toFilter()
+		if err := filter.Authorize(p.principal(), s.meta); err != nil {
+			return errTextResult(err.Error()), nil, nil
+		}
 		sd, ed, err := defaultDateRange(args.StartDate, args.EndDate, 14)
 		if err != nil {
 			return errTextResult(err.Error()), nil, nil
 		}
-		sum, err := s.query.GetOverviewSummary(ctx, args.toFilter(), sd, ed)
+		sum, err := s.query.GetOverviewSummary(ctx, filter, sd, ed)
 		if err != nil {
 			s.audit(ctx, p, "get_overview", args.GameID, args, "error", started, err.Error())
 			return errTextResult(err.Error()), nil, nil
 		}
-		daily, _ := s.query.GetOverviewDaily(ctx, args.toFilter(), sd, ed)
+		daily, _ := s.query.GetOverviewDaily(ctx, filter, sd, ed)
 		s.audit(ctx, p, "get_overview", args.GameID, args, "ok", started, "")
 		return jsonTextResult(map[string]any{"summary": sum, "daily": daily.Rows}), nil, nil
 	})
@@ -448,6 +483,10 @@ func (s *Service) registerQueryTools(srv *mcp.Server) {
 		if deny != nil {
 			return deny, nil, nil
 		}
+		filter := args.toFilter()
+		if err := filter.Authorize(p.principal(), s.meta); err != nil {
+			return errTextResult(err.Error()), nil, nil
+		}
 		sd, ed, err := defaultDateRange(args.StartDate, args.EndDate, 14)
 		if err != nil {
 			return errTextResult(err.Error()), nil, nil
@@ -464,7 +503,7 @@ func (s *Service) registerQueryTools(srv *mcp.Server) {
 		if err != nil {
 			return errTextResult(err.Error()), nil, nil
 		}
-		res, err := s.query.GetRetentionCohortWithOptions(ctx, args.toFilter(), sd, ed, ct, et, rt)
+		res, err := s.query.GetRetentionCohortWithOptions(ctx, filter, sd, ed, ct, et, rt)
 		if err != nil {
 			s.audit(ctx, p, "get_retention", args.GameID, args, "error", started, err.Error())
 			return errTextResult(err.Error()), nil, nil
@@ -482,6 +521,10 @@ func (s *Service) registerQueryTools(srv *mcp.Server) {
 		if deny != nil {
 			return deny, nil, nil
 		}
+		filter := args.toFilter()
+		if err := filter.Authorize(p.principal(), s.meta); err != nil {
+			return errTextResult(err.Error()), nil, nil
+		}
 		sd, ed, err := defaultDateRange(args.StartDate, args.EndDate, 14)
 		if err != nil {
 			return errTextResult(err.Error()), nil, nil
@@ -489,7 +532,7 @@ func (s *Service) registerQueryTools(srv *mcp.Server) {
 		ct, _ := query.ParseCohortType(args.CohortType)
 		et, _ := query.ParseEntityType(args.EntityType)
 		rt, _ := query.ParseRetentionType(args.RetentionType)
-		res, err := s.query.GetRetentionByPayBucket(ctx, args.toFilter(), sd, ed, ct, et, rt)
+		res, err := s.query.GetRetentionByPayBucket(ctx, filter, sd, ed, ct, et, rt)
 		if err != nil {
 			s.audit(ctx, p, "get_retention_pay_buckets", args.GameID, args, "error", started, err.Error())
 			return errTextResult(err.Error()), nil, nil
@@ -513,6 +556,10 @@ func (s *Service) registerQueryTools(srv *mcp.Server) {
 		if deny != nil {
 			return deny, nil, nil
 		}
+		filter := args.toFilter()
+		if err := filter.Authorize(p.principal(), s.meta); err != nil {
+			return errTextResult(err.Error()), nil, nil
+		}
 		sd, ed, err := defaultDateRange(args.StartDate, args.EndDate, 14)
 		if err != nil {
 			return errTextResult(err.Error()), nil, nil
@@ -521,7 +568,7 @@ func (s *Service) registerQueryTools(srv *mcp.Server) {
 		if err != nil {
 			return errTextResult(err.Error()), nil, nil
 		}
-		res, err := s.query.GetLTVCohort(ctx, args.toFilter(), sd, ed, ct)
+		res, err := s.query.GetLTVCohort(ctx, filter, sd, ed, ct)
 		if err != nil {
 			s.audit(ctx, p, "get_ltv", args.GameID, args, "error", started, err.Error())
 			return errTextResult(err.Error()), nil, nil
@@ -539,11 +586,15 @@ func (s *Service) registerQueryTools(srv *mcp.Server) {
 		if deny != nil {
 			return deny, nil, nil
 		}
+		filter := args.toFilter()
+		if err := filter.Authorize(p.principal(), s.meta); err != nil {
+			return errTextResult(err.Error()), nil, nil
+		}
 		sd, ed, err := defaultDateRange(args.StartDate, args.EndDate, 14)
 		if err != nil {
 			return errTextResult(err.Error()), nil, nil
 		}
-		res, err := s.query.GetChannelRevenue(ctx, args.toFilter(), sd, ed)
+		res, err := s.query.GetChannelRevenue(ctx, filter, sd, ed)
 		if err != nil {
 			s.audit(ctx, p, "get_channel_revenue", args.GameID, args, "error", started, err.Error())
 			return errTextResult(err.Error()), nil, nil
@@ -570,6 +621,10 @@ func (s *Service) registerQueryTools(srv *mcp.Server) {
 		if deny != nil {
 			return deny, nil, nil
 		}
+		filter := args.toFilter()
+		if err := filter.Authorize(p.principal(), s.meta); err != nil {
+			return errTextResult(err.Error()), nil, nil
+		}
 		sd, ed, err := defaultDateRange(args.StartDate, args.EndDate, 14)
 		if err != nil {
 			return errTextResult(err.Error()), nil, nil
@@ -583,7 +638,7 @@ func (s *Service) registerQueryTools(srv *mcp.Server) {
 		if ps <= 0 || ps > 100 {
 			ps = 30
 		}
-		res, err := s.query.GetProductRevenue(ctx, args.toFilter(), sd, ed, gran, args.Keyword, sortBy, query.ProductOrderDesc, 1, ps)
+		res, err := s.query.GetProductRevenue(ctx, filter, sd, ed, gran, args.Keyword, sortBy, query.ProductOrderDesc, 1, ps)
 		if err != nil {
 			s.audit(ctx, p, "get_product_revenue", args.GameID, args, "error", started, err.Error())
 			return errTextResult(err.Error()), nil, nil
@@ -610,6 +665,10 @@ func (s *Service) registerQueryTools(srv *mcp.Server) {
 		if deny != nil {
 			return deny, nil, nil
 		}
+		filter := args.toFilter()
+		if err := filter.Authorize(p.principal(), s.meta); err != nil {
+			return errTextResult(err.Error()), nil, nil
+		}
 		sd, ed, err := defaultDateRange(args.StartDate, args.EndDate, 30)
 		if err != nil {
 			return errTextResult(err.Error()), nil, nil
@@ -626,13 +685,13 @@ func (s *Service) registerQueryTools(srv *mcp.Server) {
 		var res any
 		switch strings.TrimSpace(args.Kind) {
 		case "online_duration":
-			res, err = s.query.GetOnlineDuration(ctx, args.toFilter(), sd, ed)
+			res, err = s.query.GetOnlineDuration(ctx, filter, sd, ed)
 		case "levels":
-			res, err = s.query.GetLevelDistribution(ctx, args.toFilter(), sd, ed, scope, churnDays, bucket, 1, 50)
+			res, err = s.query.GetLevelDistribution(ctx, filter, sd, ed, scope, churnDays, bucket, 1, 50)
 		case "stages":
-			res, err = s.query.GetStageFunnel(ctx, args.toFilter(), sd, ed, scope, churnDays, "", 1, 50)
+			res, err = s.query.GetStageFunnel(ctx, filter, sd, ed, scope, churnDays, "", 1, 50)
 		case "professions":
-			res, err = s.query.GetProfessionStats(ctx, args.toFilter(), sd, ed, scope, churnDays)
+			res, err = s.query.GetProfessionStats(ctx, filter, sd, ed, scope, churnDays)
 		default:
 			return errTextResult("kind 仅支持 online_duration / levels / stages / professions"), nil, nil
 		}
@@ -645,17 +704,21 @@ func (s *Service) registerQueryTools(srv *mcp.Server) {
 	})
 
 	type sqlArgs struct {
-		GameID int64  `json:"game_id" jsonschema:"游戏 ID（强制租户隔离）"`
-		SQL    string `json:"sql" jsonschema:"单条 SELECT 或 WITH ... SELECT 只读 SQL，仅可查询允许的语义视图"`
+		commonScopeArgs
+		SQL string `json:"sql" jsonschema:"单条 SELECT 或 WITH ... SELECT 只读 SQL，仅可查询允许的语义视图"`
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "query_semantic_sql",
-		Description: "【只读语义视图 SQL】仅在标准工具无法满足长尾需求时使用。建议先调 get_schema_guide 查看字段。强制只读账号 + game_id 隔离 + 15s 超时 + 500 行上限。",
+		Description: "【只读语义视图 SQL】仅在标准工具无法满足长尾需求时使用。建议先调 get_schema_guide 查看字段。强制只读账号 + 游戏、大区和区服组隔离 + 15s 超时 + 500 行上限。",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args sqlArgs) (*mcp.CallToolResult, any, error) {
 		started := time.Now()
 		p, deny := s.checkGame(ctx, "query_semantic_sql", args.GameID, args, started)
 		if deny != nil {
 			return deny, nil, nil
+		}
+		filter := args.toFilter()
+		if err := filter.Authorize(p.principal(), s.meta); err != nil {
+			return errTextResult(err.Error()), nil, nil
 		}
 		if !p.AllowSemanticSQL {
 			s.audit(ctx, p, "query_semantic_sql", args.GameID, args, "denied", started, "Key 未授权执行只读 SQL")
@@ -667,6 +730,11 @@ func (s *Service) registerQueryTools(srv *mcp.Server) {
 		res, err := s.sqlExec.Execute(ctx, args.SQL, sqlguard.Scope{
 			GameID:         args.GameID,
 			AllowedGameIDs: p.AllowedGameIDs,
+			DataScope:      filter.Scope,
+			Bindings:       filter.Bindings,
+			Env:            filter.Env,
+			ChannelAppIDs:  filter.ChannelAppIDs,
+			ServerIDs:      filter.ServerIDs,
 		})
 		if err != nil {
 			s.audit(ctx, p, "query_semantic_sql", args.GameID, args, "error", started, err.Error())
@@ -677,9 +745,22 @@ func (s *Service) registerQueryTools(srv *mcp.Server) {
 	})
 }
 
+func (p KeyPrincipal) monitorScope(gameID int64) monitor.GameScope {
+	if gameID > 0 && p.CanAccessGame(gameID) {
+		return monitor.GameScope{DataScopes: p.DataScopes, IDs: []int64{gameID}}
+	}
+	if gameID != 0 {
+		return monitor.GameScope{}
+	}
+	return monitor.GameScope{DataScopes: p.DataScopes, All: p.AllGames, IDs: p.AllowedGameIDs}
+}
+
 func (s *Service) registerMonitorReadTools(srv *mcp.Server) {
 	type listRulesArgs struct {
-		GameID int64 `json:"game_id,omitempty" jsonschema:"可选：按游戏 ID 过滤，0 表示所有授权游戏"`
+		Env            string  `json:"env,omitempty" jsonschema:"prod、test 或 all（含历史）"`
+		RegionIDs      []int64 `json:"region_ids,omitempty" jsonschema:"可选：大区 ID 列表"`
+		ServerGroupIDs []int64 `json:"server_group_ids,omitempty" jsonschema:"可选：区服组 ID 列表"`
+		GameID         int64   `json:"game_id,omitempty" jsonschema:"可选：按游戏 ID 过滤，0 表示所有授权游戏"`
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "list_monitor_rules",
@@ -687,20 +768,29 @@ func (s *Service) registerMonitorReadTools(srv *mcp.Server) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args listRulesArgs) (*mcp.CallToolResult, any, error) {
 		started := time.Now()
 		p, _ := PrincipalFromContext(ctx)
-		if args.GameID > 0 && !p.CanAccessGame(args.GameID) {
+		if args.GameID != 0 && !p.CanAccessGame(args.GameID) {
 			return errTextResult(fmt.Sprintf("无权访问游戏 game_id=%d", args.GameID)), nil, nil
 		}
 		if s.monitorStore == nil {
 			return errTextResult("监控存储未初始化"), nil, nil
 		}
-		rules, err := s.monitorStore.ListRules(ctx, args.GameID, false)
+		scope := p.monitorScope(args.GameID)
+		scope.Env = args.Env
+		if scope.Env == "" && p.SSOUserID > 0 {
+			scope.Env = "prod"
+		}
+		if len(args.RegionIDs) > query.MaxSliceFilterItems || len(args.ServerGroupIDs) > query.MaxSliceFilterItems {
+			return errTextResult("筛选条件过多"), nil, nil
+		}
+		scope.RegionIDs, scope.ServerGroupIDs = args.RegionIDs, args.ServerGroupIDs
+		rules, err := s.monitorStore.ListRulesInScope(ctx, scope, false)
 		if err != nil {
 			s.audit(ctx, p, "list_monitor_rules", args.GameID, args, "error", started, err.Error())
 			return errTextResult(err.Error()), nil, nil
 		}
 		filtered := make([]monitor.MonitorRule, 0, len(rules))
 		for _, r := range rules {
-			if p.CanAccessGame(r.GameID) {
+			if p.allowsNode(r.GameID, r.RegionID, r.ServerGroupID) {
 				filtered = append(filtered, r)
 			}
 		}
@@ -709,9 +799,12 @@ func (s *Service) registerMonitorReadTools(srv *mcp.Server) {
 	})
 
 	type alertHistoryArgs struct {
-		GameID int64  `json:"game_id,omitempty" jsonschema:"可选游戏 ID"`
-		RuleID uint64 `json:"rule_id,omitempty" jsonschema:"可选规则 ID"`
-		Limit  int    `json:"limit,omitempty" jsonschema:"返回条数，默认 30，最大 100"`
+		Env            string  `json:"env,omitempty" jsonschema:"prod、test 或 all（含历史）"`
+		RegionIDs      []int64 `json:"region_ids,omitempty" jsonschema:"可选：大区 ID 列表"`
+		ServerGroupIDs []int64 `json:"server_group_ids,omitempty" jsonschema:"可选：区服组 ID 列表"`
+		GameID         int64   `json:"game_id,omitempty" jsonschema:"可选游戏 ID"`
+		RuleID         uint64  `json:"rule_id,omitempty" jsonschema:"可选规则 ID"`
+		Limit          int     `json:"limit,omitempty" jsonschema:"返回条数，默认 30，最大 100"`
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "get_alert_history",
@@ -719,7 +812,7 @@ func (s *Service) registerMonitorReadTools(srv *mcp.Server) {
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args alertHistoryArgs) (*mcp.CallToolResult, any, error) {
 		started := time.Now()
 		p, _ := PrincipalFromContext(ctx)
-		if args.GameID > 0 && !p.CanAccessGame(args.GameID) {
+		if args.GameID != 0 && !p.CanAccessGame(args.GameID) {
 			return errTextResult(fmt.Sprintf("无权访问游戏 game_id=%d", args.GameID)), nil, nil
 		}
 		if s.monitorStore == nil {
@@ -729,14 +822,23 @@ func (s *Service) registerMonitorReadTools(srv *mcp.Server) {
 		if lim <= 0 || lim > 100 {
 			lim = 30
 		}
-		evs, err := s.monitorStore.ListEvents(ctx, args.GameID, args.RuleID, lim)
+		scope := p.monitorScope(args.GameID)
+		scope.Env = args.Env
+		if scope.Env == "" && p.SSOUserID > 0 {
+			scope.Env = "prod"
+		}
+		if len(args.RegionIDs) > query.MaxSliceFilterItems || len(args.ServerGroupIDs) > query.MaxSliceFilterItems {
+			return errTextResult("筛选条件过多"), nil, nil
+		}
+		scope.RegionIDs, scope.ServerGroupIDs = args.RegionIDs, args.ServerGroupIDs
+		evs, err := s.monitorStore.ListEventsInScope(ctx, scope, args.RuleID, lim)
 		if err != nil {
 			s.audit(ctx, p, "get_alert_history", args.GameID, args, "error", started, err.Error())
 			return errTextResult(err.Error()), nil, nil
 		}
 		out := make([]monitor.MonitorEvent, 0, len(evs))
 		for _, ev := range evs {
-			if p.CanAccessGame(ev.GameID) {
+			if p.allowsNode(ev.GameID, ev.RegionID, ev.ServerGroupID) {
 				out = append(out, ev)
 			}
 		}
@@ -746,12 +848,14 @@ func (s *Service) registerMonitorReadTools(srv *mcp.Server) {
 }
 
 type ruleInputArgs struct {
+	RegionID         int64          `json:"region_id,omitempty" jsonschema:"大区 ID，选择区服组时必填"`
+	ServerGroupID    int64          `json:"server_group_id,omitempty" jsonschema:"区服组 ID，不填为整个大区"`
 	Name             string         `json:"name" jsonschema:"规则名称（简洁清晰）"`
 	Description      string         `json:"description,omitempty" jsonschema:"规则说明"`
 	GameID           int64          `json:"game_id" jsonschema:"目标游戏 ID"`
-	Env              string         `json:"env,omitempty" jsonschema:"可选：prod / test"`
+	Env              string         `json:"env,omitempty" jsonschema:"可选：prod（默认）/ test / all"`
 	ChannelAppIDs    []int64        `json:"channel_app_ids,omitempty" jsonschema:"可选：渠道包 ID 列表"`
-	ServerIDs        []string       `json:"server_ids,omitempty" jsonschema:"可选：区服 ID 列表"`
+	ServerIDs        []string       `json:"server_ids,omitempty" jsonschema:"可选：get_filters 的 server_key 列表；裸服号匹配所有可见同号服"`
 	RuleType         string         `json:"rule_type" jsonschema:"template 或 semantic_sql"`
 	TemplateCode     string         `json:"template_code,omitempty" jsonschema:"模板编码：burst_registration / online_zero_or_drop / revenue_stall_or_drop / big_order / ingest_health / daily_digest"`
 	Config           map[string]any `json:"config,omitempty" jsonschema:"模板参数 JSON 对象（先调 list_monitor_templates 查看）"`
@@ -768,6 +872,9 @@ type ruleInputArgs struct {
 }
 
 func (a ruleInputArgs) toRule(createdBy string) monitor.MonitorRule {
+	if a.Env == "" {
+		a.Env = "prod"
+	}
 	notifyRec := true
 	if a.NotifyOnRecover != nil {
 		notifyRec = *a.NotifyOnRecover
@@ -777,9 +884,9 @@ func (a ruleInputArgs) toRule(createdBy string) monitor.MonitorRule {
 		enabled = *a.Enabled
 	}
 	return monitor.MonitorRule{
-		Name:             a.Name,
-		Description:      a.Description,
-		GameID:           a.GameID,
+		Name:        a.Name,
+		Description: a.Description,
+		GameID:      a.GameID, RegionID: a.RegionID, ServerGroupID: a.ServerGroupID,
 		Env:              a.Env,
 		ChannelAppIDs:    a.ChannelAppIDs,
 		ServerIDs:        a.ServerIDs,
@@ -818,6 +925,9 @@ func (s *Service) registerMonitorWriteTools(srv *mcp.Server) {
 		if s.monitorEngine != nil {
 			minInt = s.monitorEngine.Config().MinIntervalSeconds
 		}
+		if !p.allowsNode(rule.GameID, rule.RegionID, rule.ServerGroupID) || rule.ValidateNode(s.meta) != nil {
+			return errTextResult("无权操作该范围的规则或节点无效"), nil, nil
+		}
 		if err := monitor.ValidateRule(&rule, minInt, s.AllowedViews()); err != nil {
 			s.audit(ctx, p, "preview_monitor_rule", args.GameID, args, "error", started, err.Error())
 			return errTextResult(err.Error()), nil, nil
@@ -851,6 +961,9 @@ func (s *Service) registerMonitorWriteTools(srv *mcp.Server) {
 		if s.monitorEngine != nil {
 			cfg := s.monitorEngine.Config()
 			minInt, maxPerGame = cfg.MinIntervalSeconds, cfg.MaxRulesPerGame
+		}
+		if !p.allowsNode(rule.GameID, rule.RegionID, rule.ServerGroupID) || rule.ValidateNode(s.meta) != nil {
+			return errTextResult("无权操作该范围的规则或节点无效"), nil, nil
 		}
 		if err := monitor.ValidateRule(&rule, minInt, s.AllowedViews()); err != nil {
 			return errTextResult(err.Error()), nil, nil
@@ -900,9 +1013,12 @@ func (s *Service) registerMonitorWriteTools(srv *mcp.Server) {
 		if err != nil {
 			return errTextResult(err.Error()), nil, nil
 		}
-		if !p.CanAccessGame(r.GameID) {
+		if !p.allowsNode(r.GameID, r.RegionID, r.ServerGroupID) || r.ValidateNode(s.meta) != nil {
 			s.audit(ctx, p, "update_monitor_rule", r.GameID, args, "denied", started, "无权操作该游戏规则")
 			return errTextResult(fmt.Sprintf("无权操作游戏 game_id=%d 的规则", r.GameID)), nil, nil
+		}
+		if r.RuleType == monitor.RuleTypeSemanticSQL && !p.AllowSemanticSQL {
+			return errTextResult("当前 Key 未授权语义 SQL"), nil, nil
 		}
 		if args.Name != nil {
 			r.Name = *args.Name
@@ -977,11 +1093,11 @@ func (s *Service) registerMonitorWriteTools(srv *mcp.Server) {
 		if err != nil {
 			return errTextResult(err.Error()), nil, nil
 		}
-		if !p.CanAccessGame(r.GameID) {
+		if !p.allowsNode(r.GameID, r.RegionID, r.ServerGroupID) || r.ValidateNode(s.meta) != nil {
 			s.audit(ctx, p, "delete_monitor_rule", r.GameID, args, "denied", started, "无权删除该游戏规则")
 			return errTextResult(fmt.Sprintf("无权删除游戏 game_id=%d 的规则", r.GameID)), nil, nil
 		}
-		if err := s.monitorStore.DeleteRule(ctx, args.RuleID); err != nil {
+		if err := s.monitorStore.DeleteRuleInScope(ctx, r); err != nil {
 			s.audit(ctx, p, "delete_monitor_rule", r.GameID, args, "error", started, err.Error())
 			return errTextResult(err.Error()), nil, nil
 		}

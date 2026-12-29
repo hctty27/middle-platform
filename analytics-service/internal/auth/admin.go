@@ -27,9 +27,10 @@ func lockAdmins(ctx context.Context, tx *sql.Tx) ([]int64, error) {
 }
 
 type Change struct {
-	Action string
-	Grant  Grant
-	Status string
+	Action  string
+	Grant   Grant
+	Status  string
+	Enabled bool
 }
 
 func (s *Store) Change(ctx context.Context, actor User, id int64, c Change) error {
@@ -46,7 +47,8 @@ func (s *Store) Change(ctx context.Context, actor User, id int64, c Change) erro
 		return ErrDenied
 	}
 	var target User
-	if err = tx.QueryRowContext(ctx, `SELECT sso_user_id,role,status,sso_status FROM analytics_user WHERE id=? FOR UPDATE`, id).Scan(&target.SSOUserID, &target.Role, &target.Status, &target.SSOStatus); err != nil {
+	var partial bool
+	if err = tx.QueryRowContext(ctx, `SELECT sso_user_id,role,status,sso_status,data_scopes_json IS NOT NULL FROM analytics_user WHERE id=? FOR UPDATE`, id).Scan(&target.SSOUserID, &target.Role, &target.Status, &target.SSOStatus, &partial); err != nil {
 		return err
 	}
 	if target.SSOStatus != "normal" && c.Action != "revoke" {
@@ -58,7 +60,7 @@ func (s *Store) Change(ctx context.Context, actor User, id int64, c Change) erro
 	switch c.Action {
 	case "permissions":
 		g := c.Grant
-		if !validRole(g.Role) {
+		if !validRole(g.Role) || (g.Role != SuperAdmin && !g.AllGames && len(g.AllowedGameIDs) == 0) {
 			return ErrDenied
 		}
 		if last && g.Role != SuperAdmin {
@@ -67,22 +69,42 @@ func (s *Store) Change(ctx context.Context, actor User, id int64, c Change) erro
 		if g.Role == SuperAdmin {
 			g.AllGames = true
 		}
+		// 旧管理页不认识部分授权，不能把受限游戏静默保存成整游戏。
+		if partial && g.DataScopes == nil || !validScopes(g.DataScopes) {
+			return ErrDenied
+		}
+		var scopes any
 		if g.AllGames {
 			g.AllowedGameIDs = []int64{}
+			g.DataScopes = []DataScope{}
+		} else if len(g.DataScopes) > 0 {
+			for _, scope := range g.DataScopes {
+				if !slices.Contains(g.AllowedGameIDs, scope.GameID) {
+					return ErrDenied
+				}
+			}
+			raw, err := json.Marshal(g.DataScopes)
+			if err != nil {
+				return err
+			}
+			scopes = string(raw)
 		}
-		if _, err = tx.ExecContext(ctx, `UPDATE analytics_user SET role=?,all_games=?,status=IF(status='pending','active',status) WHERE id=?`, g.Role, g.AllGames, id); err != nil {
+		if _, err = tx.ExecContext(ctx, `UPDATE analytics_user SET role=?,all_games=?,data_scopes_json=?,status=IF(status='pending','active',status) WHERE id=?`, g.Role, g.AllGames, scopes, id); err != nil {
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, `DELETE FROM analytics_user_game WHERE user_id=?`, id); err != nil {
 			return err
 		}
 		for _, game := range g.AllowedGameIDs {
+			if ScopeFor(g.DataScopes, game).Restricted() {
+				continue
+			}
 			if _, err = tx.ExecContext(ctx, `INSERT INTO analytics_user_game (user_id,game_id,created_by) VALUES (?,?,?)`, id, game, by); err != nil {
 				return err
 			}
 		}
 		if target.Role == SuperAdmin && g.Role != SuperAdmin {
-			if _, err = tx.ExecContext(ctx, `UPDATE analytics_mcp_key SET enabled=0 WHERE created_by=?`, subject(target.SSOUserID)); err != nil {
+			if _, err = tx.ExecContext(ctx, `UPDATE analytics_mcp_key SET enabled=0 WHERE created_by=? AND owner_user_id IS NULL`, subject(target.SSOUserID)); err != nil {
 				return err
 			}
 		}
@@ -107,6 +129,21 @@ func (s *Store) Change(ctx context.Context, actor User, id int64, c Change) erro
 			}
 		}
 		detail = c.Status
+	case "mcp_key":
+		if target.Status != "active" {
+			return ErrDenied
+		}
+		if c.Enabled {
+			// 重新开放只允许领取新凭据，绝不恢复可能泄露的旧 Key。
+			_, err = tx.ExecContext(ctx, `UPDATE analytics_mcp_key SET enabled=1,key_prefix='' WHERE owner_user_id=? AND enabled=0`, id)
+			detail = "enabled"
+		} else {
+			err = disablePersonalKey(ctx, tx, id)
+			detail = "disabled"
+		}
+		if err != nil {
+			return err
+		}
 	case "revoke":
 		if err = revoke(ctx, tx, id, target.SSOUserID, false); err != nil {
 			return err

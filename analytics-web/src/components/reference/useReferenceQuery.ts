@@ -1,3 +1,4 @@
+import { datedFilter } from '../../utils/filters.ts'
 import { computed, ref, shallowRef, watch, type Ref } from 'vue'
 import type { CommonFilter, GlobalContextState } from '../../types/analytics'
 
@@ -20,12 +21,7 @@ export function useReferenceQuery<P extends object, T>(
     const local = localFilters()
     if (!local) return null
     return {
-      game_id: ctx.gameId,
-      env: ctx.env || undefined,
-      channel_app_ids: [...ctx.channelAppIds],
-      server_ids: [...ctx.serverIds],
-      start_date: ctx.dateRange[0],
-      end_date: ctx.dateRange[1],
+      ...datedFilter(ctx),
       ...local
     }
   })

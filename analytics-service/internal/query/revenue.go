@@ -174,15 +174,15 @@ type PayTiersResult struct {
 }
 
 type MonthlyTotalRow struct {
-	Month        string  `json:"month"`
-	DAU          uint64  `json:"dau"`
-	NewReg       uint64  `json:"new_reg"`
-	RevenueCent  uint64  `json:"revenue_cent"`
-	PaidOrders   uint64  `json:"paid_orders"`
-	PayingUsers  uint64  `json:"paying_users"`
-	PayRate      float64 `json:"pay_rate"`
-	ARPU         float64 `json:"arpu"`
-	ARPPU        float64 `json:"arppu"`
+	Month       string  `json:"month"`
+	DAU         uint64  `json:"dau"`
+	NewReg      uint64  `json:"new_reg"`
+	RevenueCent uint64  `json:"revenue_cent"`
+	PaidOrders  uint64  `json:"paid_orders"`
+	PayingUsers uint64  `json:"paying_users"`
+	PayRate     float64 `json:"pay_rate"`
+	ARPU        float64 `json:"arpu"`
+	ARPPU       float64 `json:"arppu"`
 }
 
 type MonthlyChannelRow struct {
@@ -235,13 +235,13 @@ func (s *Service) GetChannelRevenue(ctx context.Context, f Filter, startDate, en
 	defer cancel()
 
 	var (
-		summary    OverviewRow
-		actByCh    = map[int64]activityAgg{}
-		regByCh    = map[int64]uint64{}
-		ordByCh    = map[int64]orderAgg{}
-		firstErr   error
-		errOnce    sync.Once
-		wg         sync.WaitGroup
+		summary  OverviewRow
+		actByCh  = map[int64]activityAgg{}
+		regByCh  = map[int64]uint64{}
+		ordByCh  = map[int64]orderAgg{}
+		firstErr error
+		errOnce  sync.Once
+		wg       sync.WaitGroup
 	)
 
 	wg.Add(4)
@@ -370,27 +370,30 @@ func (s *Service) queryChannelActivity(ctx context.Context, f Filter, startDate,
 
 	aWhere := []string{
 		"a.game_id = @game_id",
+		f.ScopeClause("a.original_server_id"),
 		"a.stat_date >= toDate(@start_date)",
 		"a.stat_date <= toDate(@end_date)",
 	}
 	aWhere, args = appendEnvFilter(aWhere, args, "a.env", f.Env)
 	aWhere, args = appendInt64SliceFilter(aWhere, args, "a.channel_app_id", "ch", f.ChannelAppIDs)
-	aWhere, args = appendStringSliceFilter(aWhere, args, "a.original_server_id", "srv", f.ServerIDs)
+	aWhere, args = f.appendServerFilter(aWhere, args, "a.original_server_id")
 
 	sqlText := fmt.Sprintf(`WITH first_seen AS (
-    SELECT env, open_id, argMinMerge(first_server_id) AS first_srv
+    SELECT env, open_id, argMinMerge(first_channel_app_id) AS first_ch, argMinMerge(first_server_id) AS first_srv
     FROM %s.dim_user_first_seen
     WHERE %s
     GROUP BY env, open_id
+    HAVING %s
 )
 SELECT
     a.channel_app_id AS ch_id,
     uniqExact(tuple(a.env, a.open_id)) AS dau,
-    uniqExactIf(tuple(a.env, a.open_id), a.has_create = 1 AND fs.first_srv != '' AND a.original_server_id != fs.first_srv) AS rolling_reg
+    uniqExactIf(tuple(a.env, a.open_id), a.has_create = 1 AND fs.first_srv != '' AND %s) AS rolling_reg
 FROM %s.dwd_user_daily_activity AS a
 LEFT JOIN first_seen AS fs ON a.env = fs.env AND a.open_id = fs.open_id
 WHERE %s
-GROUP BY ch_id`, s.ch.Database(), strings.Join(fsWhere, " AND "), s.ch.Database(), strings.Join(aWhere, " AND "))
+GROUP BY ch_id`, s.ch.Database(), strings.Join(fsWhere, " AND "), f.ScopeClause("first_srv"), f.changedServer("a.original_server_id", "a.env", "a.channel_app_id"),
+		s.ch.Database(), strings.Join(aWhere, " AND "))
 
 	rows, err := s.ch.Conn().Query(ctx, sqlText, args...)
 	if err != nil {
@@ -423,11 +426,12 @@ func (s *Service) queryChannelNewReg(ctx context.Context, f Filter, startDate, e
 	where, args = appendEnvFilter(where, args, "env", f.Env)
 
 	having := []string{
+		f.ScopeClause("first_srv"),
 		"reg_date >= toDate(@start_date)",
 		"reg_date <= toDate(@end_date)",
 	}
 	having, args = appendInt64SliceFilter(having, args, "first_ch", "ch", f.ChannelAppIDs)
-	having, args = appendStringSliceFilter(having, args, "first_srv", "srv", f.ServerIDs)
+	having, args = f.appendServerFilter(having, args, "first_srv")
 
 	sqlText := fmt.Sprintf(`SELECT
     first_ch AS ch_id,
@@ -477,6 +481,7 @@ func (s *Service) queryChannelOrders(ctx context.Context, f Filter, startDate, e
 
 	oWhere := []string{
 		"o.game_id = @game_id",
+		f.ScopeClause("o.original_server_id"),
 		"o.payment_status = 1",
 		"o.paid_at IS NOT NULL",
 		"toDate(assumeNotNull(o.paid_at)) >= toDate(@start_date)",
@@ -484,7 +489,7 @@ func (s *Service) queryChannelOrders(ctx context.Context, f Filter, startDate, e
 	}
 	oWhere, args = appendEnvFilter(oWhere, args, "o.env", f.Env)
 	oWhere, args = appendInt64SliceFilter(oWhere, args, "o.channel_app_id", "ch", f.ChannelAppIDs)
-	oWhere, args = appendStringSliceFilter(oWhere, args, "o.original_server_id", "srv", f.ServerIDs)
+	oWhere, args = f.appendServerFilter(oWhere, args, "o.original_server_id")
 
 	dimClause := strings.Join(dimWhere, " AND ")
 	sqlText := fmt.Sprintf(`WITH
@@ -493,12 +498,14 @@ first_pay AS (
     FROM %s.dim_user_first_pay
     WHERE %s
     GROUP BY env, open_id
+    HAVING %s
 ),
 first_seen AS (
     SELECT env, open_id, toDate(min(first_reg_time)) AS first_reg_date
     FROM %s.dim_user_first_seen
     WHERE %s
     GROUP BY env, open_id
+    HAVING %s
 )
 SELECT
     o.channel_app_id AS ch_id,
@@ -511,7 +518,9 @@ FROM %s.dwd_game_order AS o FINAL
 LEFT JOIN first_pay AS fp ON o.env = fp.env AND o.open_id = fp.open_id
 LEFT JOIN first_seen AS fs ON o.env = fs.env AND o.open_id = fs.open_id
 WHERE %s
-GROUP BY ch_id`, s.ch.Database(), dimClause, s.ch.Database(), dimClause, s.ch.Database(), strings.Join(oWhere, " AND "))
+GROUP BY ch_id`, s.ch.Database(), dimClause, f.ScopeClause("argMinMerge(first_pay_server_id)"),
+		s.ch.Database(), dimClause, f.ScopeClause("argMinMerge(first_server_id)"),
+		s.ch.Database(), strings.Join(oWhere, " AND "))
 
 	rows, err := s.ch.Conn().Query(ctx, sqlText, args...)
 	if err != nil {
@@ -599,6 +608,7 @@ func (s *Service) GetPayTiers(ctx context.Context, f Filter, startDate, endDate,
 	}
 	where := []string{
 		"game_id = @game_id",
+		f.ScopeClause("original_server_id"),
 		"payment_status = 1",
 		"paid_at IS NOT NULL",
 		"toDate(assumeNotNull(paid_at)) >= toDate(@start_date)",
@@ -609,7 +619,7 @@ func (s *Service) GetPayTiers(ctx context.Context, f Filter, startDate, endDate,
 	}
 	where, args = appendEnvFilter(where, args, "env", f.Env)
 	where, args = appendInt64SliceFilter(where, args, "channel_app_id", "ch", f.ChannelAppIDs)
-	where, args = appendStringSliceFilter(where, args, "original_server_id", "srv", f.ServerIDs)
+	where, args = f.appendServerFilter(where, args, "original_server_id")
 
 	var sqlText string
 	if mode == TierModeUser {
@@ -768,12 +778,13 @@ func (s *Service) GetMonthlyRevenue(ctx context.Context, f Filter, startMonth, e
 		}
 		where := []string{
 			"game_id = @game_id",
+			f.ScopeClause("original_server_id"),
 			"stat_date >= toDate(@start_date)",
 			"stat_date <= toDate(@end_date)",
 		}
 		where, args = appendEnvFilter(where, args, "env", f.Env)
 		where, args = appendInt64SliceFilter(where, args, "channel_app_id", "ch", f.ChannelAppIDs)
-		where, args = appendStringSliceFilter(where, args, "original_server_id", "srv", f.ServerIDs)
+		where, args = f.appendServerFilter(where, args, "original_server_id")
 		clause := strings.Join(where, " AND ")
 
 		rows, err := s.ch.Conn().Query(qCtx, fmt.Sprintf(`SELECT
@@ -840,11 +851,12 @@ GROUP BY month_str, ch_id`, s.ch.Database(), clause), args...)
 		where := []string{"game_id = @game_id"}
 		where, args = appendEnvFilter(where, args, "env", f.Env)
 		having := []string{
+			f.ScopeClause("first_srv"),
 			"reg_date >= toDate(@start_date)",
 			"reg_date <= toDate(@end_date)",
 		}
 		having, args = appendInt64SliceFilter(having, args, "first_ch", "ch", f.ChannelAppIDs)
-		having, args = appendStringSliceFilter(having, args, "first_srv", "srv", f.ServerIDs)
+		having, args = f.appendServerFilter(having, args, "first_srv")
 
 		sqlText := fmt.Sprintf(`SELECT
     formatDateTime(toStartOfMonth(reg_date), '%%Y-%%m') AS month_str,
@@ -896,6 +908,7 @@ GROUP BY month_str, ch_id`, s.ch.Database(), strings.Join(where, " AND "), strin
 		}
 		where := []string{
 			"game_id = @game_id",
+			f.ScopeClause("original_server_id"),
 			"payment_status = 1",
 			"paid_at IS NOT NULL",
 			"toDate(assumeNotNull(paid_at)) >= toDate(@start_date)",
@@ -903,7 +916,7 @@ GROUP BY month_str, ch_id`, s.ch.Database(), strings.Join(where, " AND "), strin
 		}
 		where, args = appendEnvFilter(where, args, "env", f.Env)
 		where, args = appendInt64SliceFilter(where, args, "channel_app_id", "ch", f.ChannelAppIDs)
-		where, args = appendStringSliceFilter(where, args, "original_server_id", "srv", f.ServerIDs)
+		where, args = f.appendServerFilter(where, args, "original_server_id")
 
 		rows, err := s.ch.Conn().Query(qCtx, fmt.Sprintf(`SELECT
     formatDateTime(toStartOfMonth(assumeNotNull(paid_at)), '%%Y-%%m') AS month_str,
@@ -942,6 +955,7 @@ GROUP BY month_str`, s.ch.Database(), strings.Join(where, " AND ")), args...)
 		}
 		where := []string{
 			"game_id = @game_id",
+			f.ScopeClause("original_server_id"),
 			"payment_status = 1",
 			"paid_at IS NOT NULL",
 			"toDate(assumeNotNull(paid_at)) >= toDate(@start_date)",
@@ -949,7 +963,7 @@ GROUP BY month_str`, s.ch.Database(), strings.Join(where, " AND ")), args...)
 		}
 		where, args = appendEnvFilter(where, args, "env", f.Env)
 		where, args = appendInt64SliceFilter(where, args, "channel_app_id", "ch", f.ChannelAppIDs)
-		where, args = appendStringSliceFilter(where, args, "original_server_id", "srv", f.ServerIDs)
+		where, args = f.appendServerFilter(where, args, "original_server_id")
 
 		rows, err := s.ch.Conn().Query(qCtx, fmt.Sprintf(`SELECT
     formatDateTime(toStartOfMonth(assumeNotNull(paid_at)), '%%Y-%%m') AS month_str,

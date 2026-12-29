@@ -1,3 +1,4 @@
+import { buildFilterParams } from '../utils/filters'
 import axios from 'axios'
 import { apiBaseUrl, buildAuthHeaders, authError, authMode } from '../auth/authStore'
 import { canonicalQuery } from '../auth/signature'
@@ -81,18 +82,6 @@ client.interceptors.response.use(
   }
 )
 
-function buildFilterParams(filter: CommonFilter): Record<string, string | number> {
-  const params: Record<string, string | number> = { game_id: filter.game_id }
-  if (filter.env) params.env = filter.env
-  if (filter.channel_app_ids && filter.channel_app_ids.length > 0) {
-    params.channel_app_ids = filter.channel_app_ids.join(',')
-  }
-  if (filter.server_ids && filter.server_ids.length > 0) {
-    params.server_ids = filter.server_ids.join(',')
-  }
-  return params
-}
-
 export async function unwrap<T>(promise: Promise<{ data: ApiEnvelope<T> }>): Promise<T> {
   const res = await promise
   if (res.data && typeof res.data.code === 'number' && res.data.code !== 0) {
@@ -109,12 +98,8 @@ function parseFilename(disposition: string, fallback: string): string {
 export const analyticsApi = {
   getMetrics: () => unwrap<MetricCatalogPayload>(client.get('/v1/meta/metrics')),
   getIngestStatus: () => unwrap<IngestStatusPayload>(client.get('/v1/ingest/status')),
-  getFilters: (params: { game_id?: number; env?: string }) => {
-    const q: Record<string, string | number> = {}
-    if (params.game_id && params.game_id > 0) q.game_id = params.game_id
-    if (params.env) q.env = params.env
-    return unwrap<FilterOptionsPayload>(client.get('/v1/meta/filters', { params: q }))
-  },
+  getFilters: (filter: Partial<CommonFilter>) =>
+    unwrap<FilterOptionsPayload>(client.get('/v1/meta/filters', { params: buildFilterParams(filter) })),
   getRealtimeOverview: (filter: CommonFilter & { date: string; compare: RealtimeCompareType }) =>
     unwrap<RealtimeOverviewPayload>(client.get('/v1/realtime/overview', {
       params: { ...buildFilterParams(filter), date: filter.date, compare: filter.compare }
