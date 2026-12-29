@@ -783,5 +783,105 @@ class DeploymentTopologyTests(unittest.TestCase):
         self.assertIn(".publish.lock", (root / "publish/publish-remote.sh").read_text(encoding="utf-8"))
 
 
+class ManifestPublishTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="publish-manifest-")
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name) / "target"
+        self.stage = self.root / (".publish-" + "b" * 32)
+        self.stage.mkdir(parents=True)
+        self.archive = self.stage / ARCHIVE
+        self.events = self.root / "events.log"
+        self.nginx_control = self.root / "ops/nginx/upstream-control.sh"
+
+    def make_full_package(self):
+        bins = ("config-center", "sdk-core", "sdk-service", "sdk-admin", "analytics-service", "analytics-backfill")
+        files = {f"bin/{name}": b"#!/bin/sh\nexit 0\n" for name in bins}
+        files["admin/index.html"] = b"new-admin"
+        files["admin/config.js"] = b"default-admin-cfg"
+        files["analytics-web/index.html"] = b"new-analytics-web"
+        files["analytics-web/config.js"] = b"default-analytics-cfg"
+        with tarfile.open(self.archive, "w:gz") as archive:
+            for name, content in files.items():
+                entry = tarfile.TarInfo(name)
+                entry.size = len(content)
+                entry.mode = 0o755 if name.startswith("bin/") else 0o644
+                archive.addfile(entry, io.BytesIO(content))
+
+    def run_with_manifest(self, env_name, service="all", restart=True):
+        self.make_full_package()
+        digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
+        manifest = PUBLISH / "envs" / f"{env_name}.json"
+        commands = """
+uname() { printf 'x86_64\\n'; }
+flock() { return 0; }
+sleep() { :; }
+export -f uname flock sleep
+if [[ "$TEST_RESTART" == 1 ]]; then
+    supervisorctl() {
+        case "$1" in
+            status) printf '%s RUNNING pid 100\\n' "$2" ;;
+            restart) printf 'restart %s\\n' "$2" >> "$TEST_EVENTS" ;;
+        esac
+    }
+    curl() { return 0; }
+    export -f supervisorctl curl
+fi
+exec bash "$@"
+"""
+        return subprocess.run(
+            [BASH, "-c", commands, "test", bash_path(PUBLISH / "publish-remote.sh"),
+             bash_path(self.root), bash_path(self.archive), digest,
+             "1" if restart else "0", service, "auto", bash_path(manifest)],
+            env={**os.environ, "TEST_RESTART": "1" if restart else "0",
+                 "TEST_EVENTS": bash_path(self.events)},
+            capture_output=True, text=True,
+        )
+
+    def test_intranet_simple_restarts_only_middle_platform_group_and_preserves_configs(self):
+        (self.root / "admin").mkdir(parents=True, exist_ok=True)
+        (self.root / "analytics-web").mkdir(parents=True, exist_ok=True)
+        (self.root / "admin/config.js").write_text("keep-admin", encoding="utf-8")
+        (self.root / "analytics-web/config.js").write_text("keep-hmac", encoding="utf-8")
+        result = self.run_with_manifest("intranet")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.root / "admin/config.js").read_text(encoding="utf-8"), "keep-admin")
+        self.assertEqual((self.root / "analytics-web/config.js").read_text(encoding="utf-8"), "keep-hmac")
+        self.assertTrue((self.root / "bin/analytics-service").is_file())
+        self.assertTrue((self.root / "bin/analytics-backfill").is_file())
+        self.assertTrue((self.root / "analytics-web/index.html").is_file())
+        restarted = self.events.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(restarted, [
+            "restart middle-platform:config-center-1",
+            "restart middle-platform:sdk-core-1",
+            "restart middle-platform:sdk-service-1",
+            "restart middle-platform:sdk-admin-1",
+            "restart middle-platform:analytics-service-1",
+        ])
+
+    def test_prod01_skips_analytics_service_binaries(self):
+        self.nginx_control.parent.mkdir(parents=True, exist_ok=True)
+        self.nginx_control.write_bytes(b"#!/usr/bin/env bash\nif [[ \"$1\" == capabilities ]]; then exit 2; fi\nexit 0\n")
+        self.nginx_control.chmod(0o755)
+        (self.root / "analytics-web").mkdir(parents=True, exist_ok=True)
+        (self.root / "analytics-web/config.js").write_text("keep-sso", encoding="utf-8")
+        result = self.run_with_manifest("prod-01")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse((self.root / "bin/analytics-service").exists())
+        self.assertFalse((self.root / "bin/analytics-backfill").exists())
+        self.assertTrue((self.root / "analytics-web/index.html").is_file())
+        self.assertEqual((self.root / "analytics-web/config.js").read_text(encoding="utf-8"), "keep-sso")
+
+    def test_prod02_uses_bare_analytics_service_program_name(self):
+        self.nginx_control.parent.mkdir(parents=True, exist_ok=True)
+        self.nginx_control.write_bytes(b"#!/usr/bin/env bash\nif [[ \"$1\" == capabilities ]]; then exit 2; fi\nexit 0\n")
+        self.nginx_control.chmod(0o755)
+        result = self.run_with_manifest("prod-02", service="all")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((self.root / "bin/analytics-service").is_file())
+        restarted = self.events.read_text(encoding="utf-8").splitlines()
+        self.assertIn("restart analytics-service", restarted)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

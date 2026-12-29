@@ -11,6 +11,8 @@ on:
       - 'sdk-core/**'
       - 'sdk-service/**'
       - 'sdk-admin/**'
+      - 'analytics-service/**'
+      - 'analytics-web/**'
       - 'shared/**'
       - 'admin/**'
       - 'publish/**'
@@ -28,6 +30,8 @@ on:
       - 'sdk-core/**'
       - 'sdk-service/**'
       - 'sdk-admin/**'
+      - 'analytics-service/**'
+      - 'analytics-web/**'
       - 'shared/**'
       - 'admin/**'
       - 'publish/**'
@@ -98,9 +102,9 @@ jobs:
         with:
           go-version: "1.27.3"
           cache-dependency-path: '**/go.sum'
-      - name: Build four backend release binaries
+      - name: Build all backend release binaries (no frontend)
         shell: pwsh
-        run: ./publish/package.ps1 -Arch amd64 -Version ${{ github.sha }}
+        run: ./publish/package.ps1 -Arch amd64 -Version ${{ github.sha }} -SkipFrontend
       - name: Verify archive timestamps and reproducibility
         run: go test ./publish/package-archive.go ./publish/package-archive_test.go
       - name: Validate deployment script syntax
@@ -118,6 +122,7 @@ jobs:
           [System.Management.Automation.Language.Parser]::ParseFile('publish/rolling.ps1', [ref]$tokens, [ref]$errors) | Out-Null
           if ($errors.Count -gt 0) { $errors | Format-List | Out-String | Write-Error; exit 1 }
           Get-Content 'publish/rolling.config.example.json' -Raw | ConvertFrom-Json | Out-Null
+          Get-ChildItem 'publish/envs' -File -Filter '*.json' | ForEach-Object { Get-Content $_.FullName -Raw | ConvertFrom-Json | Out-Null }
       - name: Test sequential multi-node rolling publisher
         shell: pwsh
         run: ./scripts/test_rolling_publish.ps1
@@ -139,20 +144,20 @@ jobs:
           tarball="dist/middle-platform-${GITHUB_SHA}-linux-amd64.tar.gz"
           test -s "$tarball"
           entries="$(tar -tzf "$tarball")"
-          for item in bin/ bin/config-center bin/sdk-core bin/sdk-service bin/sdk-admin; do
+          for item in bin/ bin/config-center bin/sdk-core bin/sdk-service bin/sdk-admin bin/analytics-service bin/analytics-backfill; do
             grep -Fx "$item" <<< "$entries"
           done
           while IFS= read -r item; do
             case "$item" in
-              bin/|bin/config-center|bin/sdk-core|bin/sdk-service|bin/sdk-admin) ;;
+              bin/|bin/config-center|bin/sdk-core|bin/sdk-service|bin/sdk-admin|bin/analytics-service|bin/analytics-backfill) ;;
               *) echo "Unexpected archive entry: $item" >&2; exit 1 ;;
             esac
           done <<< "$entries"
-          test "$(wc -l <<< "$entries")" -eq 5
+          test "$(wc -l <<< "$entries")" -eq 7
           tmpdir="$(mktemp -d)"
           trap 'rm -rf "$tmpdir"' EXIT
           tar -xzf "$tarball" -C "$tmpdir"
-          for binary in config-center sdk-core sdk-service sdk-admin; do
+          for binary in config-center sdk-core sdk-service sdk-admin analytics-service analytics-backfill; do
             test -x "$tmpdir/bin/$binary"
             test "$(stat -c %a "$tmpdir/bin/$binary")" = "755"
             file "$tmpdir/bin/$binary" | grep -E 'ELF 64-bit .*x86-64'
@@ -201,9 +206,9 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
-      - name: Build from Windows PowerShell
+      - name: Build from Windows PowerShell (no frontend)
         shell: pwsh
-        run: .\publish\package.ps1 -Arch amd64 -Version windows-test
+        run: .\publish\package.ps1 -Arch amd64 -Version windows-test -SkipFrontend
       - name: Verify archive timestamps and reproducibility
         shell: pwsh
         run: go test ./publish/package-archive.go ./publish/package-archive_test.go
@@ -220,13 +225,13 @@ jobs:
           if (-not (Test-Path $archive)) { throw "Missing archive: $archive" }
           $names = @(& tar -tzf $archive)
           if ($LASTEXITCODE -ne 0) { throw 'Failed to read tar.gz' }
-          $expected = @('bin/', 'bin/config-center', 'bin/sdk-core', 'bin/sdk-service', 'bin/sdk-admin')
-          if ($names.Count -ne $expected.Count -or @(Compare-Object $expected $names).Count -ne 0) { throw 'Unexpected archive contents: expected exactly four backend binaries' }
+          $expected = @('bin/', 'bin/config-center', 'bin/sdk-core', 'bin/sdk-service', 'bin/sdk-admin', 'bin/analytics-service', 'bin/analytics-backfill')
+          if ($names.Count -ne $expected.Count -or @(Compare-Object $expected $names).Count -ne 0) { throw 'Unexpected archive contents: expected exactly six backend binaries' }
           if (@(Get-ChildItem dist -File).Count -ne 1) { throw 'Unexpected dist files' }
           if (@(Get-ChildItem dist -Directory).Count -ne 0) { throw 'Unexpected dist directories' }
           $details = @(& tar -tvzf $archive)
           if ($LASTEXITCODE -ne 0) { throw 'Failed to inspect tar permissions' }
-          foreach ($name in @('config-center', 'sdk-core', 'sdk-service', 'sdk-admin')) {
+          foreach ($name in @('config-center', 'sdk-core', 'sdk-service', 'sdk-admin', 'analytics-service', 'analytics-backfill')) {
             if (-not ($details | Where-Object { $_ -match '^-rwxr-xr-x\s' -and $_.Trim().EndsWith("bin/$name") })) {
               throw "Missing executable permission in tar header: bin/$name"
             }
@@ -244,19 +249,19 @@ jobs:
           if (-not (Test-Path $archive)) { throw "Missing archive: $archive" }
           $names = @(& tar -tzf $archive)
           if ($LASTEXITCODE -ne 0) { throw 'Failed to read combined tar.gz' }
-          $expected = @('bin/', 'bin/config-center', 'bin/sdk-core', 'bin/sdk-service', 'bin/sdk-admin', 'admin/', 'admin/index.html', 'admin/docs/index.html', 'admin/docs/guide.html')
+          $expected = @('bin/', 'bin/config-center', 'bin/sdk-core', 'bin/sdk-service', 'bin/sdk-admin', 'bin/analytics-service', 'bin/analytics-backfill', 'admin/', 'admin/index.html', 'admin/docs/index.html', 'admin/docs/guide.html', 'analytics-web/', 'analytics-web/index.html')
           foreach ($item in $expected) {
             if ($names -notcontains $item) { throw "Missing combined archive entry: $item" }
           }
           if (@($names | Where-Object { $_ -like 'sql/*' }).Count -gt 0) {
             throw 'Combined archive unexpectedly contains SQL'
           }
-          if (@($names | Where-Object { $_ -notmatch '^(bin/|admin/)' }).Count -gt 0) {
+          if (@($names | Where-Object { $_ -notmatch '^(bin/|admin/|analytics-web/)' }).Count -gt 0) {
             throw 'Combined archive contains an unexpected top-level path'
           }
           $details = @(& tar -tvzf $archive)
           if ($LASTEXITCODE -ne 0) { throw 'Failed to inspect combined tar permissions' }
-          foreach ($name in @('config-center', 'sdk-core', 'sdk-service', 'sdk-admin')) {
+          foreach ($name in @('config-center', 'sdk-core', 'sdk-service', 'sdk-admin', 'analytics-service', 'analytics-backfill')) {
             if (-not ($details | Where-Object { $_ -match '^-rwxr-xr-x\s' -and $_.Trim().EndsWith("bin/$name") })) {
               throw "Missing executable permission in combined tar header: bin/$name"
             }
@@ -287,7 +292,7 @@ jobs:
           tarball="dist/middle-platform-with-admin-test-linux-amd64.tar.gz"
           test -s "$tarball"
           entries="$(tar -tzf "$tarball")"
-          for item in bin/ bin/config-center bin/sdk-core bin/sdk-service bin/sdk-admin admin/ admin/index.html admin/docs/index.html admin/docs/guide.html; do
+          for item in bin/ bin/config-center bin/sdk-core bin/sdk-service bin/sdk-admin bin/analytics-service bin/analytics-backfill admin/ admin/index.html admin/docs/index.html admin/docs/guide.html analytics-web/ analytics-web/index.html; do
             grep -Fx "$item" <<< "$entries"
           done
           if grep -Eq '^sql/' <<< "$entries"; then
@@ -296,18 +301,19 @@ jobs:
           fi
           while IFS= read -r item; do
             case "$item" in
-              bin/|bin/*|admin/|admin/*) ;;
+              bin/|bin/*|admin/|admin/*|analytics-web/|analytics-web/*) ;;
               *) echo "Unexpected archive entry: $item" >&2; exit 1 ;;
             esac
           done <<< "$entries"
           tmpdir="$(mktemp -d)"
           trap 'rm -rf "$tmpdir"' EXIT
           tar -xzf "$tarball" -C "$tmpdir"
-          test "$(find "$tmpdir/bin" -maxdepth 1 -type f | wc -l)" -eq 4
+          test "$(find "$tmpdir/bin" -maxdepth 1 -type f | wc -l)" -eq 6
           test -s "$tmpdir/admin/index.html"
           test -s "$tmpdir/admin/docs/index.html"
           test -s "$tmpdir/admin/docs/guide.html"
-          for binary in config-center sdk-core sdk-service sdk-admin; do
+          test -s "$tmpdir/analytics-web/index.html"
+          for binary in config-center sdk-core sdk-service sdk-admin analytics-service analytics-backfill; do
             test -x "$tmpdir/bin/$binary"
             test "$(stat -c %a "$tmpdir/bin/$binary")" = "755"
             file "$tmpdir/bin/$binary" | grep -E 'ELF 64-bit .*x86-64'

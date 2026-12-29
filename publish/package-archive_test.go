@@ -131,3 +131,51 @@ func TestArchiveIncludesFourBackendsAndAdmin(t *testing.T) {
 		t.Fatalf("missing archive entries: %v", expected)
 	}
 }
+
+func TestArchiveIncludesAnalyticsWebAndClickhouse(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{"bin", "admin", "analytics-web", "clickhouse"} {
+		if err := os.Mkdir(filepath.Join(root, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "analytics-web", "index.html"), []byte("analytics"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "clickhouse", "migrate.sql"), []byte("SELECT 1;"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	archivePath := filepath.Join(t.TempDir(), "analytics-web.tar.gz")
+	if err := writeArchive(root, archivePath); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Open(archivePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	gz, err := gzip.NewReader(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gz.Close()
+
+	got := map[string]bool{}
+	tr := tar.NewReader(gz)
+	for {
+		header, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		got[header.Name] = true
+	}
+	for _, want := range []string{"analytics-web/", "analytics-web/index.html", "clickhouse/", "clickhouse/migrate.sql"} {
+		if !got[want] {
+			t.Fatalf("missing archive entry %s (got=%v)", want, got)
+		}
+	}
+}

@@ -2,13 +2,15 @@
   "remoteDirectory": "/data/middle-platform",
   "nodes": [
     {
-      "name": "node-1",
+      "name": "prod-01",
+      "env": "prod-01",
       "host": "10.0.0.11",
       "sshPort": 16333,
       "user": "deploy"
     },
     {
-      "name": "node-2",
+      "name": "prod-02",
+      "env": "prod-02",
       "host": "10.0.0.12",
       "sshPort": 16333,
       "user": "deploy"

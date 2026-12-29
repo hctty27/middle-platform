@@ -31,7 +31,7 @@ func main() {
 }
 
 func writeArchive(source, output string) (err error) {
-	// 全量包与单模块包共用归档格式；单独发布管理端时可以没有 bin 文件。
+	// 全量包与单模块包共用归档格式；单独发布管理端或运营分析前端时可以没有 bin 文件。
 	hasExecutable := false
 	for _, name := range []string{"config-center", "sdk-core", "sdk-service", "sdk-admin", "analytics-service", "analytics-backfill"} {
 		info, statErr := os.Stat(filepath.Join(source, "bin", name))
@@ -47,9 +47,16 @@ func writeArchive(source, output string) (err error) {
 		hasExecutable = true
 	}
 	if !hasExecutable {
-		info, statErr := os.Stat(filepath.Join(source, "admin", "index.html"))
-		if statErr != nil || !info.Mode().IsRegular() {
-			return errors.New("发布包至少需要一个 Go 可执行文件或 admin/index.html")
+		hasFrontend := false
+		for _, rel := range []string{filepath.Join("admin", "index.html"), filepath.Join("analytics-web", "index.html")} {
+			info, statErr := os.Stat(filepath.Join(source, rel))
+			if statErr == nil && info.Mode().IsRegular() {
+				hasFrontend = true
+				break
+			}
+		}
+		if !hasFrontend {
+			return errors.New("发布包至少需要一个 Go 可执行文件、admin/index.html 或 analytics-web/index.html")
 		}
 	}
 
@@ -75,9 +82,9 @@ func writeArchive(source, output string) (err error) {
 }
 
 func writeContents(writer *tar.Writer, source string) error {
-	for _, root := range []string{"bin", "sql", "admin"} {
+	for _, root := range []string{"bin", "sql", "clickhouse", "admin", "analytics-web"} {
 		dir := filepath.Join(source, root)
-		if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) && (root == "admin" || root == "sql") {
+		if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
 			continue
 		} else if err != nil {
 			return err

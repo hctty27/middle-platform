@@ -1,0 +1,86 @@
+{
+  "name": "prod-02",
+  "mode": "rolling",
+  "components": [
+    "config-center",
+    "sdk-core",
+    "sdk-service",
+    "sdk-admin",
+    "analytics-service",
+    "analytics-backfill",
+    "admin",
+    "analytics-web"
+  ],
+  "instances": [
+    {
+      "program": "config-center:config-center-1",
+      "binary": "config-center",
+      "port": 8201,
+      "group": "config-center",
+      "drain": true
+    },
+    {
+      "program": "config-center:config-center-2",
+      "binary": "config-center",
+      "port": 8202,
+      "group": "config-center",
+      "drain": true
+    },
+    {
+      "program": "sdk-core:sdk-core-1",
+      "binary": "sdk-core",
+      "port": 8211,
+      "group": "sdk-core",
+      "drain": true
+    },
+    {
+      "program": "sdk-core:sdk-core-2",
+      "binary": "sdk-core",
+      "port": 8212,
+      "group": "sdk-core",
+      "drain": true
+    },
+    {
+      "program": "sdk-service:sdk-service-1",
+      "binary": "sdk-service",
+      "port": 8221,
+      "group": "sdk-service",
+      "drain": true
+    },
+    {
+      "program": "sdk-service:sdk-service-2",
+      "binary": "sdk-service",
+      "port": 8222,
+      "group": "sdk-service",
+      "drain": true
+    },
+    {
+      "program": "sdk-service:sdk-service-3",
+      "binary": "sdk-service",
+      "port": 8223,
+      "group": "sdk-service",
+      "drain": true
+    },
+    {
+      "program": "sdk-service:sdk-service-4",
+      "binary": "sdk-service",
+      "port": 8224,
+      "group": "sdk-service",
+      "drain": true
+    },
+    {
+      "program": "sdk-admin:sdk-admin-1",
+      "binary": "sdk-admin",
+      "port": 8231,
+      "group": "sdk-admin",
+      "drain": false
+    },
+    {
+      "program": "analytics-service",
+      "binary": "analytics-service",
+      "port": 8251,
+      "group": "none",
+      "drain": false
+    }
+  ]
+}

@@ -8,6 +8,10 @@ $distDir = Join-Path $workspace 'dist'
 New-Item -ItemType Directory -Path $publishDir, $distDir -Force | Out-Null
 try {
     Copy-Item -LiteralPath (Join-Path $repo 'publish/rolling.ps1') -Destination (Join-Path $publishDir 'rolling.ps1')
+    $envsDir = Join-Path $publishDir 'envs'
+    New-Item -ItemType Directory -Path $envsDir -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $repo 'publish/envs/prod-01.json') -Destination (Join-Path $envsDir 'prod-01.json')
+    Copy-Item -LiteralPath (Join-Path $repo 'publish/envs/prod-02.json') -Destination (Join-Path $envsDir 'prod-02.json')
     Set-Content -LiteralPath (Join-Path $publishDir 'publish.config.json') -Value '{}' -Encoding UTF8
 
     @'
@@ -18,10 +22,11 @@ Set-Content -LiteralPath (Join-Path (Join-Path $PSScriptRoot '..\dist') "middle-
 '@ | Set-Content -LiteralPath (Join-Path $publishDir 'package.ps1') -Encoding UTF8
 
     @'
-param([string]$Version, [string]$Service, [switch]$SkipBuild, [string]$ServerHost, [int]$Port, [string]$User, [string]$RemoteDirectory)
+param([string]$Version, [string]$Service, [string]$Env, [switch]$SkipBuild, [string]$ServerHost, [int]$Port, [string]$User, [string]$RemoteDirectory)
 if (-not $SkipBuild) { throw 'Expected -SkipBuild on every node' }
 if ($RemoteDirectory -ne '/data/middle-platform') { throw 'Incorrect remote directory' }
-Add-Content -LiteralPath $env:ROLLING_TEST_EVENTS -Value ('publish:{0}:{1}:{2}:{3}' -f $ServerHost, $Port, $Version, $Service)
+$envPart = if ($Env) { ":$Env" } else { '' }
+Add-Content -LiteralPath $env:ROLLING_TEST_EVENTS -Value ('publish:{0}:{1}:{2}:{3}{4}' -f $ServerHost, $Port, $Version, $Service, $envPart)
 if ($env:ROLLING_TEST_FAIL_HOST -and $ServerHost -eq $env:ROLLING_TEST_FAIL_HOST) { throw 'simulated node failure' }
 '@ | Set-Content -LiteralPath (Join-Path $publishDir 'publish.ps1') -Encoding UTF8
 
@@ -100,6 +105,21 @@ if ($env:ROLLING_TEST_FAIL_HOST -and $ServerHost -eq $env:ROLLING_TEST_FAIL_HOST
     try { & $script -Version smoke } catch { $failed = $true }
     if (-not $failed) { throw 'Expected rejection of duplicate SSH destination' }
     Assert-Events @()
+
+    $envConfig = @{
+        remoteDirectory = '/data/middle-platform'
+        nodes = @(
+            @{ name = 'prod-01'; env = 'prod-01'; host = '10.0.0.21'; sshPort = 16333; user = 'deploy' },
+            @{ name = 'prod-02'; env = 'prod-02'; host = '10.0.0.22'; sshPort = 16333; user = 'deploy' }
+        )
+    }
+    $envConfig | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $configPath -Encoding UTF8
+    & $script -Version smoke -SkipBuild
+    Assert-Events @(
+        'publish:10.0.0.21:16333:smoke:all:prod-01',
+        'publish:10.0.0.22:16333:smoke:all:prod-02'
+    )
+    Clear-Events
 
     Write-Host 'Multi-node rolling publisher smoke tests passed.'
 } finally {

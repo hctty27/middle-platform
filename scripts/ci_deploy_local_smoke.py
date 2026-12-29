@@ -141,6 +141,31 @@ printf '%s\\n' "$@" > "$TEST_ARGS"
         self.assertIn("non-symlink", result.stderr)
         self.assert_no_stage()
 
+    def test_env_manifest_passed_to_remote(self):
+        self.package()
+        envs_dir = self.scripts / "envs"
+        envs_dir.mkdir()
+        shutil.copy2(PUBLISH / "envs/intranet.json", envs_dir / "intranet.json")
+        (self.scripts / "publish-remote.sh").write_text("""#!/usr/bin/env bash
+set -euo pipefail
+[[ $# -eq 7 ]] || exit 11
+[[ -f "$7" ]] || exit 14
+printf '%s\\n' "$@" > "$TEST_ARGS"
+""", encoding="utf-8")
+        result = self.invoke("--env", "intranet")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        lines = self.args_file.read_text().splitlines()
+        self.assertEqual(len(lines), 7)
+        self.assertTrue(lines[6].endswith("/env.json"))
+        self.assertNoStage = self.assert_no_stage()
+
+    def test_analytics_web_never_restarts(self):
+        self.package()
+        self.mock_remote()
+        result = self.invoke("--service", "analytics-web")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.args_file.read_text().splitlines()[3:], ["0", "analytics-web", "auto"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

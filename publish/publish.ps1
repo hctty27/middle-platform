@@ -1,7 +1,7 @@
 ﻿# Build or reuse a Linux package, upload it and optionally restart checked Supervisor services.
 # Copy publish.config.example.json to publish.config.json and fill it in.
 # That file is gitignored. Parameters override it. An empty password is typed interactively.
-# Usage: .\publish\publish.ps1 [-Arch amd64|arm64] [-Version v1] [-IncludeAdmin] [-SkipFrontend]
+# Usage: .\publish\publish.ps1 [-Env prod-01|prod-02|intranet] [-Arch amd64|arm64] [-Version v1] [-Service all|...] [-SkipFrontend]
 [CmdletBinding()]
 param(
     [ValidateSet('amd64', 'arm64')]
@@ -12,8 +12,10 @@ param(
     [switch]$SkipBuild,
     [switch]$SkipRestart,
     [switch]$Fast,
-    [ValidateSet('all', 'config-center', 'sdk-core', 'sdk-service', 'sdk-admin', 'admin')]
+    [ValidateSet('all', 'config-center', 'sdk-core', 'sdk-service', 'sdk-admin', 'analytics-service', 'analytics-web', 'admin')]
     [string]$Service = 'all',
+    [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9_-]*$')]
+    [string]$Env,
     [ValidatePattern('^[A-Za-z0-9][A-Za-z0-9.-]*$')]
     [string]$ServerHost,
     [ValidateRange(1, 65535)]
@@ -27,7 +29,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $publishTimer = [System.Diagnostics.Stopwatch]::StartNew()
-if ($Service -eq 'admin' -and $SkipFrontend) { throw '发布 admin 时不能跳过前端构建。' }
+if (($Service -eq 'admin' -or $Service -eq 'analytics-web') -and $SkipFrontend) { throw "发布 $Service 时不能跳过前端构建。" }
 if ($IncludeAdmin -and $Service -ne 'all') { throw '-IncludeAdmin 只能与默认的 -Service all 一起使用。' }
 if ($IncludeAdmin -and $SkipFrontend) { throw '-IncludeAdmin 与 -SkipFrontend 不能同时使用。' }
 if ($IncludeAdmin -and $SkipBuild) { throw '-IncludeAdmin 仅用于构建发布包，不能与 -SkipBuild 同时使用。' }
@@ -112,6 +114,10 @@ function Get-RestartPlan {
         $configured[$name] = [int]$value
     }
 
+    if ($SelectedService -eq 'analytics-service') {
+        return 'analytics-service:8251'
+    }
+
     $selected = New-Object 'System.Collections.Generic.List[string]'
     foreach ($item in $expected) {
         if ($SelectedService -eq 'all' -or $SelectedService -eq $item.Module) {
@@ -136,7 +142,6 @@ function Test-ByteMatch {
 function New-PublishAskPass {
     param([string]$Stage)
     # csc keeps the helper out of this process, so the temp directory can be deleted.
-    # Add-Type would load and lock the exe until PowerShell exits.
     if (-not $env:SystemRoot) { throw 'Password helper requires Windows; use SSH keys or interactive password on this host.' }
     $csc = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     if (-not (Test-Path -LiteralPath $csc)) {
@@ -147,8 +152,6 @@ function New-PublishAskPass {
     }
     $sourcePath = Join-Path $Stage 'askpass.cs'
     $exePath = Join-Path $Stage 'askpass.exe'
-    # Host-key confirmation and password prompts both go through SSH_ASKPASS when it is
-    # forced. Answer only password prompts so a new host key is never accepted blindly.
     $source = @'
 using System;
 using System.Text;
@@ -181,9 +184,6 @@ public class PublishAskPass {
     return $exePath
 }
 
-# Capture the helper's raw UTF-8 bytes in memory. Start-Process with redirected
-# files can leave its output handle open briefly even after -Wait; it also
-# writes the password to disk during the self-check.
 function Invoke-PublishAskPassCheck {
     param([string]$Exe, [string]$Prompt)
     $info = New-Object System.Diagnostics.ProcessStartInfo
@@ -199,7 +199,6 @@ function Invoke-PublishAskPassCheck {
     try {
         $process.StartInfo = $info
         if (-not $process.Start()) { throw 'Could not start SSH password helper self-check.' }
-        # Drain both streams concurrently, and wait for EOF before comparing.
         $copy = $process.StandardOutput.BaseStream.CopyToAsync($buffer)
         $stderr = $process.StandardError.ReadToEndAsync()
         if (-not $process.WaitForExit(10000)) {
@@ -207,8 +206,6 @@ function Invoke-PublishAskPassCheck {
             $process.WaitForExit()
             throw 'SSH password helper self-check timed out.'
         }
-        # Task.GetResult may emit VoidTaskResult into the PowerShell success
-        # stream. Discard both task results; this function returns one object.
         $null = $copy.GetAwaiter().GetResult()
         $null = $stderr.GetAwaiter().GetResult()
         return [pscustomobject]@{ ExitCode = $process.ExitCode; Bytes = $buffer.ToArray() }
@@ -244,6 +241,19 @@ function Restore-EnvValue {
 foreach ($command in @('ssh', 'scp')) {
     if (-not (Get-Command $command -ErrorAction SilentlyContinue)) {
         throw "Required command not found: $command. Install the OpenSSH client first."
+    }
+}
+
+$envManifestPath = $null
+if ($PSBoundParameters.ContainsKey('Env') -and -not [string]::IsNullOrWhiteSpace($Env)) {
+    $envManifestPath = Join-Path (Join-Path $PSScriptRoot 'envs') "$Env.json"
+    if (-not (Test-Path -LiteralPath $envManifestPath -PathType Leaf)) {
+        throw "Missing env manifest: $envManifestPath"
+    }
+    try {
+        $null = Get-Content -LiteralPath $envManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    } catch {
+        throw "Invalid env manifest JSON ($envManifestPath): $($_.Exception.Message)"
     }
 }
 
@@ -299,8 +309,11 @@ if ($null -eq $passwordProperty -or $null -eq $passwordProperty.Value) {
     $Password = [string]$passwordProperty.Value
 }
 
-$restartPlan = if ($SkipRestart -or $Service -eq 'admin') {
+$isFrontendOnly = ($Service -eq 'admin' -or $Service -eq 'analytics-web')
+$restartPlan = if ($SkipRestart -or $isFrontendOnly) {
     '-'
+} elseif ($envManifestPath) {
+    'auto'
 } else {
     Get-RestartPlan $config $Service
 }
@@ -311,7 +324,6 @@ if (-not (Test-Path -LiteralPath $remoteScript -PathType Leaf)) {
     throw "Missing remote extraction script: $remoteScript"
 }
 
-# Pass an explicit version so a failed build can never select an older archive.
 if ([string]::IsNullOrWhiteSpace($Version)) {
     $Version = 'publish-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
 }
@@ -332,14 +344,12 @@ try {
     $askPassExe = $null
     if ($Password -ne '') {
         $askPassExe = New-PublishAskPass $localStage
-        # Self-check needs the password, but the build's go/npm children must not inherit it.
         $env:PUBLISH_SSH_PASSWORD = $Password
         try {
             Assert-PublishAskPass $askPassExe $Password
         } finally {
             Remove-Item Env:PUBLISH_SSH_PASSWORD -ErrorAction SilentlyContinue
         }
-        # Skip private keys so an encrypted local key cannot steal the password prompt.
         $sshOptions = @(
             '-o', 'PreferredAuthentications=password,keyboard-interactive',
             '-o', 'PubkeyAuthentication=no',
@@ -406,14 +416,27 @@ try {
     $uploadScript = Join-Path $localStage 'publish-remote.sh'
     $scriptText = [System.IO.File]::ReadAllText($remoteScript).Replace("`r`n", "`n")
     [System.IO.File]::WriteAllText($uploadScript, $scriptText, (New-Object System.Text.UTF8Encoding($false)))
-    & scp @sshOptions -P $Port $archivePath $uploadScript "${destination}:${remoteStage}/"
+
+    $uploadFiles = @($archivePath, $uploadScript)
+    if ($envManifestPath) {
+        $uploadEnv = Join-Path $localStage 'env.json'
+        $envText = [System.IO.File]::ReadAllText($envManifestPath).Replace("`r`n", "`n")
+        [System.IO.File]::WriteAllText($uploadEnv, $envText, (New-Object System.Text.UTF8Encoding($false)))
+        $uploadFiles += $uploadEnv
+    }
+
+    & scp @sshOptions -P $Port @uploadFiles "${destination}:${remoteStage}/"
     if ($LASTEXITCODE -ne 0) {
         throw "Upload failed (exit $LASTEXITCODE). No application files were updated. Temporary directory: $remoteStage"
     }
     Write-Host ("上传阶段耗时: {0:N1}s" -f $uploadTimer.Elapsed.TotalSeconds)
     $remoteTimer = [System.Diagnostics.Stopwatch]::StartNew()
-    $restartFlag = if ($SkipRestart -or $Service -eq 'admin') { '0' } else { '1' }
-    Invoke-Remote "bash '$remoteStage/publish-remote.sh' '$RemoteDirectory' '$remoteStage/$archiveName' '$sha256' '$restartFlag' '$Service' '$restartPlan'"
+    $restartFlag = if ($SkipRestart -or $isFrontendOnly) { '0' } else { '1' }
+    if ($envManifestPath) {
+        Invoke-Remote "bash '$remoteStage/publish-remote.sh' '$RemoteDirectory' '$remoteStage/$archiveName' '$sha256' '$restartFlag' '$Service' '$restartPlan' '$remoteStage/env.json'"
+    } else {
+        Invoke-Remote "bash '$remoteStage/publish-remote.sh' '$RemoteDirectory' '$remoteStage/$archiveName' '$sha256' '$restartFlag' '$Service' '$restartPlan'"
+    }
     Write-Host ("远程发布耗时: {0:N1}s" -f $remoteTimer.Elapsed.TotalSeconds)
 } finally {
     if ($publishAuthTouched) {
@@ -436,7 +459,7 @@ try {
 Write-Host ''
 Write-Host "Published archive: $RemoteDirectory/packages/$archiveName"
 Write-Host '发布包已更新到服务器，未执行数据库 SQL。'
-if ($SkipRestart -or $Service -eq 'admin') {
+if ($SkipRestart -or $isFrontendOnly) {
     Write-Host '已跳过 Supervisor 重启，现有进程仍需人工重启才能加载新二进制。'
 } else {
     Write-Host '已检查 Supervisor 实例，变更或无法确认运行版本的实例执行滚动重启；失败会中止发布并报错，不提供自动回滚。'

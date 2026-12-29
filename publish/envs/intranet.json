@@ -1,0 +1,51 @@
+{
+  "name": "intranet",
+  "mode": "simple",
+  "components": [
+    "config-center",
+    "sdk-core",
+    "sdk-service",
+    "sdk-admin",
+    "analytics-service",
+    "analytics-backfill",
+    "admin",
+    "analytics-web"
+  ],
+  "instances": [
+    {
+      "program": "middle-platform:config-center-1",
+      "binary": "config-center",
+      "port": 8201,
+      "group": "none",
+      "drain": false
+    },
+    {
+      "program": "middle-platform:sdk-core-1",
+      "binary": "sdk-core",
+      "port": 8211,
+      "group": "none",
+      "drain": false
+    },
+    {
+      "program": "middle-platform:sdk-service-1",
+      "binary": "sdk-service",
+      "port": 8221,
+      "group": "none",
+      "drain": false
+    },
+    {
+      "program": "middle-platform:sdk-admin-1",
+      "binary": "sdk-admin",
+      "port": 8231,
+      "group": "none",
+      "drain": false
+    },
+    {
+      "program": "middle-platform:analytics-service-1",
+      "binary": "analytics-service",
+      "port": 8251,
+      "group": "none",
+      "drain": false
+    }
+  ]
+}

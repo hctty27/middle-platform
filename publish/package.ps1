@@ -1,6 +1,7 @@
 ﻿# 将 Go 服务和 Vue 前端交叉编译、校验，并打包为 Linux 发布归档。
 # Windows / Linux 统一生成 tar.gz，显式设置 bin/ 下 Linux ELF 的 0755 执行权限。
-# 用法：.\publish\package.ps1 [-Arch amd64|arm64] [-Version v1] [-IncludeAdmin] [-SkipFrontend]
+# 用法：.\publish\package.ps1 [-Version v1] [-Service all|config-center|sdk-core|sdk-service|sdk-admin|analytics-service|admin|analytics-web] [-SkipFrontend] [-Fast]
+# 默认 -Service all 会打包全部 6 个后端二进制（含 analytics-service/analytics-backfill）和两个前端（admin/、analytics-web/）。
 # 依赖：Go；启用前端构建时还需要 npm。真实凭据和生产 YAML 不打包。
 [CmdletBinding()]
 param(
@@ -13,7 +14,7 @@ param(
 
     [switch]$IncludeAdmin,
 
-    [ValidateSet('all', 'config-center', 'sdk-core', 'sdk-service', 'sdk-admin', 'analytics-service', 'admin')]
+    [ValidateSet('all', 'config-center', 'sdk-core', 'sdk-service', 'sdk-admin', 'analytics-service', 'admin', 'analytics-web')]
     [string]$Service = 'all',
 
     [switch]$Fast
@@ -21,8 +22,8 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-if ($Service -eq 'admin' -and $SkipFrontend) {
-    throw '只打包 admin 时不能指定 -SkipFrontend'
+if (($Service -eq 'admin' -or $Service -eq 'analytics-web') -and $SkipFrontend) {
+    throw "只打包 $Service 时不能指定 -SkipFrontend"
 }
 if ($IncludeAdmin -and $Service -ne 'all') {
     throw '-IncludeAdmin 只能与默认的 -Service all 一起使用。'
@@ -30,7 +31,9 @@ if ($IncludeAdmin -and $Service -ne 'all') {
 if ($IncludeAdmin -and $SkipFrontend) {
     throw '-IncludeAdmin 与 -SkipFrontend 不能同时使用。'
 }
-$buildFrontend = -not $SkipFrontend -and ($Service -eq 'admin' -or $IncludeAdmin)
+$buildAdmin = -not $SkipFrontend -and ($Service -eq 'admin' -or $Service -eq 'all')
+$buildAnalyticsWeb = -not $SkipFrontend -and ($Service -eq 'analytics-web' -or $Service -eq 'all')
+$buildFrontend = $buildAdmin -or $buildAnalyticsWeb
 $buildTimer = [System.Diagnostics.Stopwatch]::StartNew()
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -84,6 +87,119 @@ function Assert-ExitCode {
     if ($LASTEXITCODE -ne 0) {
         throw "$Operation 执行失败，退出码: $LASTEXITCODE"
     }
+}
+
+function Test-RequiredFrontendFiles {
+    param([string]$DistDir, [string[]]$RequiredFiles)
+    foreach ($relativeFile in $RequiredFiles) {
+        if (-not (Test-Path -LiteralPath (Join-Path $DistDir $relativeFile) -PathType Leaf)) {
+            return $false
+        }
+    }
+    return $true
+}
+
+function Build-FrontendApp {
+    param(
+        [string]$Label,
+        [string]$FrontendDir,
+        [string]$TargetDir,
+        [string[]]$RequiredFiles,
+        [string]$NpmCommand,
+        [string[]]$GoHost,
+        [string]$ScriptPath,
+        [switch]$UseFast
+    )
+    $frontendTimer = [System.Diagnostics.Stopwatch]::StartNew()
+    Write-Host "正在构建 $Label..."
+    Push-Location $FrontendDir
+    try {
+        $lockFile = Join-Path $FrontendDir 'package-lock.json'
+        $marker = Join-Path $FrontendDir 'node_modules/.middle-platform-lock.sha256'
+        $buildMarker = Join-Path $FrontendDir 'node_modules/.middle-platform-build.sha256'
+        $distDir = Join-Path $FrontendDir 'dist'
+        $nodeVersion = (& node --version | Out-String).Trim()
+        Assert-ExitCode 'node --version'
+        $npmVersion = (& $NpmCommand --version | Out-String).Trim()
+        Assert-ExitCode 'npm --version'
+        $buildEnvironment = @(Get-ChildItem Env: | Where-Object {
+            $_.Name -match '^(VITE_|NODE_ENV$|NODE_OPTIONS$|CI$|NPM_CONFIG_)'
+        } | Sort-Object Name | ForEach-Object {
+            Get-TextFingerprint ($_.Name + '=' + $_.Value)
+        })
+        $toolchainKey = Get-TextFingerprint (@($nodeVersion, $npmVersion, $GoHost[0], $GoHost[1]) + $buildEnvironment -join [char]10)
+        $dependencyKey = Get-TextFingerprint (@(
+            (Get-FileHash -LiteralPath $lockFile -Algorithm SHA256).Hash
+            (Get-FileHash -LiteralPath (Join-Path $FrontendDir 'package.json') -Algorithm SHA256).Hash
+            $toolchainKey
+            $(if (Test-Path -LiteralPath (Join-Path $FrontendDir '.npmrc') -PathType Leaf) {
+                (Get-FileHash -LiteralPath (Join-Path $FrontendDir '.npmrc') -Algorithm SHA256).Hash
+            } else { 'no-npmrc' })
+        ) -join [char]10)
+        $sourceKey = $null
+        $reuseBuild = $false
+        try {
+            $sourceKey = Get-TextFingerprint (@(
+                $toolchainKey
+                (Get-FileHash -LiteralPath $ScriptPath -Algorithm SHA256).Hash
+                (Get-TreeFingerprint $FrontendDir @('node_modules', 'dist', '.git'))
+            ) -join [char]10)
+            if ((Test-Path -LiteralPath $buildMarker -PathType Leaf) -and (Test-RequiredFrontendFiles $distDir $RequiredFiles)) {
+                $cached = [System.IO.File]::ReadAllText($buildMarker).Trim()
+                $reuseBuild = ($cached -eq ($sourceKey + ':' + (Get-TreeFingerprint $distDir)))
+            }
+        } catch {
+            $sourceKey = $null
+            Write-Host "无法验证 $Label 构建缓存，执行完整构建。"
+        }
+        if ($reuseBuild) {
+            Write-Host "$Label 源码、构建环境及产物未变化，跳过 npm ci 和构建。"
+        } else {
+            Remove-Item -LiteralPath $buildMarker -Force -ErrorAction SilentlyContinue
+            $reuseModules = $UseFast -and (Test-Path -LiteralPath $marker -PathType Leaf) -and
+                (Test-Path -LiteralPath (Join-Path $FrontendDir 'node_modules/.package-lock.json') -PathType Leaf) -and
+                ([System.IO.File]::ReadAllText($marker).Trim() -eq $dependencyKey)
+            if (-not $reuseModules) {
+                & $NpmCommand ci --no-audit --no-fund
+                Assert-ExitCode "npm ci ($Label)"
+                [System.IO.File]::WriteAllText($marker, $dependencyKey, (New-Object System.Text.UTF8Encoding($false)))
+            } else {
+                Write-Host "依赖指纹未变化，快速模式复用 $Label node_modules。"
+            }
+            # 不允许构建失败或旧 dist 残留被误认为本次成功产物。
+            if (Test-Path -LiteralPath $distDir) { Remove-Item -LiteralPath $distDir -Recurse -Force }
+            & $NpmCommand run build
+            Assert-ExitCode "npm run build ($Label)"
+            if ($sourceKey -and (Test-RequiredFrontendFiles $distDir $RequiredFiles)) {
+                try {
+                    $currentSourceKey = Get-TextFingerprint (@(
+                        $toolchainKey
+                        (Get-FileHash -LiteralPath $ScriptPath -Algorithm SHA256).Hash
+                        (Get-TreeFingerprint $FrontendDir @('node_modules', 'dist', '.git'))
+                    ) -join [char]10)
+                    if ($currentSourceKey -eq $sourceKey) {
+                        $cacheValue = $sourceKey + ':' + (Get-TreeFingerprint $distDir)
+                        [System.IO.File]::WriteAllText($buildMarker, $cacheValue, (New-Object System.Text.UTF8Encoding($false)))
+                    }
+                } catch {
+                    Write-Host "$Label 构建成功，但未保存构建缓存。"
+                }
+            }
+        }
+    }
+    finally {
+        Pop-Location
+    }
+
+    $distDir = Join-Path $FrontendDir 'dist'
+    foreach ($relativeFile in $RequiredFiles) {
+        if (-not (Test-Path -LiteralPath (Join-Path $distDir $relativeFile) -PathType Leaf)) {
+            throw "$Label 构建未生成 dist/$relativeFile"
+        }
+    }
+    New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
+    Copy-Item -Path (Join-Path $distDir '*') -Destination $TargetDir -Recurse -Force
+    Write-Host ("$Label 构建耗时: {0:N1}s" -f $frontendTimer.Elapsed.TotalSeconds)
 }
 
 Require-Command 'go'
@@ -155,25 +271,21 @@ try {
     $env:CGO_ENABLED = '0'
     $env:GOWORK = 'off'
 
-    # 四个 Go 服务使用统一的交叉编译参数；数据库由人工执行 SQL。
+    # 统一 Go 服务构建清单（含运营分析服务与历史回填工具）；数据库由人工执行 SQL。
     $targets = @(
         @{ Module = 'config-center';        Command = 'config-center';        Output = 'config-center' },
         @{ Module = 'sdk-core';             Command = 'sdk-core';             Output = 'sdk-core' },
         @{ Module = 'sdk-service';          Command = 'sdk-service';          Output = 'sdk-service' },
         @{ Module = 'sdk-admin';            Command = 'sdk-admin';            Output = 'sdk-admin' },
-        @{ Module = 'analytics-service';    Command = 'analytics-service';    Output = 'analytics-service' }
+        @{ Module = 'analytics-service';    Command = 'analytics-service';    Output = 'analytics-service' },
+        @{ Module = 'analytics-service';    Command = 'analytics-backfill';   Output = 'analytics-backfill' }
     )
 
-    if ($Service -eq 'admin') {
+    if ($Service -eq 'admin' -or $Service -eq 'analytics-web') {
         $targets = @()
-    } elseif ($Service -eq 'all') {
-        $targets = @($targets | Where-Object { $_.Output -ne 'analytics-service' })
     } elseif ($Service -eq 'analytics-service') {
-        $targets = @(
-            @{ Module = 'analytics-service'; Command = 'analytics-service';  Output = 'analytics-service' },
-            @{ Module = 'analytics-service'; Command = 'analytics-backfill'; Output = 'analytics-backfill' }
-        )
-    } else {
+        $targets = @($targets | Where-Object { $_.Module -eq 'analytics-service' })
+    } elseif ($Service -ne 'all') {
         $targets = @($targets | Where-Object { $_.Output -eq $Service })
     }
 
@@ -197,9 +309,8 @@ try {
         Write-Host ("$($target.Output) 构建耗时: {0:N1}s" -f $targetTimer.Elapsed.TotalSeconds)
     }
 
-    # 默认四服务发布包仅包含二进制；显式单服务包保持原有 SQL 分发行为。
-    if ($Service -ne 'all') {
-        # 发布包携带人工审核的 SQL，不会在安装或运行服务时执行。
+    # 发布包随附人工审阅用 SQL（绝不自动执行）。
+    if ($Service -ne 'admin' -and $Service -ne 'analytics-web' -and $Service -ne 'all') {
         $sqlDir = Join-Path $stageDir 'sql'
         $fullDir = Join-Path $sqlDir 'full'
         $incrementalDir = Join-Path $sqlDir 'incremental'
@@ -248,111 +359,13 @@ try {
         if ($incrementalFiles.Count -eq 0) { throw '未找到增量 SQL' }
     }
 
-    # npm ci 使用锁文件安装，构建失败即终止打包，避免混入旧版前端文件。
-    if ($buildFrontend) {
-        $frontendTimer = [System.Diagnostics.Stopwatch]::StartNew()
-        $frontendDir = Join-Path $repoRoot 'admin'
-        Write-Host '正在构建 Vue 管理端...'
-        Push-Location $frontendDir
-        try {
-            $lockFile = Join-Path $frontendDir 'package-lock.json'
-            $marker = Join-Path $frontendDir 'node_modules/.middle-platform-lock.sha256'
-            $buildMarker = Join-Path $frontendDir 'node_modules/.middle-platform-build.sha256'
-            $distDir = Join-Path $frontendDir 'dist'
-            $nodeVersion = (& node --version | Out-String).Trim()
-            Assert-ExitCode 'node --version'
-            $npmVersion = (& $npmCommand --version | Out-String).Trim()
-            Assert-ExitCode 'npm --version'
-            $buildEnvironment = @(Get-ChildItem Env: | Where-Object {
-                $_.Name -match '^(VITE_|NODE_ENV$|NODE_OPTIONS$|CI$|NPM_CONFIG_)'
-            } | Sort-Object Name | ForEach-Object {
-                Get-TextFingerprint ($_.Name + '=' + $_.Value)
-            })
-            $toolchainKey = Get-TextFingerprint (@($nodeVersion, $npmVersion, $goHost[0], $goHost[1]) + $buildEnvironment -join [char]10)
-            $dependencyKey = Get-TextFingerprint (@(
-                (Get-FileHash -LiteralPath $lockFile -Algorithm SHA256).Hash
-                (Get-FileHash -LiteralPath (Join-Path $frontendDir 'package.json') -Algorithm SHA256).Hash
-                $toolchainKey
-                $(if (Test-Path -LiteralPath (Join-Path $frontendDir '.npmrc') -PathType Leaf) {
-                    (Get-FileHash -LiteralPath (Join-Path $frontendDir '.npmrc') -Algorithm SHA256).Hash
-                } else { 'no-npmrc' })
-            ) -join [char]10)
-            $sourceKey = $null
-            $reuseBuild = $false
-            try {
-                $sourceKey = Get-TextFingerprint (@(
-                    $toolchainKey
-                    (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
-                    (Get-TreeFingerprint $frontendDir @('node_modules', 'dist', '.git'))
-                ) -join [char]10)
-                if ((Test-Path -LiteralPath $buildMarker -PathType Leaf) -and
-                    (Test-Path -LiteralPath (Join-Path $distDir 'index.html') -PathType Leaf) -and
-                    (Test-Path -LiteralPath (Join-Path $distDir 'docs/index.html') -PathType Leaf) -and
-                    (Test-Path -LiteralPath (Join-Path $distDir 'docs/guide.html') -PathType Leaf)) {
-                    $cached = [System.IO.File]::ReadAllText($buildMarker).Trim()
-                    $reuseBuild = ($cached -eq ($sourceKey + ':' + (Get-TreeFingerprint $distDir)))
-                }
-            } catch {
-                $sourceKey = $null
-                Write-Host '无法验证前端构建缓存，执行完整构建。'
-            }
-            if ($reuseBuild) {
-                Write-Host '前端源码、构建环境及产物未变化，跳过 npm ci 和 Vue 构建。'
-            } else {
-                Remove-Item -LiteralPath $buildMarker -Force -ErrorAction SilentlyContinue
-                $reuseModules = $Fast -and (Test-Path -LiteralPath $marker -PathType Leaf) -and
-                    (Test-Path -LiteralPath (Join-Path $frontendDir 'node_modules/.package-lock.json') -PathType Leaf) -and
-                    ([System.IO.File]::ReadAllText($marker).Trim() -eq $dependencyKey)
-                if (-not $reuseModules) {
-                    & $npmCommand ci --no-audit --no-fund
-                    Assert-ExitCode 'npm ci'
-                    [System.IO.File]::WriteAllText($marker, $dependencyKey, (New-Object System.Text.UTF8Encoding($false)))
-                } else {
-                    Write-Host '依赖指纹未变化，快速模式复用前端 node_modules。'
-                }
-                # 不允许构建失败或旧 dist 残留被误认为本次成功产物。
-                if (Test-Path -LiteralPath $distDir) { Remove-Item -LiteralPath $distDir -Recurse -Force }
-                & $npmCommand run build
-                Assert-ExitCode 'npm run build'
-                if ($sourceKey -and (Test-Path -LiteralPath (Join-Path $distDir 'index.html') -PathType Leaf) -and
-                    (Test-Path -LiteralPath (Join-Path $distDir 'docs/index.html') -PathType Leaf) -and
-                    (Test-Path -LiteralPath (Join-Path $distDir 'docs/guide.html') -PathType Leaf)) {
-                    try {
-                        $currentSourceKey = Get-TextFingerprint (@(
-                            $toolchainKey
-                            (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash
-                            (Get-TreeFingerprint $frontendDir @('node_modules', 'dist', '.git'))
-                        ) -join [char]10)
-                        if ($currentSourceKey -eq $sourceKey) {
-                            $cacheValue = $sourceKey + ':' + (Get-TreeFingerprint $distDir)
-                            [System.IO.File]::WriteAllText($buildMarker, $cacheValue, (New-Object System.Text.UTF8Encoding($false)))
-                        }
-                    } catch {
-                        Write-Host '前端构建成功，但未保存构建缓存。'
-                    }
-                }
-            }
-        }
-        finally {
-            Pop-Location
-        }
-
-        $distDir = Join-Path $frontendDir 'dist'
-        if (-not (Test-Path -LiteralPath (Join-Path $distDir 'index.html') -PathType Leaf)) {
-            throw "前端构建未生成 dist/index.html"
-        }
-        foreach ($relativeDoc in @('docs/index.html', 'docs/guide.html')) {
-            if (-not (Test-Path -LiteralPath (Join-Path $distDir $relativeDoc) -PathType Leaf)) {
-                throw "前端构建未生成 dist/$relativeDoc"
-            }
-        }
-        $adminDir = Join-Path $stageDir 'admin'
-        New-Item -ItemType Directory -Force -Path $adminDir | Out-Null
-        Copy-Item -Path (Join-Path $distDir '*') -Destination $adminDir -Recurse -Force
-        Write-Host ("Vue 构建耗时: {0:N1}s" -f $frontendTimer.Elapsed.TotalSeconds)
+    if ($buildAdmin) {
+        Build-FrontendApp -Label 'Vue 管理端 (admin)' -FrontendDir (Join-Path $repoRoot 'admin') -TargetDir (Join-Path $stageDir 'admin') -RequiredFiles @('index.html', 'docs/index.html', 'docs/guide.html') -NpmCommand $npmCommand -GoHost $goHost -ScriptPath $PSCommandPath -UseFast:$Fast
+    }
+    if ($buildAnalyticsWeb) {
+        Build-FrontendApp -Label '运营分析前端 (analytics-web)' -FrontendDir (Join-Path $repoRoot 'analytics-web') -TargetDir (Join-Path $stageDir 'analytics-web') -RequiredFiles @('index.html') -NpmCommand $npmCommand -GoHost $goHost -ScriptPath $PSCommandPath -UseFast:$Fast
     }
 
-    # 发布包包含 bin/、sql/ 和可选的 admin/，不附加校验文件或构建说明。
     # 在本机运行 Go 打包辅助程序，避免 Windows 交叉编译环境阻止 go run。
     $env:GOOS = ([string]$goHost[0]).Trim()
     $env:GOARCH = ([string]$goHost[1]).Trim()
@@ -400,13 +413,13 @@ try {
     Write-Host ''
     Write-Host "打包完成: $archivePath"
     if ($Service -eq 'all') {
-        if ($IncludeAdmin) {
-            Write-Host '归档目录: bin/（四个后端服务）和 admin/（Vue 管理端）'
+        if ($SkipFrontend) {
+            Write-Host '归档目录: bin/（6 个后端可执行文件）'
         } else {
-            Write-Host '归档目录: bin/（仅四个后端服务）'
+            Write-Host '归档目录: bin/（6 个后端可执行文件）、admin/ 和 analytics-web/'
         }
     } else {
-        Write-Host '归档目录: bin/、sql/ 以及可选的 admin/'
+        Write-Host "归档目录: 仅包含 $Service 相关产物"
     }
     Write-Host ("总耗时: {0:N1}s" -f $buildTimer.Elapsed.TotalSeconds)
     Write-Host '所有 Linux 可执行文件均设置为 0755 权限。'

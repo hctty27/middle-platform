@@ -5,7 +5,7 @@ param(
     [Parameter(Mandatory = $true)]
     [ValidatePattern('^[A-Za-z0-9._-]+$')]
     [string]$Version,
-    [ValidateSet('all', 'config-center', 'sdk-core', 'sdk-service', 'sdk-admin', 'admin')]
+    [ValidateSet('all', 'config-center', 'sdk-core', 'sdk-service', 'sdk-admin', 'analytics-service', 'analytics-web', 'admin')]
     [string]$Service = 'all',
     [string]$ConfigPath = (Join-Path $PSScriptRoot 'rolling.config.json'),
     [switch]$SkipBuild,
@@ -17,7 +17,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-if ($Service -eq 'admin' -and $SkipFrontend) { throw 'Cannot use -SkipFrontend with admin.' }
+if (($Service -eq 'admin' -or $Service -eq 'analytics-web') -and $SkipFrontend) { throw "Cannot use -SkipFrontend with $Service." }
 if ($IncludeAdmin -and $Service -ne 'all') { throw '-IncludeAdmin can only be used with -Service all.' }
 if ($IncludeAdmin -and $SkipFrontend) { throw 'Cannot combine -IncludeAdmin with -SkipFrontend.' }
 if ($IncludeAdmin -and $SkipBuild) { throw '-IncludeAdmin cannot be used with -SkipBuild.' }
@@ -70,6 +70,17 @@ foreach ($node in $nodes) {
         [long]$portProperty.Value -lt 1 -or [long]$portProperty.Value -gt 65535) {
         throw "Invalid sshPort for node '$name'."
     }
+    $envProperty = $node.PSObject.Properties['env']
+    if ($null -ne $envProperty -and -not [string]::IsNullOrWhiteSpace([string]$envProperty.Value)) {
+        $nodeEnv = [string]$envProperty.Value
+        if ($nodeEnv -notmatch '^[A-Za-z0-9][A-Za-z0-9_-]*$') {
+            throw "Invalid env manifest name on node '$name': $nodeEnv"
+        }
+        $manifestPath = Join-Path (Join-Path $PSScriptRoot 'envs') "$nodeEnv.json"
+        if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+            throw "Missing env manifest for node '$name': $manifestPath"
+        }
+    }
     $destination = "{0}:{1}" -f $hostName.ToLowerInvariant(), $portProperty.Value
     if ($names.ContainsKey($name) -or $destinations.ContainsKey($destination)) {
         throw "Duplicate node name or SSH destination: '$name' ($destination)."
@@ -111,6 +122,8 @@ try {
     foreach ($node in $nodes) {
         $index++
         $name = [string]$node.name
+        $envProperty = $node.PSObject.Properties['env']
+        $nodeEnv = if ($null -ne $envProperty -and -not [string]::IsNullOrWhiteSpace([string]$envProperty.Value)) { [string]$envProperty.Value } else { $null }
         Write-Host "[$index/$($nodes.Count)] Publishing $name ($($node.host):$($node.sshPort))..."
         try {
             $publishArguments = @{
@@ -122,6 +135,7 @@ try {
                 User = [string]$node.user
                 RemoteDirectory = $remoteDirectory
             }
+            if ($nodeEnv) { $publishArguments['Env'] = $nodeEnv }
             & (Join-Path $PSScriptRoot 'publish.ps1') @publishArguments
             if (-not $?) { throw 'Single-host publisher returned failure.' }
         } catch {
