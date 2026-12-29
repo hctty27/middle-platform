@@ -146,7 +146,7 @@ exec bash "$@"
         self.make_package()
         protected = [self.seed(path, "keep") for path in
                      ("config/prod.yaml", "logs/service.log", "admin/config.js", "admin/assets/old.js",
-                      "ops/README.md", "ops/monit/check-http-live.sh", "run/nginx/sdk-core-upstream.conf")]
+                      "ops/README.md", "run/nginx/sdk-core-upstream.conf")]
         helper_before = self.nginx_control.read_bytes()
         self.seed("bin/sdk-core", "old-binary")
         result = self.run_publish()
@@ -724,7 +724,7 @@ exit $code
 
 
 class DeploymentTopologyTests(unittest.TestCase):
-    def test_supervisor_monit_nginx_and_publish_share_the_2_2_4_topology(self):
+    def test_supervisor_nginx_and_publish_share_the_2_2_4_topology(self):
         root = ROOT
         expected = {}
         for index in range(1, 3):
@@ -737,15 +737,12 @@ class DeploymentTopologyTests(unittest.TestCase):
         expected["sdk-admin-1"] = ("sdk-admin", 8231)
 
         supervisor = (root / "ops/supervisor/middle-platform.conf").read_text(encoding="utf-8")
-        monit = (root / "ops/monit/middle-platform.conf").read_text(encoding="utf-8")
         config = json.loads((root / "publish/publish.config.example.json").read_text(encoding="utf-8"))
         self.assertNotIn("services", config)
         publish_script = (root / "publish/publish.ps1").read_text(encoding="utf-8-sig")
         for name, (module, port) in expected.items():
             self.assertIn(f"[program:{name}]", supervisor)
             self.assertIn(f"127.0.0.1:{port}", supervisor)
-            self.assertIn(f"check-http-live.sh {name} {port}", monit)
-            self.assertIn(f"restart-supervisor-program.sh {name}", monit)
             self.assertIn(f"Name = '{name}'; Module = '{module}'; Port = {port}", publish_script)
 
         self.assertFalse((root / "ops/nginx/runtime").exists())
@@ -757,10 +754,6 @@ class DeploymentTopologyTests(unittest.TestCase):
             self.assertEqual(supervisor.splitlines().count(directive), len(expected))
         for group in ("config-center", "sdk-core", "sdk-service", "sdk-admin"):
             self.assertIn(f"[group:{group}]", supervisor)
-        check_script = (root / "ops/monit/check-http-live.sh").read_text(encoding="utf-8")
-        restart_script = (root / "ops/monit/restart-supervisor-program.sh").read_text(encoding="utf-8")
-        self.assertIn('supervisor_process="sdk-core:$program"', check_script)
-        self.assertIn('supervisor_process="sdk-core:$1"', restart_script)
         nginx_config = (root / "ops/nginx/middle-platform.conf").read_text(encoding="utf-8")
         self.assertIn("upstream config_center", nginx_config)
         self.assertIn("upstream sdk_core", nginx_config)
@@ -778,8 +771,6 @@ class DeploymentTopologyTests(unittest.TestCase):
         self.assertFalse((root / "ops/nginx/middle-platform-locations.conf").exists())
         self.assertFalse((root / "ops/nginx/proxy-common.conf").exists())
         self.assertFalse((root / "ops/nginx/install-runtime.sh").exists())
-        self.assertIn(".publish.lock", (root / "ops/monit/check-http-live.sh").read_text(encoding="utf-8"))
-        self.assertIn(".publish.lock", (root / "ops/monit/restart-supervisor-program.sh").read_text(encoding="utf-8"))
         self.assertIn(".publish.lock", (root / "publish/publish-remote.sh").read_text(encoding="utf-8"))
 
 

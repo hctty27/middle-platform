@@ -10,13 +10,13 @@
 
 ## 首次部署前必须完成
 
-1. 按 [ops/README.md](../ops/README.md) 手动加载 Supervisor、Monit 配置，并确认对应 systemd 服务已由管理员安装、启用。
+1. 按 [ops/README.md](../ops/README.md) 手动加载 Supervisor 配置，并确认对应 systemd 服务已由管理员安装、启用。
 2. 按 [ops/nginx/README.md](../ops/nginx/README.md) 将唯一站点配置 `ops/nginx/middle-platform.conf` 复制到 `/etc/nginx/conf.d/middle-platform.conf`，并按文档中的命令手动创建三个动态 upstream 状态文件到 `/data/middle-platform/run/nginx/`；再在 `/etc/nginx/nginx.conf` 的 main context 配置 `worker_shutdown_timeout 75s`。仓库根目录 [`run/nginx/`](../run/nginx/) 提供三个初始配置，可按需手动复制缺失文件。它们不随发布包交付，发布不会自动初始化或覆盖服务器上的运行时文件。
 3. 确认 Nginx 已由 systemd 管理且处于 active 状态，站点配置通过 `nginx -t`。
 4. 为 SSH 部署用户配置受限免密 sudo：仅允许实际路径下的 `nginx -t`、`nginx -T`、`systemctl reload nginx`。发布脚本使用 `sudo -n`，不会交互式提权。
 5. 确认 8 个 Supervisor program 均存在，Supervisor 以 root 运行并加载三个 `[group:...]` 分组；进程名需使用 `group:program` 形式。每个实例设置 `GOMEMLIMIT=128MiB`（Go Runtime 软限制，不是 RSS 硬上限）。SSH 发布用户可以通过 Supervisor control socket 执行 `supervisorctl status/restart`，配置文件、DSN、密钥和日志目录已就绪。
 
-项目提供 Nginx、Supervisor 和 Monit 的配置模板及滚动发布控制逻辑，不提供系统服务安装脚本。整个 `ops/` 与 `run/` 均不进入发布包，管理员手动复制、独立维护。首次滚动发布前必须手动部署 `/data/middle-platform/ops/nginx/upstream-control.sh` 并赋予 0755 执行权限；不存在、不可执行或为符号链接时，涉及 Nginx 的滚动发布在替换应用文件前失败。只更新文件（`-SkipRestart`）或只发布管理端不要求该脚本。
+项目提供 Nginx 和 Supervisor 的配置模板及滚动发布控制逻辑，不提供系统服务安装脚本。整个 `ops/` 与 `run/` 均不进入发布包，管理员手动复制、独立维护。首次滚动发布前必须手动部署 `/data/middle-platform/ops/nginx/upstream-control.sh` 并赋予 0755 执行权限；不存在、不可执行或为符号链接时，涉及 Nginx 的滚动发布在替换应用文件前失败。只更新文件（`-SkipRestart`）或只发布管理端不要求该脚本。
 
 从当前 2/4/10 缩容到 2/2/4/1 时，先备份 Supervisor 与 Nginx upstream 运行文件并安排维护窗口。修改 Supervisor `[group:...]` 的 `programs` 清单后执行 `reread/update` 可能重启受影响的整组服务；务必完成配置迁移并核验所有 9 个实例 Ready 后，再执行正常的逐实例滚动发布。
 
@@ -52,7 +52,7 @@ Copy-Item .\publish\rolling.config.example.json .\publish\rolling.config.json
 .\publish\rolling.ps1 -Version v1.0.2 -SkipBuild
 ```
 
-为避免冲突，建议只在一台固定的发布电脑或同一个 CI 部署入口执行：脚本只有**本机发布锁**，没有跨电脑的分布式锁。执行前确认每台机器已安装 Nginx、Supervisor、Monit 和 `ops/nginx/upstream-control.sh`，每台 `2/2/4/1` 实例全部 Ready；单机原有发布逻辑负责各实例 Nginx 摘除、重启和验活，但不会摘除整台 CLB 后端服务器。
+为避免冲突，建议只在一台固定的发布电脑或同一个 CI 部署入口执行：脚本只有**本机发布锁**，没有跨电脑的分布式锁。执行前确认每台机器已安装 Nginx、Supervisor 和 `ops/nginx/upstream-control.sh`，每台 `2/2/4/1` 实例全部 Ready；单机原有发布逻辑负责各实例 Nginx 摘除、重启和验活，但不会摘除整台 CLB 后端服务器。
 
 ## 使用命令
 
@@ -140,7 +140,7 @@ bash /data/middle-platform/publish/deploy-local.sh \
 
 发布前会验证所有 Supervisor program 和 Nginx upstream 配置。若服务器手动安装了新版 upstream-control.sh（支持 batch-v1），全量发布按 config-center / sdk-core / sdk-service 每组每轮至多一个实例并行更新；单独重启 sdk-admin-1（不摘除单节点 upstream，管理 API 短暂不可用）：批量摘除、一次 reload 并等待旧 worker 退出，随后并行重启与连续 Ready 检查，再批量恢复健康实例。2/2/4/1 拓扑最多四轮。单服务仍逐实例更新；旧版 helper 自动回退到原串行模式。每组拒绝摘除最后一个可用实例；全量并行要求新旧服务版本兼容，且剩余实例能够承担流量。需要避免跨组并行时，分别使用 -Service 发布。若本轮任一实例重启或 Ready 失败，等待本轮任务结束并恢复健康实例，失败实例保持摘除，不启动下一轮。Nginx 操作失败则立即停止。修复原因并确认 Ready 后，管理员再手动恢复该实例。
 
-这是单机多实例滚动更新，不承诺严格零错误：共享 MySQL 故障、应用逻辑错误、全部实例故障、Nginx reload 失败仍会影响业务。远端发布期间持有 `/data/middle-platform/.publish.lock`；Monit 健康检查和重启共用该锁，发布期间 Monit 跳过本轮检查，Monit 正在重启时发布会在改文件前退出。本流程不提供自动二进制回滚；发布失败时旧进程可能仍在运行，但新二进制文件已原子替换，需人工排查。
+这是单机多实例滚动更新，不承诺严格零错误：共享 MySQL 故障、应用逻辑错误、全部实例故障、Nginx reload 失败仍会影响业务。远端发布期间持有 `/data/middle-platform/.publish.lock`，避免并发发布。本流程不提供自动二进制回滚；发布失败时旧进程可能仍在运行，但新二进制文件已原子替换，需人工排查。
 
 Nginx Open Source 使用被动健康检查：`max_fails=1 fail_timeout=10s`。实例故障后，真实请求触发摘除；超过失败窗口后，Nginx 会通过后续真实请求重新尝试。它不主动轮询 `/health/ready`。代理重试不启用 `non_idempotent`，避免已发送的订单登记和支付 POST 被重复提交。
 
@@ -148,7 +148,7 @@ Nginx Open Source 使用被动健康检查：`max_fails=1 fail_timeout=10s`。�
 
 ## CI 与自测
 
-`.github/workflows/package.yml` 会验证 Linux/Windows 默认发布归档（只包含四个指定的 Linux ELF 二进制），并在 Linux/Windows 上验证 `-IncludeAdmin` 组合包（四个后端 + Vue 静态资源，且不含 SQL）；同时检查 Shell 语法、Monit、Nginx upstream 脚本和无实际 SSH 的发布冒烟测试：
+`.github/workflows/package.yml` 会验证 Linux/Windows 默认发布归档（只包含四个指定的 Linux ELF 二进制），并在 Linux/Windows 上验证 `-IncludeAdmin` 组合包（四个后端 + Vue 静态资源，且不含 SQL）；同时检查 Shell 语法、Nginx upstream 脚本和无实际 SSH 的发布冒烟测试：
 
 ```bash
 python -I scripts/ci_publish_smoke.py
@@ -161,12 +161,12 @@ bash ops/nginx/test-upstream-control.sh
 
 ## 配置精简升级提示
 
-新版可调整 YAML 参数缩减为业务地址、密钥、数据库最大连接数、缓存 TTL、回调并发、游戏超时和日志开关等。上线前必须先按 [配置迁移说明](../ops/CONFIGURATION-MIGRATION.md) 清理服务器上的独立配置文件；发布包不会自动覆盖生产 YAML，旧字段在严格解析模式下会阻止服务启动。建议先备份每台机器的 `/data/middle-platform/config/`，预先清理字段后再滚动发布新版二进制。
+新版可调整 YAML 参数缩减为业务地址、密钥、数据库最大连接数、缓存 TTL、回调并发、游戏超时和日志开关等。发布包不会自动覆盖生产 YAML，旧字段在严格解析模式下会阻止服务启动。建议先备份每台机器的 `/data/middle-platform/config/`，预先清理字段后再滚动发布新版二进制。
 
 
 ### 首次启用 sdk-admin
 
 1. 填写 `/data/middle-platform/config/sdk-admin.yaml`（数据库 DSN、连接池和与配置中心相同的至少 32 字节 `adminAuth.secret`）。SDK Core 的 YAML 应删除旧 `adminAuth` 段。
-2. 首次通过 `-Service sdk-admin -SkipRestart` 上传二进制；手动安装新版 `ops/supervisor/`、`ops/nginx/`、`ops/monit/` 配置及 `run/nginx/sdk-admin-upstream.conf`，使 `sdk-admin-1` Ready。
+2. 首次通过 `-Service sdk-admin -SkipRestart` 上传二进制；手动安装新版 `ops/supervisor/`、`ops/nginx/` 配置及 `run/nginx/sdk-admin-upstream.conf`，使 `sdk-admin-1` Ready。
 3. 验证受签名的 `/api/sdk/admin/**` 和前端访问后，可使用 `-Service admin` 单独发布前端，也可使用 `-IncludeAdmin` 将新版前端与四个后端一起发布。`admin/config.js` 可保留现有文件：未设置 `sdkAdminApiBaseUrl` 时默认 `/api/sdk`。
 4. 不再对 `/api/core/admin/**` 提供管理接口；客户端必须同步更新签名路径。

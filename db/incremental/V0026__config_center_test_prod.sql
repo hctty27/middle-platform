@@ -1,5 +1,5 @@
 -- 目标数据库：config_center。仅从 V0025 之后的旧结构升级。
--- 先备份，停止所有旧版写入/读取服务，执行只读 ops/review-environment-preflight.sql。
+-- 先备份，停止所有旧版写入/读取服务，人工预检冲突后再执行。
 -- 不使用 mysql --force；任一报错即停止。冲突必须人工处理，不覆盖。
 DROP PROCEDURE IF EXISTS migrate_review_to_test;
 DELIMITER $$

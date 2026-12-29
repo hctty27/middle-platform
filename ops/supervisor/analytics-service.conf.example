@@ -1,4 +1,4 @@
-# 运营分析服务（独立部署，单实例监听 127.0.0.1:8241）
+# 运营分析服务（独立部署，单实例监听 127.0.0.1:8251）
 # 安装前请先准备好 /data/middle-platform/config/analytics-service.yaml 并通过受限环境注入凭据。
 [program:analytics-service]
 command=/data/middle-platform/bin/analytics-service -config /data/middle-platform/config/analytics-service.yaml
@@ -18,4 +18,4 @@ redirect_stderr=true
 stdout_logfile=/data/middle-platform/logs/analytics-service.log
 stdout_logfile_maxbytes=50MB
 stdout_logfile_backups=5
-environment=GOMEMLIMIT="256MiB",ANALYTICS_ADDR="127.0.0.1:8241",INSTANCE_ID="analytics-service-1"
+environment=GOMEMLIMIT="256MiB",ANALYTICS_ADDR="127.0.0.1:8251",INSTANCE_ID="analytics-service-1"

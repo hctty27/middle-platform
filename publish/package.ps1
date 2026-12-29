@@ -340,7 +340,6 @@ try {
             if ($opsMigrations.Count -eq 0) { throw '未找到运营分析增量 SQL' }
             $clickhouseDir = Join-Path $stageDir 'clickhouse'
             New-Item -ItemType Directory -Force -Path $clickhouseDir | Out-Null
-            Copy-Item -LiteralPath (Join-Path $repoRoot 'ops/OPS-ANALYTICS-SERVER-KEY.md') -Destination $clickhouseDir
             $serverKeyFiles = @(Get-ChildItem -LiteralPath (Join-Path $repoRoot 'db/clickhouse/migrations') -File -Filter '20261229_server_key*.sql')
             if ($serverKeyFiles.Count -eq 0) { throw '缺少 ClickHouse 区服排序键迁移脚本' }
             $serverKeyFiles | Copy-Item -Destination $clickhouseDir

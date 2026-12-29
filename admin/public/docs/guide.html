@@ -134,7 +134,7 @@ blockquote{margin:18px 0;padding:13px 17px;background:var(--subtle);border-left:
 <p><strong>所有建表和升级都由管理员人工执行 SQL。</strong> 四个 Go 服务不会在启动时执行 DDL；只校验实际表结构。SQL 随 Linux 发布包一起交付，也可从源码中获取：</p>
 <p>四个 Go 服务（<code>config-center</code>、<code>sdk-core</code>、<code>sdk-service</code>、<code>sdk-admin</code>）统一设置 DB 驱动 <code>ParseTime=true</code>、<code>Loc=UTC</code>，每条 MySQL 连接的会话 <code>time_zone='+00:00'</code>；各自连接池与连接、读写超时配置保持不变。所有业务时间列统一为 <code>DATETIME(0)</code>，SQL 当前时间使用 <code>UTC_TIMESTAMP()</code>。已有库执行 V0019（<code>config_center</code>）；迁移先截断历史小数秒，再降低字段精度，不四舍五入。V0016 是历史毫秒迁移，不再是最终精度。接口格式以<a href="index.html#s-intro">权威接口文档的内部时间约定</a>为准，发布与历史边界见<a href="#production-11">内部 UTC 与秒级时间升级</a>。</p>
 <div class="table-scroll"><table><thead><tr><th scope="col">场景</th><th scope="col">手工执行的 SQL</th></tr></thead><tbody><tr><td>新建空的 <code>config_center</code></td><td><code>sql/full/config_center.sql</code></td></tr><tr><td>已有库缺少订单表</td><td><code>sql/incremental/V0001__add_game_order.sql</code></td></tr><tr><td>已有库缺少 SDK 服务表</td><td><code>sql/incremental/V0002__add_sdk_services.sql</code></td></tr><tr><td>旧通用服务绑定表迁移（特定旧结构）</td><td><code>sql/incremental/V0003__migrate_sdk_service_channel.sql</code></td></tr><tr><td>历史脚本：旧版核验用户信息目录（新版本不要执行）</td><td><code>sql/incremental/V0004__add_sdk_user_check.sql</code></td></tr><tr><td>已有服务表缺少角色查询目录</td><td><code>sql/incremental/V0005__add_sdk_role_query.sql</code></td></tr><tr><td>已有服务表缺少区服查询目录</td><td><code>sql/incremental/V0006__add_sdk_server_query.sql</code></td></tr><tr><td>已有服务表缺少封禁与解禁目录</td><td><code>sql/incremental/V0007__add_sdk_role_control.sql</code></td></tr><tr><td>已有服务表缺少激励视频奖励目录</td><td><code>sql/incremental/V0046__add_sdk_ad_reward.sql</code>（升级 sdk-service 前执行）</td></tr><tr><td>已有服务表缺少订阅消息目录</td><td><code>sql/incremental/V0008__add_sdk_subscribe_message.sql</code></td></tr><tr><td>旧版本 SDK 专属配置迁移（需停服备份）</td><td><code>sql/incremental/V0009__migrate_sdk_node_config.sql</code></td></tr><tr><td>SDK 迁移验证完成后的旧字段清理</td><td><code>sql/incremental/V0010__cleanup_legacy_sdk_fields.sql</code></td></tr><tr><td>已有游戏节点缺少运营地区字段</td><td><code>sql/incremental/V0011__add_game_market_type.sql</code></td></tr><tr><td>将订阅者 Webhook 密钥升级为双向同步签名密钥</td><td><code>sql/incremental/V0012__rename_webhook_secret_to_signing_secret.sql</code></td></tr><tr><td>历史迁移：config_center 时间列收成毫秒（最终秒级精度由 V0019 统一）</td><td><code>sql/incremental/V0016__config_center_millisecond_timestamps.sql</code></td></tr><tr><td>config_center 时间列统一为秒级</td><td><code>sql/incremental/V0019__config_center_second_timestamps.sql</code></td></tr><tr><td>订单管理查询索引（已有 config_center 库）</td><td><code>sql/incremental/V0021__config_center_order_admin_indexes.sql</code></td></tr><tr><td>历史升级：已有 config_center 支持测试提审大区类型</td><td><code>sql/incremental/V0022__config_center_test_review_region_type.sql</code></td></tr><tr><td>已有 config_center 合并提审到测试</td><td><code>sql/incremental/V0026__config_center_test_prod.sql</code></td></tr><tr><td>渠道包金额校验、订单实付金额及历史回填</td><td><code>sql/incremental/V0035__channel_amount_check.sql</code></td></tr><tr><td>待人工发货及禁止发货状态</td><td><code>sql/incremental/V0036__manual_payment_fulfillment.sql</code></td></tr><tr><td>新增角色升级标准事件 <code>role_level_up</code>（默认仅归档不转发，并为存量渠道包补齐归档配置）</td><td><code>sql/incremental/V0040__role_level_up_event.sql</code></td></tr><tr><td>订单身份字段规范化第一步（扩列 <code>role_id</code> / <code>original_server_id</code> / <code>current_server_id</code> 并回填，滚动升级新版服务前执行）</td><td><code>sql/incremental/V0041__game_order_identity_expand.sql</code></td></tr><tr><td>新增角色关卡通过标准事件 <code>role_stage_pass</code>（默认仅归档不转发，并为存量渠道包补齐归档配置）</td><td><code>sql/incremental/V0042__role_stage_pass_event.sql</code></td></tr><tr><td>订单身份字段规范化第二步（兜底回填并删除旧列 <code>user_id</code> / <code>area_id</code>，全部实例切换至新版后执行）</td><td><code>sql/incremental/V0043__game_order_identity_drop_legacy.sql</code></td></tr></tbody></table></div>
-<p>本次合并提审到测试前，备份权威库并检查测试/提审绑定及服务开关冲突。停止全部旧实例后执行 V0026。DDL 会隐式提交，不允许直接混合滚动升级。新库只执行全量 SQL；迁移后校验同步快照和外部 review 兼容。详见仓库 ops/REVIEW-ENVIRONMENT-MIGRATION.md。</p>
+<p>本次合并提审到测试前，备份权威库并检查测试/提审绑定及服务开关冲突。停止全部旧实例后执行 V0026。DDL 会隐式提交，不允许直接混合滚动升级。新库只执行全量 SQL；迁移后校验同步快照和外部 review 兼容。</p>
 <p>订单管理索引仅在确认缺失时于低峰手工执行 V0021；上线前用 EXPLAIN ANALYZE 与混合负载评估写入成本。管理查询每实例最多 2 个在途，预算 3 秒，统计缓存 60 秒；统计超时不影响业务接口。不得对已有配置数据的库再次执行 <code>db/full/</code> 中的全量 SQL。执行前备份，确认 MySQL 8.0+、目标库名称、当前表结构及 SQL 内容。初始化 SQL 不包含 <code>DROP TABLE</code>。已有库应先核对当前表定义、备份及 SQL 内容，切勿在结构不明的库上盲目执行初始化或增量 SQL。</p>
 <p>支付功能升级时，先备份 config_center，确认 V0035 是否已执行；未执行则先执行 V0035，再执行最终版 V0036。先完成迁移再更新 SDK Core、SDK Admin 与 admin 管理页。避免旧版 Core 与新版混合处理人工状态；确认旧实例退出后再开放人工操作。</p>
 <h2 id="database-2">SQL 目录与增量编号</h2>
@@ -536,7 +536,7 @@ curl -i https://zk.skybluek.com/admin/config.js</code></pre></div>
 <p>第一阶段在现有 Go + MySQL + Nginx + Supervisor 架构内补齐进程恢复能力，不引入 Kubernetes、Redis 或消息队列。本阶段<strong>不包含 MySQL 备份、Binlog 归档和数据库恢复</strong>。</p>
 <h3>健康检查语义</h3>
 <div class="table-scroll"><table><thead><tr><th scope="col">接口</th><th scope="col">检查内容</th><th scope="col">失败时行为</th></tr></thead><tbody>
-<tr><td><code>GET /health/live</code></td><td>HTTP 进程能否响应；不访问 MySQL</td><td>连续失败由 Monit 请求 Supervisor 重启实例</td></tr>
+<tr><td><code>GET /health/live</code></td><td>HTTP 进程能否响应；不访问 MySQL</td><td>进程存活探活</td></tr>
 <tr><td><code>GET /health/ready</code></td><td>实例是否允许接收流量，并通过带超时的 MySQL <code>PingContext</code></td><td>返回 503；Nginx Open Source 不主动轮询该接口，而是通过真实请求的被动失败检查摘除故障实例，滚动发布时由控制脚本显式标记 upstream down</td></tr>
 </tbody></table></div>
 <p>四个服务都提供上述接口。共享组件 <code>shared/bootstrap.HealthState</code> 统一管理就绪状态；收到 SIGTERM/SIGINT 后先将 Ready 置为 DOWN，Liveness 仍保持独立。健康响应设置 <code>Cache-Control: no-store</code>。</p>
@@ -561,30 +561,18 @@ curl -i https://zk.skybluek.com/admin/config.js</code></pre></div>
 <div class="code-card"><div class="code-header"><span>bash</span><button class="copy-btn" type="button" aria-label="复制代码">复制</button></div><pre><code class="language-bash">sudo supervisorctl reread
 sudo supervisorctl update
 sudo supervisorctl status</code></pre></div>
-<h3>Monit 假死检测</h3>
-<p><code>ops/monit/check-http-live.sh</code> 只检查 <code>/health/live</code>，<code>ops/monit/middle-platform.conf</code> 为 2/4/4 共 10 个 Go 实例分别配置每 10 秒检查；连续 3 个周期失败后，通过 <code>group:program</code> 名称请求 Supervisor 重启对应实例。</p>
-<ul>
-<li>脚本先检查 Supervisor program 状态；不是 RUNNING 时跳过，避免和 Supervisor 启动重试冲突。</li>
-<li>只监控 Liveness，不以 Readiness 作为重启条件。MySQL 故障应表现为 Ready DOWN，而不是应用重启风暴。</li>
-<li>Monit 主配置需设置 <code>set daemon 10</code>，并按服务器发行版的 include 路径安装配置。</li>
-<li>Monit 执行用户必须有权限调用 <code>supervisorctl status/restart</code>；安装后先执行 <code>monit -t</code> 检查语法。</li>
-</ul>
-<div class="code-card"><div class="code-header"><span>bash</span><button class="copy-btn" type="button" aria-label="复制代码">复制</button></div><pre><code class="language-bash">sudo monit -t
-sudo monit reload
-sudo monit status</code></pre></div>
 <h3>MySQL 短暂断连的处理边界</h3>
 <p>四个服务继续使用长期复用的 <code>sql.DB</code> 连接池。底层连接失效后，连接池会在后续操作中尝试建立新连接；Ready 探针使用 <code>PingContext</code> 验证当前连接能力，数据库恢复后可重新返回 200。单条失败 SQL 不保证被自动重放，尤其不能对订单登记、支付确认等有副作用的写操作增加无条件重试；应依靠现有幂等键、事务和持久化任务租约。</p>
 <h3>故障演练与验收</h3>
 <ul>
 <li>在预发布环境执行 <code>kill -9</code>，确认 Supervisor 自动拉起并重新通过 Ready 检查。</li>
-<li>在预发布环境暂停进程响应，确认 Monit 连续失败后触发 Supervisor 重启。</li>
-<li>临时阻断 MySQL：Liveness 应保持 200、Readiness 应返回 503；恢复 MySQL 后 Readiness 应恢复 200，进程不应被 Monit 重启。</li>
+<li>临时阻断 MySQL：Liveness 应保持 200、Readiness 应返回 503；恢复 MySQL 后 Readiness 应恢复 200。</li>
 <li>发送 SIGTERM：Ready 先变为 503，HTTP 在途请求完成或超时，后台 Worker 停止领取任务，进程在 Supervisor 等待期限内退出。</li>
 <li>确认 SDK Core 未完成的发货任务仍由数据库租约与现有重试机制接管；发货仍是至少一次，游戏侧必须幂等。</li>
 </ul>
 <p><code>ops/</code> 不进入发布包，运维模板和脚本由管理员手动部署及更新。滚动发布会调用服务器现有控制脚本摘除、恢复流量并重载 Nginx，但不会覆盖系统配置。部署细节见仓库 <code>ops/README.md</code>。本节描述基础进程恢复；2/4/4 Nginx 滚动更新见下一节。</p>
 <h2 id="production-13">2/4/4 Nginx 安全滚动更新</h2>
-<p>单机部署固定为 <code>/data/middle-platform</code>，实例为 Config Center 2 个（8201–8202）、SDK Core 4 个（8211–8214）、SDK Service 4 个（8221–8224）。所有 Go 实例只监听 <code>127.0.0.1</code>，由 Nginx 统一接入。Supervisor 管理 Go 进程；systemd 管理 Supervisor、Monit 和 Nginx；Monit 只检测假死并请求 Supervisor 重启，不由 Supervisor 管理 Monit。</p>
+<p>单机部署固定为 <code>/data/middle-platform</code>，实例为 Config Center 2 个（8201–8202）、SDK Core 4 个（8211–8214）、SDK Service 4 个（8221–8224）。所有 Go 实例只监听 <code>127.0.0.1</code>，由 Nginx 统一接入。Supervisor 管理 Go 进程；systemd 管理 Supervisor 和 Nginx。</p>
 <h3>Nginx upstream 与路由</h3>
 <ul>
 <li><code>/api/config/</code> → <code>config_center</code>：config-center-1/2。</li>
@@ -604,7 +592,7 @@ sudo monit status</code></pre></div>
 <p>发布脚本一次只摘除一个实例，并拒绝摘除某个 upstream 的最后一个可用节点。重启、Ready 或 Nginx reload 失败时立即停止后续发布，故障实例保持摘除。脚本不自动回滚二进制；需人工排查并在 Ready 恢复后重新加入流量。</p>
 <h3>首次安装与权限</h3>
 <p>手动部署 <code>ops/nginx/middle-platform.conf</code> 到 Nginx HTTP include 目录，在主配置上下文加入 <code>worker_shutdown_timeout 75s</code>，从仓库 <code>run/nginx/</code> 手动复制缺失的三个 upstream 初始文件至 <code>/data/middle-platform/run/nginx/</code>。同时手动复制 <code>ops/nginx/upstream-control.sh</code> 至服务器 <code>/data/middle-platform/ops/nginx/upstream-control.sh</code> 并设置 0755 权限。已有运行状态不要覆盖；不要丢失现有 TLS、域名、访问控制和静态管理端配置。</p>
-<p>SSH 发布用户必须具有对 runtime upstream 文件和 <code>.publish.lock</code> 的写权限，并通过受限 sudo 规则运行实际路径下的 <code>nginx -t</code>、<code>nginx -T</code> 和 <code>systemctl reload nginx</code>。发布脚本使用 <code>sudo -n</code>，权限未配置时会在替换应用文件前失败。Monit 检查与重启也使用共享发布锁，避免与滚动更新并发操作。首次安装步骤、Monit 与 Supervisor 配置见仓库 <code>ops/README.md</code> 和 <code>ops/nginx/README.md</code>。</p>
+<p>SSH 发布用户必须具有对 runtime upstream 文件和 <code>.publish.lock</code> 的写权限，并通过受限 sudo 规则运行实际路径下的 <code>nginx -t</code>、<code>nginx -T</code> 和 <code>systemctl reload nginx</code>。发布脚本使用 <code>sudo -n</code>，权限未配置时会在替换应用文件前失败。首次安装步骤与 Supervisor 配置见仓库 <code>ops/README.md</code> 和 <code>ops/nginx/README.md</code>。</p>
 <p>这是单机多实例滚动部署，不等于跨机器集群，也不承诺严格零错误或自动版本回滚；共享 MySQL 故障、全部实例故障和应用逻辑错误仍会影响业务。</p>
 </p></article><footer class="footer">研发中台 · 开发与运维手册 · <a href="index.html">统一接口文档</a></footer></div></div>
 </div>

@@ -1,10 +1,19 @@
 # 生产运维配置
 
-生产目录统一为 `/data/middle-platform`。本目录提供 Supervisor、Monit 和 Nginx 配置模板及运维脚本。整个 `ops/` 不进入发布包，管理员首次部署时手动复制所需文件，后续独立维护；应用发布不会上传或覆盖这些文件。
+生产目录统一为 `/data/middle-platform`。本目录提供 Supervisor 和 Nginx 配置模板及运维脚本。整个 `ops/` 不进入发布包，管理员首次部署时手动复制所需文件，后续独立维护；应用发布不会上传或覆盖这些文件。
 
 本阶段不包含 MySQL 备份、Binlog 归档或数据库恢复脚本。
 
-SDK Service 所有已启用的游戏事件、区服事件与 `role_chat` 统一经 `SDK_OPS_ANALYTICS` 由 `analytics-service` 结构化写入 ClickHouse `ops_analytics`（聊天明细表为 `dwd_chat_message`，无 `raw_data`）。旧 `sdk_event_archive`、`eventArchive` 开关与 `sdk-event-worker` 已移除。正式服不间断升级与历史数据迁移步骤见 [OPS-ANALYTICS-UPGRADE.md](OPS-ANALYTICS-UPGRADE.md)。
+SDK Service 所有已启用的游戏事件、区服事件与 `role_chat` 统一经 `SDK_OPS_ANALYTICS` 由 `analytics-service` 结构化写入 ClickHouse `ops_analytics`（聊天明细表为 `dwd_chat_message`，无 `raw_data`）。旧 `sdk_event_archive`、`eventArchive` 开关与 `sdk-event-worker` 已移除。
+
+## 目录结构
+
+| 子目录 | 用途 |
+| --- | --- |
+| `supervisor/` | Supervisor 进程模板（`middle-platform.conf` 与 `analytics-service.conf.example`） |
+| `nginx/` | Nginx 站点模板及滚动摘流脚本 `upstream-control.sh` |
+| `sysctl.d/` | 内核监听队列调优模板 |
+| `systemd/` | Nginx 时区 systemd drop-in 模板 |
 
 ## 进程与实例拓扑
 
@@ -53,31 +62,6 @@ Supervisor 自身由 systemd 管理并设置开机启动。Debian/Ubuntu 常见 
 
 **应用此配置前请注意：** `ops/` 不随发布包上传，提交到仓库不会自动更改服务器的 Supervisor 配置。需人工将模板更新到服务器实际加载的配置文件，并在维护窗口执行 `supervisorctl reread`、`supervisorctl update`；`update` 会重启受影响的进程组。本次四个服务组的实例数量与分组成员发生变化，不能当作逐实例无损滚动更新。应用后用 `supervisorctl status` 和各实例 `/health/ready` 验证状态。
 
-## Monit
-
-Monit 由 systemd 独立管理，不交给 Supervisor 管理。它只负责检测已经进入 Supervisor RUNNING 状态但 HTTP 不再响应的进程，并通过 `monit/restart-supervisor-program.sh` 将逻辑实例名映射为 `group:program` 后请求 Supervisor 重启。进程退出、启动失败仍由 Supervisor 自己处理。 Monit 检查和重启脚本共享 `/data/middle-platform/.publish.lock`（需要系统提供 `flock`，通常由 util-linux 提供）；部署持有锁时 Monit 会跳过本轮操作，Monit 正在重启时发布会在改文件前退出，避免并发重启。
-
-主配置 `/etc/monit/monitrc` 需包含：
-
-```
-set daemon 10
-```
-
-将 `monit/middle-platform.conf` 安装到主配置实际 include 的目录（常见为 `/etc/monit/conf-enabled/` 或 `/etc/monit/conf.d/`），然后：
-
-```bash
-sudo chmod 0755 /data/middle-platform/ops/monit/check-http-live.sh
-sudo chmod 0755 /data/middle-platform/ops/monit/restart-supervisor-program.sh
-sudo monit -t
-sudo systemctl enable --now monit
-sudo monit reload
-sudo monit status
-```
-
-Monit 每 10 秒检查一次，连续 3 个周期 Liveness 失败后才重启实例。它不使用 Readiness 作为重启条件：MySQL 暂时不可用时，`/health/ready` 返回 503，但 `/health/live` 保持 200，避免数据库故障触发应用重启风暴。
-
-确保 Monit 运行用户可以调用 `supervisorctl status/restart`，并能打开共享的 `/data/middle-platform/.publish.lock`（默认 systemd Monit 以 root 运行）。Supervisor 与 Monit 的 unit 均应设置开机自启；检查状态可用 `systemctl status <unit>`、`monit status` 和 `supervisorctl status`。
-
 ## Nginx 与安全滚动发布
 
 Nginx 站点配置统一为 [`nginx/middle-platform.conf`](nginx/middle-platform.conf)，同一个文件内包含四组 upstream、HTTP/HTTPS、SSL、API location、公共代理参数和 Vue 管理后台。四个 upstream 初始配置保存在 Git 仓库根目录 [`run/nginx/`](../run/nginx/)，仅供首次部署手动复制或参考，不随发布包交付；服务器实际运行状态保存在 `/data/middle-platform/run/nginx/`，由滚动发布控制脚本维护。首次创建方式见 [Nginx 运维说明](nginx/README.md)。
@@ -88,7 +72,7 @@ Nginx 站点配置统一为 [`nginx/middle-platform.conf`](nginx/middle-platform
 
 当前采用 Nginx Open Source 被动健康检查（`max_fails=1 fail_timeout=10s`），观察真实请求的连接/超时失败；它不会主动轮询 `/health/ready`。故障实例暂时避开，超过失败窗口后通过后续真实请求重新尝试。滚动发布时则由发布脚本将单个实例标记为 `down`、reload Nginx、等待旧 worker 排空，再重启该实例并验证 3 次连续 Ready，最后重新加入 upstream。
 
-首次部署须从仓库手动复制 `ops/nginx/upstream-control.sh` 到服务器 `/data/middle-platform/ops/nginx/upstream-control.sh` 并设置 0755 执行权限。使用 Monit 时也须手动复制 `ops/monit/check-http-live.sh`、`ops/monit/restart-supervisor-program.sh` 到服务器对应目录，并设置 0755 权限。日常发布不会更新这些脚本；如有变更，须由管理员在非发布期间手动同步。
+首次部署须从仓库手动复制 `ops/nginx/upstream-control.sh` 到服务器 `/data/middle-platform/ops/nginx/upstream-control.sh` 并设置 0755 执行权限。日常发布不会更新该脚本；如有变更，须由管理员在非发布期间手动同步。
 
 SSH 发布用户必须拥有动态 upstream 状态目录和共享发布锁的写权限，并拥有受限的免密 sudo 权限，只允许执行实际路径下的 `nginx -t`、`nginx -T` 和 `systemctl reload nginx`。不要授予部署用户不受限制的 sudo。
 
@@ -118,7 +102,7 @@ V0022 只修改 `config_center.config_node` 的 `chk_config_node_env_type` CHECK
 systemd journal 的时间显示遵循主机本地时区；如果主机时区不是北京时间，可在查看时临时指定，不必修改系统设置：
 
 ```bash
-TZ=Asia/Shanghai journalctl -u nginx -u supervisor -u supervisord -u monit -n 100 --no-pager
+TZ=Asia/Shanghai journalctl -u nginx -u supervisor -u supervisord -n 100 --no-pager
 ```
 
 数据库存储、MySQL 会话和内部 API 仍保持 UTC。日志展示时区转换不改变时间瞬间，不执行数据库数据迁移或业务时间加减 8 小时。
@@ -146,4 +130,4 @@ curl -i http://127.0.0.1:8211/health/ready
 本阶段是单机多进程滚动部署，不提供跨机器故障切换、MySQL 高可用、自动二进制回滚或严格零错误保证。
 
 
-SDK Admin 单实例 `8231` 在重启时管理 API 会短暂不可用；发布脚本不会强行摘除唯一 upstream 节点。首次部署必须先手工准备 `config/sdk-admin.yaml`（与配置中心相同的管理密钥）、`run/nginx/sdk-admin-upstream.conf` 和 Supervisor/Monit/Nginx 运行配置；因为 `ops/` 不随发布包上传，更新仓库不会修改线上系统配置。
+SDK Admin 单实例 `8231` 在重启时管理 API 会短暂不可用；发布脚本不会强行摘除唯一 upstream 节点。首次部署必须先手工准备 `config/sdk-admin.yaml`（与配置中心相同的管理密钥）、`run/nginx/sdk-admin-upstream.conf` 和 Supervisor/Nginx 运行配置；因为 `ops/` 不随发布包上传，更新仓库不会修改线上系统配置。

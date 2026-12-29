@@ -228,7 +228,7 @@ if [[ "$action" == validate ]]; then
 fi
 
 # Prepare every peer file before replacing any of them. Only one mutation per
-# upstream is accepted. The publish/Monit lock is held by the caller.
+# upstream is accepted. The publish lock is held by the caller.
 backups=() temporaries=() changes=() applied=()
 cleanup() {
     local index

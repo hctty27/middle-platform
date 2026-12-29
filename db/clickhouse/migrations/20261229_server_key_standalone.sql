@@ -1,4 +1,4 @@
--- 仅限 Atomic 库、单机标准旧表。先按 ops/OPS-ANALYTICS-SERVER-KEY.md 停读写、停合并、备份！
+-- 仅限 Atomic 库、单机标准旧表。执行前请先停读写、停合并并备份！
 -- 使用同一 clickhouse-client --multiquery 会话，遇错即停；禁止跳过错误或盲目重跑。
 -- 本文件会切换两张表。交换后 __server_key_swap 名下是旧表，保留供回滚。
 SET final = 0;

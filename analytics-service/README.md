@@ -40,7 +40,7 @@
 2. **ClickHouse `ops_analytics`**
    - 单机全量：[db/clickhouse/ops_analytics_standalone.sql](../db/clickhouse/ops_analytics_standalone.sql)
    - 集群全量：[db/clickhouse/ops_analytics_replicated.sql](../db/clickhouse/ops_analytics_replicated.sql)
-   - 存量升级与区服排序键迁移见 [ops/OPS-ANALYTICS-UPGRADE.md](../ops/OPS-ANALYTICS-UPGRADE.md) 与 [ops/OPS-ANALYTICS-SERVER-KEY.md](../ops/OPS-ANALYTICS-SERVER-KEY.md)。
+   - 存量库区服排序键迁移脚本见 `db/clickhouse/migrations/`。
 
 ## 本地运行与测试
 
@@ -56,9 +56,3 @@ npm ci
 npm test
 npm run dev
 ```
-
-## 运维与上线文档
-
-- [正式服不间断升级与历史迁移](../ops/OPS-ANALYTICS-UPGRADE.md)
-- [运营分析 SSO 上线、权限验收与回滚](../ops/OPS-ANALYTICS-SSO.md)
-- [ClickHouse 开服/在线同号服排序键迁移](../ops/OPS-ANALYTICS-SERVER-KEY.md)

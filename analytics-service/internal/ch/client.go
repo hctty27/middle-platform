@@ -107,7 +107,7 @@ func (c *Client) VerifySchema(ctx context.Context) error {
 			return err
 		}
 		if !validServerKey(name, key) {
-			return fmt.Errorf("ClickHouse %s.%s 排序键缺少完整区服身份，请按 OPS-ANALYTICS-SERVER-KEY.md 完成迁移", c.database, name)
+			return fmt.Errorf("ClickHouse %s.%s 排序键缺少完整区服身份，请先执行 db/clickhouse/migrations/ 对应迁移脚本", c.database, name)
 		}
 		existing[name] = true
 	}

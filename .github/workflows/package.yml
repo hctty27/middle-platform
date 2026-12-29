@@ -111,7 +111,7 @@ jobs:
         run: |
           bash -n publish/publish-remote.sh
           bash -n publish/deploy-local.sh
-          for script in ops/monit/check-http-live.sh ops/monit/restart-supervisor-program.sh ops/monit/test-check-http-live.sh ops/monit/test-restart-supervisor-program.sh ops/nginx/upstream-control.sh ops/nginx/test-upstream-control.sh; do
+          for script in ops/nginx/upstream-control.sh ops/nginx/test-upstream-control.sh; do
             bash -n "$script"
           done
       - name: Validate multi-node publishing PowerShell and JSON
@@ -128,10 +128,6 @@ jobs:
         run: ./scripts/test_rolling_publish.ps1
       - name: Test Nginx upstream drain and restore
         run: bash ops/nginx/test-upstream-control.sh
-      - name: Test Monit liveness check
-        run: bash ops/monit/test-check-http-live.sh
-      - name: Test Monit Supervisor group restart
-        run: bash ops/monit/test-restart-supervisor-program.sh
       - name: Publishing smoke tests
         run: python3 -I scripts/ci_publish_smoke.py
       - name: Manual upload local deployment smoke tests

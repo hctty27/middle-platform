@@ -22,7 +22,7 @@ go run ./cmd/config-center -config configs/config-dev.yaml
 
 `region.env_type` 只支持 `test` 和 `prod`。渠道应用只维护测试、正式两个区服组绑定，外部 SDK 请求 `review` 作为 `test` 别名。
 
-存量库须先备份、检查冲突，并停止所有旧版本实例后执行 `db/incremental/V0026__config_center_test_prod.sql`。详细顺序和迁移策略见 [提审环境迁移](../ops/REVIEW-ENVIRONMENT-MIGRATION.md)。新建空库使用 `db/full/config_center.sql`，不执行旧增量脚本。
+存量库须先备份、检查冲突，并停止所有旧版本实例后执行 `db/incremental/V0026__config_center_test_prod.sql`。新建空库使用 `db/full/config_center.sql`，不执行旧增量脚本。
 
 ## 内部 UTC 时间
 
