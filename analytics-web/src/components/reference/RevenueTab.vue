@@ -127,6 +127,7 @@ defineExpose({ reload: () => subTab.value === 'products' ? productsRef.value?.re
     </section>
 
     <div v-else class="aw-fill-col">
+      <el-alert v-if="monthlyData?.window_note" type="info" :closable="false" :title="monthlyData.window_note" show-icon style="flex-shrink: 0;" />
       <section class="aw-panel aw-panel--compact" style="flex-shrink: 0;">
         <div class="aw-panel-head"><div class="aw-panel-title">月度充值趋势</div></div>
         <div class="aw-panel-body">

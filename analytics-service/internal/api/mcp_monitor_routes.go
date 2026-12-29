@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"hitall.com/middle-platform/analytics-service/internal/auth"
+	"hitall.com/middle-platform/analytics-service/internal/ch"
 	"hitall.com/middle-platform/analytics-service/internal/mcpserver"
 	"hitall.com/middle-platform/analytics-service/internal/monitor"
 	"hitall.com/middle-platform/analytics-service/internal/query"
@@ -73,6 +74,12 @@ func monitorListScope(r *http.Request) (monitor.GameScope, error) {
 	scope.Env = filter.Env
 	scope.RegionIDs = filter.RegionIDs
 	scope.ServerGroupIDs = filter.ServerGroupIDs
+	if minDate, _, limited := p.MinQueryDate(time.Now().In(ch.ShanghaiLoc)); limited {
+		if t, err := time.ParseInLocation("2006-01-02", minDate, ch.ShanghaiLoc); err == nil {
+			u := t.UTC()
+			scope.MinCreatedAt = &u
+		}
+	}
 	return scope, nil
 }
 
@@ -448,6 +455,7 @@ func registerMCPMonitorRoutes(mux *http.ServeMux, status StatusProvider) {
 			writeErr(w, r, err)
 			return
 		}
+		rule.MaxLookbackDays = principalFrom(r).MaxLookbackDays()
 		if err := validateRule(&rule); err != nil {
 			writeMCPMonitorErr(w, r, err)
 			return
@@ -475,6 +483,7 @@ func registerMCPMonitorRoutes(mux *http.ServeMux, status StatusProvider) {
 			return
 		}
 		rule.CreatedBy = "admin:" + subjectOf(r)
+		rule.MaxLookbackDays = principalFrom(r).MaxLookbackDays()
 		if err := validateRule(&rule); err != nil {
 			writeMCPMonitorErr(w, r, err)
 			return
@@ -516,6 +525,7 @@ func registerMCPMonitorRoutes(mux *http.ServeMux, status StatusProvider) {
 			return
 		}
 		rule.ID = id
+		rule.MaxLookbackDays = principalFrom(r).MaxLookbackDays()
 		if err := validateRule(&rule); err != nil {
 			writeMCPMonitorErr(w, r, err)
 			return
@@ -565,6 +575,7 @@ func registerMCPMonitorRoutes(mux *http.ServeMux, status StatusProvider) {
 			writeMCPMonitorErr(w, r, err)
 			return
 		}
+		binding.MaxLookbackDays = principalFrom(r).MaxLookbackDays()
 		force := strings.EqualFold(r.URL.Query().Get("notify"), "true") || r.URL.Query().Get("notify") == "1"
 		ev, err := status.Monitor.RunRuleOnce(r.Context(), binding, force)
 		if err != nil {

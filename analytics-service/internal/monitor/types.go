@@ -90,6 +90,7 @@ type MonitorRule struct {
 	TemplateCode     string         `json:"template_code"`
 	Config           map[string]any `json:"config"`
 	CustomSQL        string         `json:"custom_sql"`
+	MaxLookbackDays  *int           `json:"max_lookback_days,omitempty"`
 	Comparator       string         `json:"comparator"`
 	Threshold        float64        `json:"threshold"`
 	Severity         string         `json:"severity"`
@@ -348,9 +349,10 @@ func (r MonitorRule) ValidateNode(cache *meta.Cache) error {
 	return nil
 }
 
-func (r MonitorRule) sqlScope() sqlguard.Scope {
+func (r MonitorRule) sqlScope(now time.Time) sqlguard.Scope {
+	minDate, _, _ := auth.MinQueryDateForDays(r.MaxLookbackDays, now)
 	return sqlguard.Scope{
-		GameID: r.GameID, DataScope: r.DataScope(), Env: r.Env,
+		GameID: r.GameID, DataScope: r.DataScope(), MinDate: minDate, Env: r.Env,
 		ChannelAppIDs: r.ChannelAppIDs, ServerIDs: r.ServerIDs,
 	}
 }
@@ -408,7 +410,7 @@ func ValidateRule(r *MonitorRule, minIntervalSec int, allowedViews []string) err
 		if len(allowedViews) == 0 {
 			allowedViews = append(append([]string(nil), sqlguard.AllowedViews...), sqlguard.OptionalViews...)
 		}
-		if _, _, err := sqlguard.ValidateAndRewriteWithViews(r.CustomSQL, r.sqlScope(), 100, allowedViews); err != nil {
+		if _, _, err := sqlguard.ValidateAndRewriteWithViews(r.CustomSQL, r.sqlScope(time.Now()), 100, allowedViews); err != nil {
 			return badReq("custom_sql 未通过只读安全校验: " + err.Error())
 		}
 	default:

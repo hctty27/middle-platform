@@ -55,13 +55,25 @@ export interface AiStreamHandlers {
   onError?: (data: { message: string }) => void
 }
 
+async function fetchErrorDetail(res: Response): Promise<string> {
+  try {
+    const json = await res.clone().json() as { message?: unknown; error?: unknown }
+    if (typeof json?.message === 'string' && json.message.trim()) return json.message.trim()
+    if (typeof json?.error === 'string' && json.error.trim()) return json.error.trim()
+  } catch {
+    // ignore non-JSON body
+  }
+  return ''
+}
+
 export async function getAiStatus(signal?: AbortSignal): Promise<AiStatusPayload> {
   const path = '/api/analytics/v1/ai/status'
   const url = `${apiBaseUrl()}/v1/ai/status`
   const headers = await buildAuthHeaders({ method: 'GET', path, query: '', body: '' })
   const res = await fetch(url, { credentials: 'same-origin', method: 'GET', headers, signal })
   signal?.throwIfAborted()
-  const failure = authError(res.status)
+  const detail = res.status === 403 ? await fetchErrorDetail(res) : ''
+  const failure = authError(res.status, detail)
   if (failure) throw failure
   const json = await res.json() as { code: number; message: string; data: AiStatusPayload }
   if (!res.ok || json.code !== 0) {
@@ -110,7 +122,8 @@ export async function streamAiChat(
   })
   signal?.throwIfAborted()
 
-  const failure = authError(res.status)
+  const detail = res.status === 403 ? await fetchErrorDetail(res) : ''
+  const failure = authError(res.status, detail)
   if (failure) throw failure
   if (!res.ok) {
     let msg = `请求失败（HTTP ${res.status}）`

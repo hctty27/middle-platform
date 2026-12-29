@@ -71,12 +71,43 @@ client.interceptors.request.use(async config => {
   return config
 })
 
+async function extractResponseDetail(data: unknown): Promise<string> {
+  let payload: unknown = data
+  if (typeof Blob !== 'undefined' && payload instanceof Blob) {
+    try {
+      payload = JSON.parse(await payload.text())
+    } catch {
+      return ''
+    }
+  } else if (typeof payload === 'string') {
+    const trimmed = payload.trim()
+    if (trimmed.startsWith('{')) {
+      try {
+        payload = JSON.parse(trimmed)
+      } catch {
+        return ''
+      }
+    } else {
+      return ''
+    }
+  }
+  if (!payload || typeof payload !== 'object') return ''
+  const obj = payload as { message?: unknown; error?: unknown }
+  if (typeof obj.message === 'string' && obj.message.trim()) return obj.message.trim()
+  if (typeof obj.error === 'string' && obj.error.trim()) return obj.error.trim()
+  return ''
+}
+
 client.interceptors.response.use(
   res => res,
-  err => {
+  async err => {
     if (axios.isAxiosError(err) && err.response && err.config?.url !== '/v1/auth/me') {
-      const failure = authError(err.response.status)
+      const detail = await extractResponseDetail(err.response.data)
+      const failure = authError(err.response.status, detail)
       if (failure && authMode() === 'sso') return Promise.reject(failure)
+      if (detail && typeof Blob !== 'undefined' && err.response.data instanceof Blob) {
+        return Promise.reject(new Error(detail))
+      }
     }
     return Promise.reject(err)
   }

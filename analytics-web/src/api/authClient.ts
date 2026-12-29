@@ -1,6 +1,6 @@
 import axios from 'axios'
 import { apiClient, unwrap } from './client'
-import { authMode, clearAuth, currentUser, ssoState, type PermissionGrant, type User } from '../auth/authStore'
+import { authMode, clearAuth, clearLookbackWindow, currentUser, ssoState, type PermissionGrant, type User } from '../auth/authStore'
 
 export interface AuditLog {
   id: number
@@ -14,6 +14,7 @@ export interface AuditLog {
 export async function checkSession(callback?: string | null) {
   if (authMode() !== 'sso') return
   currentUser.value = null
+  clearLookbackWindow()
   if (callback === 'denied' || callback === 'failed') {
     ssoState.value = callback
     return

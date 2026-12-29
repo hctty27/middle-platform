@@ -3,7 +3,7 @@ import { contextFilter, datedFilter, serverScopeNote } from '../utils/filters'
 import { describeGrant } from '../auth/dataScopes'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { authMode, can, currentUser, roleLabels } from '../auth/authStore'
+import { authMode, can, currentUser, formatLookbackDays, roleLabels } from '../auth/authStore'
 import { analyticsApi, extractErrorMessage } from '../api/client'
 import { mcpMonitorApi } from '../api/mcpMonitorClient'
 import type {
@@ -433,7 +433,7 @@ defineExpose({ reload: loadAll })
             <div class="aw-panel-title">{{ isSso ? '个人 MCP Key' : '远程 Streamable HTTP MCP 服务' }}</div>
             <div v-if="isSso && currentUser" class="aw-panel-sub">
               {{ currentUser.name || currentUser.username }} · {{ currentUser.role && roleLabels[currentUser.role] }} ·
-              <span>{{ personalScope }}</span>
+              <span>{{ personalScope }}</span> · <span>数据期限：{{ formatLookbackDays(currentUser.max_lookback_days, currentUser.role) }}</span>
               <span v-if="mine.key?.enabled && !mine.sqlEnabled"> · 服务端未配置语义 SQL，标准查询仍可用</span>
             </div>
             <div v-else class="aw-panel-sub">兼容 OpenCode、Claude Code、Codex、Workbuddy、ChatGPT 等远程 MCP 客户端；服务端统一管控权限、限流与审计。</div>

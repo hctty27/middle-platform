@@ -72,15 +72,16 @@ type OverviewDeltas struct {
 }
 
 type OverviewSummaryResult struct {
-	StartDate         string         `json:"start_date"`
-	EndDate           string         `json:"end_date"`
-	PrevStartDate     string         `json:"prev_start_date"`
-	PrevEndDate       string         `json:"prev_end_date"`
-	EntityType        string         `json:"entity_type"`
-	Current           OverviewRow    `json:"current"`
-	Previous          OverviewRow    `json:"previous"`
-	Deltas            OverviewDeltas `json:"deltas"`
-	ChannelFilterNote string         `json:"channel_filter_note,omitempty"`
+	StartDate             string         `json:"start_date"`
+	EndDate               string         `json:"end_date"`
+	PrevStartDate         string         `json:"prev_start_date"`
+	PrevEndDate           string         `json:"prev_end_date"`
+	EntityType            string         `json:"entity_type"`
+	Current               OverviewRow    `json:"current"`
+	Previous              OverviewRow    `json:"previous"`
+	Deltas                OverviewDeltas `json:"deltas"`
+	ChannelFilterNote     string         `json:"channel_filter_note,omitempty"`
+	CompareRestrictedNote string         `json:"compare_restricted_note,omitempty"`
 }
 
 type OverviewDailyResult struct {
@@ -164,6 +165,17 @@ func (s *Service) GetOverviewSummary(ctx context.Context, f Filter, startDate, e
 func (s *Service) GetOverviewSummaryWithOptions(ctx context.Context, f Filter, startDate, endDate, entityType string) (OverviewSummaryResult, error) {
 	entityType = normalizeOverviewEntityType(entityType)
 	prevStart, prevEnd := prevDateRange(startDate, endDate)
+	skipPrev := false
+	compareNote := ""
+	if minDate, days, limited := f.MinQueryDate(s.nowShanghai()); limited {
+		if startDate < minDate {
+			return OverviewSummaryResult{}, lookbackDeniedErr(days, minDate)
+		}
+		if prevStart < minDate {
+			skipPrev = true
+			compareNote = fmt.Sprintf("环比周期（%s ~ %s）超出账号可查期限（近 %d 天，%s 起），已隐藏环比", prevStart, prevEnd, days, minDate)
+		}
+	}
 
 	qCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -175,7 +187,7 @@ func (s *Service) GetOverviewSummaryWithOptions(ctx context.Context, f Filter, s
 		errOnce  sync.Once
 		wg       sync.WaitGroup
 	)
-	wg.Add(2)
+	wg.Add(1)
 	go func() {
 		defer wg.Done()
 		row, err := s.queryPeriodSummary(qCtx, f, startDate, endDate, entityType)
@@ -185,18 +197,32 @@ func (s *Service) GetOverviewSummaryWithOptions(ctx context.Context, f Filter, s
 		}
 		curr = row
 	}()
-	go func() {
-		defer wg.Done()
-		row, err := s.queryPeriodSummary(qCtx, f, prevStart, prevEnd, entityType)
-		if err != nil {
-			errOnce.Do(func() { firstErr = err; cancel() })
-			return
-		}
-		prev = row
-	}()
+	if !skipPrev {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			row, err := s.queryPeriodSummary(qCtx, f, prevStart, prevEnd, entityType)
+			if err != nil {
+				errOnce.Do(func() { firstErr = err; cancel() })
+				return
+			}
+			prev = row
+		}()
+	}
 	wg.Wait()
 	if firstErr != nil {
 		return OverviewSummaryResult{}, firstErr
+	}
+
+	if skipPrev {
+		return OverviewSummaryResult{
+			StartDate:             startDate,
+			EndDate:               endDate,
+			EntityType:            entityType,
+			Current:               curr,
+			ChannelFilterNote:     channelNote(f),
+			CompareRestrictedNote: compareNote,
+		}, nil
 	}
 
 	return OverviewSummaryResult{

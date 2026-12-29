@@ -133,18 +133,17 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			return
 		}
 		filter := req.Context.Filter()
-		if err := filter.Authorize(principalFrom(r), status.MetaCache); err != nil {
+		p := principalFrom(r)
+		if err := filter.Authorize(p, status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
-		if req.Context.StartDate == "" || req.Context.EndDate == "" {
-			sd, ed, err := query.ParseDateRange(req.Context.StartDate, req.Context.EndDate, 14, time.Now().In(ch.ShanghaiLoc))
-			if err != nil {
-				writeErr(w, r, err)
-				return
-			}
-			req.Context.StartDate, req.Context.EndDate = sd, ed
+		sd, ed, err := query.ParseDateRangeForPrincipal(p, req.Context.StartDate, req.Context.EndDate, 14, time.Now().In(ch.ShanghaiLoc))
+		if err != nil {
+			writeErr(w, r, err)
+			return
 		}
+		req.Context.StartDate, req.Context.EndDate = sd, ed
 
 		rc := http.NewResponseController(w)
 		_ = rc.SetWriteDeadline(time.Time{})
@@ -217,11 +216,12 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
+		p := principalFrom(r)
+		if err := f.Authorize(p, status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
-		dateStr, err := query.ParseDate(r.URL.Query().Get("date"), time.Now().In(ch.ShanghaiLoc))
+		dateStr, err := query.ParseDateForPrincipal(p, r.URL.Query().Get("date"), time.Now().In(ch.ShanghaiLoc))
 		if err != nil {
 			writeErr(w, r, err)
 			return
@@ -244,11 +244,12 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
+		p := principalFrom(r)
+		if err := f.Authorize(p, status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
-		dateStr, err := query.ParseDate(r.URL.Query().Get("date"), time.Now().In(ch.ShanghaiLoc))
+		dateStr, err := query.ParseDateForPrincipal(p, r.URL.Query().Get("date"), time.Now().In(ch.ShanghaiLoc))
 		if err != nil {
 			writeErr(w, r, err)
 			return
@@ -273,11 +274,12 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
+		p := principalFrom(r)
+		if err := f.Authorize(p, status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
-		startDate, endDate, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 14, time.Now().In(ch.ShanghaiLoc))
+		startDate, endDate, err := query.ParseDateRangeForPrincipal(p, q.Get("start_date"), q.Get("end_date"), 14, time.Now().In(ch.ShanghaiLoc))
 		if err != nil {
 			writeErr(w, r, err)
 			return
@@ -306,11 +308,12 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
+		p := principalFrom(r)
+		if err := f.Authorize(p, status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
-		startDate, endDate, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 14, time.Now().In(ch.ShanghaiLoc))
+		startDate, endDate, err := query.ParseDateRangeForPrincipal(p, q.Get("start_date"), q.Get("end_date"), 14, time.Now().In(ch.ShanghaiLoc))
 		if err != nil {
 			writeErr(w, r, err)
 			return
@@ -339,11 +342,12 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
+		p := principalFrom(r)
+		if err := f.Authorize(p, status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
-		startDate, endDate, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 14, time.Now().In(ch.ShanghaiLoc))
+		startDate, endDate, err := query.ParseDateRangeForPrincipal(p, q.Get("start_date"), q.Get("end_date"), 14, time.Now().In(ch.ShanghaiLoc))
 		if err != nil {
 			writeErr(w, r, err)
 			return
@@ -382,11 +386,12 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
+		p := principalFrom(r)
+		if err := f.Authorize(p, status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
-		startDate, endDate, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 14, time.Now().In(ch.ShanghaiLoc))
+		startDate, endDate, err := query.ParseDateRangeForPrincipal(p, q.Get("start_date"), q.Get("end_date"), 14, time.Now().In(ch.ShanghaiLoc))
 		if err != nil {
 			writeErr(w, r, err)
 			return
@@ -425,11 +430,12 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
+		p := principalFrom(r)
+		if err := f.Authorize(p, status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
-		startDate, endDate, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 14, time.Now().In(ch.ShanghaiLoc))
+		startDate, endDate, err := query.ParseDateRangeForPrincipal(p, q.Get("start_date"), q.Get("end_date"), 14, time.Now().In(ch.ShanghaiLoc))
 		if err != nil {
 			writeErr(w, r, err)
 			return
@@ -468,11 +474,12 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
+		p := principalFrom(r)
+		if err := f.Authorize(p, status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
-		startDate, endDate, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 14, time.Now().In(ch.ShanghaiLoc))
+		startDate, endDate, err := query.ParseDateRangeForPrincipal(p, q.Get("start_date"), q.Get("end_date"), 14, time.Now().In(ch.ShanghaiLoc))
 		if err != nil {
 			writeErr(w, r, err)
 			return
@@ -506,11 +513,12 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
+		p := principalFrom(r)
+		if err := f.Authorize(p, status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
-		startDate, endDate, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 14, time.Now().In(ch.ShanghaiLoc))
+		startDate, endDate, err := query.ParseDateRangeForPrincipal(p, q.Get("start_date"), q.Get("end_date"), 14, time.Now().In(ch.ShanghaiLoc))
 		if err != nil {
 			writeErr(w, r, err)
 			return
@@ -544,11 +552,12 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
+		p := principalFrom(r)
+		if err := f.Authorize(p, status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
-		startDate, endDate, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 14, time.Now().In(ch.ShanghaiLoc))
+		startDate, endDate, err := query.ParseDateRangeForPrincipal(p, q.Get("start_date"), q.Get("end_date"), 14, time.Now().In(ch.ShanghaiLoc))
 		if err != nil {
 			writeErr(w, r, err)
 			return
@@ -572,11 +581,12 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
+		p := principalFrom(r)
+		if err := f.Authorize(p, status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
-		startDate, endDate, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 14, time.Now().In(ch.ShanghaiLoc))
+		startDate, endDate, err := query.ParseDateRangeForPrincipal(p, q.Get("start_date"), q.Get("end_date"), 14, time.Now().In(ch.ShanghaiLoc))
 		if err != nil {
 			writeErr(w, r, err)
 			return
@@ -605,12 +615,13 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
+		p := principalFrom(r)
+		if err := f.Authorize(p, status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
-		startMonth, endMonth, startDate, endDate, monthList, err := query.ParseMonthRange(
-			q.Get("start_month"), q.Get("end_month"), q.Get("months"), time.Now().In(ch.ShanghaiLoc),
+		startMonth, endMonth, startDate, endDate, monthList, err := query.ParseMonthRangeForPrincipal(
+			p, q.Get("start_month"), q.Get("end_month"), q.Get("months"), time.Now().In(ch.ShanghaiLoc),
 		)
 		if err != nil {
 			writeErr(w, r, err)
@@ -635,11 +646,12 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
+		p := principalFrom(r)
+		if err := f.Authorize(p, status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
-		startDate, endDate, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 14, time.Now().In(ch.ShanghaiLoc))
+		startDate, endDate, err := query.ParseDateRangeForPrincipal(p, q.Get("start_date"), q.Get("end_date"), 14, time.Now().In(ch.ShanghaiLoc))
 		if err != nil {
 			writeErr(w, r, err)
 			return
@@ -663,11 +675,12 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
+		p := principalFrom(r)
+		if err := f.Authorize(p, status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
-		startDate, endDate, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 30, time.Now().In(ch.ShanghaiLoc))
+		startDate, endDate, err := query.ParseDateRangeForPrincipal(p, q.Get("start_date"), q.Get("end_date"), 30, time.Now().In(ch.ShanghaiLoc))
 		if err != nil {
 			writeErr(w, r, err)
 			return
@@ -711,11 +724,12 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
+		p := principalFrom(r)
+		if err := f.Authorize(p, status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
-		startDate, endDate, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 30, time.Now().In(ch.ShanghaiLoc))
+		startDate, endDate, err := query.ParseDateRangeForPrincipal(p, q.Get("start_date"), q.Get("end_date"), 30, time.Now().In(ch.ShanghaiLoc))
 		if err != nil {
 			writeErr(w, r, err)
 			return
@@ -754,11 +768,12 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
+		p := principalFrom(r)
+		if err := f.Authorize(p, status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
-		startDate, endDate, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 30, time.Now().In(ch.ShanghaiLoc))
+		startDate, endDate, err := query.ParseDateRangeForPrincipal(p, q.Get("start_date"), q.Get("end_date"), 30, time.Now().In(ch.ShanghaiLoc))
 		if err != nil {
 			writeErr(w, r, err)
 			return
@@ -797,7 +812,8 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
+		p := principalFrom(r)
+		if err := f.Authorize(p, status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
@@ -808,14 +824,14 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 		}
 		switch report {
 		case query.ReportMonthlyRevenue:
-			sm, em, sd, ed, ml, err := query.ParseMonthRange(q.Get("start_month"), q.Get("end_month"), q.Get("months"), now)
+			sm, em, sd, ed, ml, err := query.ParseMonthRangeForPrincipal(p, q.Get("start_month"), q.Get("end_month"), q.Get("months"), now)
 			if err != nil {
 				writeErr(w, r, err)
 				return
 			}
 			ep.StartMonth, ep.EndMonth, ep.StartDate, ep.EndDate, ep.MonthList = sm, em, sd, ed, ml
 		case query.ReportOverviewDaily:
-			sd, ed, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 14, now)
+			sd, ed, err := query.ParseDateRangeForPrincipal(p, q.Get("start_date"), q.Get("end_date"), 14, now)
 			if err != nil {
 				writeErr(w, r, err)
 				return
@@ -827,7 +843,7 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			}
 			ep.StartDate, ep.EndDate, ep.EntityType = sd, ed, et
 		case query.ReportRetentionCohort, query.ReportRetentionPayBuckets, query.ReportLTVCohort, query.ReportLTVPayBuckets:
-			sd, ed, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 14, now)
+			sd, ed, err := query.ParseDateRangeForPrincipal(p, q.Get("start_date"), q.Get("end_date"), 14, now)
 			if err != nil {
 				writeErr(w, r, err)
 				return
@@ -849,7 +865,7 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			}
 			ep.StartDate, ep.EndDate, ep.CohortType, ep.EntityType, ep.RetentionType = sd, ed, ct, et, rt
 		case query.ReportRevenueProducts:
-			sd, ed, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 14, now)
+			sd, ed, err := query.ParseDateRangeForPrincipal(p, q.Get("start_date"), q.Get("end_date"), 14, now)
 			if err != nil {
 				writeErr(w, r, err)
 				return
@@ -861,7 +877,7 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			}
 			ep.StartDate, ep.EndDate, ep.Granularity = sd, ed, gran
 		case query.ReportBehaviorLevels, query.ReportBehaviorStages, query.ReportBehaviorProfessions:
-			sd, ed, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 30, now)
+			sd, ed, err := query.ParseDateRangeForPrincipal(p, q.Get("start_date"), q.Get("end_date"), 30, now)
 			if err != nil {
 				writeErr(w, r, err)
 				return
@@ -883,7 +899,7 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			}
 			ep.StartDate, ep.EndDate, ep.Scope, ep.ChurnDays, ep.BucketSize = sd, ed, scope, churnDays, bucketSize
 		default:
-			sd, ed, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 14, now)
+			sd, ed, err := query.ParseDateRangeForPrincipal(p, q.Get("start_date"), q.Get("end_date"), 14, now)
 			if err != nil {
 				writeErr(w, r, err)
 				return

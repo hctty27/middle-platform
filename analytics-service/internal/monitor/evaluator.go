@@ -49,7 +49,7 @@ func (e *Evaluator) Evaluate(ctx context.Context, r MonitorRule, now time.Time) 
 	var out EvalOutput
 	var err error
 	if r.RuleType == RuleTypeSemanticSQL {
-		out, err = e.evalSemanticSQL(ctx, r)
+		out, err = e.evalSemanticSQL(ctx, r, nowSH)
 	} else {
 		switch r.TemplateCode {
 		case TplBurstRegistration:
@@ -514,11 +514,11 @@ func (e *Evaluator) evalDailyDigest(ctx context.Context, r MonitorRule, nowSH ti
 	}, nil
 }
 
-func (e *Evaluator) evalSemanticSQL(ctx context.Context, r MonitorRule) (EvalOutput, error) {
+func (e *Evaluator) evalSemanticSQL(ctx context.Context, r MonitorRule, now time.Time) (EvalOutput, error) {
 	if e.sqlExec == nil {
 		return EvalOutput{}, fmt.Errorf("自定义语义 SQL 执行器未启用（请先配置 clickhouse.readOnlyDsn）")
 	}
-	scope := r.sqlScope()
+	scope := r.sqlScope(now)
 	scope.Bindings = e.meta.Bindings(r.GameID)
 	qRes, err := e.sqlExec.Execute(ctx, r.CustomSQL, scope)
 	if err != nil {

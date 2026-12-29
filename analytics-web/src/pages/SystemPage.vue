@@ -3,7 +3,10 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox, type TreeInstance } from 'element-plus'
 import { userApi, type AuditLog } from '../api/authClient'
 import { extractErrorMessage } from '../api/client'
-import { can, currentUser, permissionGrant, roleLabels, type Role, type User } from '../auth/authStore'
+import {
+  can, currentUser, DEFAULT_MAX_LOOKBACK_DAYS, formatLookbackDays, MAX_ALLOWED_LOOKBACK_DAYS,
+  permissionGrant, roleLabels, type Role, type User
+} from '../auth/authStore'
 import { checkedScopes, describeGrant, scopeTree, selectedScopes, toggleScope, type ScopeNode } from '../auth/dataScopes'
 import type { ScopeOptions } from '../types/analytics'
 
@@ -33,7 +36,7 @@ function auditDetail(log: AuditLog) {
   if (log.action === 'permissions') {
     try {
       const grant = JSON.parse(log.detail) as User
-      return `${grant.role && roleLabels[grant.role]} · ${gameScope(grant)}`
+      return `${grant.role && roleLabels[grant.role]} · ${gameScope(grant)} · ${formatLookbackDays(grant.max_lookback_days, grant.role)}`
     } catch { return log.detail }
   }
   if (log.action === 'user_banned') return ssoLabels[log.detail as User['sso_status']] || log.detail
@@ -85,7 +88,14 @@ defineExpose({ reload })
 
 const editing = ref<User | null>(null)
 const saving = ref(false)
-const form = reactive({ superAdmin: false, monitor: false, allGames: false })
+const lookbackPresets = [7, 30, 45, 90, 180, 365]
+const form = reactive({
+  superAdmin: false,
+  monitor: false,
+  allGames: false,
+  lookbackLimited: true,
+  maxLookbackDays: DEFAULT_MAX_LOOKBACK_DAYS
+})
 const tree = computed(() => scopeTree(props))
 const treeRef = ref<TreeInstance>()
 const scopeSearch = ref('')
@@ -93,7 +103,11 @@ const checked = ref(new Set<string>())
 const selection = computed(() => selectedScopes(tree.value, checked.value))
 const grant = computed(() => {
   if (!form.superAdmin && !form.allGames && selection.value.missing.size) return null
-  return permissionGrant({ ...form, ...selection.value })
+  return permissionGrant({
+    ...form,
+    ...selection.value,
+    maxLookbackDays: form.superAdmin ? null : (form.lookbackLimited ? form.maxLookbackDays : null)
+  })
 })
 const gameScopePreview = computed(() => grant.value ? describeGrant(grant.value, props) : '')
 function inherited(node: ScopeNode) {
@@ -110,6 +124,16 @@ function openEditor(user: User) {
   form.superAdmin = user.role === 'super_admin'
   form.monitor = user.role === 'operator'
   form.allGames = user.all_games
+  if (user.status === 'pending' || user.role === 'super_admin') {
+    form.lookbackLimited = true
+    form.maxLookbackDays = DEFAULT_MAX_LOOKBACK_DAYS
+  } else if (typeof user.max_lookback_days === 'number' && user.max_lookback_days > 0) {
+    form.lookbackLimited = true
+    form.maxLookbackDays = user.max_lookback_days
+  } else {
+    form.lookbackLimited = false
+    form.maxLookbackDays = DEFAULT_MAX_LOOKBACK_DAYS
+  }
   scopeSearch.value = ''
   checked.value = checkedScopes(user)
   editing.value = user
@@ -211,6 +235,9 @@ async function confirmAction(user: User, action: 'active' | 'disabled' | 'revoke
           <el-table-column label="数据范围" min-width="160" show-overflow-tooltip>
             <template #default="{ row }">{{ gameScope(row) }}</template>
           </el-table-column>
+          <el-table-column label="数据期限" width="104">
+            <template #default="{ row }: { row: User }">{{ row.role ? formatLookbackDays(row.max_lookback_days, row.role) : '默认 45 天' }}</template>
+          </el-table-column>
           <el-table-column v-if="can('mcp.manage')" label="个人 MCP Key" width="146">
             <template #default="{ row }: { row: User }">
               <div class="aw-actions">
@@ -304,6 +331,28 @@ async function confirmAction(user: User, action: 'active' | 'disabled' | 'revoke
             </div>
           </div>
         </el-form-item>
+        <el-form-item v-if="form.superAdmin" label="数据期限">超级管理员不限可查天数</el-form-item>
+        <el-form-item v-else label="数据期限" required>
+          <div class="lookback-picker">
+            <el-radio-group v-model="form.lookbackLimited" size="small">
+              <el-radio-button :value="true">限制最近天数</el-radio-button>
+              <el-radio-button :value="false">不限</el-radio-button>
+            </el-radio-group>
+            <template v-if="form.lookbackLimited">
+              <div class="lookback-row">
+                <el-input-number v-model="form.maxLookbackDays" :min="1" :max="MAX_ALLOWED_LOOKBACK_DAYS" :step="1" :precision="0" controls-position="right" style="width: 118px;" />
+                <span class="aw-panel-sub" style="margin: 0;">天（含今日，Asia/Shanghai）</span>
+              </div>
+              <div class="lookback-presets">
+                <el-button v-for="d in lookbackPresets" :key="d" size="small" :type="form.maxLookbackDays === d ? 'primary' : 'default'" plain @click="form.maxLookbackDays = d">
+                  {{ d }} 天{{ d === DEFAULT_MAX_LOOKBACK_DAYS ? '（默认）' : '' }}
+                </el-button>
+              </div>
+              <div class="aw-panel-sub">同时约束参考看板、报表导出、语义 SQL、个人 MCP Key 与自定义 SQL 监控。</div>
+            </template>
+            <div v-else class="aw-panel-sub">该账号可查询授权范围内的全部历史数据。</div>
+          </div>
+        </el-form-item>
         <el-alert v-if="editing.role === 'super_admin' && !form.superAdmin" type="warning" :closable="false" title="降级将停用该账号创建的历史 Key，个人 MCP Key 按新权限生效。" />
       </el-form>
       <template #footer>
@@ -324,6 +373,10 @@ async function confirmAction(user: User, action: 'active' | 'disabled' | 'revoke
 .scope-tree :deep(.el-tree-node__content) { width: max-content; min-width: 100%; height: 28px; }
 .scope-tree .aw-panel-sub { margin-left: 6px; }
 .scope-summary { display: flex; align-items: start; justify-content: space-between; gap: 12px; max-height: 70px; overflow: auto; }
+.lookback-picker { display: grid; gap: 8px; width: 100%; line-height: 1.5; }
+.lookback-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.lookback-presets { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.lookback-presets .el-button + .el-button { margin-left: 0; }
 @media (max-width: 820px) {
   .system-page .aw-panel-fill { flex: none; height: 70vh; }
 }

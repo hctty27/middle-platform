@@ -17,6 +17,7 @@ type ctxKey struct{}
 // KeyPrincipal 描述经 MCP Bearer Token 认证后的调用方上下文。
 type KeyPrincipal struct {
 	DataScopes       []auth.DataScope
+	MaxLookbackDays  *int
 	SSOUserID        int64
 	AllGames         bool
 	KeyID            uint64
@@ -156,6 +157,7 @@ func authMiddleware(resolver KeyResolver, limiter *RateLimiter, next http.Handle
 		principal := KeyPrincipal{
 			SSOUserID:        key.SSOUserID,
 			DataScopes:       key.DataScopes,
+			MaxLookbackDays:  auth.CloneIntPtr(key.MaxLookbackDays),
 			AllGames:         key.AllGames || (key.SSOUserID == 0 && len(key.AllowedGameIDs) == 0),
 			KeyID:            key.ID,
 			KeyName:          key.Name,
@@ -172,7 +174,7 @@ func authMiddleware(resolver KeyResolver, limiter *RateLimiter, next http.Handle
 func (p KeyPrincipal) principal() auth.Principal {
 	a := auth.Principal{Subject: p.KeyName, AllowedGameIDs: p.AllowedGameIDs}
 	if p.SSOUserID > 0 {
-		a.User = &auth.User{Status: "active", SSOStatus: "normal", AllGames: p.AllGames, AllowedGameIDs: p.AllowedGameIDs, DataScopes: p.DataScopes}
+		a.User = &auth.User{Status: "active", SSOStatus: "normal", AllGames: p.AllGames, AllowedGameIDs: p.AllowedGameIDs, DataScopes: p.DataScopes, MaxLookbackDays: auth.CloneIntPtr(p.MaxLookbackDays)}
 	}
 	return a
 }

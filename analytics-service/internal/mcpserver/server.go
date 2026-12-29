@@ -10,6 +10,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"hitall.com/middle-platform/analytics-service/internal/ai"
+	"hitall.com/middle-platform/analytics-service/internal/auth"
 	"hitall.com/middle-platform/analytics-service/internal/ch"
 	"hitall.com/middle-platform/analytics-service/internal/meta"
 	"hitall.com/middle-platform/analytics-service/internal/monitor"
@@ -247,8 +248,8 @@ func (s *Service) checkGame(ctx context.Context, toolName string, gameID int64, 
 	return p, nil
 }
 
-func defaultDateRange(sd, ed string, days int) (string, string, error) {
-	return query.ParseDateRange(strings.TrimSpace(sd), strings.TrimSpace(ed), days, time.Now().In(ch.ShanghaiLoc))
+func defaultDateRange(p auth.Principal, sd, ed string, days int) (string, string, error) {
+	return query.ParseDateRangeForPrincipal(p, strings.TrimSpace(sd), strings.TrimSpace(ed), days, time.Now().In(ch.ShanghaiLoc))
 }
 
 func (s *Service) registerDiscoveryTools(srv *mcp.Server) {
@@ -413,10 +414,11 @@ func (s *Service) registerQueryTools(srv *mcp.Server) {
 			return deny, nil, nil
 		}
 		filter := args.toFilter()
-		if err := filter.Authorize(p.principal(), s.meta); err != nil {
+		principal := p.principal()
+		if err := filter.Authorize(principal, s.meta); err != nil {
 			return errTextResult(err.Error()), nil, nil
 		}
-		d, err := query.ParseDate(args.Date, time.Now().In(ch.ShanghaiLoc))
+		d, err := query.ParseDateForPrincipal(principal, args.Date, time.Now().In(ch.ShanghaiLoc))
 		if err != nil {
 			return errTextResult(err.Error()), nil, nil
 		}
@@ -449,10 +451,11 @@ func (s *Service) registerQueryTools(srv *mcp.Server) {
 			return deny, nil, nil
 		}
 		filter := args.toFilter()
-		if err := filter.Authorize(p.principal(), s.meta); err != nil {
+		principal := p.principal()
+		if err := filter.Authorize(principal, s.meta); err != nil {
 			return errTextResult(err.Error()), nil, nil
 		}
-		sd, ed, err := defaultDateRange(args.StartDate, args.EndDate, 14)
+		sd, ed, err := defaultDateRange(principal, args.StartDate, args.EndDate, 14)
 		if err != nil {
 			return errTextResult(err.Error()), nil, nil
 		}
@@ -484,10 +487,11 @@ func (s *Service) registerQueryTools(srv *mcp.Server) {
 			return deny, nil, nil
 		}
 		filter := args.toFilter()
-		if err := filter.Authorize(p.principal(), s.meta); err != nil {
+		principal := p.principal()
+		if err := filter.Authorize(principal, s.meta); err != nil {
 			return errTextResult(err.Error()), nil, nil
 		}
-		sd, ed, err := defaultDateRange(args.StartDate, args.EndDate, 14)
+		sd, ed, err := defaultDateRange(principal, args.StartDate, args.EndDate, 14)
 		if err != nil {
 			return errTextResult(err.Error()), nil, nil
 		}
@@ -522,10 +526,11 @@ func (s *Service) registerQueryTools(srv *mcp.Server) {
 			return deny, nil, nil
 		}
 		filter := args.toFilter()
-		if err := filter.Authorize(p.principal(), s.meta); err != nil {
+		principal := p.principal()
+		if err := filter.Authorize(principal, s.meta); err != nil {
 			return errTextResult(err.Error()), nil, nil
 		}
-		sd, ed, err := defaultDateRange(args.StartDate, args.EndDate, 14)
+		sd, ed, err := defaultDateRange(principal, args.StartDate, args.EndDate, 14)
 		if err != nil {
 			return errTextResult(err.Error()), nil, nil
 		}
@@ -557,10 +562,11 @@ func (s *Service) registerQueryTools(srv *mcp.Server) {
 			return deny, nil, nil
 		}
 		filter := args.toFilter()
-		if err := filter.Authorize(p.principal(), s.meta); err != nil {
+		principal := p.principal()
+		if err := filter.Authorize(principal, s.meta); err != nil {
 			return errTextResult(err.Error()), nil, nil
 		}
-		sd, ed, err := defaultDateRange(args.StartDate, args.EndDate, 14)
+		sd, ed, err := defaultDateRange(principal, args.StartDate, args.EndDate, 14)
 		if err != nil {
 			return errTextResult(err.Error()), nil, nil
 		}
@@ -587,10 +593,11 @@ func (s *Service) registerQueryTools(srv *mcp.Server) {
 			return deny, nil, nil
 		}
 		filter := args.toFilter()
-		if err := filter.Authorize(p.principal(), s.meta); err != nil {
+		principal := p.principal()
+		if err := filter.Authorize(principal, s.meta); err != nil {
 			return errTextResult(err.Error()), nil, nil
 		}
-		sd, ed, err := defaultDateRange(args.StartDate, args.EndDate, 14)
+		sd, ed, err := defaultDateRange(principal, args.StartDate, args.EndDate, 14)
 		if err != nil {
 			return errTextResult(err.Error()), nil, nil
 		}
@@ -622,10 +629,11 @@ func (s *Service) registerQueryTools(srv *mcp.Server) {
 			return deny, nil, nil
 		}
 		filter := args.toFilter()
-		if err := filter.Authorize(p.principal(), s.meta); err != nil {
+		principal := p.principal()
+		if err := filter.Authorize(principal, s.meta); err != nil {
 			return errTextResult(err.Error()), nil, nil
 		}
-		sd, ed, err := defaultDateRange(args.StartDate, args.EndDate, 14)
+		sd, ed, err := defaultDateRange(principal, args.StartDate, args.EndDate, 14)
 		if err != nil {
 			return errTextResult(err.Error()), nil, nil
 		}
@@ -666,10 +674,11 @@ func (s *Service) registerQueryTools(srv *mcp.Server) {
 			return deny, nil, nil
 		}
 		filter := args.toFilter()
-		if err := filter.Authorize(p.principal(), s.meta); err != nil {
+		principal := p.principal()
+		if err := filter.Authorize(principal, s.meta); err != nil {
 			return errTextResult(err.Error()), nil, nil
 		}
-		sd, ed, err := defaultDateRange(args.StartDate, args.EndDate, 30)
+		sd, ed, err := defaultDateRange(principal, args.StartDate, args.EndDate, 30)
 		if err != nil {
 			return errTextResult(err.Error()), nil, nil
 		}
@@ -727,10 +736,12 @@ func (s *Service) registerQueryTools(srv *mcp.Server) {
 		if s.sqlExec == nil {
 			return errTextResult("服务端未配置 ClickHouse 只读账号（clickhouse.readOnlyDsn），自定义 SQL 暂不可用"), nil, nil
 		}
+		minDate, _, _ := p.principal().MinQueryDate(time.Now().In(ch.ShanghaiLoc))
 		res, err := s.sqlExec.Execute(ctx, args.SQL, sqlguard.Scope{
 			GameID:         args.GameID,
 			AllowedGameIDs: p.AllowedGameIDs,
 			DataScope:      filter.Scope,
+			MinDate:        minDate,
 			Bindings:       filter.Bindings,
 			Env:            filter.Env,
 			ChannelAppIDs:  filter.ChannelAppIDs,
@@ -831,6 +842,12 @@ func (s *Service) registerMonitorReadTools(srv *mcp.Server) {
 			return errTextResult("筛选条件过多"), nil, nil
 		}
 		scope.RegionIDs, scope.ServerGroupIDs = args.RegionIDs, args.ServerGroupIDs
+		if minDate, _, limited := p.principal().MinQueryDate(time.Now().In(ch.ShanghaiLoc)); limited {
+			if t, err := time.ParseInLocation("2006-01-02", minDate, ch.ShanghaiLoc); err == nil {
+				u := t.UTC()
+				scope.MinCreatedAt = &u
+			}
+		}
 		evs, err := s.monitorStore.ListEventsInScope(ctx, scope, args.RuleID, lim)
 		if err != nil {
 			s.audit(ctx, p, "get_alert_history", args.GameID, args, "error", started, err.Error())
@@ -921,6 +938,7 @@ func (s *Service) registerMonitorWriteTools(srv *mcp.Server) {
 			return errTextResult("监控评估器未初始化"), nil, nil
 		}
 		rule := args.toRule("mcp-preview")
+		rule.MaxLookbackDays = auth.CloneIntPtr(p.MaxLookbackDays)
 		minInt := 60
 		if s.monitorEngine != nil {
 			minInt = s.monitorEngine.Config().MinIntervalSeconds
@@ -957,6 +975,7 @@ func (s *Service) registerMonitorWriteTools(srv *mcp.Server) {
 			return errTextResult("监控存储未初始化"), nil, nil
 		}
 		rule := args.toRule("mcp:" + p.KeyName)
+		rule.MaxLookbackDays = auth.CloneIntPtr(p.MaxLookbackDays)
 		minInt, maxPerGame := 60, 50
 		if s.monitorEngine != nil {
 			cfg := s.monitorEngine.Config()
@@ -1061,6 +1080,7 @@ func (s *Service) registerMonitorWriteTools(srv *mcp.Server) {
 				r.MutedUntil = &t
 			}
 		}
+		r.MaxLookbackDays = auth.CloneIntPtr(p.MaxLookbackDays)
 		minInt := 60
 		if s.monitorEngine != nil {
 			minInt = s.monitorEngine.Config().MinIntervalSeconds

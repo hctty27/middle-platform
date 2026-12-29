@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
+	"hitall.com/middle-platform/analytics-service/internal/auth"
 	"hitall.com/middle-platform/analytics-service/internal/ch"
 )
 
@@ -120,6 +121,37 @@ func ParseMonthRange(startRaw, endRaw, monthsRaw string, now time.Time) (startMo
 	return startMonth, endMonth, startDate, endDate, list, nil
 }
 
+// ParseMonthRangeForPrincipal 在 ParseMonthRange 基础上按主体可查期限裁剪起始日期与月份；整个区间超界时拒绝。
+func ParseMonthRangeForPrincipal(p auth.Principal, startRaw, endRaw, monthsRaw string, now time.Time) (startMonth, endMonth, startDate, endDate string, monthList []string, err error) {
+	startMonth, endMonth, startDate, endDate, monthList, err = ParseMonthRange(startRaw, endRaw, monthsRaw, now)
+	if err != nil {
+		return "", "", "", "", nil, err
+	}
+	minDate, maxDays, limited := p.MinQueryDate(now)
+	if !limited {
+		return startMonth, endMonth, startDate, endDate, monthList, nil
+	}
+	if endDate < minDate {
+		return "", "", "", "", nil, lookbackDeniedErr(maxDays, minDate)
+	}
+	if startDate < minDate {
+		startDate = minDate
+		minMonth := minDate[:7]
+		clipped := make([]string, 0, len(monthList))
+		for _, m := range monthList {
+			if m >= minMonth {
+				clipped = append(clipped, m)
+			}
+		}
+		if len(clipped) == 0 {
+			return "", "", "", "", nil, lookbackDeniedErr(maxDays, minDate)
+		}
+		monthList = clipped
+		startMonth = monthList[0]
+	}
+	return startMonth, endMonth, startDate, endDate, monthList, nil
+}
+
 type ChannelRevenueRow struct {
 	ChannelAppID      int64   `json:"channel_app_id"`
 	ChannelAppCode    string  `json:"channel_app_code"`
@@ -202,10 +234,12 @@ type MonthlyChannelRow struct {
 }
 
 type MonthlyRevenueResult struct {
-	StartMonth    string              `json:"start_month"`
-	EndMonth      string              `json:"end_month"`
-	MonthlyTotals []MonthlyTotalRow   `json:"monthly_totals"`
-	Rows          []MonthlyChannelRow `json:"rows"`
+	StartMonth         string              `json:"start_month"`
+	EndMonth           string              `json:"end_month"`
+	EffectiveStartDate string              `json:"effective_start_date,omitempty"`
+	WindowNote         string              `json:"window_note,omitempty"`
+	MonthlyTotals      []MonthlyTotalRow   `json:"monthly_totals"`
+	Rows               []MonthlyChannelRow `json:"rows"`
 }
 
 func (s *Service) channelDisplay(id int64) (code, name string) {
@@ -748,6 +782,36 @@ type monthChOrd struct {
 
 // GetMonthlyRevenue 返回按月汇总（跨渠道精确去重）与按月×渠道明细营收台账。
 func (s *Service) GetMonthlyRevenue(ctx context.Context, f Filter, startMonth, endMonth, startDate, endDate string, monthList []string) (MonthlyRevenueResult, error) {
+	effectiveStart := ""
+	windowNote := ""
+	if minDate, maxDays, limited := f.MinQueryDate(s.nowShanghai()); limited {
+		if endDate < minDate {
+			return MonthlyRevenueResult{}, lookbackDeniedErr(maxDays, minDate)
+		}
+		if startDate < minDate {
+			startDate = minDate
+			minMonth := minDate[:7]
+			clipped := make([]string, 0, len(monthList))
+			for _, m := range monthList {
+				if m >= minMonth {
+					clipped = append(clipped, m)
+				}
+			}
+			if len(clipped) == 0 {
+				return MonthlyRevenueResult{}, lookbackDeniedErr(maxDays, minDate)
+			}
+			monthList = clipped
+			startMonth = monthList[0]
+		}
+		if startDate == minDate {
+			effectiveStart = startDate
+			if startDate > startMonth+"-01" {
+				windowNote = fmt.Sprintf("受账号可查期限限制（近 %d 天），仅统计 %s 起的数据（首月 %s 为不完整月）", maxDays, minDate, startMonth)
+			} else {
+				windowNote = fmt.Sprintf("受账号可查期限限制（近 %d 天），仅统计 %s 起的数据", maxDays, minDate)
+			}
+		}
+	}
 	qCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 
@@ -1064,9 +1128,11 @@ GROUP BY month_str, ch_id`, s.ch.Database(), strings.Join(where, " AND ")), args
 	})
 
 	return MonthlyRevenueResult{
-		StartMonth:    startMonth,
-		EndMonth:      endMonth,
-		MonthlyTotals: monthlyTotals,
-		Rows:          rows,
+		StartMonth:         startMonth,
+		EndMonth:           endMonth,
+		EffectiveStartDate: effectiveStart,
+		WindowNote:         windowNote,
+		MonthlyTotals:      monthlyTotals,
+		Rows:               rows,
 	}, nil
 }

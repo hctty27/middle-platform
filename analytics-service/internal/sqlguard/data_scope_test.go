@@ -25,3 +25,32 @@ func TestRegionalViewScope(t *testing.T) {
 		t.Fatal("cross-game scope accepted")
 	}
 }
+
+func TestMinDateViewInjection(t *testing.T) {
+	scope := Scope{GameID: 9, Env: "prod", AllowedGameIDs: []int64{9}, MinDate: "2026-11-15"}
+	raw := `SELECT r.role_id, o.paid_amount_yuan, a.stat_date, s.server_name, onl.online_count
+FROM v_roles AS r
+JOIN v_orders AS o ON r.role_id = o.role_id
+JOIN v_daily_activity AS a ON r.open_id = a.open_id
+JOIN v_server_open AS s ON s.server_id = r.original_server_id
+JOIN v_server_online AS onl ON onl.server_id = r.original_server_id`
+	views := append(append([]string(nil), AllowedViews...), OptionalViews...)
+	sql, _, err := ValidateAndRewriteWithViews(raw, scope, 20, views)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for term, want := range map[string]int{
+		"created_date >= toDate('2026-11-15')": 1,
+		"paid_date >= toDate('2026-11-15')":    1,
+		"stat_date >= toDate('2026-11-15')":    2,
+		"v_server_open WHERE game_id = 9 AND env = 'prod') AS s": 1,
+	} {
+		if strings.Count(sql, term) != want {
+			t.Errorf("want %d of %q in:\n%s", want, term, sql)
+		}
+	}
+	scope.MinDate = "2026-11-15' OR 1=1 --"
+	if _, _, err := ValidateAndRewrite(raw, scope, 20); err == nil {
+		t.Fatal("malformed min date accepted")
+	}
+}

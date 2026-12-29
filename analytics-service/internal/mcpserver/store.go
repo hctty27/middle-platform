@@ -29,6 +29,7 @@ const (
 
 type APIKey struct {
 	DataScopes       []auth.DataScope `json:"-"`
+	MaxLookbackDays  *int             `json:"-"`
 	SSOUserID        int64            `json:"-"`
 	AllGames         bool             `json:"-"`
 	ID               uint64           `json:"id"`
@@ -211,6 +212,7 @@ func (s *Store) LookupByHash(ctx context.Context, hash string) (APIKey, error) {
 			return APIKey{}, mapDBErr(err)
 		}
 		k.SSOUserID, k.AllGames, k.AllowedGameIDs, k.DataScopes = u.SSOUserID, u.AllGames, u.AllowedGameIDs, u.DataScopes
+		k.MaxLookbackDays = auth.CloneIntPtr(u.MaxLookbackDays)
 		k.AllowSemanticSQL = true
 		k.Role = RoleReadonly
 		if u.Can("monitor.manage") {

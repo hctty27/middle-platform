@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"hitall.com/middle-platform/analytics-service/internal/auth"
 	"hitall.com/middle-platform/analytics-service/internal/ch"
 	"hitall.com/middle-platform/analytics-service/internal/meta"
 	"hitall.com/middle-platform/analytics-service/internal/notify"
@@ -139,6 +140,7 @@ func (e *Engine) RunRuleOnce(ctx context.Context, binding MonitorRule, forceNoti
 	if err != nil {
 		return MonitorEvent{}, err
 	}
+	r.MaxLookbackDays = auth.StricterLookback(r.MaxLookbackDays, binding.MaxLookbackDays)
 	return e.processRule(ctx, r, e.nowFunc(), forceNotify)
 }
 

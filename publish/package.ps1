@@ -218,6 +218,7 @@ try {
             Copy-Item -LiteralPath (Join-Path $repoRoot 'db/ops_analytics_personal_mcp.sql') -Destination $sqlDir
             Copy-Item -LiteralPath (Join-Path $repoRoot 'db/ops_analytics_data_scope.sql') -Destination $sqlDir
             Copy-Item -LiteralPath (Join-Path $repoRoot 'db/ops_analytics_monitor_scope.sql') -Destination $sqlDir
+            Copy-Item -LiteralPath (Join-Path $repoRoot 'db/ops_analytics_query_window.sql') -Destination $sqlDir
             $clickhouseDir = Join-Path $stageDir 'clickhouse'
             New-Item -ItemType Directory -Force -Path $clickhouseDir | Out-Null
             Copy-Item -LiteralPath (Join-Path $repoRoot 'ops/OPS-ANALYTICS-SERVER-KEY.md') -Destination $clickhouseDir

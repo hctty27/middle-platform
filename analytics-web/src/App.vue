@@ -3,7 +3,10 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { analyticsApi, extractErrorMessage } from './api/client'
 import { checkSession, logout } from './api/authClient'
-import { authMode, can, clearAuth, currentUser, isAuthenticated, roleLabels, ssoState } from './auth/authStore'
+import {
+  authMode, can, clampDateRange, clearAuth, currentUser, effectiveLookbackDays, effectiveMinQueryDate,
+  isAuthenticated, isDateBeforeMin, roleLabels, ssoState, syncLookbackWindow
+} from './auth/authStore'
 import type {
   ChannelAppOption,
   GameOption,
@@ -110,6 +113,25 @@ const contextHint = computed(() => {
   return ''
 })
 
+const maxLookbackDays = computed(() => effectiveLookbackDays(currentUser.value))
+const minQueryDate = computed(() => effectiveMinQueryDate(shanghaiDateString(0), currentUser.value))
+const lookbackTooltip = computed(() =>
+  maxLookbackDays.value && minQueryDate.value
+    ? `当前账号仅可查询最近 ${maxLookbackDays.value} 天（${minQueryDate.value} 起）的数据，更早日期已置灰`
+    : ''
+)
+
+function isDateDisabled(date: Date): boolean {
+  return isDateBeforeMin(date, minQueryDate.value)
+}
+
+watch(minQueryDate, minDate => {
+  const clamped = clampDateRange(ctx.dateRange, minDate, shanghaiDateString(0))
+  if (clamped[0] !== ctx.dateRange[0] || clamped[1] !== ctx.dateRange[1]) {
+    ctx.dateRange = clamped
+  }
+}, { immediate: true })
+
 function dateRangeDays(startOffset: number, endOffset: number): [Date, Date] {
   const mk = (offset: number) => {
     const [y, m, d] = shanghaiDateString(offset).split('-').map(Number)
@@ -118,20 +140,35 @@ function dateRangeDays(startOffset: number, endOffset: number): [Date, Date] {
   return [mk(startOffset), mk(endOffset)]
 }
 
-const dateShortcuts = [
-  { text: '今天', value: () => dateRangeDays(0, 0) },
-  { text: '昨天', value: () => dateRangeDays(-1, -1) },
-  { text: '近 7 天', value: () => dateRangeDays(-6, 0) },
-  { text: '近 14 天', value: () => dateRangeDays(-13, 0) },
-  { text: '近 30 天', value: () => dateRangeDays(-29, 0) },
-  {
+function parseYMD(ymd: string): Date {
+  const [y, m, d] = ymd.split('-').map(Number)
+  return new Date(y, m - 1, d)
+}
+
+const dateShortcuts = computed(() => {
+  const limit = maxLookbackDays.value
+  const minDate = minQueryDate.value
+  const list: Array<{ text: string; value: () => [Date, Date] }> = [
+    { text: '今天', value: () => dateRangeDays(0, 0) }
+  ]
+  if (!limit || limit >= 2) list.push({ text: '昨天', value: () => dateRangeDays(-1, -1) })
+  if (!limit || limit >= 7) list.push({ text: '近 7 天', value: () => dateRangeDays(-6, 0) })
+  if (!limit || limit >= 14) list.push({ text: '近 14 天', value: () => dateRangeDays(-13, 0) })
+  if (!limit || limit >= 30) list.push({ text: '近 30 天', value: () => dateRangeDays(-29, 0) })
+  if (limit && limit > 1 && ![7, 14, 30].includes(limit)) {
+    list.push({ text: `近 ${limit} 天`, value: () => dateRangeDays(-(limit - 1), 0) })
+  }
+  list.push({
     text: '本月',
     value: () => {
-      const [y, m, d] = shanghaiDateString(0).split('-').map(Number)
-      return [new Date(y, m - 1, 1), new Date(y, m - 1, d)]
+      const today = shanghaiDateString(0)
+      const monthStart = `${today.slice(0, 7)}-01`
+      const start = minDate && monthStart < minDate ? minDate : monthStart
+      return [parseYMD(start), parseYMD(today)]
     }
-  }
-]
+  })
+  return list
+})
 
 const navItems = computed(() => {
   const base: Array<{ key: WorkspaceKey; label: string }> = []
@@ -156,6 +193,7 @@ async function loadFilters(keepGame = true) {
     } : { env: ctx.env }
     const res = await analyticsApi.getFilters(filter)
     if (curSeq !== filterSeq) return
+    syncLookbackWindow(res.max_lookback_days, res.min_query_date)
     const user = currentUser.value
     games.value = user && !user.all_games
       ? res.games.filter(g => user.allowed_game_ids?.includes(g.id))
@@ -360,7 +398,7 @@ onMounted(() => {
             <span class="aw-status-dot is-ok" />
             <div class="account" :title="currentUser.username">
               <strong>{{ accountName }}</strong>
-              <div class="aw-panel-sub" :title="accountScope">{{ currentUser.role && roleLabels[currentUser.role] }}{{ currentUser.data_scopes?.length ? ' · 部分授权' : '' }}</div>
+              <div class="aw-panel-sub" :title="accountScope">{{ currentUser.role && roleLabels[currentUser.role] }}{{ currentUser.data_scopes?.length ? ' · 部分授权' : '' }}{{ maxLookbackDays ? ` · 近 ${maxLookbackDays} 天` : '' }}</div>
             </div>
           </div>
           <el-button link size="small" :loading="signingOut" @click="signOut">退出登录</el-button>
@@ -412,18 +450,25 @@ onMounted(() => {
               </el-select>
               <div class="aw-panel-sub">{{ serverScopeNote }}</div>
             </el-popover>
-            <el-date-picker
-              v-model="ctx.dateRange"
-              type="daterange"
-              size="small"
-              value-format="YYYY-MM-DD"
-              range-separator="至"
-              start-placeholder="开始日期"
-              end-placeholder="结束日期"
-              :shortcuts="dateShortcuts"
-              :clearable="false"
-              style="width: 232px;"
-            />
+            <el-tooltip :disabled="!lookbackTooltip" :content="lookbackTooltip" placement="bottom">
+              <div class="aw-date-wrap">
+                <el-date-picker
+                  v-model="ctx.dateRange"
+                  type="daterange"
+                  size="small"
+                  value-format="YYYY-MM-DD"
+                  range-separator="至"
+                  start-placeholder="开始日期"
+                  end-placeholder="结束日期"
+                  :disabled-date="isDateDisabled"
+                  :shortcuts="dateShortcuts"
+                  :editable="false"
+                  :clearable="false"
+                  style="width: 232px;"
+                />
+                <span v-if="maxLookbackDays && minQueryDate" class="aw-lookback-pill">仅查近 {{ maxLookbackDays }} 天</span>
+              </div>
+            </el-tooltip>
           </template>
         </div>
         <div class="aw-topbar-spacer" />
@@ -512,6 +557,18 @@ onMounted(() => {
 .scope-filters { flex: 1 1 240px; }
 .scope-filters + .aw-topbar-spacer { display: none; }
 .scope-filters :deep(.el-date-editor) { flex: 0 0 232px; max-width: 100%; }
+.aw-date-wrap { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.aw-lookback-pill {
+  font-size: 11.5px;
+  line-height: 1;
+  padding: 4px 7px;
+  border-radius: 4px;
+  color: var(--aw-warn, #b45309);
+  background: rgba(217, 119, 6, 0.10);
+  border: 1px solid rgba(217, 119, 6, 0.24);
+  white-space: nowrap;
+  user-select: none;
+}
 .account { min-width: 0; }
 .account strong { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 </style>

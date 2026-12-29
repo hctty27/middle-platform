@@ -59,18 +59,19 @@ type TopServerRow struct {
 }
 
 type RealtimeOverview struct {
-	Date              string           `json:"date"`
-	CompareDate       string           `json:"compare_date"`
-	CompareMode       string           `json:"compare_mode"`
-	DAUCompareMode    string           `json:"dau_compare_mode"`
-	AsOf              string           `json:"as_of"`
-	LatestOnlineSlot  string           `json:"latest_online_slot"`
-	Today             RealtimeSnapshot `json:"today"`
-	Compare           RealtimeSnapshot `json:"compare"`
-	Deltas            RealtimeDeltas   `json:"deltas"`
-	OSBreakdown       OSBreakdown      `json:"os_breakdown"`
-	TopServers        []TopServerRow   `json:"top_servers"`
-	ChannelFilterNote string           `json:"channel_filter_note,omitempty"`
+	Date                  string           `json:"date"`
+	CompareDate           string           `json:"compare_date"`
+	CompareMode           string           `json:"compare_mode"`
+	DAUCompareMode        string           `json:"dau_compare_mode"`
+	AsOf                  string           `json:"as_of"`
+	LatestOnlineSlot      string           `json:"latest_online_slot"`
+	Today                 RealtimeSnapshot `json:"today"`
+	Compare               RealtimeSnapshot `json:"compare"`
+	Deltas                RealtimeDeltas   `json:"deltas"`
+	OSBreakdown           OSBreakdown      `json:"os_breakdown"`
+	TopServers            []TopServerRow   `json:"top_servers"`
+	ChannelFilterNote     string           `json:"channel_filter_note,omitempty"`
+	CompareRestrictedNote string           `json:"compare_restricted_note,omitempty"`
 }
 
 type CCUTrendPoint struct {
@@ -92,14 +93,15 @@ type HourlyTrendPoint struct {
 }
 
 type RealtimeTrend struct {
-	Date              string             `json:"date"`
-	CompareDate       string             `json:"compare_date"`
-	CompareType       string             `json:"compare_type"`
-	CCUSeries         []CCUTrendPoint    `json:"ccu_series"`
-	Revenue5mSeries   []CCUTrendPoint    `json:"revenue_5m_series"`
-	NewReg5mSeries    []CCUTrendPoint    `json:"new_reg_5m_series"`
-	HourlySeries      []HourlyTrendPoint `json:"hourly_series"`
-	ChannelFilterNote string             `json:"channel_filter_note,omitempty"`
+	Date                  string             `json:"date"`
+	CompareDate           string             `json:"compare_date"`
+	CompareType           string             `json:"compare_type"`
+	CCUSeries             []CCUTrendPoint    `json:"ccu_series"`
+	Revenue5mSeries       []CCUTrendPoint    `json:"revenue_5m_series"`
+	NewReg5mSeries        []CCUTrendPoint    `json:"new_reg_5m_series"`
+	HourlySeries          []HourlyTrendPoint `json:"hourly_series"`
+	ChannelFilterNote     string             `json:"channel_filter_note,omitempty"`
+	CompareRestrictedNote string             `json:"compare_restricted_note,omitempty"`
 }
 
 type onlineAgg struct {
@@ -143,10 +145,28 @@ func realtimeCompareDate(dateStr, compareType string) (string, error) {
 	}
 }
 
+func resolveRealtimeCompareDate(f Filter, dateStr, compareType string, now time.Time) (string, string, error) {
+	minDate, maxDays, limited := f.MinQueryDate(now)
+	if limited && dateStr < minDate {
+		return "", "", lookbackDeniedErr(maxDays, minDate)
+	}
+	compareDateStr, err := realtimeCompareDate(dateStr, compareType)
+	if err != nil {
+		return "", "", err
+	}
+	if limited && compareDateStr != "" && compareDateStr < minDate {
+		if compareType == "" || compareType == "yesterday" || compareType == "7d_ago" {
+			return "", fmt.Sprintf("对比日期（%s）超出账号可查期限（近 %d 天，%s 起），已自动关闭对比", compareDateStr, maxDays, minDate), nil
+		}
+		return "", "", forbiddenErr(fmt.Sprintf("对比日期超出账号可查期限，仅可查询最近 %d 天（%s 起）的数据", maxDays, minDate))
+	}
+	return compareDateStr, "", nil
+}
+
 func (s *Service) GetRealtimeOverview(ctx context.Context, f Filter, dateStr, compareType string) (RealtimeOverview, error) {
 	now := s.nowShanghai()
 	isToday := dateStr == now.Format("2006-01-02")
-	compareDateStr, err := realtimeCompareDate(dateStr, compareType)
+	compareDateStr, compareNote, err := resolveRealtimeCompareDate(f, dateStr, compareType, now)
 	if err != nil {
 		return RealtimeOverview{}, err
 	}
@@ -313,9 +333,10 @@ func (s *Service) GetRealtimeOverview(ctx context.Context, f Filter, dateStr, co
 			PaidOrders:  calcDeltaPct(float64(todaySnap.PaidOrders), float64(cmpSnap.PaidOrders)),
 			PayingUsers: calcDeltaPct(float64(todaySnap.PayingUsers), float64(cmpSnap.PayingUsers)),
 		},
-		OSBreakdown:       todayOnline.os,
-		TopServers:        topServers,
-		ChannelFilterNote: channelNote(f),
+		OSBreakdown:           todayOnline.os,
+		TopServers:            topServers,
+		ChannelFilterNote:     channelNote(f),
+		CompareRestrictedNote: compareNote,
 	}
 	if compareDateStr == "" {
 		result.CompareMode, result.DAUCompareMode = "none", "none"
@@ -703,12 +724,12 @@ func (s *Service) GetRealtimeTrend(ctx context.Context, f Filter, dateStr, compa
 	if compareType == "" {
 		compareType = "yesterday"
 	}
-	compareDate, err := realtimeCompareDate(dateStr, compareType)
+	now := s.nowShanghai()
+	compareDate, compareNote, err := resolveRealtimeCompareDate(f, dateStr, compareType, now)
 	if err != nil {
 		return RealtimeTrend{}, err
 	}
 
-	now := s.nowShanghai()
 	isToday := dateStr == now.Format("2006-01-02")
 	currentMaxSlot := 287
 	currentMaxHour := 23
@@ -843,14 +864,15 @@ func (s *Service) GetRealtimeTrend(ctx context.Context, f Filter, dateStr, compa
 	}
 
 	return RealtimeTrend{
-		Date:              dateStr,
-		CompareDate:       compareDate,
-		CompareType:       compareType,
-		CCUSeries:         ccuSeries,
-		Revenue5mSeries:   revenue5mSeries,
-		NewReg5mSeries:    newReg5mSeries,
-		HourlySeries:      hourlySeries,
-		ChannelFilterNote: channelNote(f),
+		Date:                  dateStr,
+		CompareDate:           compareDate,
+		CompareType:           compareType,
+		CCUSeries:             ccuSeries,
+		Revenue5mSeries:       revenue5mSeries,
+		NewReg5mSeries:        newReg5mSeries,
+		HourlySeries:          hourlySeries,
+		ChannelFilterNote:     channelNote(f),
+		CompareRestrictedNote: compareNote,
 	}, nil
 }
 

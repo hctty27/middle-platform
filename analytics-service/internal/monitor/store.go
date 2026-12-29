@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/go-sql-driver/mysql"
 	"hitall.com/middle-platform/analytics-service/internal/auth"
@@ -220,11 +221,12 @@ func scanRule(scanner interface{ Scan(...any) error }) (MonitorRule, error) {
 	var r MonitorRule
 	var chAppJSON, srvJSON, cfgJSON, notifyJSON string
 	var notifyRecover, enabled int
+	var maxLookback sql.NullInt64
 	var mutedAt, lastEvalAt, lastFiredAt, lastNotifiedAt sql.NullTime
 	var lastValue sql.NullFloat64
 	err := scanner.Scan(
 		&r.ID, &r.Name, &r.Description, &r.GameID, &r.RegionID, &r.ServerGroupID, &r.Env,
-		&chAppJSON, &srvJSON, &r.RuleType, &r.TemplateCode, &cfgJSON, &r.CustomSQL,
+		&chAppJSON, &srvJSON, &r.RuleType, &r.TemplateCode, &cfgJSON, &r.CustomSQL, &maxLookback,
 		&r.Comparator, &r.Threshold, &r.Severity, &r.IntervalSeconds,
 		&r.ConsecutiveHits, &r.CooldownMinutes, &notifyRecover, &notifyJSON,
 		&enabled, &mutedAt, &r.State, &r.ConsecutiveCount,
@@ -233,6 +235,10 @@ func scanRule(scanner interface{ Scan(...any) error }) (MonitorRule, error) {
 	)
 	if err != nil {
 		return MonitorRule{}, err
+	}
+	if maxLookback.Valid && maxLookback.Int64 > 0 {
+		v := int(maxLookback.Int64)
+		r.MaxLookbackDays = &v
 	}
 	r.NotifyOnRecover = notifyRecover == 1
 	r.Enabled = enabled == 1
@@ -277,7 +283,7 @@ func scanRule(scanner interface{ Scan(...any) error }) (MonitorRule, error) {
 
 const ruleSelectCols = `
 	id, name, description, game_id, region_id, server_group_id, env,
-	channel_app_ids_json, server_ids_json, rule_type, template_code, config_json, custom_sql,
+	channel_app_ids_json, server_ids_json, rule_type, template_code, config_json, custom_sql, max_lookback_days,
 	comparator, threshold, severity, interval_seconds,
 	consecutive_hits, cooldown_minutes, notify_on_recover, notify_channel_ids_json,
 	enabled, muted_until, state, consecutive_count,
@@ -292,6 +298,7 @@ type GameScope struct {
 	DataScopes     []auth.DataScope
 	RegionIDs      []int64
 	ServerGroupIDs []int64
+	MinCreatedAt   *time.Time
 }
 
 func gameFilter(gameID int64) GameScope {
@@ -430,20 +437,23 @@ func (s *Store) CreateRule(ctx context.Context, r MonitorRule) (MonitorRule, err
 	if r.Enabled {
 		enabled = 1
 	}
-	var muted any
+	var muted, maxLookback any
 	if r.MutedUntil != nil {
 		muted = *r.MutedUntil
+	}
+	if r.MaxLookbackDays != nil && *r.MaxLookbackDays > 0 {
+		maxLookback = *r.MaxLookbackDays
 	}
 	res, err := s.db.ExecContext(ctx, `
 		INSERT INTO analytics_monitor_rule (
 			name, description, game_id, region_id, server_group_id, env,
-			channel_app_ids_json, server_ids_json, rule_type, template_code, config_json, custom_sql,
+			channel_app_ids_json, server_ids_json, rule_type, template_code, config_json, custom_sql, max_lookback_days,
 			comparator, threshold, severity, interval_seconds,
 			consecutive_hits, cooldown_minutes, notify_on_recover, notify_channel_ids_json,
 			enabled, muted_until, created_by
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.Name, r.Description, r.GameID, r.RegionID, r.ServerGroupID, r.Env,
-		string(chAppJSON), string(srvJSON), r.RuleType, r.TemplateCode, string(cfgJSON), r.CustomSQL,
+		string(chAppJSON), string(srvJSON), r.RuleType, r.TemplateCode, string(cfgJSON), r.CustomSQL, maxLookback,
 		r.Comparator, r.Threshold, r.Severity, r.IntervalSeconds,
 		r.ConsecutiveHits, r.CooldownMinutes, notifyRecover, string(notifyJSON),
 		enabled, muted, truncate(r.CreatedBy, 128),
@@ -491,19 +501,22 @@ func (s *Store) UpdateRule(ctx context.Context, r MonitorRule) (MonitorRule, err
 	if r.Enabled {
 		enabled = 1
 	}
-	var muted any
+	var muted, maxLookback any
 	if r.MutedUntil != nil {
 		muted = *r.MutedUntil
+	}
+	if r.MaxLookbackDays != nil && *r.MaxLookbackDays > 0 {
+		maxLookback = *r.MaxLookbackDays
 	}
 	_, err := s.db.ExecContext(ctx, `
 		UPDATE analytics_monitor_rule SET
 			name = ?, description = ?, env = ?,
-			channel_app_ids_json = ?, server_ids_json = ?, rule_type = ?, template_code = ?, config_json = ?, custom_sql = ?,
+			channel_app_ids_json = ?, server_ids_json = ?, rule_type = ?, template_code = ?, config_json = ?, custom_sql = ?, max_lookback_days = ?,
 			comparator = ?, threshold = ?, severity = ?, interval_seconds = ?,
 			consecutive_hits = ?, cooldown_minutes = ?, notify_on_recover = ?, notify_channel_ids_json = ?,
 			enabled = ?, muted_until = ?`+ruleBindingWhere,
 		r.Name, r.Description, r.Env,
-		string(chAppJSON), string(srvJSON), r.RuleType, r.TemplateCode, string(cfgJSON), r.CustomSQL,
+		string(chAppJSON), string(srvJSON), r.RuleType, r.TemplateCode, string(cfgJSON), r.CustomSQL, maxLookback,
 		r.Comparator, r.Threshold, r.Severity, r.IntervalSeconds,
 		r.ConsecutiveHits, r.CooldownMinutes, notifyRecover, string(notifyJSON),
 		enabled, muted, r.ID, r.GameID, r.RegionID, r.ServerGroupID,
@@ -608,6 +621,10 @@ func (s *Store) ListEventsInScope(ctx context.Context, scope GameScope, ruleID u
 		limit = 50
 	}
 	conds, args := scope.conditions()
+	if scope.MinCreatedAt != nil {
+		conds = append(conds, "created_at >= ?")
+		args = append(args, *scope.MinCreatedAt)
+	}
 	if ruleID > 0 {
 		conds = append(conds, "rule_id = ?")
 		args = append(args, ruleID)
@@ -638,6 +655,9 @@ func (s *Store) ListEventsInScope(ctx context.Context, scope GameScope, ruleID u
 			return nil, err
 		}
 		if !scope.allows(ev.GameID, ev.RegionID, ev.ServerGroupID) {
+			continue
+		}
+		if scope.MinCreatedAt != nil && ev.CreatedAt.Before(*scope.MinCreatedAt) {
 			continue
 		}
 		// 旧事件可能存有 HTTP 客户端错误中的完整 Webhook，MCP 也会读取这里。

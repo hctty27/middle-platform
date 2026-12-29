@@ -66,7 +66,17 @@ async function wsRequest<T>(method: string, subPath: string, signal?: AbortSigna
   if (body) headers['Content-Type'] = 'application/json'
   const res = await fetch(fullUrl, { credentials: 'same-origin', method, headers, body: body || undefined, signal })
   signal?.throwIfAborted()
-  const failure = authError(res.status)
+  let detail = ''
+  if (res.status === 403) {
+    try {
+      const payload = await res.clone().json() as { message?: unknown; error?: unknown }
+      if (typeof payload?.message === 'string' && payload.message.trim()) detail = payload.message.trim()
+      else if (typeof payload?.error === 'string' && payload.error.trim()) detail = payload.error.trim()
+    } catch {
+      // ignore non-JSON body
+    }
+  }
+  const failure = authError(res.status, detail)
   if (failure) throw failure
   const json = await res.json() as { code: number; message: string; data: T }
   if (!res.ok || json.code !== 0) {

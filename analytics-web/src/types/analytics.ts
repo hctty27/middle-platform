@@ -65,6 +65,8 @@ export interface FilterOptionsPayload {
   envs: EnvOption[]
   channel_apps: ChannelAppOption[]
   servers: ServerOption[]
+  max_lookback_days?: number | null
+  min_query_date?: string
 }
 
 export interface CommonFilter {
@@ -157,6 +159,7 @@ export interface OverviewSummaryPayload {
   previous: OverviewRow
   deltas: OverviewDeltas
   channel_filter_note?: string
+  compare_restricted_note?: string
 }
 
 export interface OverviewDailyPayload {
@@ -334,6 +337,7 @@ export interface RealtimeOverviewPayload {
     revenue_cent: number
     paid_orders: number
   }>
+  compare_restricted_note?: string
 }
 
 export interface RealtimeTrendPayload {
@@ -342,6 +346,7 @@ export interface RealtimeTrendPayload {
   ccu_series: Array<{ slot: string; current: number | null; compare: number | null }>
   revenue_5m_series?: Array<{ slot: string; current: number | null; compare: number | null }>
   new_reg_5m_series?: Array<{ slot: string; current: number | null; compare: number | null }>
+  compare_restricted_note?: string
 }
 
 export interface LTVCell {
@@ -451,6 +456,8 @@ export interface MonthlyTotalRow {
 export interface MonthlyRevenuePayload {
   start_month: string
   end_month: string
+  effective_start_date?: string
+  window_note?: string
   monthly_totals: MonthlyTotalRow[]
 }
 

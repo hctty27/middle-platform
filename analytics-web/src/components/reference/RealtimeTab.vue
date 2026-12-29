@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useReferenceQuery } from './useReferenceQuery'
 import { analyticsApi, extractErrorMessage } from '../../api/client'
+import { currentUser, effectiveLookbackDays, effectiveMinQueryDate, isDateBeforeMin, shiftDateString } from '../../auth/authStore'
 import type { ECOption } from '../../echarts'
 import type { GlobalContextState } from '../../types/analytics'
 import { serverLabel, serverScopeNote } from '../../utils/filters'
@@ -12,14 +13,19 @@ const props = defineProps<{ ctx: GlobalContextState; authenticated: boolean }>()
 
 type RealtimeMetricMode = 'ccu' | 'revenue' | 'new_reg'
 
-function shiftDate(dateStr: string, offsetDays: number): string {
-  const [y, m, d] = dateStr.split('-').map(Number)
-  if (!y || !m || !d) return shanghaiDateString(offsetDays)
-  const dt = new Date(Date.UTC(y, m - 1, d + offsetDays))
-  const yy = dt.getUTCFullYear()
-  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0')
-  const dd = String(dt.getUTCDate()).padStart(2, '0')
-  return `${yy}-${mm}-${dd}`
+const maxLookbackDays = computed(() => effectiveLookbackDays(currentUser.value))
+const minQueryDate = computed(() => effectiveMinQueryDate(shanghaiDateString(0), currentUser.value))
+const lookbackHint = computed(() =>
+  maxLookbackDays.value && minQueryDate.value
+    ? `当前账号仅可查询最近 ${maxLookbackDays.value} 天（${minQueryDate.value} 起）的数据`
+    : ''
+)
+function isDateDisabled(d: Date): boolean {
+  return isDateBeforeMin(d, minQueryDate.value)
+}
+function isPresetAllowed(offsetDays: number): boolean {
+  if (!minQueryDate.value) return true
+  return shiftDateString(date.value, offsetDays) >= minQueryDate.value
 }
 
 const date = ref(shanghaiDateString(0))
@@ -27,11 +33,25 @@ const compareDate = ref<string>(shanghaiDateString(-1))
 const presetOffset = ref<number | null>(-1)
 const metricMode = ref<RealtimeMetricMode>('ccu')
 
-watch(date, newDate => {
-  if (presetOffset.value !== null && newDate) {
-    compareDate.value = shiftDate(newDate, presetOffset.value)
+watch([date, minQueryDate], ([newDate, minDate]) => {
+  if (minDate && newDate && newDate < minDate) {
+    date.value = minDate
+    return
   }
-})
+  if (presetOffset.value !== null && newDate) {
+    const shifted = shiftDateString(newDate, presetOffset.value)
+    if (minDate && shifted < minDate) {
+      compareDate.value = ''
+      presetOffset.value = null
+    } else {
+      compareDate.value = shifted
+    }
+    return
+  }
+  if (minDate && compareDate.value && compareDate.value < minDate) {
+    compareDate.value = ''
+  }
+}, { immediate: true })
 
 function handleCompareDateChange(val: string | null) {
   compareDate.value = val || ''
@@ -39,16 +59,17 @@ function handleCompareDateChange(val: string | null) {
 }
 
 function applyComparePreset(offsetDays: number | null) {
+  if (offsetDays !== null && !isPresetAllowed(offsetDays)) return
   presetOffset.value = offsetDays
-  compareDate.value = offsetDays === null ? '' : shiftDate(date.value, offsetDays)
+  compareDate.value = offsetDays === null ? '' : shiftDateString(date.value, offsetDays)
 }
 
 const compareParam = computed(() => (compareDate.value ? compareDate.value : 'none'))
 const hasCompare = computed(() => Boolean(compareDate.value))
 const activePreset = computed(() => {
   if (!compareDate.value) return 'none'
-  if (compareDate.value === shiftDate(date.value, -1)) return 'yesterday'
-  if (compareDate.value === shiftDate(date.value, -7)) return '7d_ago'
+  if (compareDate.value === shiftDateString(date.value, -1)) return 'yesterday'
+  if (compareDate.value === shiftDateString(date.value, -7)) return '7d_ago'
   return 'custom'
 })
 
@@ -146,27 +167,37 @@ defineExpose({ reload })
     <div class="aw-toolbar" style="justify-content: space-between; flex-shrink: 0;">
       <div class="aw-toolbar" style="gap: 8px;">
         <span style="font-size: 12px; color: var(--aw-ink-3);">基准日期</span>
-        <el-date-picker v-model="date" type="date" size="small" value-format="YYYY-MM-DD" :clearable="false" style="width: 136px;" />
+        <el-date-picker v-model="date" type="date" size="small" value-format="YYYY-MM-DD" :disabled-date="isDateDisabled" :editable="false" :clearable="false" style="width: 136px;" />
         <span style="font-size: 12px; color: var(--aw-ink-3); margin-left: 4px;">对比日期</span>
         <el-date-picker
           :model-value="compareDate"
           type="date"
           size="small"
           value-format="YYYY-MM-DD"
+          :disabled-date="isDateDisabled"
+          :editable="false"
           clearable
           placeholder="不对比"
           style="width: 136px;"
           @update:model-value="handleCompareDateChange"
         />
+        <span v-if="lookbackHint" style="font-size: 11.5px; color: var(--aw-warn);" :title="lookbackHint">
+          仅查近 {{ maxLookbackDays }} 天
+        </span>
         <el-button-group size="small">
-          <el-button :type="activePreset === 'yesterday' ? 'primary' : 'default'" plain @click="applyComparePreset(-1)">昨日</el-button>
-          <el-button :type="activePreset === '7d_ago' ? 'primary' : 'default'" plain @click="applyComparePreset(-7)">上周同期</el-button>
+          <el-button :type="activePreset === 'yesterday' ? 'primary' : 'default'" :disabled="!isPresetAllowed(-1)" plain @click="applyComparePreset(-1)">昨日</el-button>
+          <el-button :type="activePreset === '7d_ago' ? 'primary' : 'default'" :disabled="!isPresetAllowed(-7)" plain @click="applyComparePreset(-7)">上周同期</el-button>
           <el-button :type="activePreset === 'none' ? 'primary' : 'default'" plain @click="applyComparePreset(null)">不对比</el-button>
         </el-button-group>
       </div>
-      <span v-if="overview?.latest_online_slot" style="font-size: 12px; color: var(--aw-ink-3);">
-        最新在线槽位：{{ overview.latest_online_slot }}
-      </span>
+      <div class="aw-toolbar" style="gap: 10px;">
+        <span v-if="overview?.compare_restricted_note" style="font-size: 12px; color: var(--aw-warn);">
+          {{ overview.compare_restricted_note }}
+        </span>
+        <span v-if="overview?.latest_online_slot" style="font-size: 12px; color: var(--aw-ink-3);">
+          最新在线槽位：{{ overview.latest_online_slot }}
+        </span>
+      </div>
     </div>
 
     <div v-if="overview" class="aw-ledger aw-ledger--5 aw-ledger--compact" style="flex-shrink: 0;">

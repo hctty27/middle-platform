@@ -37,15 +37,23 @@ func writeWorkspaceErr(w http.ResponseWriter, r *http.Request, err error) {
 
 func subjectOf(r *http.Request) string { return strings.TrimSpace(principalFrom(r).Subject) }
 
-// 历史会话包含查询结果快照。缩小授权后，不能再用旧会话 ID 读到整款游戏的数据。
+// 历史会话包含查询结果快照。缩小授权或缩短可查期限后，不能再用旧会话 ID 读到更广或更早的数据。
 func workspaceOwner(r *http.Request, game int64) string {
+	p := principalFrom(r)
 	owner := subjectOf(r)
-	scope := auth.ScopeFor(principalFrom(r).Scopes(), game)
-	if !scope.Restricted() {
+	scope := auth.ScopeFor(p.Scopes(), game)
+	days := p.MaxLookbackDays()
+	if !scope.Restricted() && days == nil {
 		return owner
 	}
+	if !scope.Restricted() {
+		return fmt.Sprintf("%s:days:%d", owner, *days)
+	}
 	raw, _ := json.Marshal(scope)
-	return fmt.Sprintf("%s:scope:%x", owner, sha256.Sum256(raw))
+	if days == nil {
+		return fmt.Sprintf("%s:scope:%x", owner, sha256.Sum256(raw))
+	}
+	return fmt.Sprintf("%s:scope:%x:days:%d", owner, sha256.Sum256(raw), *days)
 }
 
 func (s StatusProvider) workspaceMode(r *http.Request) string {
@@ -119,12 +127,13 @@ func registerR3Routes(mux *http.ServeMux, status StatusProvider, requireQuery fu
 			writeErr(w, r, err)
 			return
 		}
-		if err := f.Authorize(principalFrom(r), status.MetaCache); err != nil {
+		p := principalFrom(r)
+		if err := f.Authorize(p, status.MetaCache); err != nil {
 			writeErr(w, r, err)
 			return
 		}
 		now := time.Now().In(ch.ShanghaiLoc)
-		sd, ed, err := query.ParseDateRange(q.Get("start_date"), q.Get("end_date"), 14, now)
+		sd, ed, err := query.ParseDateRangeForPrincipal(p, q.Get("start_date"), q.Get("end_date"), 14, now)
 		if err != nil {
 			writeErr(w, r, err)
 			return
@@ -211,10 +220,12 @@ func registerR3Routes(mux *http.ServeMux, status StatusProvider, requireQuery fu
 			return
 		}
 		if in.SourceType == "semantic_sql" {
+			minDate, _, _ := principalFrom(r).MinQueryDate(time.Now().In(ch.ShanghaiLoc))
 			if _, _, err := sqlguard.ValidateAndRewrite(in.Payload.SQL, sqlguard.Scope{
 				GameID:         in.GameID,
 				AllowedGameIDs: principalFrom(r).AllowedGameIDs,
 				DataScope:      auth.ScopeFor(principalFrom(r).Scopes(), in.GameID),
+				MinDate:        minDate,
 				Bindings:       status.MetaCache.Bindings(in.GameID),
 			}, 500); err != nil {
 				writeWorkspaceErr(w, r, err)
@@ -274,14 +285,12 @@ func registerR3Routes(mux *http.ServeMux, status StatusProvider, requireQuery fu
 			writeWorkspaceErr(w, r, err)
 			return
 		}
-		if ctxIn.StartDate == "" || ctxIn.EndDate == "" {
-			sd, ed, err := query.ParseDateRange(ctxIn.StartDate, ctxIn.EndDate, 14, time.Now().In(ch.ShanghaiLoc))
-			if err != nil {
-				writeErr(w, r, err)
-				return
-			}
-			ctxIn.StartDate, ctxIn.EndDate = sd, ed
+		sd, ed, err := query.ParseDateRangeForPrincipal(principalFrom(r), ctxIn.StartDate, ctxIn.EndDate, 14, time.Now().In(ch.ShanghaiLoc))
+		if err != nil {
+			writeErr(w, r, err)
+			return
 		}
+		ctxIn.StartDate, ctxIn.EndDate = sd, ed
 		if status.AI == nil {
 			writeJSON(w, http.StatusServiceUnavailable, apiResponse{Code: http.StatusServiceUnavailable, Message: "分析执行服务未初始化"})
 			return

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"hitall.com/middle-platform/analytics-service/internal/auth"
@@ -46,13 +47,22 @@ type Scope struct {
 	ChannelAppIDs  []int64
 	ServerIDs      []string
 	DataScope      auth.DataScope
+	MinDate        string
 	Env            string
 	Database       string
 	GameID         int64
 	AllowedGameIDs []int64
 }
 
-// 只拼接已验证的视图名、整数和编码后的服务器标识。每个 JOIN 和 CTE 源单独过滤。
+func validMinDate(raw string) bool {
+	if raw == "" {
+		return true
+	}
+	t, err := time.Parse("2006-01-02", raw)
+	return err == nil && t.Format("2006-01-02") == raw
+}
+
+// 只拼接已验证的视图名、整数、日期和编码后的服务器标识。每个 JOIN 和 CTE 源单独过滤。
 func (scope Scope) viewSQL(db, view string) (string, error) {
 	body := fmt.Sprintf("SELECT * FROM %s.%s WHERE game_id = %d", db, view, scope.GameID)
 	switch scope.Env {
@@ -63,6 +73,19 @@ func (scope Scope) viewSQL(db, view string) (string, error) {
 	case "":
 	default:
 		return "", reject("无效的环境")
+	}
+	if scope.MinDate != "" {
+		if !validMinDate(scope.MinDate) {
+			return "", reject("无效的最小查询日期")
+		}
+		switch view {
+		case "v_daily_activity", "v_server_online":
+			body += " AND stat_date >= toDate('" + scope.MinDate + "')"
+		case "v_orders":
+			body += " AND paid_date >= toDate('" + scope.MinDate + "')"
+		case "v_roles":
+			body += " AND created_date >= toDate('" + scope.MinDate + "')"
+		}
 	}
 	column := "original_server_id"
 	if view == "v_server_open" || view == "v_server_online" {
@@ -511,6 +534,9 @@ func ValidateAndRewriteWithViews(rawSQL string, scope Scope, maxRows int, views 
 	viewSet := makeAllowedViewSet(views)
 	if !isAllowedGameID(scope) || scope.DataScope.Restricted() && scope.DataScope.GameID != scope.GameID {
 		return "", "", reject("未授权的游戏 ID")
+	}
+	if !validMinDate(scope.MinDate) {
+		return "", "", reject("无效的最小查询日期")
 	}
 	db := strings.TrimSpace(scope.Database)
 	if db == "" {

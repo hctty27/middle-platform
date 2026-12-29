@@ -12,8 +12,9 @@ const (
 )
 
 type User struct {
-	DataScopes     []DataScope `json:"data_scopes"`
-	ID             int64       `json:"id"`
+	DataScopes      []DataScope `json:"data_scopes"`
+	MaxLookbackDays *int        `json:"max_lookback_days"`
+	ID              int64       `json:"id"`
 	SSOUserID      int64       `json:"sso_user_id"`
 	Username       string      `json:"username"`
 	Name           string      `json:"name"`
@@ -54,10 +55,12 @@ func validRole(role string) bool { return role == SuperAdmin || role == Operator
 func (u User) Can(permission string) bool { return slices.Contains(u.Permissions, permission) }
 
 type Grant struct {
-	DataScopes     []DataScope `json:"data_scopes"`
-	Role           string      `json:"role"`
-	AllGames       bool        `json:"all_games"`
-	AllowedGameIDs []int64     `json:"allowed_game_ids"`
+	DataScopes         []DataScope `json:"data_scopes"`
+	MaxLookbackDays    *int        `json:"max_lookback_days"`
+	MaxLookbackDaysSet bool        `json:"-"`
+	Role               string      `json:"role"`
+	AllGames           bool        `json:"all_games"`
+	AllowedGameIDs     []int64     `json:"allowed_game_ids"`
 }
 
 type Audit struct {

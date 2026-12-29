@@ -45,6 +45,11 @@ func (s *Store) Check(ctx context.Context) error {
 		return fmt.Errorf("请先在运营分析库执行 db/ops_analytics_data_scope.sql: %w", err)
 	}
 	rows.Close()
+	rows, err = s.db.QueryContext(ctx, `SELECT max_lookback_days FROM analytics_user LIMIT 0`)
+	if err != nil {
+		return fmt.Errorf("请先在运营分析库执行 db/ops_analytics_query_window.sql: %w", err)
+	}
+	rows.Close()
 	var uniqueOwner bool
 	err = s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM information_schema.STATISTICS
 		WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='analytics_mcp_key' AND INDEX_NAME='uk_mcp_owner'
@@ -87,10 +92,12 @@ func (s *Store) Login(ctx context.Context, profile Profile, hash, ticketHash, ol
 	}
 	defer tx.Rollback()
 	role, status := "", "pending"
+	var defaultDays any = DefaultMaxLookbackDays
 	if slices.Contains(s.cfg.BootstrapAdminIDs, profile.ID) {
 		role, status = SuperAdmin, "active"
+		defaultDays = nil
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO analytics_user (sso_user_id,role,status,all_games) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE id=id`, profile.ID, role, status, role == SuperAdmin)
+	_, err = tx.ExecContext(ctx, `INSERT INTO analytics_user (sso_user_id,role,status,all_games,max_lookback_days) VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE id=id`, profile.ID, role, status, role == SuperAdmin, defaultDays)
 	if err != nil {
 		return err
 	}
@@ -132,7 +139,7 @@ func (s *Store) Login(ctx context.Context, profile Profile, hash, ticketHash, ol
 	return nil
 }
 
-const selectUser = `SELECT u.id,u.sso_user_id,u.username,u.display_name,u.avatar,u.role,u.status,u.sso_status,u.all_games,u.last_login_at,g.game_id,u.data_scopes_json,
+const selectUser = `SELECT u.id,u.sso_user_id,u.username,u.display_name,u.avatar,u.role,u.status,u.sso_status,u.all_games,u.last_login_at,g.game_id,u.data_scopes_json,u.max_lookback_days,
  CASE WHEN k.enabled=0 THEN 'disabled' WHEN k.key_prefix<>'' THEN 'enabled' ELSE 'none' END
  FROM analytics_user u LEFT JOIN analytics_user_game g ON g.user_id=u.id
  LEFT JOIN analytics_mcp_key k ON k.owner_user_id=u.id `
@@ -149,12 +156,17 @@ func (s *Store) users(ctx context.Context, suffix string, args ...any) ([]User, 
 		var last sql.NullTime
 		var game sql.NullInt64
 		var scopes []byte
-		if err := rows.Scan(&u.ID, &u.SSOUserID, &u.Username, &u.Name, &u.Avatar, &u.Role, &u.Status, &u.SSOStatus, &u.AllGames, &last, &game, &scopes, &u.MCPKeyStatus); err != nil {
+		var maxDays sql.NullInt64
+		if err := rows.Scan(&u.ID, &u.SSOUserID, &u.Username, &u.Name, &u.Avatar, &u.Role, &u.Status, &u.SSOStatus, &u.AllGames, &last, &game, &scopes, &maxDays, &u.MCPKeyStatus); err != nil {
 			return nil, err
 		}
 		if len(out) == 0 || out[len(out)-1].ID != u.ID {
 			u.AllowedGameIDs = []int64{}
 			u.DataScopes = []DataScope{}
+			if u.Role != SuperAdmin && maxDays.Valid && maxDays.Int64 > 0 {
+				v := int(maxDays.Int64)
+				u.MaxLookbackDays = &v
+			}
 			if scopes != nil {
 				if u.AllGames || json.Unmarshal(scopes, &u.DataScopes) != nil || len(u.DataScopes) == 0 || !validScopes(u.DataScopes) {
 					return nil, errors.New("无效的用户数据范围")

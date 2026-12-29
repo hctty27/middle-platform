@@ -157,7 +157,7 @@ func TestMonitorTemplateAndSQLFilters(t *testing.T) {
 		if err := ValidateRule(&r, 60, nil); err != nil {
 			t.Fatal(err)
 		}
-		s := r.sqlScope()
+		s := r.sqlScope(time.Now())
 		if s.Env != env || len(s.ServerIDs) != 1 || s.ServerIDs[0] != "s1" || len(s.ChannelAppIDs) != 1 || s.ChannelAppIDs[0] != 3 {
 			t.Fatalf("missing SQL filters: %+v", s)
 		}

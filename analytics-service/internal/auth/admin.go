@@ -48,7 +48,8 @@ func (s *Store) Change(ctx context.Context, actor User, id int64, c Change) erro
 	}
 	var target User
 	var partial bool
-	if err = tx.QueryRowContext(ctx, `SELECT sso_user_id,role,status,sso_status,data_scopes_json IS NOT NULL FROM analytics_user WHERE id=? FOR UPDATE`, id).Scan(&target.SSOUserID, &target.Role, &target.Status, &target.SSOStatus, &partial); err != nil {
+	var currentDays sql.NullInt64
+	if err = tx.QueryRowContext(ctx, `SELECT sso_user_id,role,status,sso_status,data_scopes_json IS NOT NULL,max_lookback_days FROM analytics_user WHERE id=? FOR UPDATE`, id).Scan(&target.SSOUserID, &target.Role, &target.Status, &target.SSOStatus, &partial, &currentDays); err != nil {
 		return err
 	}
 	if target.SSOStatus != "normal" && c.Action != "revoke" {
@@ -68,6 +69,19 @@ func (s *Store) Change(ctx context.Context, actor User, id int64, c Change) erro
 		}
 		if g.Role == SuperAdmin {
 			g.AllGames = true
+			g.MaxLookbackDays = nil
+		} else {
+			if !g.MaxLookbackDaysSet && g.MaxLookbackDays == nil {
+				if target.Role != SuperAdmin && currentDays.Valid && currentDays.Int64 > 0 {
+					v := int(currentDays.Int64)
+					g.MaxLookbackDays = &v
+				} else if target.Role == SuperAdmin || target.Status == "pending" {
+					g.MaxLookbackDays = IntPtr(DefaultMaxLookbackDays)
+				}
+			}
+			if !ValidLookbackDays(g.MaxLookbackDays) {
+				return ErrDenied
+			}
 		}
 		// 旧管理页不认识部分授权，不能把受限游戏静默保存成整游戏。
 		if partial && g.DataScopes == nil || !validScopes(g.DataScopes) {
@@ -89,7 +103,11 @@ func (s *Store) Change(ctx context.Context, actor User, id int64, c Change) erro
 			}
 			scopes = string(raw)
 		}
-		if _, err = tx.ExecContext(ctx, `UPDATE analytics_user SET role=?,all_games=?,data_scopes_json=?,status=IF(status='pending','active',status) WHERE id=?`, g.Role, g.AllGames, scopes, id); err != nil {
+		var maxDaysArg any
+		if g.MaxLookbackDays != nil {
+			maxDaysArg = *g.MaxLookbackDays
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE analytics_user SET role=?,all_games=?,data_scopes_json=?,max_lookback_days=?,status=IF(status='pending','active',status) WHERE id=?`, g.Role, g.AllGames, scopes, maxDaysArg, id); err != nil {
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, `DELETE FROM analytics_user_game WHERE user_id=?`, id); err != nil {

@@ -17,6 +17,7 @@ func BuildSchemaGuideMarkdown(allowedViews []string) string {
 	sb.WriteString("# 游戏运营分析 MCP 语义视图与口径指南\n\n")
 	sb.WriteString("## 1. 通用口径与避坑规范\n")
 	sb.WriteString("- **数据范围**：查询默认正式服，`env=all` 包含测试服。用 `region_ids` 和 `server_group_ids` 进一步缩小范围。每个视图均强制按授权过滤；角色、订单和活跃按游戏及环境下的渠道包当前绑定归属。开服、在线按原生大区和组统计，不按渠道包拆分。具体服请将 get_filters 返回的 server_key 原样传入 server_ids，裸服号会匹配授权范围内所有同号服。限定大区或区服组时无归属数据不计入。监控使用单个 `region_id` 和可选的 `server_group_id`。\n")
+	sb.WriteString("- **可查数据期限**：受限个人账号仅可查询最近 N 天（默认 45 天，含今日，`Asia/Shanghai`）的数据；具体上限和最早日期可从 `get_filters` 返回的 `max_lookback_days` / `min_query_date` 查看。语义 SQL 会自动对 `v_daily_activity`、`v_orders`、`v_server_online` 与 `v_roles`（按 `created_date`）注入最早日期过滤。\n")
 	sb.WriteString("- **时区**：全部时间字段统一使用 `Asia/Shanghai`。\n")
 	sb.WriteString("- **账号 vs 角色**：`open_id` 代表玩家账号（跨服/滚服去重）；`role_id` 代表具体角色。\n")
 	sb.WriteString("- **合服区服语义**：`original_server_id` 为创角/订单发生时的原始区服（合服不变，归因/留存统计首选）；`current_server_id` 为合服后的当前所在区服。\n")

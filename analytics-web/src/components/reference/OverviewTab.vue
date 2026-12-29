@@ -220,7 +220,7 @@ defineExpose({ reload })
         <div class="aw-ledger-value">{{ card.value }}</div>
         <div class="aw-ledger-meta">
           <span>{{ card.sub }}</span>
-          <span class="aw-delta" :class="`is-${card.delta.tone}`">{{ card.delta.text }}</span>
+          <span v-if="!summaryData?.compare_restricted_note" class="aw-delta" :class="`is-${card.delta.tone}`">{{ card.delta.text }}</span>
         </div>
       </div>
     </div>
@@ -252,6 +252,9 @@ defineExpose({ reload })
           <span v-if="ctx.channelAppIds.length" class="aw-panel-sub">{{ serverScopeNote }}</span>
           <span v-if="summaryData?.prev_start_date" class="aw-panel-sub" style="margin-top: 0;">
             环比周期：{{ summaryData.prev_start_date }} ~ {{ summaryData.prev_end_date }}
+          </span>
+          <span v-else-if="summaryData?.compare_restricted_note" class="aw-panel-sub" style="margin-top: 0; color: var(--aw-warn);">
+            {{ summaryData.compare_restricted_note }}
           </span>
         </div>
       </div>

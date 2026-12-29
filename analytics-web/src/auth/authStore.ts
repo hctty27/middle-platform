@@ -6,6 +6,9 @@ export type Role = 'super_admin' | 'operator' | 'viewer'
 export type Permission = 'dashboard.read' | 'monitor.read' | 'monitor.manage' | 'report.export'
   | 'ai.use' | 'users.manage' | 'mcp.manage' | 'channels.manage' | 'raw.export'
 
+export const DEFAULT_MAX_LOOKBACK_DAYS = 45
+export const MAX_ALLOWED_LOOKBACK_DAYS = 3650
+
 export interface User extends DataGrant {
   id: number
   sso_user_id: number
@@ -15,6 +18,7 @@ export interface User extends DataGrant {
   role: Role | ''
   status: 'pending' | 'active' | 'disabled'
   sso_status: 'normal' | 'banned' | 'resigned'
+  max_lookback_days?: number | null
   permissions: string[]
   mcp_key_status: 'none' | 'enabled' | 'disabled'
   last_login_at: string
@@ -22,19 +26,109 @@ export interface User extends DataGrant {
 
 export const roleLabels: Record<Role, string> = { super_admin: '超级管理员', operator: '查询+监控', viewer: '查询' }
 
-export type PermissionGrant = Required<DataGrant> & { role: Role }
+export type PermissionGrant = Required<DataGrant> & {
+  role: Role
+  max_lookback_days: number | null
+}
 
 export function permissionGrant(form: {
-  superAdmin: boolean; monitor: boolean; allGames: boolean; gameIds: number[]; dataScopes: DataScope[]
+  superAdmin: boolean
+  monitor: boolean
+  allGames: boolean
+  gameIds: number[]
+  dataScopes: DataScope[]
+  maxLookbackDays?: number | null
 }): PermissionGrant | null {
   const role: Role = form.superAdmin ? 'super_admin' : form.monitor ? 'operator' : 'viewer'
   const all_games = form.superAdmin || form.allGames
   if (!all_games && !form.gameIds.length) return null
+  let max_lookback_days: number | null = null
+  if (!form.superAdmin) {
+    const raw = form.maxLookbackDays === undefined ? DEFAULT_MAX_LOOKBACK_DAYS : form.maxLookbackDays
+    if (raw !== null) {
+      if (!Number.isInteger(raw) || raw < 1 || raw > MAX_ALLOWED_LOOKBACK_DAYS) return null
+      max_lookback_days = raw
+    }
+  }
   return {
     role, all_games,
     allowed_game_ids: all_games ? [] : [...form.gameIds],
-    data_scopes: all_games ? [] : form.dataScopes
+    data_scopes: all_games ? [] : form.dataScopes,
+    max_lookback_days
   }
+}
+
+export function userMaxLookbackDays(user: User | null | undefined = currentUser.value): number | null {
+  if (authMode() !== 'sso' || !user || user.role === 'super_admin') return null
+  const days = user.max_lookback_days
+  return typeof days === 'number' && Number.isInteger(days) && days > 0 ? days : null
+}
+
+const serverLookback = ref<{ days: number | null; minDate: string | null } | null>(null)
+
+export function syncLookbackWindow(days?: number | null, minDate?: string | null): void {
+  if (authMode() !== 'sso' || currentUser.value?.role === 'super_admin') {
+    serverLookback.value = null
+    return
+  }
+  const normalizedDays = typeof days === 'number' && Number.isInteger(days) && days > 0 ? days : null
+  const normalizedMinDate = typeof minDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(minDate) ? minDate : null
+  serverLookback.value = { days: normalizedDays, minDate: normalizedMinDate }
+}
+
+export function clearLookbackWindow(): void {
+  serverLookback.value = null
+}
+
+export function effectiveLookbackDays(user: User | null | undefined = currentUser.value): number | null {
+  if (authMode() !== 'sso' || !user || user.role === 'super_admin') return null
+  if (serverLookback.value) return serverLookback.value.days
+  return userMaxLookbackDays(user)
+}
+
+export function effectiveMinQueryDate(today: string, user: User | null | undefined = currentUser.value): string | null {
+  if (authMode() !== 'sso' || !user || user.role === 'super_admin') return null
+  if (serverLookback.value) {
+    if (serverLookback.value.minDate) return serverLookback.value.minDate
+    return minAllowedDateString(serverLookback.value.days, today)
+  }
+  return minAllowedDateString(userMaxLookbackDays(user), today)
+}
+
+export function formatLookbackDays(days: number | null | undefined, role?: Role | ''): string {
+  if (role === 'super_admin' || !days || days <= 0) return '不限'
+  return `最近 ${days} 天`
+}
+
+export function shiftDateString(dateStr: string, offsetDays: number): string {
+  const [y, m, d] = dateStr.split('-').map(Number)
+  if (!y || !m || !d) return dateStr
+  const dt = new Date(Date.UTC(y, m - 1, d + offsetDays))
+  const yy = dt.getUTCFullYear()
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0')
+  const dd = String(dt.getUTCDate()).padStart(2, '0')
+  return `${yy}-${mm}-${dd}`
+}
+
+export function minAllowedDateString(days: number | null | undefined, today: string): string | null {
+  if (!days || !Number.isInteger(days) || days <= 0) return null
+  return shiftDateString(today, -(days - 1))
+}
+
+export function clampDateRange(range: [string, string], minDate: string | null, today: string): [string, string] {
+  if (!minDate) return range
+  const [start, end] = range
+  if (!start || !end || end < minDate) return [minDate, today]
+  if (start < minDate) return [minDate, end]
+  return range
+}
+
+export function isDateBeforeMin(date: Date, minDate: string | null): boolean {
+  if (!minDate) return false
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}` < minDate
 }
 
 export function authMode(): 'hmac' | 'sso' {
@@ -76,6 +170,7 @@ export function setAccessSecret(secret: string): void {
 }
 
 export function clearAuth(): void {
+  serverLookback.value = null
   if (authMode() === 'sso') {
     currentUser.value = null
     ssoState.value = 'anonymous'
@@ -85,13 +180,13 @@ export function clearAuth(): void {
   sessionStorage.removeItem(SECRET_KEY)
 }
 
-export function authError(status: number): Error | undefined {
+export function authError(status: number, detail?: string): Error | undefined {
   const sso = authMode() === 'sso'
   if (status === 401) {
     clearAuth()
     return new Error(sso ? '登录已失效，请重新登录' : '鉴权失败，请重新输入访问密钥')
   }
-  if (sso && status === 403) return new Error('无权执行此操作，请联系管理员确认权限')
+  if (sso && status === 403) return new Error(detail?.trim() || '无权执行此操作，请联系管理员确认权限')
 }
 
 // 在真正发送请求前再校验一次，包括隐藏页的异步任务、流式对话和文件下载。

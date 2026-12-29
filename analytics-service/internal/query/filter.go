@@ -39,16 +39,35 @@ func (e *BadRequestError) Unwrap() error { return ErrBadRequest }
 
 func badReq(msg string) error { return &BadRequestError{Msg: msg} }
 
+// ForbiddenError 携带安全的中文数据范围/期限受限提示，同时保持 errors.Is(err, ErrForbidden)。
+type ForbiddenError struct {
+	Msg string
+}
+
+func (e *ForbiddenError) Error() string { return e.Msg }
+func (e *ForbiddenError) Unwrap() error { return ErrForbidden }
+
+func forbiddenErr(msg string) error { return &ForbiddenError{Msg: msg} }
+
+func lookbackDeniedErr(days int, minDate string) error {
+	return forbiddenErr(fmt.Sprintf("当前账号仅可查询最近 %d 天（%s 起）的数据，如需查看更早数据请联系管理员调整权限", days, minDate))
+}
+
 // Filter 描述运营分析查询的公共筛选条件。
 type Filter struct {
-	Bindings       []meta.ChannelBinding `json:"-"`
-	RegionIDs      []int64
-	ServerGroupIDs []int64
-	Scope          auth.DataScope `json:"-"`
-	GameID         int64
-	Env            string
-	ChannelAppIDs  []int64
-	ServerIDs      []string
+	Bindings        []meta.ChannelBinding `json:"-"`
+	RegionIDs       []int64
+	ServerGroupIDs  []int64
+	Scope           auth.DataScope `json:"-"`
+	MaxLookbackDays *int           `json:"-"`
+	GameID          int64
+	Env             string
+	ChannelAppIDs   []int64
+	ServerIDs       []string
+}
+
+func (f Filter) MinQueryDate(now time.Time) (string, int, bool) {
+	return auth.MinQueryDateForDays(f.MaxLookbackDays, now)
 }
 
 // Service 提供基于 ClickHouse 与只读 MySQL 元数据缓存的分析查询能力。
@@ -179,6 +198,18 @@ func ParseDate(raw string, fallback time.Time) (string, error) {
 	return s, nil
 }
 
+// ParseDateForPrincipal 在 ParseDate 基础上按主体可查天数校验最早日期。
+func ParseDateForPrincipal(p auth.Principal, raw string, now time.Time) (string, error) {
+	dateStr, err := ParseDate(raw, now)
+	if err != nil {
+		return "", err
+	}
+	if minDate, days, limited := p.MinQueryDate(now); limited && dateStr < minDate {
+		return "", lookbackDeniedErr(days, minDate)
+	}
+	return dateStr, nil
+}
+
 // ParseDateRange 解析起止日期，默认近 defaultDays 天（含今日），最大跨度 366 天。
 func ParseDateRange(startRaw, endRaw string, defaultDays int, now time.Time) (string, string, error) {
 	if defaultDays <= 0 {
@@ -207,6 +238,40 @@ func ParseDateRange(startRaw, endRaw string, defaultDays int, now time.Time) (st
 	days := int(endTime.Sub(startTime)/(24*time.Hour)) + 1
 	if days > MaxDateRangeDays {
 		return "", "", badReq(fmt.Sprintf("查询日期跨度不能超过 %d 天", MaxDateRangeDays))
+	}
+	return startStr, endStr, nil
+}
+
+// ParseDateRangeForPrincipal 解析起止日期并按主体可查天数校验；省略 startRaw 时默认起点自动钳位到最早可查日。
+func ParseDateRangeForPrincipal(p auth.Principal, startRaw, endRaw string, defaultDays int, now time.Time) (string, string, error) {
+	minDate, maxDays, limited := p.MinQueryDate(now)
+	if limited && strings.TrimSpace(startRaw) == "" {
+		if defaultDays <= 0 {
+			defaultDays = 14
+		}
+		if defaultDays > maxDays {
+			defaultDays = maxDays
+		}
+		endStr, err := ParseDate(endRaw, now)
+		if err != nil {
+			return "", "", err
+		}
+		if endStr < minDate {
+			return "", "", lookbackDeniedErr(maxDays, minDate)
+		}
+		endTime, _ := time.ParseInLocation("2006-01-02", endStr, ch.ShanghaiLoc)
+		candStart := endTime.AddDate(0, 0, -(defaultDays - 1)).Format("2006-01-02")
+		if candStart < minDate {
+			candStart = minDate
+		}
+		return ParseDateRange(candStart, endStr, defaultDays, now)
+	}
+	startStr, endStr, err := ParseDateRange(startRaw, endRaw, defaultDays, now)
+	if err != nil {
+		return "", "", err
+	}
+	if limited && startStr < minDate {
+		return "", "", lookbackDeniedErr(maxDays, minDate)
 	}
 	return startStr, endStr, nil
 }

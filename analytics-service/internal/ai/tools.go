@@ -205,7 +205,7 @@ func toolDefinitions() []ToolDefinition {
 	}
 }
 
-func (s *Service) resolveDateRange(reqStart, reqEnd string, def ChatContext) (string, string, error) {
+func (s *Service) resolveDateRange(principal auth.Principal, reqStart, reqEnd string, def ChatContext) (string, string, error) {
 	sd := strings.TrimSpace(reqStart)
 	ed := strings.TrimSpace(reqEnd)
 	if sd == "" {
@@ -214,7 +214,7 @@ func (s *Service) resolveDateRange(reqStart, reqEnd string, def ChatContext) (st
 	if ed == "" {
 		ed = def.EndDate
 	}
-	return query.ParseDateRange(sd, ed, 14, time.Now().In(ch.ShanghaiLoc))
+	return query.ParseDateRangeForPrincipal(principal, sd, ed, 14, time.Now().In(ch.ShanghaiLoc))
 }
 
 func (s *Service) executeTool(
@@ -249,7 +249,7 @@ func (s *Service) executeTool(
 		if err := json.Unmarshal([]byte(rawArgs), &in); err != nil {
 			return nil, nil, "", fmt.Errorf("参数解析失败: %w", err)
 		}
-		sd, ed, err := s.resolveDateRange(in.StartDate, in.EndDate, chatCtx)
+		sd, ed, err := s.resolveDateRange(principal, in.StartDate, in.EndDate, chatCtx)
 		if err != nil {
 			return nil, nil, "", err
 		}
@@ -318,7 +318,7 @@ func (s *Service) executeTool(
 		if err := json.Unmarshal([]byte(rawArgs), &in); err != nil {
 			return nil, nil, "", fmt.Errorf("参数解析失败: %w", err)
 		}
-		sd, ed, err := s.resolveDateRange(in.StartDate, in.EndDate, chatCtx)
+		sd, ed, err := s.resolveDateRange(principal, in.StartDate, in.EndDate, chatCtx)
 		if err != nil {
 			return nil, nil, "", err
 		}
@@ -386,7 +386,7 @@ func (s *Service) executeTool(
 		if err := json.Unmarshal([]byte(rawArgs), &in); err != nil {
 			return nil, nil, "", fmt.Errorf("参数解析失败: %w", err)
 		}
-		sd, ed, err := s.resolveDateRange(in.StartDate, in.EndDate, chatCtx)
+		sd, ed, err := s.resolveDateRange(principal, in.StartDate, in.EndDate, chatCtx)
 		if err != nil {
 			return nil, nil, "", err
 		}
@@ -452,7 +452,7 @@ func (s *Service) executeTool(
 		if err := json.Unmarshal([]byte(rawArgs), &in); err != nil {
 			return nil, nil, "", fmt.Errorf("参数解析失败: %w", err)
 		}
-		sd, ed, err := s.resolveDateRange(in.StartDate, in.EndDate, chatCtx)
+		sd, ed, err := s.resolveDateRange(principal, in.StartDate, in.EndDate, chatCtx)
 		if err != nil {
 			return nil, nil, "", err
 		}
@@ -509,7 +509,7 @@ func (s *Service) executeTool(
 		if err := json.Unmarshal([]byte(rawArgs), &in); err != nil {
 			return nil, nil, "", fmt.Errorf("参数解析失败: %w", err)
 		}
-		sd, ed, err := s.resolveDateRange(in.StartDate, in.EndDate, chatCtx)
+		sd, ed, err := s.resolveDateRange(principal, in.StartDate, in.EndDate, chatCtx)
 		if err != nil {
 			return nil, nil, "", err
 		}
@@ -562,7 +562,7 @@ func (s *Service) executeTool(
 		if err := json.Unmarshal([]byte(rawArgs), &in); err != nil {
 			return nil, nil, "", fmt.Errorf("参数解析失败: %w", err)
 		}
-		sd, ed, err := s.resolveDateRange(in.StartDate, in.EndDate, chatCtx)
+		sd, ed, err := s.resolveDateRange(principal, in.StartDate, in.EndDate, chatCtx)
 		if err != nil {
 			return nil, nil, "", err
 		}
@@ -635,7 +635,7 @@ func (s *Service) executeTool(
 		if err := json.Unmarshal([]byte(rawArgs), &in); err != nil {
 			return nil, nil, "", fmt.Errorf("参数解析失败: %w", err)
 		}
-		sd, ed, err := s.resolveDateRange(in.StartDate, in.EndDate, chatCtx)
+		sd, ed, err := s.resolveDateRange(principal, in.StartDate, in.EndDate, chatCtx)
 		if err != nil {
 			return nil, nil, "", err
 		}
@@ -769,10 +769,12 @@ func (s *Service) executeTool(
 		if err := json.Unmarshal([]byte(rawArgs), &in); err != nil {
 			return nil, nil, "", fmt.Errorf("参数解析失败: %w", err)
 		}
+		minDate, _, _ := principal.MinQueryDate(time.Now().In(ch.ShanghaiLoc))
 		scope := sqlguard.Scope{
 			GameID:         chatCtx.GameID,
 			AllowedGameIDs: principal.AllowedGameIDs,
 			DataScope:      filter.Scope,
+			MinDate:        minDate,
 			Bindings:       filter.Bindings,
 			Env:            filter.Env,
 			ChannelAppIDs:  filter.ChannelAppIDs,

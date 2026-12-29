@@ -27,13 +27,15 @@ type ServerOption struct {
 }
 
 type FilterOptions struct {
-	Regions      []meta.Region         `json:"regions"`
-	ServerGroups []meta.ServerGroup    `json:"server_groups"`
-	Games        []meta.GameInfo       `json:"games"`
-	ChannelApps  []meta.ChannelAppInfo `json:"channel_apps"`
-	Servers      []ServerOption        `json:"servers"`
-	Envs         []EnvOption           `json:"envs"`
-	Timezone     string                `json:"timezone"`
+	Regions         []meta.Region         `json:"regions"`
+	ServerGroups    []meta.ServerGroup    `json:"server_groups"`
+	Games           []meta.GameInfo       `json:"games"`
+	ChannelApps     []meta.ChannelAppInfo `json:"channel_apps"`
+	Servers         []ServerOption        `json:"servers"`
+	Envs            []EnvOption           `json:"envs"`
+	Timezone        string                `json:"timezone"`
+	MaxLookbackDays *int                  `json:"max_lookback_days,omitempty"`
+	MinQueryDate    string                `json:"min_query_date,omitempty"`
 }
 
 var defaultEnvOptions = []EnvOption{
@@ -62,6 +64,10 @@ func (s *Service) GetFilterOptions(ctx context.Context, principal auth.Principal
 
 func (s *Service) visibleNodes(p auth.Principal, gameID int64) FilterOptions {
 	out := FilterOptions{Games: []meta.GameInfo{}, Regions: []meta.Region{}, ServerGroups: []meta.ServerGroup{}, ChannelApps: []meta.ChannelAppInfo{}, Servers: []ServerOption{}, Envs: defaultEnvOptions, Timezone: "Asia/Shanghai"}
+	if minDate, days, limited := p.MinQueryDate(s.nowShanghai()); limited {
+		out.MaxLookbackDays = auth.IntPtr(days)
+		out.MinQueryDate = minDate
+	}
 	visible := map[int64]auth.DataScope{}
 	for _, g := range s.meta.ListGames() {
 		if CheckGameAccess(p, g.ID) == nil {

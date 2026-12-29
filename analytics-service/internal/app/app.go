@@ -141,6 +141,11 @@ func Run(configPath string) error {
 			return fmt.Errorf("请在运营分析库执行 db/ops_analytics_monitor_scope.sql: %w", err)
 		}
 		rows.Close()
+		rows, err = analyticsDB.QueryContext(initCtx, `SELECT max_lookback_days FROM analytics_monitor_rule LIMIT 0`)
+		if err != nil {
+			return fmt.Errorf("请在运营分析库执行 db/ops_analytics_query_window.sql: %w", err)
+		}
+		rows.Close()
 	}
 	monStore := monitor.NewStore(analyticsDB)
 	monEval := monitor.NewEvaluator(chClient, querySvc, metaCache, sqlExec)

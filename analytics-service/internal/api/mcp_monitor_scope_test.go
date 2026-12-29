@@ -113,7 +113,7 @@ func TestMonitorResourceAccess(t *testing.T) {
 
 func monitorRuleRow(game, region, group int64, customSQL string) []driver.Value {
 	now := time.Now()
-	return []driver.Value{int64(9), "rule", "", game, region, group, "all", "[]", "[]", "semantic_sql", "", "{}", customSQL,
+	return []driver.Value{int64(9), "rule", "", game, region, group, "all", "[]", "[]", "semantic_sql", "", "{}", customSQL, nil,
 		"gt", 0, "info", 300, 1, 30, 0, "[]", 1, nil, "ok", 0, nil, nil, "", "", nil, nil, "", now, now}
 }
 
@@ -384,5 +384,75 @@ func TestMonitorScopeFromCreationThroughExecution(t *testing.T) {
 		if s.GameID != 1 || s.Env != "all" || s.DataScope.GameID != 1 || !s.DataScope.Allows(10, 101) || s.DataScope.Allows(10, 102) {
 			t.Errorf("wrong execution scope: %+v", s)
 		}
+	}
+}
+
+func TestMonitorLookbackEnforcement(t *testing.T) {
+	probe := &monitorSQLProbe{}
+	var savedMaxLookback any
+	var eventQueryHasMinCreated bool
+	db := sql.OpenDB(&monitorTestDB{
+		query: func(q string, args []driver.NamedValue) (driver.Rows, error) {
+			switch {
+			case strings.Contains(q, "node_type = 'game'"):
+				return &monitorRows{{1, "g", "game", "", 1}}, nil
+			case strings.Contains(q, "FROM config_node"):
+				return &monitorRows{{10, 1, 0, "region", "r", "region", "prod"}, {101, 1, 10, "server_group", "sg", "group", ""}}, nil
+			case strings.Contains(q, "FROM sdk_channel_app"):
+				return &monitorRows{{5, 1, "a", "app", 1, 101, 0}}, nil
+			case strings.HasPrefix(q, "SELECT game_id, region_id, server_group_id FROM"):
+				return &monitorRows{{1, 0, 0}}, nil
+			case strings.Contains(q, "FROM analytics_monitor_event"):
+				eventQueryHasMinCreated = strings.Contains(q, "created_at >= ?")
+				oldEv := monitorEventRow(1, 0, 0, "too-old")
+				oldEv[len(oldEv)-1] = time.Now().AddDate(0, 0, -60)
+				freshEv := monitorEventRow(1, 0, 0, "fresh")
+				return &monitorRows{oldEv, freshEv}, nil
+			}
+			return &monitorRows{monitorRuleRow(1, 0, 0, "SELECT count() AS metric_value FROM v_orders")}, nil
+		},
+		exec: func(q string, args []driver.NamedValue) (driver.Result, error) {
+			if strings.Contains(q, "INSERT INTO analytics_monitor_rule") {
+				savedMaxLookback = args[12].Value
+				return monitorInsert{}, nil
+			}
+			return driver.RowsAffected(1), nil
+		},
+	})
+	defer db.Close()
+	cache := meta.NewCache(db)
+	if err := cache.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	store := monitor.NewStore(db)
+	eval := monitor.NewEvaluator(nil, nil, cache, probe)
+	mux := http.NewServeMux()
+	registerMCPMonitorRoutes(mux, StatusProvider{MetaCache: cache, MonitorStore: store, MonitorEval: eval, Monitor: monitor.NewEngine(store, eval, cache, nil, monitor.EngineConfig{})})
+
+	p := monitorPrincipal(auth.Operator, 1)
+	p.User.MaxLookbackDays = auth.IntPtr(45)
+	body := `{"name":"sql-rule","game_id":1,"env":"prod","rule_type":"semantic_sql","custom_sql":"SELECT count() AS metric_value FROM v_orders","comparator":"gt","threshold":0}`
+
+	if rec := monitorRequest(mux, p, "POST", "rules/preview", body); rec.Code != 200 {
+		t.Fatalf("preview failed: %d %s", rec.Code, rec.Body)
+	}
+	if len(probe.scopes) != 1 || probe.scopes[0].MinDate == "" {
+		t.Fatalf("preview did not inject MinDate: %+v", probe.scopes)
+	}
+	if rec := monitorRequest(mux, p, "POST", "rules", body); rec.Code != 200 {
+		t.Fatalf("create failed: %d %s", rec.Code, rec.Body)
+	}
+	if savedMaxLookback != int64(45) {
+		t.Fatalf("saved max_lookback_days = %#v, want 45", savedMaxLookback)
+	}
+	if rec := monitorRequest(mux, p, "POST", "rules/9/run", ""); rec.Code != 200 {
+		t.Fatalf("run failed: %d %s", rec.Code, rec.Body)
+	}
+	if len(probe.scopes) != 2 || probe.scopes[1].MinDate == "" {
+		t.Fatalf("manual run of unlimited rule did not enforce caller MinDate: %+v", probe.scopes)
+	}
+	rec := monitorRequest(mux, p, "GET", "events?game_id=1", "")
+	if rec.Code != 200 || !eventQueryHasMinCreated || strings.Contains(rec.Body.String(), "too-old") || !strings.Contains(rec.Body.String(), "fresh") {
+		t.Fatalf("events lookback filter failed: code=%d hasMin=%v body=%s", rec.Code, eventQueryHasMinCreated, rec.Body)
 	}
 }

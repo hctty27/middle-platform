@@ -24,6 +24,7 @@ func (f *Filter) Authorize(p auth.Principal, cache *meta.Cache) error {
 	if len(f.RegionIDs) > MaxSliceFilterItems || len(f.ServerGroupIDs) > MaxSliceFilterItems || len(f.ChannelAppIDs) > MaxSliceFilterItems || len(f.ServerIDs) > MaxSliceFilterItems {
 		return badReq("筛选条件过多")
 	}
+	f.MaxLookbackDays = p.MaxLookbackDays()
 	f.Bindings = cache.Bindings(f.GameID)
 	if err := f.authorizeNodes(p, cache); err != nil {
 		return err

@@ -90,18 +90,63 @@ test('待授权、禁用、封禁和离职账号不能发业务请求，即使�
   }
 })
 
-test('授权按必选查询、可选监控和独立超管映射到原角色；指定游戏非空，超管始终全部游戏', () => {
+test('授权按必选查询、可选监控和独立超管映射到原角色；指定游戏非空，超管始终全部游戏与不限天数', () => {
   assert.deepEqual(auth.roleLabels, { viewer: '查询', operator: '查询+监控', super_admin: '超级管理员' })
   const form = { superAdmin: false, monitor: false, allGames: false, gameIds: [], dataScopes: [] }
   assert.equal(auth.permissionGrant(form), null)
   form.gameIds = [8, 10]
-  assert.deepEqual(auth.permissionGrant(form), { role: 'viewer', all_games: false, allowed_game_ids: [8, 10], data_scopes: [] })
+  assert.deepEqual(auth.permissionGrant(form), { role: 'viewer', all_games: false, allowed_game_ids: [8, 10], data_scopes: [], max_lookback_days: 45 })
+  assert.deepEqual(auth.permissionGrant({ ...form, maxLookbackDays: 30 }), { role: 'viewer', all_games: false, allowed_game_ids: [8, 10], data_scopes: [], max_lookback_days: 30 })
+  assert.deepEqual(auth.permissionGrant({ ...form, maxLookbackDays: null }), { role: 'viewer', all_games: false, allowed_game_ids: [8, 10], data_scopes: [], max_lookback_days: null })
+  assert.equal(auth.permissionGrant({ ...form, maxLookbackDays: 0 }), null)
+  assert.equal(auth.permissionGrant({ ...form, maxLookbackDays: 3651 }), null)
   form.monitor = true
-  assert.deepEqual(auth.permissionGrant(form), { role: 'operator', all_games: false, allowed_game_ids: [8, 10], data_scopes: [] })
-  assert.deepEqual(auth.permissionGrant({ ...form, allGames: true }), { role: 'operator', all_games: true, allowed_game_ids: [], data_scopes: [] })
+  assert.deepEqual(auth.permissionGrant(form), { role: 'operator', all_games: false, allowed_game_ids: [8, 10], data_scopes: [], max_lookback_days: 45 })
+  assert.deepEqual(auth.permissionGrant({ ...form, allGames: true }), { role: 'operator', all_games: true, allowed_game_ids: [], data_scopes: [], max_lookback_days: 45 })
   for (const monitor of [true, false]) {
-    assert.deepEqual(auth.permissionGrant({ ...form, monitor, superAdmin: true }), { role: 'super_admin', all_games: true, allowed_game_ids: [], data_scopes: [] })
+    assert.deepEqual(auth.permissionGrant({ ...form, monitor, superAdmin: true, maxLookbackDays: 7 }), { role: 'super_admin', all_games: true, allowed_game_ids: [], data_scopes: [], max_lookback_days: null })
   }
+})
+
+test('数据期限日期计算、区间钳位与 403 后端说明保留', async () => {
+  assert.equal(auth.minAllowedDateString(45, '2026-12-29'), '2026-11-15')
+  assert.equal(auth.minAllowedDateString(1, '2026-12-29'), '2026-12-29')
+  assert.equal(auth.minAllowedDateString(null, '2026-12-29'), null)
+  assert.deepEqual(auth.clampDateRange(['2026-12-16', '2026-12-29'], '2026-12-23', '2026-12-29'), ['2026-12-23', '2026-12-29'])
+  assert.deepEqual(auth.clampDateRange(['2026-11-01', '2026-11-10'], '2026-11-15', '2026-12-29'), ['2026-11-15', '2026-12-29'])
+  assert.equal(auth.formatLookbackDays(45, 'viewer'), '最近 45 天')
+  assert.equal(auth.formatLookbackDays(45, 'super_admin'), '不限')
+  assert.equal(auth.formatLookbackDays(null, 'viewer'), '不限')
+
+  mockApi({ ...account, max_lookback_days: 45 })
+  await checkSession()
+  assert.equal(auth.userMaxLookbackDays(), 45)
+  assert.equal(auth.effectiveLookbackDays(), 45)
+  assert.equal(auth.effectiveMinQueryDate('2026-12-29'), '2026-11-15')
+  auth.syncLookbackWindow(30, '2026-11-30')
+  assert.equal(auth.effectiveLookbackDays(), 30)
+  assert.equal(auth.effectiveMinQueryDate('2026-12-29'), '2026-11-30')
+  auth.clearLookbackWindow()
+  assert.equal(auth.effectiveLookbackDays(), 45)
+  apiClient.defaults.adapter = async config => {
+    throw Object.assign(new Error('HTTP error'), {
+      isAxiosError: true,
+      config,
+      response: { status: 403, data: { code: 403, message: '当前账号仅可查询最近 45 天（2026-11-15 起）的数据，如需查看更早数据请联系管理员调整权限' } }
+    })
+  }
+  await assert.rejects(analyticsApi.getOverviewDaily({ game_id: 8, env: 'prod', start_date: '2026-10-01', end_date: '2026-12-29' }), /最近 45 天/)
+  apiClient.defaults.adapter = async config => {
+    throw Object.assign(new Error('HTTP error'), {
+      isAxiosError: true,
+      config,
+      response: {
+        status: 403,
+        data: new Blob([JSON.stringify({ code: 403, message: '当前账号仅可查询最近 45 天（2026-11-15 起）的数据，如需查看更早数据请联系管理员调整权限' })], { type: 'application/json' })
+      }
+    })
+  }
+  await assert.rejects(analyticsApi.downloadExportCSV({ ...filter, start_date: '2026-10-01', end_date: '2026-12-29' }), /最近 45 天/)
 })
 
 test('查询可读看板、监控、字段指南，可用 AI 和汇总导出；不能管理规则、渠道、用户或历史 Key', async () => {
