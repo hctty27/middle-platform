@@ -1119,3 +1119,11 @@
   border-top: 1px solid var(--aw-line);
   background: var(--aw-surface-muted);
 }
+
+.el-table .aw-row-focus > td.el-table__cell {
+  background: var(--aw-accent-soft) !important;
+}
+
+.el-table .aw-row-focus > td.el-table__cell:first-child {
+  box-shadow: inset 3px 0 0 var(--aw-accent);
+}

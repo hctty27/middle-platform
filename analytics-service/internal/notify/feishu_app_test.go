@@ -41,18 +41,82 @@ func TestBuildCardObjectAndTemplate(t *testing.T) {
 	if got := TemplateForSeverity("firing", "critical"); got != "red" {
 		t.Fatalf("expected red, got %s", got)
 	}
+	p2 := 2
+	p0 := 0
 	card := BuildCardObject(CardMessage{
-		Title:        "测试标题",
-		Template:     TemplateForSeverity("firing", "warning"),
-		Fields:       []CardField{{Label: "游戏", Value: "测试游戏"}},
-		SummaryMD:    "正文内容",
-		DashboardURL: "https://example.invalid/analytics/",
-		FooterNote:   "页脚",
+		Title:    "测试标题",
+		Subtitle: "副标题",
+		Template: TemplateForSeverity("firing", "warning"),
+		Tags: []CardTag{
+			{Text: "XL-1", Color: "blue"},
+			{Text: "正式服", Color: "green"},
+			{Text: "2026-12-29", Color: "wathet"},
+			{Text: "超出上限应截断", Color: "red"},
+		},
+		Metrics: []CardMetric{
+			{Label: "总充值", Value: "¥4,257.00", Subtext: "<font color='green'>↑ +12.34%</font>"},
+			{Label: "DAU", Value: "1,506", Subtext: "<font color='red'>↓ -2.10%</font>"},
+			{Label: "新增", Value: "500"},
+		},
+		Fields:    []CardField{{Label: "游戏", Value: "测试游戏"}},
+		SummaryMD: "正文内容",
+		Table: &CardTable{
+			Title: "**Top 商品**",
+			Columns: []CardTableColumn{
+				{Name: "product", DisplayName: "商品", DataType: "text"},
+				{Name: "rev", DisplayName: "金额", DataType: "number", Align: "right", Symbol: "¥", Precision: &p2, Separator: true},
+				{Name: "orders", DisplayName: "单数", DataType: "number", Align: "right", Precision: &p0, Separator: true},
+			},
+			Rows: []map[string]any{
+				{"product": "1. 金钻卡", "rev": 1386.0, "orders": 7},
+			},
+		},
+		Actions: []CardAction{
+			{Text: "查看大盘", URL: "https://example.invalid/analytics/?nav=reference&tab=overview"},
+			{Text: "管理规则", URL: "https://example.invalid/analytics/?nav=monitor&tab=rules"},
+		},
+		FooterNote: "页脚",
 	})
-	raw, _ := json.Marshal(card)
+	raw, err := json.Marshal(card)
+	if err != nil {
+		t.Fatalf("marshal card: %v", err)
+	}
 	s := string(raw)
-	if !strings.Contains(s, "打开运营分析台") || strings.Contains(s, "at id=all") {
-		t.Fatalf("unexpected card json: %s", s)
+	if card["schema"] != "2.0" {
+		t.Fatalf("expected schema 2.0, got %v", card["schema"])
+	}
+	if _, hasTopElements := card["elements"]; hasTopElements {
+		t.Fatalf("JSON 2.0 must not have top-level elements: %s", s)
+	}
+	if strings.Contains(s, `"tag":"note"`) || strings.Contains(s, `"tag":"action"`) || strings.Contains(s, "wide_screen_mode") {
+		t.Fatalf("JSON 2.0 must not contain deprecated 1.0 tags: %s", s)
+	}
+	if strings.Contains(s, "at id=all") {
+		t.Fatalf("must not contain at id=all: %s", s)
+	}
+	header, _ := card["header"].(map[string]any)
+	tags, _ := header["text_tag_list"].([]any)
+	if len(tags) != 3 {
+		t.Fatalf("expected 3 header tags (capped), got %d", len(tags))
+	}
+	if sub, _ := header["subtitle"].(map[string]any); sub["content"] != "副标题" {
+		t.Fatalf("unexpected subtitle: %#v", header["subtitle"])
+	}
+	if !strings.Contains(s, `"type":"open_url"`) || !strings.Contains(s, `"default_url":"https://example.invalid/analytics/?nav=reference\u0026tab=overview"`) {
+		t.Fatalf("expected open_url button behavior: %s", s)
+	}
+	if !strings.Contains(s, `"symbol":"¥"`) || !strings.Contains(s, `"separator":true`) || !strings.Contains(s, `"text_size":"notation"`) {
+		t.Fatalf("expected formatted table and notation footer: %s", s)
+	}
+
+	// Single-button fallback via DashboardURL
+	fb := BuildCardObject(CardMessage{
+		Title:        "兼容测试",
+		DashboardURL: "https://example.invalid/analytics/",
+	})
+	fbRaw, _ := json.Marshal(fb)
+	if !strings.Contains(string(fbRaw), "打开运营分析台") {
+		t.Fatalf("expected DashboardURL fallback button: %s", string(fbRaw))
 	}
 }
 

@@ -79,6 +79,8 @@ type Cache struct {
 func NewCache(db *sql.DB) *Cache {
 	c := &Cache{db: db}
 	c.snap.Store(&snapshot{
+		regions:    map[int64]Region{},
+		groups:     map[int64]ServerGroup{},
 		games:      map[int64]GameInfo{},
 		appsByID:   map[int64]ChannelAppInfo{},
 		appsByKey:  map[string]ChannelAppInfo{},
@@ -315,6 +317,14 @@ func (c *Cache) ValidNode(gameID, regionID, groupID int64) bool {
 	}
 	_, ok := snap.games[gameID]
 	return ok
+}
+
+func (c *Cache) Region(id int64) (Region, bool) {
+	if c == nil {
+		return Region{}, false
+	}
+	r, ok := c.snap.Load().regions[id]
+	return r, ok
 }
 
 func (c *Cache) ServerGroup(id int64) (ServerGroup, bool) {

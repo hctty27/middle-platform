@@ -3,6 +3,7 @@ package monitor
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"os"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"hitall.com/middle-platform/analytics-service/internal/auth"
 	"hitall.com/middle-platform/analytics-service/internal/notify"
+	"hitall.com/middle-platform/analytics-service/internal/query"
 	"hitall.com/middle-platform/shared/bootstrap"
 )
 
@@ -417,5 +419,186 @@ func TestEngineDispatchFeishuAppDedupAndScope(t *testing.T) {
 	}
 	if err := e.TestNotifyUser(context.Background(), 5); err == nil || !strings.Contains(err.Error(), "手机号") {
 		t.Fatalf("expected no-mobile error for user 5, got %v", err)
+	}
+}
+
+func TestBuildDigestCardJSON2(t *testing.T) {
+	sh := time.FixedZone("CST", 8*3600)
+	now := time.Date(2026, 12, 30, 9, 30, 5, 0, sh)
+	e := &Engine{
+		cfg: EngineConfig{DashboardURL: "https://mp.skybluek.com/analytics/"},
+	}
+	dRev := 12.34
+	dDAU := -5.67
+	dReg := 0.0
+	dPayRate := 3.21
+	dRet10 := 1.5
+	rule := MonitorRule{
+		ID:           7,
+		Name:         "每日核心日报",
+		GameID:       532,
+		RegionID:     10,
+		Env:          "prod",
+		RuleType:     RuleTypeTemplate,
+		TemplateCode: TplDailyDigest,
+		Severity:     SeverityInfo,
+	}
+	ev := MonitorEvent{EventType: EventDigest}
+	out := EvalOutput{
+		MetricValue: 4257,
+		Unit:        "元",
+		Digest: &DailyDigestSnapshot{
+			StatDate: "2026-12-29",
+			PrevDate: "2026-12-28",
+			Current: query.OverviewRow{
+				DAU:           1506,
+				NewReg:        1505,
+				NewRoles:      1553,
+				RevenueCent:   425700,
+				PaidOrders:    178,
+				PayingUsers:   127,
+				PayRate:       8.43,
+				ARPU:          2.83,
+				ARPPU:         33.52,
+				NewRegPayRate: 8.37,
+				Ret10mRate:    42.92,
+				Ret30mRate:    26.71,
+			},
+			Previous: query.OverviewRow{DAU: 1596},
+			Deltas: query.OverviewDeltas{
+				RevenueCent: &dRev,
+				DAU:         &dDAU,
+				NewReg:      &dReg,
+				PayRate:     &dPayRate,
+				Ret10mRate:  &dRet10,
+			},
+			TopProducts: []DailyDigestProduct{
+				{Rank: 1, ProductName: "金钻特权卡", RevenueYuan: 1386.0, PaidOrders: 7, RevenueSharePct: 32.6},
+			},
+		},
+	}
+
+	msg := e.buildCard(rule, ev, out, now)
+	obj := notify.BuildCardObject(msg)
+	raw, err := json.Marshal(obj)
+	if err != nil {
+		t.Fatalf("marshal digest card: %v", err)
+	}
+	s := string(raw)
+
+	if obj["schema"] != "2.0" {
+		t.Fatalf("expected schema 2.0, got %v", obj["schema"])
+	}
+	if len(msg.Tags) != 3 || msg.Tags[1].Text != "正式服" || msg.Tags[2].Text != "2026-12-29" {
+		t.Fatalf("unexpected tags: %+v", msg.Tags)
+	}
+	if len(msg.Metrics) != 4 || msg.Metrics[0].Value != "¥4,257.00" || msg.Metrics[1].Value != "1,506" {
+		t.Fatalf("unexpected metrics: %+v", msg.Metrics)
+	}
+	if !strings.Contains(msg.Metrics[0].Subtext, "↑ +12.34%") || !strings.Contains(msg.Metrics[1].Subtext, "↓ -5.67%") || !strings.Contains(msg.Metrics[2].Subtext, "持平 0.00%") {
+		t.Fatalf("unexpected delta formatting: %+v", msg.Metrics)
+	}
+	if !strings.Contains(msg.SummaryMD, "无前日基期") || !strings.Contains(msg.SummaryMD, "↑ +1.50%") {
+		t.Fatalf("unexpected retention summary: %s", msg.SummaryMD)
+	}
+	if msg.Table == nil || len(msg.Table.Rows) != 1 || msg.Table.Columns[1].Symbol != "¥" {
+		t.Fatalf("unexpected digest table: %+v", msg.Table)
+	}
+	if len(msg.Actions) != 2 {
+		t.Fatalf("expected 2 actions, got %d", len(msg.Actions))
+	}
+	if !strings.Contains(msg.Actions[0].URL, "nav=reference") || !strings.Contains(msg.Actions[0].URL, "tab=overview") ||
+		!strings.Contains(msg.Actions[0].URL, "game_id=532") || !strings.Contains(msg.Actions[0].URL, "start=2026-12-29") ||
+		!strings.Contains(msg.Actions[0].URL, "region_id=10") {
+		t.Fatalf("unexpected overview deep link: %s", msg.Actions[0].URL)
+	}
+	if !strings.Contains(msg.Actions[1].URL, "nav=monitor") || !strings.Contains(msg.Actions[1].URL, "rule_id=7") {
+		t.Fatalf("unexpected monitor rule deep link: %s", msg.Actions[1].URL)
+	}
+	if strings.Contains(s, `"tag":"note"`) || strings.Contains(s, `"tag":"action"`) {
+		t.Fatalf("must not emit deprecated 1.0 tags: %s", s)
+	}
+}
+
+func TestBuildAlertCardsDeterministicTablesAndLinks(t *testing.T) {
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	e := &Engine{
+		cfg: EngineConfig{DashboardURL: "https://mp.skybluek.com/analytics/"},
+	}
+
+	cases := []struct {
+		name        string
+		rule        MonitorRule
+		out         EvalOutput
+		wantCols    []string
+		wantSecond  string
+		wantBlocked string
+	}{
+		{
+			name: "burst_registration",
+			rule: MonitorRule{ID: 1, Name: "创角突发", GameID: 532, Env: "prod", RuleType: RuleTypeTemplate, TemplateCode: TplBurstRegistration, Comparator: "gt", Threshold: 100, Severity: SeverityCritical, ConsecutiveHits: 2, CooldownMinutes: 30},
+			out: EvalOutput{
+				MetricValue: 150, Unit: "个", Summary: "最近 5 分钟创角次数为 150",
+				Details: []map[string]any{{"server_id": "101", "channel": "官方", "channel_app_id": 12, "ip": "1.2.3.4", "creates": 80, "open_ids": 20}},
+			},
+			wantCols:    []string{"区服", "渠道", "IP", "创角数", "账号数"},
+			wantSecond:  "tab=realtime",
+			wantBlocked: "channel_app_id=",
+		},
+		{
+			name: "online_zero_or_drop",
+			rule: MonitorRule{ID: 2, Name: "在线归零", GameID: 532, Env: "test", RuleType: RuleTypeTemplate, TemplateCode: TplOnlineZeroOrDrop, Comparator: "eq", Threshold: 0, Severity: SeverityWarning},
+			out: EvalOutput{
+				MetricValue: 0, Unit: "人", Summary: "在线为 0",
+				Details: []map[string]any{{"server_id": "201", "server_name": "", "online_count": 0}},
+			},
+			wantCols:   []string{"区服", "服ID", "在线人数"},
+			wantSecond: "env=all",
+		},
+		{
+			name: "big_order",
+			rule: MonitorRule{ID: 3, Name: "大额订单", GameID: 532, Env: "prod", RuleType: RuleTypeTemplate, TemplateCode: TplBigOrder, Comparator: "gte", Threshold: 648, Severity: SeverityWarning},
+			out: EvalOutput{
+				MetricValue: 1296, Unit: "元", Summary: "最大单笔 ¥1296.00",
+				Details: []map[string]any{{"product_name": "豪礼", "amount_yuan": 1296.0, "server_id": "101", "role_id": "r_1"}},
+			},
+			wantCols:   []string{"商品/礼包", "金额", "区服", "角色ID"},
+			wantSecond: "tab=realtime",
+		},
+		{
+			name: "semantic_sql_sorted",
+			rule: MonitorRule{ID: 4, Name: "自定义告警", GameID: 532, Env: "prod", RuleType: RuleTypeSemanticSQL, Comparator: "gt", Threshold: 10, Severity: SeverityWarning},
+			out: EvalOutput{
+				MetricValue: 25, Summary: "SQL 命中",
+				Details: []map[string]any{{"z_col": 1, "a_col": "x", "summary": "ignored", "m_col": 2}},
+			},
+			wantCols:   []string{"a_col", "m_col", "z_col"},
+			wantSecond: "tab=rules",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			msg := e.buildCard(tc.rule, MonitorEvent{EventType: EventFiring}, tc.out, now)
+			if msg.Table == nil {
+				t.Fatalf("expected table for %s", tc.name)
+			}
+			gotCols := make([]string, 0, len(msg.Table.Columns))
+			for _, c := range msg.Table.Columns {
+				gotCols = append(gotCols, c.DisplayName)
+			}
+			if strings.Join(gotCols, ",") != strings.Join(tc.wantCols, ",") {
+				t.Fatalf("cols = %v, want %v", gotCols, tc.wantCols)
+			}
+			if tc.wantBlocked != "" && strings.Contains(msg.SummaryMD, tc.wantBlocked) {
+				t.Fatalf("summary leaked raw key %q: %s", tc.wantBlocked, msg.SummaryMD)
+			}
+			if len(msg.Actions) != 2 || !strings.Contains(msg.Actions[0].URL, "nav=monitor") || !strings.Contains(msg.Actions[0].URL, "tab=events") {
+				t.Fatalf("unexpected primary action: %+v", msg.Actions)
+			}
+			if !strings.Contains(msg.Actions[1].URL, tc.wantSecond) {
+				t.Fatalf("secondary action %q missing %q", msg.Actions[1].URL, tc.wantSecond)
+			}
+		})
 	}
 }

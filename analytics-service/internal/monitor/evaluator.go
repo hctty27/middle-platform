@@ -497,15 +497,24 @@ func (e *Evaluator) evalDailyDigest(ctx context.Context, r MonitorRule, nowSH ti
 		c.NewRegPayRate, c.Ret10mRate, c.Ret30mRate,
 	)
 	details := make([]map[string]any, 0, 5)
+	topProducts := make([]DailyDigestProduct, 0, 5)
 	if prod, pErr := e.query.GetProductRevenue(ctx, f, yDate, yDate, query.ProductGranularitySummary, "", query.ProductSortRevenue, query.ProductOrderDesc, 1, 5); pErr == nil && len(prod.Rows) > 0 {
 		summary += "\n\n**Top 商品/礼包**"
 		for i, row := range prod.Rows {
-			summary += fmt.Sprintf("\n%d. %s：¥%.2f（%d 单 / %.1f%%）", i+1, row.ProductName, float64(row.RevenueCent)/100.0, row.PaidOrders, row.RevenueSharePct)
+			yuan := float64(row.RevenueCent) / 100.0
+			summary += fmt.Sprintf("\n%d. %s：¥%.2f（%d 单 / %.1f%%）", i+1, row.ProductName, yuan, row.PaidOrders, row.RevenueSharePct)
 			details = append(details, map[string]any{
 				"rank":         i + 1,
 				"product":      row.ProductName,
-				"revenue_yuan": float64(row.RevenueCent) / 100.0,
+				"revenue_yuan": yuan,
 				"orders":       row.PaidOrders,
+			})
+			topProducts = append(topProducts, DailyDigestProduct{
+				Rank:            i + 1,
+				ProductName:     row.ProductName,
+				RevenueYuan:     yuan,
+				PaidOrders:      row.PaidOrders,
+				RevenueSharePct: row.RevenueSharePct,
 			})
 		}
 	}
@@ -514,6 +523,14 @@ func (e *Evaluator) evalDailyDigest(ctx context.Context, r MonitorRule, nowSH ti
 		Unit:        "元",
 		Summary:     summary,
 		Details:     details,
+		Digest: &DailyDigestSnapshot{
+			StatDate:    yDate,
+			PrevDate:    ov.PrevStartDate,
+			Current:     ov.Current,
+			Previous:    ov.Previous,
+			Deltas:      ov.Deltas,
+			TopProducts: topProducts,
+		},
 	}, nil
 }
 

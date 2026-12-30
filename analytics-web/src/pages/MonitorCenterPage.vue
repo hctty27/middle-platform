@@ -21,12 +21,25 @@ import MonitorEventsTab from '../components/monitor/MonitorEventsTab.vue'
 const props = defineProps<ScopeOptions & {
   ctx: GlobalContextState
   authenticated: boolean
+  initialTab?: 'rules' | 'events'
+  focusRuleId?: number | null
+}>()
+
+const emit = defineEmits<{
+  (e: 'clear-focus'): void
 }>()
 
 const manageRules = computed(() => can('monitor.manage'))
 const isSSO = computed(() => authMode() === 'sso')
 const isSuperAdmin = computed(() => can('users.manage'))
-const activeTab = ref<'rules' | 'events'>('rules')
+const activeTab = ref<'rules' | 'events'>(props.initialTab ?? 'rules')
+watch(() => props.initialTab, tab => {
+  if (tab) activeTab.value = tab
+})
+
+function ruleRowClass({ row }: { row: MonitorRule }): string {
+  return props.focusRuleId && row.id === props.focusRuleId ? 'aw-row-focus' : ''
+}
 const onlyCurrentGame = ref(true)
 const loading = ref(false)
 const testingSelf = ref(false)
@@ -301,6 +314,7 @@ defineExpose({ reload: loadAll })
         </button>
       </div>
       <div class="aw-toolbar">
+        <el-tag v-if="focusRuleId" size="small" type="primary" closable @close="emit('clear-focus')">已定位规则 #{{ focusRuleId }}</el-tag>
         <el-checkbox v-model="onlyCurrentGame" size="small">仅当前游戏</el-checkbox>
         <el-button
           v-if="manageRules && isSSO && activeTab === 'rules'"
@@ -320,7 +334,7 @@ defineExpose({ reload: loadAll })
         </div>
       </div>
       <div class="aw-panel-body aw-table-fill">
-        <el-table :data="rules" v-loading="loading" size="small" stripe height="100%" style="width: 100%;">
+        <el-table :data="rules" v-loading="loading" :row-class-name="ruleRowClass" size="small" stripe height="100%" style="width: 100%;">
           <el-table-column prop="id" label="ID" width="60" />
           <el-table-column label="规则名称" min-width="200">
             <template #default="{ row }">
@@ -460,6 +474,7 @@ defineExpose({ reload: loadAll })
       v-else
       :events="events"
       :loading="loading"
+      :focus-rule-id="focusRuleId"
       :target-label="targetLabel"
       :fmt-time="fmtTime"
       :plain-summary="plainSummary"

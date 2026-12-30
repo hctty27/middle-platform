@@ -179,14 +179,32 @@ type MonitorEvent struct {
 	CreatedAt     time.Time        `json:"created_at"`
 }
 
+type DailyDigestProduct struct {
+	Rank            int
+	ProductName     string
+	RevenueYuan     float64
+	PaidOrders      uint64
+	RevenueSharePct float64
+}
+
+type DailyDigestSnapshot struct {
+	StatDate    string
+	PrevDate    string
+	Current     query.OverviewRow
+	Previous    query.OverviewRow
+	Deltas      query.OverviewDeltas
+	TopProducts []DailyDigestProduct
+}
+
 type EvalOutput struct {
-	MetricValue float64          `json:"metric_value"`
-	Unit        string           `json:"unit"`
-	Triggered   bool             `json:"triggered"`
-	Summary     string           `json:"summary"`
-	Details     []map[string]any `json:"details"`
-	SQL         string           `json:"sql,omitempty"`
-	DurationMs  int64            `json:"duration_ms"`
+	MetricValue float64              `json:"metric_value"`
+	Unit        string               `json:"unit"`
+	Triggered   bool                 `json:"triggered"`
+	Summary     string               `json:"summary"`
+	Details     []map[string]any     `json:"details"`
+	SQL         string               `json:"sql,omitempty"`
+	DurationMs  int64                `json:"duration_ms"`
+	Digest      *DailyDigestSnapshot `json:"-"`
 }
 
 type PreviewResult struct {

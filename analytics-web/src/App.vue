@@ -20,6 +20,7 @@ import MoreFilterPopover from './components/topbar/MoreFilterPopover.vue'
 import { describeGrant } from './auth/dataScopes'
 import { shanghaiDateString } from './utils/format'
 import { copyToClipboard } from './utils/clipboard'
+import { consumePendingDeepLink, parseDeepLink, savePendingDeepLink, type DeepLinkTarget } from './utils/deeplink'
 import AuthGateDialog from './components/AuthGateDialog.vue'
 import ReferenceDashboardPage, { type ReferenceTabKey } from './pages/ReferenceDashboardPage.vue'
 import DataCenterPage, { type DataCenterTabKey } from './pages/DataCenterPage.vue'
@@ -42,7 +43,13 @@ const gateText = computed(() => ({
   failed: ['SSO 登录失败', '未能确认登录状态，请检查网络或重新登录。'],
   active: ['', '']
 })[ssoState.value])
+const initialDeepLinkSearch = parseDeepLink(window.location.search)
+  ? window.location.search
+  : consumePendingDeepLink()
+const pendingDeepLink = ref<DeepLinkTarget | null>(parseDeepLink(initialDeepLinkSearch))
 const refInitialTab = ref<ReferenceTabKey>('overview')
+const monitorInitialTab = ref<'rules' | 'events'>('rules')
+const monitorFocusRuleId = ref<number | null>(null)
 const dataSubTab = ref<DataCenterTabKey>(isSso ? 'mine' : 'mcp')
 const authDialogVisible = ref(false)
 
@@ -173,6 +180,30 @@ const navItems = computed(() => {
   return base
 })
 
+function canAccessNav(nav: WorkspaceKey): boolean {
+  if (nav === 'reference' || nav === 'data') return can('dashboard.read')
+  if (nav === 'monitor') return can('monitor.read')
+  if (nav === 'system') return can('users.manage')
+  return false
+}
+
+function applyPreFilterDeepLink(target: DeepLinkTarget) {
+  if (target.nav && canAccessNav(target.nav)) {
+    activeNav.value = target.nav
+  } else if (canAccessNav('reference')) {
+    activeNav.value = 'reference'
+  } else if (navItems.value.length > 0) {
+    activeNav.value = navItems.value[0].key
+  }
+  if (target.refTab) refInitialTab.value = target.refTab
+  if (target.monitorTab) monitorInitialTab.value = target.monitorTab
+  if (target.ruleId) monitorFocusRuleId.value = target.ruleId
+  if (target.env) ctx.env = target.env
+  if (target.dateRange) {
+    ctx.dateRange = clampDateRange(target.dateRange, minQueryDate.value, shanghaiDateString(0))
+  }
+}
+
 let filterSeq = 0
 async function loadFilters(keepGame = true) {
   if (!isAuthenticated.value) return
@@ -196,7 +227,47 @@ async function loadFilters(keepGame = true) {
     servers.value = serverOptions(res.servers ?? [], visibleApps.value, filter)
     serversTruncated.value = Boolean(res.servers_truncated)
     filterError.value = false
-    if (!games.value.some(g => g.id === ctx.gameId)) {
+    const dl = pendingDeepLink.value
+    if (dl) {
+      if (dl.dateRange) {
+        const clamped = clampDateRange(dl.dateRange, minQueryDate.value, shanghaiDateString(0))
+        if (clamped[0] !== ctx.dateRange[0] || clamped[1] !== ctx.dateRange[1]) {
+          ctx.dateRange = clamped
+        }
+      }
+      if (dl.gameId !== undefined) {
+        if (games.value.some(g => g.id === dl.gameId)) {
+          if (ctx.gameId !== dl.gameId) {
+            ctx.gameId = dl.gameId
+            return
+          }
+        } else {
+          pendingDeepLink.value = null
+          if (!games.value.some(g => g.id === ctx.gameId)) {
+            const last = rememberedGame()
+            ctx.gameId = games.value.find(g => g.id === last)?.id ?? games.value[0]?.id ?? null
+          }
+          return
+        }
+      } else if (!games.value.some(g => g.id === ctx.gameId)) {
+        const last = rememberedGame()
+        ctx.gameId = games.value.find(g => g.id === last)?.id ?? games.value[0]?.id ?? null
+        if (dl.regionId || dl.serverGroupId) return
+      }
+      if (ctx.gameId && (!keepGame || filter.game_id !== ctx.gameId) && (dl.regionId || dl.serverGroupId)) {
+        return
+      }
+      const nextRegionIds = dl.regionId && visibleRegions.value.some(r => r.id === dl.regionId)
+        ? [dl.regionId]
+        : []
+      const candidateGroups = groupOptions(serverGroups.value, visibleRegions.value, nextRegionIds)
+      const nextGroupIds = dl.serverGroupId && candidateGroups.some(g => g.id === dl.serverGroupId)
+        ? [dl.serverGroupId]
+        : []
+      pendingDeepLink.value = null
+      if (nextRegionIds.length) ctx.regionIds = nextRegionIds
+      if (nextGroupIds.length) ctx.serverGroupIds = nextGroupIds
+    } else if (!games.value.some(g => g.id === ctx.gameId)) {
       const last = rememberedGame()
       ctx.gameId = games.value.find(g => g.id === last)?.id ?? games.value[0]?.id ?? null
     }
@@ -272,11 +343,16 @@ watch(() => [ctx.gameId, ctx.env, ctx.regionIds, ctx.serverGroupIds, ctx.channel
 async function refreshSession(callback?: string | null) {
   await checkSession(callback)
   if (!isAuthenticated.value) return
-  activeNav.value = 'reference'
+  if (pendingDeepLink.value) {
+    applyPreFilterDeepLink(pendingDeepLink.value)
+  } else {
+    activeNav.value = 'reference'
+  }
   void loadFilters(false)
 }
 
 function goToLogin() {
+  savePendingDeepLink(window.location.search)
   window.location.replace('/api/analytics/auth/sso/login')
 }
 
@@ -305,6 +381,7 @@ onMounted(() => {
     }
     void refreshSession(callback)
   } else if (isAuthenticated.value) {
+    if (pendingDeepLink.value) applyPreFilterDeepLink(pendingDeepLink.value)
     void loadFilters(false)
   } else {
     authDialogVisible.value = true
@@ -498,6 +575,9 @@ onMounted(() => {
             :ctx="ctx"
             v-bind="scopeOptions"
             :authenticated="isAuthenticated"
+            :initial-tab="monitorInitialTab"
+            :focus-rule-id="monitorFocusRuleId"
+            @clear-focus="monitorFocusRuleId = null"
           />
           <DataCenterPage
             v-else-if="activeNav === 'data' && can('dashboard.read')"

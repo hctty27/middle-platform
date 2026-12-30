@@ -503,16 +503,28 @@ func (e *Engine) TestNotifyUser(ctx context.Context, ssoUserID int64) error {
 	if !e.FeishuAppConfigured() {
 		return fmt.Errorf("%s", msgUnconfigured)
 	}
+	var actions []notify.CardAction
+	if strings.TrimSpace(e.cfg.DashboardURL) != "" {
+		actions = []notify.CardAction{{
+			Text: "打开监控中心",
+			URL:  buildDashboardURL(e.cfg.DashboardURL, map[string]string{"nav": "monitor", "tab": "rules"}),
+			Type: "primary_filled",
+		}}
+	}
 	card := notify.CardMessage{
 		Title:    "✅ 运营分析监控通知连通性测试",
+		Subtitle: "BI 数据后台 · 飞书应用私聊",
 		Template: notify.TemplateForSeverity(EventTest, SeverityInfo),
+		Tags: []notify.CardTag{
+			{Text: "连通性测试", Color: "wathet"},
+		},
 		Fields: []notify.CardField{
 			{Label: "通知方式", Value: "飞书应用私聊（BI 数据后台）"},
 			{Label: "测试时间", Value: e.nowFunc().In(ch.ShanghaiLoc).Format("2006-01-02 15:04:05")},
 		},
-		SummaryMD:    "BI 数据后台飞书应用私聊通道测试通过，后续监控告警与运营简报将直接私聊推送给您。",
-		FooterNote:   "研发中台 · 运营分析监控中心",
-		DashboardURL: e.cfg.DashboardURL,
+		SummaryMD:  "BI 数据后台飞书应用私聊通道测试通过，后续监控告警与运营简报将直接私聊推送给您。",
+		Actions:    actions,
+		FooterNote: "研发中台 · 运营分析监控中心",
 	}
 	dedup := fmt.Sprintf("test-self-%d-%d", ssoUserID, e.nowFunc().Unix())
 	targets, errs := e.resolveRuleTargets(ctx, []int64{ssoUserID}, nil, nil, dedup)
@@ -695,80 +707,3 @@ func (e *Engine) dispatch(ctx context.Context, r MonitorRule, ev MonitorEvent, o
 	return NotifySent, ""
 }
 
-func (e *Engine) buildCard(r MonitorRule, ev MonitorEvent, out EvalOutput, now time.Time) notify.CardMessage {
-	gameName := fmt.Sprintf("游戏#%d", r.GameID)
-	if e.meta != nil {
-		if g, ok := e.meta.Game(r.GameID); ok && g.Name != "" {
-			gameName = g.Name
-		}
-	}
-	envLabel := r.Env
-	if envLabel == "" {
-		envLabel = "全部环境"
-	} else if envLabel == "all" {
-		envLabel = "prod + test"
-	}
-	scopeParts := []string{envLabel}
-	if r.RegionID > 0 {
-		scopeParts = append(scopeParts, fmt.Sprintf("大区#%d", r.RegionID))
-	}
-	if r.ServerGroupID > 0 {
-		scopeParts = append(scopeParts, fmt.Sprintf("服组#%d", r.ServerGroupID))
-	}
-	if len(r.ServerIDs) > 0 {
-		scopeParts = append(scopeParts, fmt.Sprintf("%d个区服", len(r.ServerIDs)))
-	}
-	if len(r.ChannelAppIDs) > 0 {
-		scopeParts = append(scopeParts, fmt.Sprintf("%d个渠道", len(r.ChannelAppIDs)))
-	}
-
-	prefix := "🔔 监控告警"
-	switch ev.EventType {
-	case EventRecovered:
-		prefix = "✅ 告警已恢复"
-	case EventDigest:
-		prefix = "📊 运营日报"
-	case EventTest:
-		prefix = "🧪 规则手动试跑"
-	default:
-		if r.Severity == SeverityCritical {
-			prefix = "🚨 严重告警"
-		}
-	}
-
-	summary := out.Summary
-	if len(out.Details) > 0 && r.TemplateCode != TplDailyDigest {
-		var sb strings.Builder
-		sb.WriteString(summary)
-		sb.WriteString("\n\n**样本明细（Top ")
-		sb.WriteString(fmt.Sprintf("%d", len(out.Details)))
-		sb.WriteString("）**")
-		for i, row := range out.Details {
-			parts := make([]string, 0, len(row))
-			for k, v := range row {
-				parts = append(parts, fmt.Sprintf("%s=%v", k, v))
-			}
-			sb.WriteString(fmt.Sprintf("\n%d. %s", i+1, strings.Join(parts, " · ")))
-		}
-		summary = sb.String()
-	}
-
-	fields := []notify.CardField{
-		{Label: "游戏", Value: gameName},
-		{Label: "范围", Value: strings.Join(scopeParts, " / ")},
-	}
-	if r.TemplateCode != TplDailyDigest {
-		fields = append(fields,
-			notify.CardField{Label: "当前值", Value: fmt.Sprintf("%.4g %s", out.MetricValue, out.Unit)},
-			notify.CardField{Label: "阈值条件", Value: fmt.Sprintf("%s %.4g", ComparatorLabel(r.Comparator), r.Threshold)},
-		)
-	}
-	return notify.CardMessage{
-		Title:        fmt.Sprintf("%s：%s", prefix, r.Name),
-		Template:     notify.TemplateForSeverity(ev.EventType, r.Severity),
-		Fields:       fields,
-		SummaryMD:    summary,
-		FooterNote:   fmt.Sprintf("规则 #%d · %s · Asia/Shanghai", r.ID, now.In(ch.ShanghaiLoc).Format("2006-01-02 15:04:05")),
-		DashboardURL: e.cfg.DashboardURL,
-	}
-}

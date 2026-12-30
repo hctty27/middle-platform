@@ -1,14 +1,19 @@
 <script setup lang="ts">
 import type { MonitorEvent } from '../../types/mcpMonitor'
 
-defineProps<{
+const props = defineProps<{
   events: MonitorEvent[]
   loading: boolean
+  focusRuleId?: number | null
   targetLabel: (row: MonitorEvent) => string
   fmtTime: (raw: string | null | undefined) => string
   plainSummary: (raw: string | null | undefined) => string
   readableSummary: (raw: string | null | undefined) => string
 }>()
+
+function eventRowClass({ row }: { row: MonitorEvent }): string {
+  return props.focusRuleId && row.rule_id === props.focusRuleId ? 'aw-row-focus' : ''
+}
 
 function eventTagType(t: string): 'danger' | 'success' | 'info' | 'warning' | 'primary' {
   if (t === 'firing') return 'danger'
@@ -25,7 +30,7 @@ function eventTagType(t: string): 'danger' | 'success' | 'info' | 'warning' | 'p
       <div class="aw-panel-title">告警与推送历史</div>
     </div>
     <div class="aw-panel-body aw-table-fill">
-      <el-table :data="events" v-loading="loading" size="small" stripe height="100%" style="width: 100%;">
+      <el-table :data="events" v-loading="loading" :row-class-name="eventRowClass" size="small" stripe height="100%" style="width: 100%;">
         <el-table-column label="时间" width="160"><template #default="{ row }">{{ fmtTime(row.created_at) }}</template></el-table-column>
         <el-table-column label="类型" width="95">
           <template #default="{ row }"><el-tag size="small" :type="eventTagType(row.event_type)">{{ row.event_type }}</el-tag></template>
