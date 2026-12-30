@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"hitall.com/middle-platform/analytics-service/internal/auth"
+	"hitall.com/middle-platform/analytics-service/internal/notify"
 	"hitall.com/middle-platform/shared/bootstrap"
 )
 
@@ -254,5 +255,119 @@ func TestMonitorScopeIntegration(t *testing.T) {
 	check(err)
 	if len(events) != 1 || events[0].RuleID != allowed.ID || events[0].RegionID != 10 || events[0].ServerGroupID != 101 {
 		t.Fatalf("event scope must precede limit and survive deletion: %+v", events)
+	}
+}
+
+type fakeUserLookup struct {
+	users []auth.User
+}
+
+func (f fakeUserLookup) UsersBySSOIDs(_ context.Context, ids []int64) ([]auth.User, error) {
+	want := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		want[id] = true
+	}
+	var out []auth.User
+	for _, u := range f.users {
+		if want[u.SSOUserID] {
+			out = append(out, u)
+		}
+	}
+	return out, nil
+}
+
+type fakeAppNotifier struct {
+	configured bool
+	openIDs    map[string]string
+	sentTo     []string
+	failOpenID string
+}
+
+func (f *fakeAppNotifier) Configured() bool { return f.configured }
+func (f *fakeAppNotifier) ResolveOpenIDsByMobile(_ context.Context, _ []string) (map[string]string, error) {
+	return f.openIDs, nil
+}
+func (f *fakeAppNotifier) SendCardToOpenID(_ context.Context, openID string, _ notify.CardMessage, _ string) error {
+	if openID == f.failOpenID {
+		return errors.New("mock send failed")
+	}
+	f.sentTo = append(f.sentTo, openID)
+	return nil
+}
+
+func TestCanReceiveRule(t *testing.T) {
+	rule := MonitorRule{GameID: 1, RegionID: 10, ServerGroupID: 101}
+	activeUser := auth.User{
+		SSOUserID: 42, Status: "active", SSOStatus: "normal",
+		Permissions: []string{"monitor.read"}, AllowedGameIDs: []int64{1},
+		DataScopes: []auth.DataScope{{GameID: 1, RegionIDs: []int64{10}}},
+	}
+	if ok, reason := CanReceiveRule(activeUser, rule); !ok {
+		t.Fatalf("expected active scoped user allowed, got reason=%q", reason)
+	}
+	resigned := activeUser
+	resigned.SSOStatus = "resigned"
+	if ok, _ := CanReceiveRule(resigned, rule); ok {
+		t.Fatal("resigned user must be blocked")
+	}
+	disabled := activeUser
+	disabled.Status = "disabled"
+	if ok, _ := CanReceiveRule(disabled, rule); ok {
+		t.Fatal("disabled user must be blocked")
+	}
+	pending := activeUser
+	pending.Status = "pending"
+	if ok, _ := CanReceiveRule(pending, rule); ok {
+		t.Fatal("pending user must be blocked")
+	}
+	wrongRegion := activeUser
+	wrongRegion.DataScopes = []auth.DataScope{{GameID: 1, RegionIDs: []int64{20}}}
+	if ok, _ := CanReceiveRule(wrongRegion, rule); ok {
+		t.Fatal("wrong region user must be blocked")
+	}
+	superAdmin := auth.User{
+		SSOUserID: 1, Status: "active", SSOStatus: "normal",
+		Permissions: []string{"monitor.read"}, AllGames: true,
+	}
+	if ok, _ := CanReceiveRule(superAdmin, rule); !ok {
+		t.Fatal("super admin with AllGames must be allowed")
+	}
+}
+
+func TestEngineDispatchFeishuAppDedupAndScope(t *testing.T) {
+	app := &fakeAppNotifier{
+		configured: true,
+		openIDs: map[string]string{
+			"13800000001": "ou_1",
+			"13800000002": "ou_2",
+			"13800000003": "ou_3",
+			"13800000004": "ou_4",
+		},
+		failOpenID: "ou_4",
+	}
+	lookup := fakeUserLookup{users: []auth.User{
+		{SSOUserID: 1, Username: "13800000001", Name: "张三", Status: "active", SSOStatus: "normal", AllGames: true, Permissions: []string{"monitor.read"}},
+		{SSOUserID: 2, Username: "13800000002", Name: "李四", Status: "active", SSOStatus: "resigned", AllGames: true, Permissions: []string{"monitor.read"}},
+		{SSOUserID: 3, Username: "13800000003", Name: "王五", Status: "active", SSOStatus: "normal", AllowedGameIDs: []int64{2}, Permissions: []string{"monitor.read"}},
+		{SSOUserID: 4, Username: "13800000004", Name: "赵六", Status: "active", SSOStatus: "normal", AllowedGameIDs: []int64{1}, Permissions: []string{"monitor.read"}},
+	}}
+	e := NewEngine(nil, nil, nil, nil, EngineConfig{})
+	e.SetFeishuApp(app)
+	e.SetUserLookup(lookup)
+
+	rule := MonitorRule{ID: 7, GameID: 1, Name: "test", NotifySSOUserID: 1}
+	sent, errs := e.sendToSSOUsers(context.Background(), []int64{1, 1, 2, 3, 4}, &rule, notify.CardMessage{Title: "t"}, "m-7-firing-1")
+	if sent != 1 {
+		t.Fatalf("expected 1 sent (user 1 deduped), got %d errs=%v", sent, errs)
+	}
+	if len(app.sentTo) != 1 || app.sentTo[0] != "ou_1" {
+		t.Fatalf("unexpected sentTo: %v", app.sentTo)
+	}
+	joined := strings.Join(errs, "; ")
+	if !strings.Contains(joined, "李四") || !strings.Contains(joined, "王五") || !strings.Contains(joined, "赵六") {
+		t.Fatalf("expected partial skip/fail summary without leaking phones: %s", joined)
+	}
+	if strings.Contains(joined, "13800000") {
+		t.Fatalf("must not leak mobile numbers in notify error: %s", joined)
 	}
 }

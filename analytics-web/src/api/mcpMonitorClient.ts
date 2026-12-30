@@ -56,12 +56,14 @@ export const mcpMonitorApi = {
     unwrap<{ logs: McpAuditLog[] }>(apiClient.get('/v1/mcp/audit', { params })),
 
   listTemplates: () => unwrap<{ templates: MonitorTemplateInfo[] }>(apiClient.get('/v1/monitor/templates')),
-  listChannels: () => unwrap<{ channels: NotifyChannel[] }>(apiClient.get('/v1/monitor/channels')),
+  listChannels: () => unwrap<{ channels: NotifyChannel[]; feishu_app_configured?: boolean }>(apiClient.get('/v1/monitor/channels')),
   createChannel: (payload: {
     code: string
     name: string
-    webhook_url: string
-    signing_secret: string
+    channel_type?: string
+    webhook_url?: string
+    signing_secret?: string
+    sso_user_ids?: number[]
     enabled: boolean
     description: string
   }) => unwrap<{ channel: NotifyChannel }>(apiClient.post('/v1/monitor/channels', payload)),
@@ -70,6 +72,7 @@ export const mcpMonitorApi = {
     name: string
     webhook_url?: string
     signing_secret?: string
+    sso_user_ids?: number[]
     enabled: boolean
     description: string
   }) => unwrap<{ channel: NotifyChannel }>(apiClient.put(`/v1/monitor/channels/${id}`, payload)),

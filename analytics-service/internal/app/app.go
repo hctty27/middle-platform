@@ -142,6 +142,11 @@ func Run(configPath string) error {
 			return fmt.Errorf("请在运营分析库执行 db/ops_analytics/migrations/V0004__query_window.sql: %w", err)
 		}
 		rows.Close()
+		rows, err = analyticsDB.QueryContext(initCtx, `SELECT c.target_config_json, r.notify_sso_user_id FROM analytics_notify_channel c LEFT JOIN analytics_monitor_rule r ON 1=0 LIMIT 0`)
+		if err != nil {
+			return fmt.Errorf("请在运营分析库执行 db/ops_analytics/migrations/V0006__feishu_app_notify.sql: %w", err)
+		}
+		rows.Close()
 	}
 	monStore := monitor.NewStore(analyticsDB)
 	monEval := monitor.NewEvaluator(chClient, querySvc, metaCache, sqlExec)
@@ -155,6 +160,15 @@ func Run(configPath string) error {
 		MinIntervalSeconds: cfg.Monitor.MinIntervalSeconds,
 		DashboardURL:       cfg.Monitor.DashboardURL,
 	})
+	feishuApp := notify.NewFeishuAppClient(notify.FeishuAppConfig{
+		AppID:     cfg.Monitor.FeishuApp.AppID,
+		AppSecret: cfg.Monitor.FeishuApp.AppSecret,
+		BaseURL:   cfg.Monitor.FeishuApp.BaseURL,
+	})
+	monEngine.SetFeishuApp(feishuApp)
+	if users != nil {
+		monEngine.SetUserLookup(users)
+	}
 	mcpSvc := mcpserver.NewService(
 		mcpserver.Config{Enabled: cfg.MCP.Enabled},
 		mcpStore,

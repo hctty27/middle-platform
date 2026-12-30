@@ -4,6 +4,7 @@ package settings
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -71,13 +72,20 @@ type MCP struct {
 	Enabled bool `yaml:"enabled"`
 }
 
+type FeishuApp struct {
+	AppID     string `yaml:"appId"`
+	AppSecret string `yaml:"appSecret"`
+	BaseURL   string `yaml:"baseUrl"`
+}
+
 type Monitor struct {
-	Enabled            bool   `yaml:"enabled"`
-	TickInterval       string `yaml:"tickInterval"`
-	EvalTimeout        string `yaml:"evalTimeout"`
-	MaxRulesPerGame    int    `yaml:"maxRulesPerGame"`
-	MinIntervalSeconds int    `yaml:"minIntervalSeconds"`
-	DashboardURL       string `yaml:"dashboardUrl"`
+	Enabled            bool      `yaml:"enabled"`
+	TickInterval       string    `yaml:"tickInterval"`
+	EvalTimeout        string    `yaml:"evalTimeout"`
+	MaxRulesPerGame    int       `yaml:"maxRulesPerGame"`
+	MinIntervalSeconds int       `yaml:"minIntervalSeconds"`
+	DashboardURL       string    `yaml:"dashboardUrl"`
+	FeishuApp          FeishuApp `yaml:"feishuApp"`
 }
 
 type Config struct {
@@ -218,6 +226,9 @@ func Load(path string) (Config, error) {
 		cfg.Monitor.Enabled = parsed
 	}
 	bootstrap.OverrideString("ANALYTICS_MONITOR_DASHBOARD_URL", &cfg.Monitor.DashboardURL)
+	bootstrap.OverrideString("ANALYTICS_FEISHU_APP_ID", &cfg.Monitor.FeishuApp.AppID)
+	bootstrap.OverrideString("ANALYTICS_FEISHU_APP_SECRET", &cfg.Monitor.FeishuApp.AppSecret)
+	bootstrap.OverrideString("ANALYTICS_FEISHU_APP_BASE_URL", &cfg.Monitor.FeishuApp.BaseURL)
 	if err := cfg.Log.ApplyEnv(); err != nil {
 		return Config{}, err
 	}
@@ -321,6 +332,21 @@ func validateOrderSync(o OrderSync) error {
 }
 
 func validateMonitor(m Monitor) error {
+	appID := strings.TrimSpace(m.FeishuApp.AppID)
+	appSecret := strings.TrimSpace(m.FeishuApp.AppSecret)
+	if (appID == "") != (appSecret == "") {
+		return errors.New("monitor.feishuApp.appId 与 appSecret 必须同时配置")
+	}
+	if base := strings.TrimSpace(m.FeishuApp.BaseURL); base != "" {
+		u, err := url.Parse(base)
+		if err != nil || u.Scheme != "https" || u.User != nil {
+			return errors.New("monitor.feishuApp.baseUrl 必须为无认证信息的 https URL")
+		}
+		host := strings.ToLower(u.Hostname())
+		if host != "open.feishu.cn" && host != "open.larksuite.com" {
+			return errors.New("monitor.feishuApp.baseUrl 仅允许 open.feishu.cn 或 open.larksuite.com")
+		}
+	}
 	if !m.Enabled && m.TickInterval == "" && m.EvalTimeout == "" && m.MaxRulesPerGame == 0 && m.MinIntervalSeconds == 0 {
 		return nil
 	}

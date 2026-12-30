@@ -56,6 +56,7 @@ const ruleForm = reactive<MonitorRuleDraft>({
   cooldown_minutes: 30,
   notify_on_recover: true,
   notify_channel_ids: [],
+  notify_sso_user_id: 0,
   enabled: true
 })
 
@@ -177,6 +178,7 @@ function openCreate(ctx: GlobalContextState) {
   ruleForm.cooldown_minutes = 30
   ruleForm.notify_on_recover = true
   ruleForm.notify_channel_ids = props.channels.filter(c => c.enabled).slice(0, 1).map(c => c.id)
+  ruleForm.notify_sso_user_id = 0
   ruleForm.enabled = true
   applyTemplateDefaults('burst_registration')
   visible.value = true
@@ -206,6 +208,7 @@ function openEdit(r: MonitorRule) {
   ruleForm.cooldown_minutes = r.cooldown_minutes
   ruleForm.notify_on_recover = r.notify_on_recover
   ruleForm.notify_channel_ids = [...(r.notify_channel_ids || [])]
+  ruleForm.notify_sso_user_id = r.notify_sso_user_id || 0
   ruleForm.enabled = r.enabled
   ruleForm.muted_until = r.muted_until
   visible.value = true
@@ -365,13 +368,31 @@ defineExpose({ openCreate, openEdit })
           <span>冷却</span><el-input-number v-model="ruleForm.cooldown_minutes" :min="1" :max="1440" style="width: 90px;" /><span>分</span>
         </div>
       </el-form-item>
-      <el-form-item label="推送飞书群">
-        <el-select v-model="ruleForm.notify_channel_ids" multiple placeholder="选择已配置的飞书群" style="width: 100%;">
-          <el-option v-for="c in channels" :key="c.id" :value="c.id" :label="c.code ? `${c.name} (${c.code})` : c.name" :disabled="!c.enabled && !ruleForm.notify_channel_ids.includes(c.id)" />
+      <el-form-item label="通知渠道">
+        <el-select v-model="ruleForm.notify_channel_ids" multiple placeholder="选择已配置的通知渠道（应用私聊 / 飞书群）" style="width: 100%;">
+          <el-option
+            v-for="c in channels"
+            :key="c.id"
+            :value="c.id"
+            :label="c.channel_type ? `${c.name} [${c.channel_type === 'feishu_app' ? '应用私聊' : '飞书群'}]` : c.name"
+            :disabled="!c.enabled && !ruleForm.notify_channel_ids.includes(c.id)"
+          />
         </el-select>
       </el-form-item>
+      <el-form-item v-if="currentUser?.sso_user_id" label="本人私聊">
+        <el-checkbox
+          :model-value="ruleForm.notify_sso_user_id === currentUser.sso_user_id"
+          @change="(v: any) => ruleForm.notify_sso_user_id = v ? currentUser!.sso_user_id : (ruleForm.notify_sso_user_id === currentUser!.sso_user_id ? 0 : ruleForm.notify_sso_user_id)"
+        >
+          同时通过飞书应用私聊通知我本人
+        </el-checkbox>
+        <div v-if="(ruleForm.notify_sso_user_id || 0) > 0 && ruleForm.notify_sso_user_id !== currentUser.sso_user_id" class="aw-panel-sub">
+          当前规则还设置了私聊通知 SSO #{{ ruleForm.notify_sso_user_id }}
+          <el-button link type="danger" size="small" style="margin-left: 6px;" @click="ruleForm.notify_sso_user_id = 0">清除</el-button>
+        </div>
+      </el-form-item>
       <el-form-item label="其他选项">
-        <el-checkbox v-model="ruleForm.notify_on_recover">恢复后自动发飞书绿卡</el-checkbox>
+        <el-checkbox v-model="ruleForm.notify_on_recover">恢复后自动发送恢复绿卡</el-checkbox>
         <el-checkbox v-model="ruleForm.enabled">保存后立即启用</el-checkbox>
       </el-form-item>
     </el-form>

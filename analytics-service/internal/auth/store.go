@@ -228,6 +228,26 @@ func (s *Store) Users(ctx context.Context, id int64) ([]User, error) {
 	return s.users(ctx, `WHERE u.id=?`, id)
 }
 
+func (s *Store) UsersBySSOIDs(ctx context.Context, ssoIDs []int64) ([]User, error) {
+	if s == nil || s.db == nil {
+		return []User{}, nil
+	}
+	seen := make(map[int64]bool, len(ssoIDs))
+	args := make([]any, 0, len(ssoIDs))
+	for _, id := range ssoIDs {
+		if id > 0 && !seen[id] {
+			seen[id] = true
+			args = append(args, id)
+		}
+	}
+	if len(args) == 0 {
+		return []User{}, nil
+	}
+	placeholders := strings.Repeat("?,", len(args))
+	placeholders = placeholders[:len(placeholders)-1]
+	return s.users(ctx, `WHERE u.sso_user_id IN (`+placeholders+`)`, args...)
+}
+
 func (s *Store) Session(ctx context.Context, hash []byte) (User, error) {
 	users, err := s.users(ctx, `JOIN analytics_auth_session a ON a.user_id=u.id WHERE a.session_hash=? AND a.revoked_at IS NULL AND a.expires_at>NOW() AND a.last_active_at>TIMESTAMPADD(SECOND,?,NOW())`, hash, -int(s.cfg.IdleTimeout.Seconds()))
 	if err != nil {

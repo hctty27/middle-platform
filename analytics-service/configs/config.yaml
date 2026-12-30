@@ -65,13 +65,16 @@ mcp:
   enabled: true
 
 monitor:
-  # 确定性运营监控巡检引擎与飞书自定义机器人卡片推送
+  # 确定性运营监控巡检引擎与飞书推送（群机器人 Webhook / 企业自建应用私聊）
   enabled: true
   tickInterval: "30s"
   evalTimeout: "15s"
   maxRulesPerGame: 50
   minIntervalSeconds: 60
   dashboardUrl: ""
+  feishuApp:
+    appId: ""      # ANALYTICS_FEISHU_APP_ID 可覆盖
+    appSecret: ""  # ANALYTICS_FEISHU_APP_SECRET 可覆盖，严禁提交真实密钥
 
 log:
   level: "info"

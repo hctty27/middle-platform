@@ -47,9 +47,10 @@ export interface NotifyChannel {
   id: number
   code?: string
   name: string
-  channel_type?: string
+  channel_type?: 'feishu_webhook' | 'feishu_app' | string
   webhook_url?: string
   has_secret?: boolean
+  sso_user_ids?: number[]
   enabled: boolean
   description?: string
   created_at?: string
@@ -98,6 +99,7 @@ export interface MonitorRule {
   cooldown_minutes: number
   notify_on_recover: boolean
   notify_channel_ids: number[]
+  notify_sso_user_id?: number
   enabled: boolean
   muted_until: string | null
   state: 'ok' | 'firing'
@@ -134,6 +136,7 @@ export interface MonitorRuleDraft {
   cooldown_minutes: number
   notify_on_recover: boolean
   notify_channel_ids: number[]
+  notify_sso_user_id?: number
   enabled: boolean
   muted_until?: string | null
 }

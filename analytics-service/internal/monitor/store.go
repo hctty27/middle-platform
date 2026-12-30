@@ -37,7 +37,62 @@ func mapDBError(err error) error {
 	return err
 }
 
+type channelTargetConfig struct {
+	SSOUserIDs []int64 `json:"sso_user_ids,omitempty"`
+}
+
+func normalizeSSOUserIDs(ids []int64) ([]int64, error) {
+	if len(ids) == 0 {
+		return nil, badReq("飞书应用私聊渠道至少需要选择 1 位接收人")
+	}
+	out := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if id <= 0 {
+			return nil, badReq("接收人 SSO ID 必须为正整数")
+		}
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	out = slices.Compact(out)
+	if len(out) > 100 {
+		return nil, badReq("单个通知渠道最多支持 100 位接收人")
+	}
+	return out, nil
+}
+
+func encodeTargetConfig(channelType string, ssoUserIDs []int64) (any, error) {
+	if channelType != ChannelTypeFeishuApp {
+		return nil, nil
+	}
+	ids, err := normalizeSSOUserIDs(ssoUserIDs)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(channelTargetConfig{SSOUserIDs: ids})
+	if err != nil {
+		return nil, err
+	}
+	return string(raw), nil
+}
+
+func decodeTargetConfig(channelType string, raw sql.NullString) []int64 {
+	if channelType != ChannelTypeFeishuApp || !raw.Valid || strings.TrimSpace(raw.String) == "" {
+		return nil
+	}
+	var cfg channelTargetConfig
+	if err := json.Unmarshal([]byte(raw.String), &cfg); err != nil {
+		return nil
+	}
+	return cfg.SSOUserIDs
+}
+
 func MaskChannel(c NotifyChannel) NotifyChannel {
+	if c.ChannelType == ChannelTypeFeishuApp {
+		c.HasSecret = false
+		c.SigningSecret = ""
+		c.WebhookURL = ""
+		return c
+	}
 	c.HasSecret = strings.TrimSpace(c.SigningSecret) != ""
 	c.SigningSecret = ""
 	c.WebhookURL = notify.MaskWebhookURL(c.WebhookURL)
@@ -49,7 +104,7 @@ func (s *Store) ListChannels(ctx context.Context) ([]NotifyChannel, error) {
 		return nil, ErrMonitorNotInitialized
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, code, name, channel_type, webhook_url, signing_secret, enabled, description, created_at, updated_at
+		SELECT id, code, name, channel_type, webhook_url, signing_secret, target_config_json, enabled, description, created_at, updated_at
 		FROM analytics_notify_channel
 		ORDER BY id ASC`)
 	if err != nil {
@@ -61,11 +116,13 @@ func (s *Store) ListChannels(ctx context.Context) ([]NotifyChannel, error) {
 	for rows.Next() {
 		var c NotifyChannel
 		var enabled int
-		if err := rows.Scan(&c.ID, &c.Code, &c.Name, &c.ChannelType, &c.WebhookURL, &c.SigningSecret, &enabled, &c.Description, &c.CreatedAt, &c.UpdatedAt); err != nil {
+		var targetRaw sql.NullString
+		if err := rows.Scan(&c.ID, &c.Code, &c.Name, &c.ChannelType, &c.WebhookURL, &c.SigningSecret, &targetRaw, &enabled, &c.Description, &c.CreatedAt, &c.UpdatedAt); err != nil {
 			return nil, err
 		}
 		c.Enabled = enabled == 1
-		c.HasSecret = strings.TrimSpace(c.SigningSecret) != ""
+		c.HasSecret = c.ChannelType != ChannelTypeFeishuApp && strings.TrimSpace(c.SigningSecret) != ""
+		c.SSOUserIDs = decodeTargetConfig(c.ChannelType, targetRaw)
 		out = append(out, c)
 	}
 	if out == nil {
@@ -80,16 +137,18 @@ func (s *Store) GetChannel(ctx context.Context, id uint64) (NotifyChannel, error
 	}
 	var c NotifyChannel
 	var enabled int
+	var targetRaw sql.NullString
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, code, name, channel_type, webhook_url, signing_secret, enabled, description, created_at, updated_at
+		SELECT id, code, name, channel_type, webhook_url, signing_secret, target_config_json, enabled, description, created_at, updated_at
 		FROM analytics_notify_channel
 		WHERE id = ?`, id).
-		Scan(&c.ID, &c.Code, &c.Name, &c.ChannelType, &c.WebhookURL, &c.SigningSecret, &enabled, &c.Description, &c.CreatedAt, &c.UpdatedAt)
+		Scan(&c.ID, &c.Code, &c.Name, &c.ChannelType, &c.WebhookURL, &c.SigningSecret, &targetRaw, &enabled, &c.Description, &c.CreatedAt, &c.UpdatedAt)
 	if err != nil {
 		return NotifyChannel{}, mapDBError(err)
 	}
 	c.Enabled = enabled == 1
-	c.HasSecret = strings.TrimSpace(c.SigningSecret) != ""
+	c.HasSecret = c.ChannelType != ChannelTypeFeishuApp && strings.TrimSpace(c.SigningSecret) != ""
+	c.SSOUserIDs = decodeTargetConfig(c.ChannelType, targetRaw)
 	return c, nil
 }
 
@@ -124,24 +183,36 @@ func (s *Store) CreateChannel(ctx context.Context, c NotifyChannel) (NotifyChann
 	c.SigningSecret = strings.TrimSpace(c.SigningSecret)
 	c.Description = strings.TrimSpace(c.Description)
 	if c.ChannelType == "" {
-		c.ChannelType = "feishu_webhook"
+		c.ChannelType = ChannelTypeFeishuWebhook
 	}
 	if c.Code == "" || c.Name == "" {
 		return NotifyChannel{}, badReq("渠道 code 与 name 不能为空")
 	}
-	if c.ChannelType == "feishu_webhook" {
-		if err := notify.ValidateFeishuWebhookURL(c.WebhookURL); err != nil {
+	var targetConfig any
+	var err error
+	switch c.ChannelType {
+	case ChannelTypeFeishuWebhook:
+		if err = notify.ValidateFeishuWebhookURL(c.WebhookURL); err != nil {
 			return NotifyChannel{}, badReq(err.Error())
 		}
+	case ChannelTypeFeishuApp:
+		c.WebhookURL = ""
+		c.SigningSecret = ""
+		targetConfig, err = encodeTargetConfig(c.ChannelType, c.SSOUserIDs)
+		if err != nil {
+			return NotifyChannel{}, err
+		}
+	default:
+		return NotifyChannel{}, badReq("不支持的渠道类型: " + c.ChannelType)
 	}
 	enabled := 0
 	if c.Enabled {
 		enabled = 1
 	}
 	res, err := s.db.ExecContext(ctx, `
-		INSERT INTO analytics_notify_channel (code, name, channel_type, webhook_url, signing_secret, enabled, description)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		c.Code, c.Name, c.ChannelType, c.WebhookURL, c.SigningSecret, enabled, c.Description)
+		INSERT INTO analytics_notify_channel (code, name, channel_type, webhook_url, signing_secret, target_config_json, enabled, description)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		c.Code, c.Name, c.ChannelType, c.WebhookURL, c.SigningSecret, targetConfig, enabled, c.Description)
 	if err != nil {
 		var mysqlErr *mysql.MySQLError
 		if errors.As(err, &mysqlErr) && mysqlErr.Number == 1062 {
@@ -173,16 +244,26 @@ func (s *Store) UpdateChannel(ctx context.Context, id uint64, c NotifyChannel, k
 		name = existing.Name
 	}
 	webhook := strings.TrimSpace(c.WebhookURL)
-	if keepWebhook || webhook == "" {
-		webhook = existing.WebhookURL
-	} else if existing.ChannelType == "feishu_webhook" {
-		if err := notify.ValidateFeishuWebhookURL(webhook); err != nil {
-			return NotifyChannel{}, badReq(err.Error())
-		}
-	}
 	secret := strings.TrimSpace(c.SigningSecret)
-	if keepSecret {
-		secret = existing.SigningSecret
+	var targetConfig any
+	if existing.ChannelType == ChannelTypeFeishuApp {
+		webhook = ""
+		secret = ""
+		targetConfig, err = encodeTargetConfig(existing.ChannelType, c.SSOUserIDs)
+		if err != nil {
+			return NotifyChannel{}, err
+		}
+	} else {
+		if keepWebhook || webhook == "" {
+			webhook = existing.WebhookURL
+		} else if existing.ChannelType == ChannelTypeFeishuWebhook {
+			if err := notify.ValidateFeishuWebhookURL(webhook); err != nil {
+				return NotifyChannel{}, badReq(err.Error())
+			}
+		}
+		if keepSecret {
+			secret = existing.SigningSecret
+		}
 	}
 	enabled := 0
 	if c.Enabled {
@@ -190,9 +271,9 @@ func (s *Store) UpdateChannel(ctx context.Context, id uint64, c NotifyChannel, k
 	}
 	_, err = s.db.ExecContext(ctx, `
 		UPDATE analytics_notify_channel
-		SET code = ?, name = ?, webhook_url = ?, signing_secret = ?, enabled = ?, description = ?
+		SET code = ?, name = ?, webhook_url = ?, signing_secret = ?, target_config_json = ?, enabled = ?, description = ?
 		WHERE id = ?`,
-		code, name, webhook, secret, enabled, strings.TrimSpace(c.Description), id)
+		code, name, webhook, secret, targetConfig, enabled, strings.TrimSpace(c.Description), id)
 	if err != nil {
 		var mysqlErr *mysql.MySQLError
 		if errors.As(err, &mysqlErr) && mysqlErr.Number == 1062 {
@@ -228,7 +309,7 @@ func scanRule(scanner interface{ Scan(...any) error }) (MonitorRule, error) {
 		&r.ID, &r.Name, &r.Description, &r.GameID, &r.RegionID, &r.ServerGroupID, &r.Env,
 		&chAppJSON, &srvJSON, &r.RuleType, &r.TemplateCode, &cfgJSON, &r.CustomSQL, &maxLookback,
 		&r.Comparator, &r.Threshold, &r.Severity, &r.IntervalSeconds,
-		&r.ConsecutiveHits, &r.CooldownMinutes, &notifyRecover, &notifyJSON,
+		&r.ConsecutiveHits, &r.CooldownMinutes, &notifyRecover, &notifyJSON, &r.NotifySSOUserID,
 		&enabled, &mutedAt, &r.State, &r.ConsecutiveCount,
 		&lastEvalAt, &lastValue, &r.LastSummary, &r.LastError,
 		&lastFiredAt, &lastNotifiedAt, &r.CreatedBy, &r.CreatedAt, &r.UpdatedAt,
@@ -285,7 +366,7 @@ const ruleSelectCols = `
 	id, name, description, game_id, region_id, server_group_id, env,
 	channel_app_ids_json, server_ids_json, rule_type, template_code, config_json, custom_sql, max_lookback_days,
 	comparator, threshold, severity, interval_seconds,
-	consecutive_hits, cooldown_minutes, notify_on_recover, notify_channel_ids_json,
+	consecutive_hits, cooldown_minutes, notify_on_recover, notify_channel_ids_json, notify_sso_user_id,
 	enabled, muted_until, state, consecutive_count,
 	last_eval_at, last_metric_value, last_summary, last_error,
 	last_fired_at, last_notified_at, created_by, created_at, updated_at`
@@ -449,13 +530,13 @@ func (s *Store) CreateRule(ctx context.Context, r MonitorRule) (MonitorRule, err
 			name, description, game_id, region_id, server_group_id, env,
 			channel_app_ids_json, server_ids_json, rule_type, template_code, config_json, custom_sql, max_lookback_days,
 			comparator, threshold, severity, interval_seconds,
-			consecutive_hits, cooldown_minutes, notify_on_recover, notify_channel_ids_json,
+			consecutive_hits, cooldown_minutes, notify_on_recover, notify_channel_ids_json, notify_sso_user_id,
 			enabled, muted_until, created_by
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.Name, r.Description, r.GameID, r.RegionID, r.ServerGroupID, r.Env,
 		string(chAppJSON), string(srvJSON), r.RuleType, r.TemplateCode, string(cfgJSON), r.CustomSQL, maxLookback,
 		r.Comparator, r.Threshold, r.Severity, r.IntervalSeconds,
-		r.ConsecutiveHits, r.CooldownMinutes, notifyRecover, string(notifyJSON),
+		r.ConsecutiveHits, r.CooldownMinutes, notifyRecover, string(notifyJSON), r.NotifySSOUserID,
 		enabled, muted, truncate(r.CreatedBy, 128),
 	)
 	if err != nil {
@@ -513,12 +594,12 @@ func (s *Store) UpdateRule(ctx context.Context, r MonitorRule) (MonitorRule, err
 			name = ?, description = ?, env = ?,
 			channel_app_ids_json = ?, server_ids_json = ?, rule_type = ?, template_code = ?, config_json = ?, custom_sql = ?, max_lookback_days = ?,
 			comparator = ?, threshold = ?, severity = ?, interval_seconds = ?,
-			consecutive_hits = ?, cooldown_minutes = ?, notify_on_recover = ?, notify_channel_ids_json = ?,
+			consecutive_hits = ?, cooldown_minutes = ?, notify_on_recover = ?, notify_channel_ids_json = ?, notify_sso_user_id = ?,
 			enabled = ?, muted_until = ?`+ruleBindingWhere,
 		r.Name, r.Description, r.Env,
 		string(chAppJSON), string(srvJSON), r.RuleType, r.TemplateCode, string(cfgJSON), r.CustomSQL, maxLookback,
 		r.Comparator, r.Threshold, r.Severity, r.IntervalSeconds,
-		r.ConsecutiveHits, r.CooldownMinutes, notifyRecover, string(notifyJSON),
+		r.ConsecutiveHits, r.CooldownMinutes, notifyRecover, string(notifyJSON), r.NotifySSOUserID,
 		enabled, muted, r.ID, r.GameID, r.RegionID, r.ServerGroupID,
 	)
 	if err != nil {

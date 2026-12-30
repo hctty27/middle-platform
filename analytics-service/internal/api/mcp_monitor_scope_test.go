@@ -114,7 +114,7 @@ func TestMonitorResourceAccess(t *testing.T) {
 func monitorRuleRow(game, region, group int64, customSQL string) []driver.Value {
 	now := time.Now()
 	return []driver.Value{int64(9), "rule", "", game, region, group, "all", "[]", "[]", "semantic_sql", "", "{}", customSQL, nil,
-		"gt", 0, "info", 300, 1, 30, 0, "[]", 1, nil, "ok", 0, nil, nil, "", "", nil, nil, "", now, now}
+		"gt", 0, "info", 300, 1, 30, 0, "[]", int64(0), 1, nil, "ok", 0, nil, nil, "", "", nil, nil, "", now, now}
 }
 
 func monitorEventRow(game, region, group int64, msg string) []driver.Value {
@@ -160,7 +160,7 @@ func TestMonitorAllGamesAndHMAC(t *testing.T) {
 
 func TestMonitorOperatorChannelProjection(t *testing.T) {
 	mux, _ := monitorTestRoutes(t, &monitorTestDB{query: func(string, []driver.NamedValue) (driver.Rows, error) {
-		return &monitorRows{{int64(4), "alias", "channel", "feishu_webhook", "https://example.com/open-apis/bot/v2/hook/private-token", "private-key", 1, "notes", time.Now(), time.Now()}}, nil
+		return &monitorRows{{int64(4), "alias", "channel", "feishu_webhook", "https://example.com/open-apis/bot/v2/hook/private-token", "private-key", nil, 1, "notes", time.Now(), time.Now()}}, nil
 	}})
 	for _, p := range []auth.Principal{monitorPrincipal(auth.Operator), monitorPrincipal(auth.SuperAdmin), {}} {
 		rec := monitorRequest(mux, p, "GET", "channels", "")
@@ -454,5 +454,42 @@ func TestMonitorLookbackEnforcement(t *testing.T) {
 	rec := monitorRequest(mux, p, "GET", "events?game_id=1", "")
 	if rec.Code != 200 || !eventQueryHasMinCreated || strings.Contains(rec.Body.String(), "too-old") || !strings.Contains(rec.Body.String(), "fresh") {
 		t.Fatalf("events lookback filter failed: code=%d hasMin=%v body=%s", rec.Code, eventQueryHasMinCreated, rec.Body)
+	}
+}
+
+func TestMonitorNotifySSOUserAuthorization(t *testing.T) {
+	mux, _ := monitorTestRoutes(t, &monitorTestDB{
+		query: func(q string, args []driver.NamedValue) (driver.Rows, error) {
+			if strings.HasPrefix(q, "SELECT game_id, region_id, server_group_id FROM analytics_monitor_rule") {
+				return &monitorRows{{int64(1), 0, 0}}, nil
+			}
+			return &monitorRows{monitorRuleRow(1, 0, 0, "SELECT 1 AS metric_value")}, nil
+		},
+		exec: func(q string, args []driver.NamedValue) (driver.Result, error) {
+			return monitorInsert{}, nil
+		},
+	})
+	op := monitorPrincipal(auth.Operator, 1)
+	op.User.SSOUserID = 42
+
+	// Operator cannot target someone else on create.
+	rec := monitorRequest(mux, op, "POST", "rules", `{"name":"r","game_id":1,"env":"prod","rule_type":"template","template_code":"big_order","comparator":"gt","threshold":100,"notify_sso_user_id":99}`)
+	if rec.Code != 403 {
+		t.Fatalf("expected 403 when operator notifies another user, got %d: %s", rec.Code, rec.Body)
+	}
+	// Operator can notify self.
+	rec = monitorRequest(mux, op, "POST", "rules", `{"name":"r","game_id":1,"env":"prod","rule_type":"template","template_code":"big_order","comparator":"gt","threshold":100,"notify_sso_user_id":42}`)
+	if rec.Code != 200 {
+		t.Fatalf("expected 200 when operator notifies self, got %d: %s", rec.Code, rec.Body)
+	}
+	// HMAC mode cannot set notify_sso_user_id.
+	rec = monitorRequest(mux, auth.Principal{}, "POST", "rules", `{"name":"r","game_id":1,"env":"prod","rule_type":"template","template_code":"big_order","comparator":"gt","threshold":100,"notify_sso_user_id":42}`)
+	if rec.Code != 400 {
+		t.Fatalf("expected 400 in HMAC mode for notify_sso_user_id, got %d: %s", rec.Code, rec.Body)
+	}
+	// feishu_app channel requires SSO mode user store.
+	rec = monitorRequest(mux, monitorPrincipal(auth.SuperAdmin, 1), "POST", "channels", `{"code":"app_ops","name":"运营私聊","channel_type":"feishu_app","sso_user_ids":[42]}`)
+	if rec.Code != 400 {
+		t.Fatalf("expected 400 without SSO user store, got %d: %s", rec.Code, rec.Body)
 	}
 }

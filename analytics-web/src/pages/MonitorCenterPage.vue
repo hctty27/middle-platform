@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { can } from '../auth/authStore'
+import { authMode, can, currentUser, type User } from '../auth/authStore'
+import { userApi } from '../api/authClient'
 import { extractErrorMessage } from '../api/client'
 import { mcpMonitorApi } from '../api/mcpMonitorClient'
 import { regionLabel, savedServerLabel } from '../utils/filters'
@@ -31,6 +32,8 @@ const loading = ref(false)
 const rules = ref<MonitorRule[]>([])
 const events = ref<MonitorEvent[]>([])
 const channels = ref<NotifyChannel[]>([])
+const feishuAppConfigured = ref(false)
+const ssoUsers = ref<User[]>([])
 const templates = ref<MonitorTemplateInfo[]>([])
 const tableNotReady = ref('')
 
@@ -106,15 +109,24 @@ async function loadAll() {
   try {
     const [tplRes, chRes, rRes, evRes] = await Promise.all([
       mcpMonitorApi.listTemplates(),
-      manageRules.value ? mcpMonitorApi.listChannels() : { channels: [] },
+      manageRules.value ? mcpMonitorApi.listChannels() : { channels: [], feishu_app_configured: false },
       mcpMonitorApi.listRules(listFilter.value),
       mcpMonitorApi.listEvents({ ...listFilter.value, limit: 80 })
     ])
     if (seq !== requestSeq) return
     templates.value = tplRes.templates
     channels.value = chRes.channels
+    feishuAppConfigured.value = Boolean(chRes.feishu_app_configured)
     rules.value = rRes.rules
     events.value = evRes.events
+    if (manageChannels.value && authMode() === 'sso') {
+      try {
+        const uRes = await userApi.list()
+        if (seq === requestSeq) ssoUsers.value = uRes.users || []
+      } catch {
+        // 渠道列表仍可正常展示
+      }
+    }
   } catch (err) {
     if (seq !== requestSeq) return
     const msg = extractErrorMessage(err, '加载监控中心失败')
@@ -156,6 +168,7 @@ function ruleDraftFrom(r: MonitorRule, patch: Partial<MonitorRuleDraft>): Monito
     cooldown_minutes: r.cooldown_minutes,
     notify_on_recover: r.notify_on_recover,
     notify_channel_ids: r.notify_channel_ids,
+    notify_sso_user_id: r.notify_sso_user_id || 0,
     enabled: r.enabled,
     muted_until: r.muted_until,
     ...patch
@@ -233,9 +246,9 @@ defineExpose({ reload: loadAll })
         <div class="aw-ledger-meta"><span>确定性巡检 · 零 Token 消耗</span></div>
       </div>
       <div v-if="manageRules" class="aw-ledger-cell">
-        <div class="aw-ledger-label">飞书通知群</div>
+        <div class="aw-ledger-label">通知渠道</div>
         <div class="aw-ledger-value">{{ enabledChannelCount }}</div>
-        <div class="aw-ledger-meta"><span>白名单托管 · 加签校验</span></div>
+        <div class="aw-ledger-meta"><span>应用私聊 / 群 Webhook</span></div>
       </div>
       <div class="aw-ledger-cell">
         <div class="aw-ledger-label">近期事件记录</div>
@@ -253,13 +266,13 @@ defineExpose({ reload: loadAll })
           告警历史（{{ events.length }}）
         </button>
         <button v-if="manageChannels" type="button" class="aw-tab-btn" :class="{ 'is-active': activeTab === 'channels' }" @click="activeTab = 'channels'">
-          飞书通知渠道（{{ channels.length }}）
+          通知渠道（{{ channels.length }}）
         </button>
       </div>
       <div class="aw-toolbar">
         <el-checkbox v-if="activeTab !== 'channels'" v-model="onlyCurrentGame" size="small">仅当前游戏</el-checkbox>
         <el-button v-if="manageRules && activeTab === 'rules'" type="primary" size="small" @click="ruleDialogRef?.openCreate(ctx)">新建监控规则</el-button>
-        <el-button v-if="manageChannels && activeTab === 'channels'" type="primary" size="small" @click="channelsTabRef?.openCreate()">新增飞书群机器人</el-button>
+        <el-button v-if="manageChannels && activeTab === 'channels'" type="primary" size="small" @click="channelsTabRef?.openCreate()">新增通知渠道</el-button>
       </div>
     </div>
 
@@ -346,10 +359,16 @@ defineExpose({ reload: loadAll })
               <div style="font-size: 11px; color: var(--aw-ink-3); margin-top: 3px;">{{ fmtTime(row.last_eval_at) }}</div>
             </template>
           </el-table-column>
-          <el-table-column v-if="manageRules" label="飞书群" width="120">
+          <el-table-column v-if="manageRules" label="通知目标" min-width="140">
             <template #default="{ row }">
-              <div style="font-size: 11.5px;">
-                {{ (row.notify_channel_ids || []).map((id: number) => channelMap[id]?.name || `#${id}`).join(', ') || '未绑定' }}
+              <div style="font-size: 11.5px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center;">
+                <span v-if="(row.notify_channel_ids || []).length">
+                  {{ (row.notify_channel_ids || []).map((id: number) => channelMap[id]?.name || `#${id}`).join('、') }}
+                </span>
+                <el-tag v-if="row.notify_sso_user_id > 0" size="small" type="primary">
+                  {{ currentUser?.sso_user_id === row.notify_sso_user_id ? '本人私聊' : `私聊 #${row.notify_sso_user_id}` }}
+                </el-tag>
+                <span v-if="!(row.notify_channel_ids || []).length && !(row.notify_sso_user_id > 0)" style="color: var(--aw-ink-3);">未绑定</span>
               </div>
             </template>
           </el-table-column>
@@ -405,6 +424,8 @@ defineExpose({ reload: loadAll })
       ref="channelsTabRef"
       :channels="channels"
       :loading="loading"
+      :users="ssoUsers"
+      :feishu-app-configured="feishuAppConfigured"
       @changed="loadAll"
     />
 

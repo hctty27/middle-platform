@@ -7,7 +7,7 @@
 - **数据接入（`internal/ingest` / `internal/ch`）**：消费 NATS `SDK_OPS_ANALYTICS` 事件流结构化写入 ClickHouse `ops_analytics`；增量同步 `config_center.game_order` 订单数据；提供 `cmd/analytics-backfill` 历史回填工具。
 - **指标查询与导出（`internal/query` / `internal/api`）**：提供实时盯盘、核心大盘、分群留存、付费分层、累计 LTV、渠道与商品营收、行为与流失分析，以及汇总 CSV、明细底表 CSV、AI-Ready ZIP 导出。
 - **Streamable HTTP MCP（`internal/mcpserver` / `internal/sqlguard`）**：挂载 `/api/analytics/mcp`，面向外部 Agent（OpenCode / Claude Code / Codex 等）提供标准指标查询、受控只读语义视图 SQL（需独立 `readonly=1` ClickHouse 账号）与监控规则管理，具备限流与调用审计。
-- **确定性监控与飞书推送（`internal/monitor` / `internal/notify`）**：按周期执行内置模板或只读 SQL 规则，支持 24h 试跑回测、连续命中防抖、冷却/临时静默、恢复通知与飞书群自定义机器人卡片推送。
+- **确定性监控与飞书推送（`internal/monitor` / `internal/notify`）**：按周期执行内置模板或只读 SQL 规则，支持 24h 试跑回测、连续命中防抖、冷却/临时静默、恢复通知，支持飞书群自定义机器人卡片推送与飞书企业自建应用私聊卡片推送（按 SSO 账号手机号解析并联动在职/数据权限校验）。
 - **双模式认证与三级授权（`internal/auth`）**：
   - `auth.mode: "hmac"`（内网/默认）：使用共享 `auth.adminSecret` 做请求 HMAC 签名，全权限接入，支持手动生成与管理 MCP API Key。
   - `auth.mode: "sso"`（外网/团队）：接入公司 SSO 单点登录，支持 `viewer` / `operator` / `super_admin` 角色、游戏 → 大区 → 区服组三级数据范围、同号服隔离、按账号控制可查数据天数（默认最近 45 天）及个人 MCP Key。
@@ -38,6 +38,7 @@
      - [V0003__monitor_scope.sql](../db/ops_analytics/migrations/V0003__monitor_scope.sql)
      - [V0004__query_window.sql](../db/ops_analytics/migrations/V0004__query_window.sql)
      - [V0005__schema_migrations.sql](../db/ops_analytics/migrations/V0005__schema_migrations.sql)
+     - [V0006__feishu_app_notify.sql](../db/ops_analytics/migrations/V0006__feishu_app_notify.sql)
 2. **ClickHouse `ops_analytics`**
    - 单机全量：[db/clickhouse/schema_standalone.sql](../db/clickhouse/schema_standalone.sql)
    - 集群全量：[db/clickhouse/schema_replicated.sql](../db/clickhouse/schema_replicated.sql)

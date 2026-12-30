@@ -50,6 +50,9 @@ const (
 	NotifyFailed          = "failed"
 	NotifySkippedMuted    = "skipped_muted"
 	NotifySkippedCooldown = "skipped_cooldown"
+
+	ChannelTypeFeishuWebhook = "feishu_webhook"
+	ChannelTypeFeishuApp     = "feishu_app"
 )
 
 type NotifyChannel struct {
@@ -60,6 +63,7 @@ type NotifyChannel struct {
 	WebhookURL    string    `json:"webhook_url,omitempty"`
 	SigningSecret string    `json:"-"`
 	HasSecret     bool      `json:"has_secret"`
+	SSOUserIDs    []int64   `json:"sso_user_ids,omitempty"`
 	Enabled       bool      `json:"enabled"`
 	Description   string    `json:"description"`
 	CreatedAt     time.Time `json:"created_at"`
@@ -99,6 +103,7 @@ type MonitorRule struct {
 	CooldownMinutes  int            `json:"cooldown_minutes"`
 	NotifyOnRecover  bool           `json:"notify_on_recover"`
 	NotifyChannelIDs []uint64       `json:"notify_channel_ids"`
+	NotifySSOUserID  int64          `json:"notify_sso_user_id"`
 	Enabled          bool           `json:"enabled"`
 	MutedUntil       *time.Time     `json:"muted_until"`
 	State            string         `json:"state"`
@@ -390,6 +395,9 @@ func ValidateRule(r *MonitorRule, minIntervalSec int, allowedViews []string) err
 	}
 	if r.NotifyChannelIDs == nil {
 		r.NotifyChannelIDs = []uint64{}
+	}
+	if r.NotifySSOUserID < 0 {
+		return badReq("notify_sso_user_id 不能为负数")
 	}
 
 	switch r.RuleType {

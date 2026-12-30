@@ -606,8 +606,8 @@ func (s *Service) registerMonitorDiscovery(srv *mcp.Server) {
 	})
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "list_notify_channels",
-		Description: "列出平台已配置好的飞书/通知群渠道别名（不含 Webhook 密钥），创建监控规则时通过 notify_channel_ids 引用。",
-		Annotations: readOnlyAnnotations("列出通知群渠道"),
+		Description: "列出平台已配置好的飞书通知渠道（应用私聊 / 飞书群）别名（不含密钥与接收人明细），创建监控规则时通过 notify_channel_ids 引用。",
+		Annotations: readOnlyAnnotations("列出飞书通知渠道"),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
 		started := time.Now()
 		p, _ := PrincipalFromContext(ctx)

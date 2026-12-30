@@ -102,8 +102,9 @@ func TemplateForSeverity(eventType, severity string) string {
 	}
 }
 
-// BuildFeishuPayload 构建飞书自定义机器人 interactive 卡片 JSON 载荷（含可选加签）。
-func BuildFeishuPayload(signingSecret string, unixSeconds int64, card CardMessage) map[string]any {
+// BuildCardObject 构建飞书交互式卡片对象（群 Webhook 与企业自建应用私聊共用）。
+// allowMentionAll 为 false 时忽略 MentionAll，避免私聊出现 <at id=all></at>。
+func BuildCardObject(card CardMessage, allowMentionAll bool) map[string]any {
 	tpl := strings.TrimSpace(card.Template)
 	if tpl == "" {
 		tpl = "blue"
@@ -128,7 +129,7 @@ func BuildFeishuPayload(signingSecret string, unixSeconds int64, card CardMessag
 	}
 
 	summary := strings.TrimSpace(card.SummaryMD)
-	if card.MentionAll {
+	if allowMentionAll && card.MentionAll {
 		summary = strings.TrimSpace(summary + "\n<at id=all></at>")
 	}
 	if summary != "" {
@@ -172,21 +173,26 @@ func BuildFeishuPayload(signingSecret string, unixSeconds int64, card CardMessag
 		})
 	}
 
+	return map[string]any{
+		"config": map[string]any{
+			"wide_screen_mode": true,
+		},
+		"header": map[string]any{
+			"template": tpl,
+			"title": map[string]any{
+				"tag":     "plain_text",
+				"content": card.Title,
+			},
+		},
+		"elements": elements,
+	}
+}
+
+// BuildFeishuPayload 构建飞书自定义机器人 interactive 卡片 JSON 载荷（含可选加签）。
+func BuildFeishuPayload(signingSecret string, unixSeconds int64, card CardMessage) map[string]any {
 	payload := map[string]any{
 		"msg_type": "interactive",
-		"card": map[string]any{
-			"config": map[string]any{
-				"wide_screen_mode": true,
-			},
-			"header": map[string]any{
-				"template": tpl,
-				"title": map[string]any{
-					"tag":     "plain_text",
-					"content": card.Title,
-				},
-			},
-			"elements": elements,
-		},
+		"card":     BuildCardObject(card, true),
 	}
 
 	if strings.TrimSpace(signingSecret) != "" {

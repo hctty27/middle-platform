@@ -31,7 +31,7 @@ func (s *Service) registerMonitorReadTools(srv *mcp.Server) {
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "list_monitor_rules",
-		Description: "查询当前生效或已暂停的监控规则列表（含状态、最近检测值、阈值、飞书渠道 ID）。",
+		Description: "查询当前生效或已暂停的监控规则列表（含状态、最近检测值、阈值、通知渠道 ID）。",
 		Annotations: readOnlyAnnotations("查询监控规则列表"),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args listRulesArgs) (*mcp.CallToolResult, any, error) {
 		started := time.Now()
@@ -146,7 +146,7 @@ type ruleInputArgs struct {
 	ConsecutiveHits  int            `json:"consecutive_hits,omitempty" jsonschema:"连续命中几次才触发（1~10），默认 1"`
 	CooldownMinutes  int            `json:"cooldown_minutes,omitempty" jsonschema:"冷却静默期（分钟），默认 30"`
 	NotifyOnRecover  *bool          `json:"notify_on_recover,omitempty" jsonschema:"恢复时是否发飞书绿卡（默认 true）"`
-	NotifyChannelIDs []uint64       `json:"notify_channel_ids,omitempty" jsonschema:"飞书通知渠道 ID 列表（先调 list_notify_channels 获取）"`
+	NotifyChannelIDs []uint64       `json:"notify_channel_ids,omitempty" jsonschema:"飞书通知渠道 ID 列表（含应用私聊与飞书群，先调 list_notify_channels 获取）"`
 	Enabled          *bool          `json:"enabled,omitempty" jsonschema:"是否立即启用（默认 true）"`
 }
 

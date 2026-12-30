@@ -544,7 +544,8 @@ WHERE table_schema='manual_fresh' AND table_name='schema_migrations'""", "1")
     migration = source("db/ops_analytics/migrations/V0001__personal_mcp.sql")
     mysql(database="manual_ops_analytics", script="""
       ALTER TABLE analytics_user DROP COLUMN data_scopes_json;
-      ALTER TABLE analytics_monitor_rule DROP INDEX idx_game_scope, DROP COLUMN region_id, DROP COLUMN server_group_id;
+      ALTER TABLE analytics_monitor_rule DROP INDEX idx_game_scope, DROP COLUMN region_id, DROP COLUMN server_group_id, DROP COLUMN notify_sso_user_id;
+      ALTER TABLE analytics_notify_channel DROP COLUMN target_config_json;
       ALTER TABLE analytics_monitor_event DROP INDEX idx_game_scope, DROP COLUMN region_id, DROP COLUMN server_group_id, DROP COLUMN env;
       INSERT INTO analytics_user (sso_user_id,role,status) VALUES (17,'viewer','active');
       INSERT INTO analytics_user_game (user_id,game_id,created_by) SELECT id,7,'admin' FROM analytics_user WHERE sso_user_id=17;
@@ -558,12 +559,16 @@ WHERE table_schema='manual_fresh' AND table_name='schema_migrations'""", "1")
         mysql(database="manual_ops_analytics", script=source("db/ops_analytics/migrations/V0003__monitor_scope.sql"))
         mysql(database="manual_ops_analytics", script=source("db/ops_analytics/migrations/V0004__query_window.sql"))
         mysql(database="manual_ops_analytics", script=source("db/ops_analytics/migrations/V0005__schema_migrations.sql"))
+        mysql(database="manual_ops_analytics", script=source("db/ops_analytics/migrations/V0006__feishu_app_notify.sql"))
     assert_sql("""SELECT COUNT(*) FROM manual_ops_analytics.analytics_user u
       JOIN manual_ops_analytics.analytics_user_game g ON u.id=g.user_id
       WHERE u.sso_user_id=17 AND u.data_scopes_json IS NULL AND g.game_id=7""", "1")
     assert_sql("""SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='manual_ops_analytics'
       AND table_name IN ('analytics_monitor_rule','analytics_monitor_event')
       AND column_name IN ('region_id','server_group_id','env')""", "6")
+    assert_sql("""SELECT COUNT(*) FROM information_schema.columns WHERE table_schema='manual_ops_analytics'
+      AND ((table_name='analytics_notify_channel' AND column_name='target_config_json')
+        OR (table_name='analytics_monitor_rule' AND column_name='notify_sso_user_id'))""", "2")
     assert_sql("SELECT COUNT(*) FROM manual_ops_analytics.analytics_mcp_key WHERE owner_user_id IS NULL", "2")
     mysql("UPDATE manual_ops_analytics.analytics_mcp_key SET owner_user_id=42", ok=False)
     assert_sql("SELECT COUNT(sso_user_id) FROM manual_ops_analytics.analytics_mcp_audit_log", "0")

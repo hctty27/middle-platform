@@ -117,3 +117,76 @@ ai:
 		t.Fatalf("legacy ai/workspace keys should be ignored, got error: %v", err)
 	}
 }
+
+func TestValidateFeishuAppConfig(t *testing.T) {
+	base := Config{
+		Server:      Server{Address: "127.0.0.1:8241"},
+		Database:    Database{DSN: "readonly:pass@tcp(127.0.0.1:3306)/config_center", MaxOpenConns: 5, MaxIdleConns: 2},
+		AnalyticsDB: Database{MaxOpenConns: 5, MaxIdleConns: 2, ConnMaxLifetime: "30m"},
+		ClickHouse:  ClickHouse{DSN: "clickhouse://user:pass@127.0.0.1:19000/ops_analytics", MaxOpenConns: 10, MaxIdleConns: 4},
+		NATS: NATS{
+			Enabled: false, Stream: "SDK_OPS_ANALYTICS", DLQStream: "SDK_OPS_ANALYTICS_DLQ",
+			SubjectPrefix: "sdk.ops.analytics", Durable: "analytics-ingest-v1",
+			Replicas: 1, BatchSize: 500, FlushInterval: "1s", AckWait: "120s", MaxDeliver: 10, ConnectTimeout: "5s",
+		},
+		OrderSync: OrderSync{
+			Enabled: true, Interval: "5s", BatchSize: 500, ReconcileInterval: "1h", ReconcileLookback: "24h",
+		},
+		Auth: Auth{Mode: "hmac", AdminSecret: "0123456789abcdef0123456789abcdef"},
+	}
+
+	onlyID := base
+	onlyID.Monitor.FeishuApp.AppID = "cli_dummy_123"
+	if err := onlyID.Validate(); err == nil {
+		t.Fatal("expected feishuApp with only appId to fail")
+	}
+
+	badBase := base
+	badBase.Monitor.FeishuApp = FeishuApp{
+		AppID:     "cli_dummy_123",
+		AppSecret: "dummy_secret",
+		BaseURL:   "https://evil.example.com",
+	}
+	if err := badBase.Validate(); err == nil {
+		t.Fatal("expected invalid feishuApp baseUrl to fail")
+	}
+
+	good := base
+	good.Monitor.FeishuApp = FeishuApp{
+		AppID:     "cli_dummy_123",
+		AppSecret: "dummy_secret",
+		BaseURL:   "https://open.feishu.cn",
+	}
+	if err := good.Validate(); err != nil {
+		t.Fatalf("expected valid feishuApp config to pass, got: %v", err)
+	}
+
+	cfgPath := filepath.Join(t.TempDir(), "config.yaml")
+	yamlBody := `
+server:
+  address: "127.0.0.1:8241"
+database:
+  dsn: "ro:pass@tcp(127.0.0.1:3306)/config_center"
+  maxOpenConns: 5
+  maxIdleConns: 2
+clickhouse:
+  dsn: "clickhouse://user:pass@127.0.0.1:19000/ops_analytics"
+  maxOpenConns: 10
+  maxIdleConns: 4
+auth:
+  mode: "hmac"
+  adminSecret: "0123456789abcdef0123456789abcdef"
+`
+	if err := os.WriteFile(cfgPath, []byte(yamlBody), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ANALYTICS_FEISHU_APP_ID", "cli_env_dummy")
+	t.Setenv("ANALYTICS_FEISHU_APP_SECRET", "env_dummy_secret")
+	loaded, err := Load(cfgPath)
+	if err != nil {
+		t.Fatalf("Load with feishu env override failed: %v", err)
+	}
+	if loaded.Monitor.FeishuApp.AppID != "cli_env_dummy" || loaded.Monitor.FeishuApp.AppSecret != "env_dummy_secret" {
+		t.Fatalf("unexpected feishuApp env override result: %+v", loaded.Monitor.FeishuApp)
+	}
+}
