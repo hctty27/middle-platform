@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"hitall.com/middle-platform/analytics-service/internal/auth"
+	"hitall.com/middle-platform/analytics-service/internal/mcpserver"
 )
 
 func writeAuthErr(w http.ResponseWriter, err error) {
@@ -213,6 +214,32 @@ func registerAuthRoutes(mux *http.ServeMux, sso *auth.SSO, s StatusProvider) {
 	}
 	mux.HandleFunc("POST "+base+"mcp/me", personalKey(false))
 	mux.HandleFunc("POST "+base+"mcp/me/reset", personalKey(true))
+	mux.HandleFunc("GET "+base+"mcp/me/audit", func(w http.ResponseWriter, r *http.Request) {
+		if s.MCPStore == nil {
+			writeMCPMonitorErr(w, r, mcpserver.ErrMCPNotInitialized)
+			return
+		}
+		u := principalFrom(r).User
+		if u == nil || u.SSOUserID <= 0 {
+			writeAuthErr(w, auth.ErrDenied)
+			return
+		}
+		limit := 20
+		if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+			if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+				if n > 50 {
+					n = 50
+				}
+				limit = n
+			}
+		}
+		logs, err := s.MCPStore.ListAuditBySSOUser(r.Context(), u.SSOUserID, limit)
+		if err != nil {
+			writeMCPMonitorErr(w, r, err)
+			return
+		}
+		writeOK(w, map[string]any{"logs": logs})
+	})
 }
 
 func (s StatusProvider) validGrant(g *auth.Grant) bool {

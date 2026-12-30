@@ -185,7 +185,7 @@ func (a *SSO) authorize(w http.ResponseWriter, r *http.Request, next http.Handle
 }
 
 func requiredPermission(method, path string) string {
-	if path == "meta/schema-guide" || (method == "POST" && (path == "mcp/me" || path == "mcp/me/reset")) {
+	if path == "meta/schema-guide" || (method == "GET" && path == "mcp/me/audit") || (method == "POST" && (path == "mcp/me" || path == "mcp/me/reset")) {
 		return "dashboard.read"
 	}
 	group, _, _ := strings.Cut(path, "/")

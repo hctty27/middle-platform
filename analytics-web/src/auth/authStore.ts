@@ -194,7 +194,7 @@ function requiredPermission(path: string, method: string): Permission {
   const route = path.slice('/api/analytics/v1/'.length)
   const read = method === 'GET' || method === 'HEAD'
   if (route === 'users' || route.startsWith('users/') || route === 'auth/audits' || route.startsWith('ingest/')) return 'users.manage'
-  if (route === 'meta/schema-guide' || (method === 'POST' && (route === 'mcp/me' || route === 'mcp/me/reset'))) return 'dashboard.read'
+  if (route === 'meta/schema-guide' || (read && route === 'mcp/me/audit') || (method === 'POST' && (route === 'mcp/me' || route === 'mcp/me/reset'))) return 'dashboard.read'
   if (route === 'mcp/audit' && read) return 'mcp.manage'
   if (route.startsWith('mcp/')) throw new Error('无权执行此操作')
   if (route === 'monitor/channels' && read) return 'monitor.manage'

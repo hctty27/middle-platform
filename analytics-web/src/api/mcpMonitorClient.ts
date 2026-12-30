@@ -33,6 +33,8 @@ export const mcpMonitorApi = {
 
   myKey: () => unwrap<PersonalMcpPayload>(apiClient.post('/v1/mcp/me')),
   resetMyKey: (key_prefix: string) => unwrap<PersonalMcpPayload>(apiClient.post('/v1/mcp/me/reset', { key_prefix })),
+  listMyAudit: (params?: { limit?: number }) =>
+    unwrap<{ logs: McpAuditLog[] }>(apiClient.get('/v1/mcp/me/audit', { params })),
   listKeys: () => unwrap<{ keys: McpApiKey[] }>(apiClient.get('/v1/mcp/keys')),
   createKey: (payload: {
     name: string

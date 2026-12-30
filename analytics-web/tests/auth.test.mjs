@@ -387,6 +387,16 @@ test('离开后不再续发领取请求，旧响应不会将明文带回新页�
   }
 })
 
+test('查询角色可拉取个人 MCP 最近调用记录，但仍不能访问全局审计', async () => {
+  const calls = mockApi({ ...account, role: 'viewer', permissions: ['dashboard.read', 'monitor.read'] }, () => ({ logs: [] }))
+  await checkSession()
+  const res = await mcpMonitorApi.listMyAudit({ limit: 20 })
+  assert.deepEqual(res.logs, [])
+  await assert.rejects(mcpMonitorApi.listAudit(), /无权/)
+  assert.deepEqual(calls.slice(1).map(c => [c.method, c.url]), [['get', '/v1/mcp/me/audit']])
+  assertHeaders(calls[1].headers, false)
+})
+
 test('axios 下载和普通请求统一处理 403 和 401', async () => {
   mockApi({ ...account, role: 'operator', permissions: operator })
   await checkSession()

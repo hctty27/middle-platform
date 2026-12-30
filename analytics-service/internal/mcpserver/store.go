@@ -219,7 +219,7 @@ func (s *Store) LookupByHash(ctx context.Context, hash string) (APIKey, error) {
 		k.SSOUserID, k.AllGames, k.AllowedGameIDs, k.DataScopes = u.SSOUserID, u.AllGames, u.AllowedGameIDs, u.DataScopes
 		k.MaxLookbackDays = auth.CloneIntPtr(u.MaxLookbackDays)
 		k.AllowSemanticSQL = true
-		k.CanViewIngest = u.Can("users.manage")
+		k.CanViewIngest = u.Can("monitor.manage") || u.Can("users.manage")
 		k.Role = RoleReadonly
 		if u.Can("monitor.manage") {
 			k.Role = RoleMonitorAdmin
@@ -358,6 +358,35 @@ func (s *Store) ListAudit(ctx context.Context, keyID uint64, limit int) ([]Audit
 	}
 	defer rows.Close()
 	out := make([]AuditLog, 0, 32)
+	for rows.Next() {
+		var l AuditLog
+		if err := rows.Scan(&l.ID, &l.KeyID, &l.KeyName, &l.ToolName, &l.GameID, &l.ArgsSummary, &l.Status, &l.DurationMs, &l.ErrorMsg, &l.ClientIP, &l.CreatedAt, &l.SSOUserID); err != nil {
+			return nil, err
+		}
+		out = append(out, l)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ListAuditBySSOUser(ctx context.Context, ssoUserID int64, limit int) ([]AuditLog, error) {
+	if s == nil || s.db == nil {
+		return nil, ErrMCPNotInitialized
+	}
+	if ssoUserID <= 0 {
+		return []AuditLog{}, nil
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id,key_id,key_name,tool_name,game_id,args_summary,status,duration_ms,error_msg,client_ip,created_at,COALESCE(sso_user_id,0) FROM analytics_mcp_audit_log WHERE sso_user_id = ? ORDER BY id DESC LIMIT ?`,
+		ssoUserID, limit,
+	)
+	if err != nil {
+		return nil, mapDBErr(err)
+	}
+	defer rows.Close()
+	out := make([]AuditLog, 0, limit)
 	for rows.Next() {
 		var l AuditLog
 		if err := rows.Scan(&l.ID, &l.KeyID, &l.KeyName, &l.ToolName, &l.GameID, &l.ArgsSummary, &l.Status, &l.DurationMs, &l.ErrorMsg, &l.ClientIP, &l.CreatedAt, &l.SSOUserID); err != nil {

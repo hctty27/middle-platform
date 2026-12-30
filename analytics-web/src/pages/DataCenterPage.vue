@@ -39,12 +39,17 @@ const mcpLoading = ref(false)
 const mcpKeys = ref<McpApiKey[]>([])
 const mcpAudits = ref<McpAuditLog[]>([])
 const mcpTableNotReady = ref('')
+const myAudits = ref<McpAuditLog[]>([])
+const myAuditsLoading = ref(false)
+const myAuditsError = ref('')
 const newlyCreatedKey = ref('')
 const accessRevision = ref(0)
+let myAuditSeq = 0
 
 watch(activeTab, tab => {
   emit('tab-change', tab)
   if (!isSso) clearAccess()
+  if (isSso && tab === 'mine') void loadMyAudit()
 })
 
 const gameNameMap = computed<Record<number, string>>(() => {
@@ -52,6 +57,10 @@ const gameNameMap = computed<Record<number, string>>(() => {
   for (const g of props.games) map[g.id] = g.name
   return map
 })
+
+const selectedGameName = computed(() =>
+  (props.ctx.gameId ? gameNameMap.value[props.ctx.gameId] : '') || props.games[0]?.name || ''
+)
 
 const personalScope = computed(() => currentUser.value ? describeGrant(currentUser.value, props) : '')
 
@@ -128,6 +137,21 @@ async function loadMcp() {
   }
 }
 
+async function loadMyAudit() {
+  if (!isSso || !props.authenticated || !can('dashboard.read')) return
+  const seq = ++myAuditSeq
+  myAuditsLoading.value = true
+  myAuditsError.value = ''
+  try {
+    const res = await mcpMonitorApi.listMyAudit({ limit: 20 })
+    if (seq === myAuditSeq) myAudits.value = res.logs ?? []
+  } catch (err) {
+    if (seq === myAuditSeq) myAuditsError.value = extractErrorMessage(err, '加载最近调用记录失败')
+  } finally {
+    if (seq === myAuditSeq) myAuditsLoading.value = false
+  }
+}
+
 async function loadMeta() {
   if (!props.authenticated) return
   loadingMetrics.value = true
@@ -148,7 +172,10 @@ async function loadMeta() {
 }
 
 async function loadAll() {
-  if (activeTab.value === 'mine') return personal.load()
+  if (activeTab.value === 'mine') {
+    await Promise.all([personal.load(), loadMyAudit()])
+    return
+  }
   await Promise.all([loadMcp(), loadMeta()])
 }
 
@@ -157,7 +184,10 @@ onMounted(() => {
   document.addEventListener('visibilitychange', onVisibilityChange)
   emit('tab-change', activeTab.value)
   void Promise.all([loadMcp(), loadMeta()])
-  if (activeTab.value === 'mine') void personal.load()
+  if (activeTab.value === 'mine') {
+    void personal.load()
+    void loadMyAudit()
+  }
 })
 onBeforeUnmount(() => {
   clearAccess()
@@ -198,8 +228,12 @@ defineExpose({ reload: loadAll })
       :is-sso="isSso"
       :games="games"
       :game-name-map="gameNameMap"
+      :selected-game-name="selectedGameName"
       :personal-scope="personalScope"
       :mine="mine"
+      :my-audits="myAudits"
+      :my-audits-loading="myAuditsLoading"
+      :my-audits-error="myAuditsError"
       :mcp-loading="mcpLoading"
       :mcp-keys="mcpKeys"
       :mcp-table-not-ready="mcpTableNotReady"
@@ -211,6 +245,7 @@ defineExpose({ reload: loadAll })
       @hide-key="hideKey"
       @created-key="handleCreatedKey"
       @reload-mcp="loadMcp"
+      @reload-my-audit="loadMyAudit"
     />
 
     <DataCenterAuditTab

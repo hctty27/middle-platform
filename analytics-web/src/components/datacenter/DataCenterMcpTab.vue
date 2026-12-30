@@ -1,12 +1,19 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { can, currentUser, formatLookbackDays, roleLabels } from '../../auth/authStore'
 import { extractErrorMessage } from '../../api/client'
 import { mcpMonitorApi } from '../../api/mcpMonitorClient'
 import type { GameOption } from '../../types/analytics'
-import type { McpApiKey, McpRole, PersonalMcpPayload } from '../../types/mcpMonitor'
-import { buildExamplePrompts, buildMcpEndpoint, buildMcpSnippets } from '../../utils/mcpSnippets'
+import type { McpApiKey, McpAuditLog, McpRole, PersonalMcpPayload } from '../../types/mcpMonitor'
+import {
+  buildExamplePrompts,
+  buildMcpCapabilities,
+  buildMcpEndpoint,
+  buildMcpSnippets,
+  type McpCapabilityTab,
+  type McpPromptCategory
+} from '../../utils/mcpSnippets'
 
 interface PersonalMcpState {
   busy: boolean
@@ -21,8 +28,12 @@ const props = defineProps<{
   isSso: boolean
   games: GameOption[]
   gameNameMap: Record<number, string>
+  selectedGameName: string
   personalScope: string
   mine: PersonalMcpState
+  myAudits: McpAuditLog[]
+  myAuditsLoading: boolean
+  myAuditsError: string
   mcpLoading: boolean
   mcpKeys: McpApiKey[]
   mcpTableNotReady: string
@@ -37,9 +48,11 @@ const emit = defineEmits<{
   (e: 'hide-key'): void
   (e: 'created-key', rawKey: string, revision: number): void
   (e: 'reload-mcp'): void
+  (e: 'reload-my-audit'): void
 }>()
 
-const promptCategory = ref<'query' | 'monitor'>('query')
+const promptCategory = ref<McpPromptCategory>('query')
+const capabilityTab = ref<McpCapabilityTab>('query')
 const createKeyVisible = ref(false)
 const creatingKey = ref(false)
 const snippetClient = ref<'opencode' | 'claude-code' | 'codex' | 'generic'>('opencode')
@@ -51,13 +64,55 @@ const keyForm = reactive({
   rate_limit_per_min: 60
 })
 
+const hasMonitorManage = computed(() => can('monitor.manage'))
+const hasMonitorRead = computed(() => can('monitor.read'))
+const hasIngestView = computed(() => can('monitor.manage') || can('users.manage'))
+const monitorPromptTab = computed<McpPromptCategory | null>(() =>
+  hasMonitorManage.value ? 'monitor' : hasMonitorRead.value ? 'monitor-read' : null
+)
+
+watch(monitorPromptTab, next => {
+  if (promptCategory.value !== 'query' && promptCategory.value !== next) {
+    promptCategory.value = 'query'
+  }
+})
+
 const mcpEndpoint = buildMcpEndpoint(window.location.origin)
 // 只缓存占位模板，明文配置按需生成，切走时不在 computed 缓存中保留副本。
 const mcpSnippets = buildMcpSnippets(mcpEndpoint, '')
 const activeSnippet = computed(() => mcpSnippets.find(s => s.id === snippetClient.value) ?? mcpSnippets[0])
-const activeExamplePrompts = computed(() =>
-  buildExamplePrompts(promptCategory.value, props.games[0]?.name)
+const promptGameName = computed(() => props.selectedGameName || props.games[0]?.name)
+const activeExamplePrompts = computed(() => buildExamplePrompts(promptCategory.value, promptGameName.value))
+
+const allCapabilities = computed(() => buildMcpCapabilities({
+  canMonitorManage: hasMonitorManage.value,
+  canViewIngest: hasIngestView.value,
+  semanticSqlEnabled: props.isSso ? props.mine.sqlEnabled : true
+}))
+
+const capabilityCounts = computed(() => {
+  const count = (tab: McpCapabilityTab) => {
+    const items = allCapabilities.value.filter(c => c.tab === tab)
+    return { enabled: items.filter(c => c.enabled).length, total: items.length }
+  }
+  return {
+    query: count('query'),
+    monitor: count('monitor'),
+    extras: count('extras')
+  }
+})
+
+const visibleCapabilities = computed(() =>
+  allCapabilities.value.filter(c => c.tab === capabilityTab.value)
 )
+
+const capabilityBadges = computed(() => [
+  { label: '标准数据查询', enabled: true },
+  { label: '只读语义 SQL', enabled: props.mine.sqlEnabled },
+  { label: '监控查看', enabled: hasMonitorRead.value },
+  { label: '监控创建 / 回测 / 推送', enabled: hasMonitorManage.value, hint: '需「查询+监控」' },
+  { label: '采集链路诊断', enabled: hasIngestView.value, hint: '需「查询+监控」' }
+])
 
 function rawKey() { return props.isSso ? props.mine.rawKey : props.newlyCreatedKey }
 function currentSnippet() {
@@ -72,6 +127,18 @@ function formatGameScope(ids: number[] | undefined): { text: string; full: strin
   const names = ids.map(id => props.gameNameMap[id] || `游戏#${id}`)
   if (names.length <= 2) return { text: names.join('、'), full: names.join('、') }
   return { text: `${names.slice(0, 2).join('、')} 等 ${names.length} 款`, full: names.join('、') }
+}
+
+function formatShortTime(raw: string | null | undefined): string {
+  if (!raw) return '—'
+  const d = new Date(raw)
+  if (Number.isNaN(d.getTime())) return raw
+  const mm = String(d.getMonth() + 1).padStart(2, '0')
+  const dd = String(d.getDate()).padStart(2, '0')
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mi = String(d.getMinutes()).padStart(2, '0')
+  const ss = String(d.getSeconds()).padStart(2, '0')
+  return `${mm}-${dd} ${hh}:${mi}:${ss}`
 }
 
 async function createMcpKey() {
@@ -167,7 +234,7 @@ async function deleteMcpKey(k: McpApiKey) {
         </div>
         <div v-else class="aw-panel-sub">请点击右上角「刷新」重新确认 Key 状态。</div>
       </div>
-      <div v-if="rawKey()" class="aw-panel-body" style="padding: 10px 16px; border-top: 0;">
+      <div v-if="rawKey()" class="aw-panel-body" style="padding: 10px 14px; border-top: 0;">
         <div style="border: 1px solid #86efac; background: #f0fdf4; border-radius: 8px; padding: 10px 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
           <div style="font-size: 12.5px; color: #166534;">
             <strong>请立即保存新 Key。离开或切换页面后不再显示。请勿将 Key 或下方配置发给 AI。</strong>
@@ -178,6 +245,19 @@ async function deleteMcpKey(k: McpApiKey) {
             <el-button size="small" link @click="emit('hide-key')">隐藏</el-button>
           </div>
         </div>
+      </div>
+      <div v-if="isSso && mine.key?.enabled" class="aw-mcp-cap-strip">
+        <div class="aw-mcp-cap-list">
+          <span
+            v-for="cap in capabilityBadges"
+            :key="cap.label"
+            class="aw-mcp-cap-pill"
+            :class="cap.enabled ? 'is-on' : 'is-off'"
+          >
+            {{ cap.label }}<template v-if="!cap.enabled && cap.hint">（{{ cap.hint }}）</template>
+          </span>
+        </div>
+        <span class="aw-panel-sub" style="margin-top: 0;">权限与游戏/大区/服组范围随账号实时同步，变更后无需重置 Key</span>
       </div>
     </section>
 
@@ -192,13 +272,18 @@ async function deleteMcpKey(k: McpApiKey) {
           <el-button size="small" plain @click="copyText(snippetContent(), `已复制 ${activeSnippet.label} 配置`)">复制配置（{{ activeSnippet.filenameHint }}）</el-button>
         </div>
         <div class="aw-panel-body" style="flex: 1; display: flex; flex-direction: column; gap: 8px;">
-          <pre class="aw-mono" style="margin: 0; padding: 10px 12px; background: #0f172a; color: #e2e8f0; border-radius: 8px; font-size: 12px; overflow: auto; line-height: 1.55; flex: 1; max-height: 185px;">{{ snippetContent() }}</pre>
+          <pre class="aw-mono" style="margin: 0; padding: 10px 12px; background: #0f172a; color: #e2e8f0; border-radius: 8px; font-size: 12px; overflow: auto; line-height: 1.55; flex: 1; max-height: 290px;">{{ snippetContent() }}</pre>
           <div v-if="secondarySnippet()" style="display: flex; flex-direction: column; gap: 6px;">
             <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
               <span class="aw-panel-sub">{{ secondarySnippet()!.label }}（{{ secondarySnippet()!.filenameHint }}）</span>
               <el-button size="small" plain @click="copyText(secondarySnippet()!.content, `已复制 ${secondarySnippet()!.filenameHint}`)">复制（{{ secondarySnippet()!.filenameHint }}）</el-button>
             </div>
-            <pre class="aw-mono" style="margin: 0; padding: 8px 12px; background: #0f172a; color: #e2e8f0; border-radius: 8px; font-size: 12px; overflow: auto; line-height: 1.5; max-height: 135px;">{{ secondarySnippet()!.content }}</pre>
+            <pre class="aw-mono" style="margin: 0; padding: 8px 12px; background: #0f172a; color: #e2e8f0; border-radius: 8px; font-size: 12px; overflow: auto; line-height: 1.5; max-height: 165px;">{{ secondarySnippet()!.content }}</pre>
+          </div>
+          <div v-if="isSso" class="aw-mcp-steps">
+            <span><span class="aw-mcp-step-num">1</span>复制配置并填入个人 Key</span>
+            <span><span class="aw-mcp-step-num">2</span>重启或刷新你的 AI 客户端</span>
+            <span><span class="aw-mcp-step-num">3</span>发送右侧指令，下方调用记录立即验证联通</span>
           </div>
         </div>
       </section>
@@ -207,22 +292,118 @@ async function deleteMcpKey(k: McpApiKey) {
         <div class="aw-panel-head" style="flex-wrap: wrap;">
           <div>
             <div class="aw-panel-title">示例自然语言指令</div>
-            <div class="aw-panel-sub">接好 MCP 后，点击右侧复制并直接发给你的 Agent</div>
+            <div class="aw-panel-sub">已联动当前游戏{{ promptGameName ? `「${promptGameName}」` : '' }}，点击右侧复制发给你的 Agent</div>
           </div>
           <div class="aw-tabs">
             <button type="button" class="aw-tab-btn" :class="{ 'is-active': promptCategory === 'query' }" @click="promptCategory = 'query'">数据查询</button>
-            <button v-if="can('monitor.manage')" type="button" class="aw-tab-btn" :class="{ 'is-active': promptCategory === 'monitor' }" @click="promptCategory = 'monitor'">监控与推送</button>
+            <button
+              v-if="monitorPromptTab"
+              type="button"
+              class="aw-tab-btn"
+              :class="{ 'is-active': promptCategory === monitorPromptTab }"
+              @click="promptCategory = monitorPromptTab"
+            >
+              {{ monitorPromptTab === 'monitor' ? '监控与推送' : '监控查看' }}
+            </button>
           </div>
         </div>
-        <div class="aw-panel-body" style="display: flex; flex-direction: column; gap: 6px; flex: 1; overflow: auto;">
+        <div class="aw-panel-body" style="display: flex; flex-direction: column; gap: 7px; flex: 1; overflow: auto;">
           <div
             v-for="(prompt, idx) in activeExamplePrompts"
             :key="`${promptCategory}-${idx}`"
-            style="display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 6px 10px; background: var(--aw-surface-muted); border-radius: 7px; border: 1px solid var(--aw-line); font-size: 12px; color: var(--aw-ink-2); line-height: 1.45;"
+            style="display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 8px 10px; background: var(--aw-surface-muted); border-radius: 7px; border: 1px solid var(--aw-line); font-size: 12px; color: var(--aw-ink-2); line-height: 1.5;"
           >
             <span>{{ idx + 1 }}. {{ prompt }}</span>
             <el-button link type="primary" size="small" style="flex-shrink: 0; margin-top: 1px;" @click="copyText(prompt, '示例指令已复制')">复制</el-button>
           </div>
+        </div>
+      </section>
+    </div>
+
+    <div v-if="isSso && mine.key?.enabled" class="aw-mcp-workbench">
+      <section class="aw-panel aw-panel--compact">
+        <div class="aw-panel-head" style="flex-wrap: wrap;">
+          <div>
+            <div class="aw-panel-title">已开通的 MCP 能力目录</div>
+            <div class="aw-panel-sub">AI 客户端连接后自动发现下列工具、快捷 Prompt 与口径资源</div>
+          </div>
+          <div class="aw-tabs">
+            <button type="button" class="aw-tab-btn" :class="{ 'is-active': capabilityTab === 'query' }" @click="capabilityTab = 'query'">
+              数据查询（{{ capabilityCounts.query.enabled }}/{{ capabilityCounts.query.total }}）
+            </button>
+            <button type="button" class="aw-tab-btn" :class="{ 'is-active': capabilityTab === 'monitor' }" @click="capabilityTab = 'monitor'">
+              监控与诊断（{{ capabilityCounts.monitor.enabled }}/{{ capabilityCounts.monitor.total }}）
+            </button>
+            <button type="button" class="aw-tab-btn" :class="{ 'is-active': capabilityTab === 'extras' }" @click="capabilityTab = 'extras'">
+              Prompt 与资源（{{ capabilityCounts.extras.enabled }}/{{ capabilityCounts.extras.total }}）
+            </button>
+          </div>
+        </div>
+        <div class="aw-mcp-tool-list">
+          <div
+            v-for="item in visibleCapabilities"
+            :key="item.name"
+            class="aw-mcp-tool-row"
+            :class="{ 'is-locked': !item.enabled }"
+          >
+            <span class="aw-mcp-tool-name" :title="item.name">{{ item.name }}</span>
+            <el-tag
+              size="small"
+              :type="item.enabled ? (item.accessLabel.includes('写入') || item.accessLabel.includes('删除') ? 'warning' : 'success') : 'info'"
+              :effect="item.enabled ? 'light' : 'plain'"
+            >
+              {{ item.enabled ? item.accessLabel : '未开通' }}
+            </el-tag>
+            <span class="aw-mcp-tool-desc">
+              {{ item.summary }}
+              <span v-if="!item.enabled && item.lockedReason" style="color: var(--aw-ink-3);">（{{ item.lockedReason }}）</span>
+            </span>
+          </div>
+        </div>
+      </section>
+
+      <section class="aw-panel aw-panel--compact">
+        <div class="aw-panel-head" style="flex-wrap: wrap;">
+          <div>
+            <div class="aw-panel-title">我的最近调用记录（{{ myAudits.length }}）</div>
+            <div class="aw-panel-sub">仅展示当前账号最近 20 条 MCP 工具调用，便于快速排查连通性与权限拦截</div>
+          </div>
+          <el-button size="small" plain :loading="myAuditsLoading" @click="emit('reload-my-audit')">刷新记录</el-button>
+        </div>
+        <el-alert v-if="myAuditsError" type="warning" show-icon :closable="false" style="margin: 8px 14px 0; flex-shrink: 0;" :title="myAuditsError" />
+        <div class="aw-panel-body aw-table-fill">
+          <el-table :data="myAudits" v-loading="myAuditsLoading" size="small" stripe height="100%" style="width: 100%;">
+            <el-table-column label="时间" width="122">
+              <template #default="{ row }"><span class="aw-num" :title="fmtTime(row.created_at)">{{ formatShortTime(row.created_at) }}</span></template>
+            </el-table-column>
+            <el-table-column label="工具" min-width="150" show-overflow-tooltip>
+              <template #default="{ row }"><span class="aw-mono">{{ row.tool_name }}</span></template>
+            </el-table-column>
+            <el-table-column label="游戏" width="90" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.game_id ? (gameNameMap[row.game_id] || `#${row.game_id}`) : '—' }}</template>
+            </el-table-column>
+            <el-table-column label="状态" width="84">
+              <template #default="{ row }">
+                <el-tag size="small" :type="row.status === 'ok' ? 'success' : row.status === 'denied' || row.status === 'rate_limited' ? 'warning' : 'danger'">
+                  {{ row.status }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="耗时" width="66" align="right">
+              <template #default="{ row }"><span class="aw-num">{{ row.duration_ms }}ms</span></template>
+            </el-table-column>
+            <el-table-column label="摘要 / 报错" min-width="150" show-overflow-tooltip>
+              <template #default="{ row }">
+                <span :style="row.error_msg ? 'color: var(--aw-danger);' : ''">{{ row.error_msg || row.args_summary || '—' }}</span>
+              </template>
+            </el-table-column>
+            <template #empty>
+              <div class="aw-empty">
+                <div class="aw-empty-title">暂无个人调用记录</div>
+                <div class="aw-empty-desc">在上方客户端配好个人 Key 后，发一条示例指令并点击「刷新记录」，即可在这里确认是否联通。</div>
+              </div>
+            </template>
+          </el-table>
         </div>
       </section>
     </div>

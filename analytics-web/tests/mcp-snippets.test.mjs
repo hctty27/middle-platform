@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildExamplePrompts, buildMcpEndpoint, buildMcpSnippets, EXAMPLE_MONITOR_PROMPTS, EXAMPLE_QUERY_PROMPTS, formatComparatorLabel, ruleSourceLabel } from '../src/utils/mcpSnippets.ts'
+import { buildExamplePrompts, buildMcpCapabilities, buildMcpEndpoint, buildMcpSnippets, EXAMPLE_MONITOR_PROMPTS, EXAMPLE_QUERY_PROMPTS, formatComparatorLabel, ruleSourceLabel } from '../src/utils/mcpSnippets.ts'
 
 test('buildMcpEndpoint trims trailing slash', () => {
   assert.equal(buildMcpEndpoint('http://10.10.10.4:8200/'), 'http://10.10.10.4:8200/api/analytics/mcp')
@@ -58,4 +58,22 @@ test('example prompts include both query and monitor categories and substitute g
   assert.ok(customQuery.every(p => p.includes('神仙道') && !p.includes('测试游戏')))
   const customMonitor = buildExamplePrompts('monitor', '神仙道')
   assert.ok(customMonitor.every(p => p.includes('神仙道') && !p.includes('测试游戏')))
+  const customMonitorRead = buildExamplePrompts('monitor-read', '神仙道')
+  assert.ok(customMonitorRead.length >= 4)
+  assert.ok(customMonitorRead.every(p => p.includes('神仙道') && !p.includes('测试游戏')))
+})
+
+test('buildMcpCapabilities matches viewer vs operator permissions', () => {
+  const viewerCaps = buildMcpCapabilities({ canMonitorManage: false, canViewIngest: false, semanticSqlEnabled: true })
+  const opCaps = buildMcpCapabilities({ canMonitorManage: true, canViewIngest: true, semanticSqlEnabled: true })
+  const noSqlCaps = buildMcpCapabilities({ canMonitorManage: false, canViewIngest: false, semanticSqlEnabled: false })
+
+  assert.equal(viewerCaps.find(c => c.name === 'get_overview')?.enabled, true)
+  assert.equal(viewerCaps.find(c => c.name === 'query_semantic_sql')?.enabled, true)
+  assert.equal(viewerCaps.find(c => c.name === 'list_monitor_rules')?.enabled, true)
+  assert.equal(viewerCaps.find(c => c.name === 'create_monitor_rule')?.enabled, false)
+  assert.equal(viewerCaps.find(c => c.name === 'get_ingest_status')?.enabled, false)
+
+  assert.ok(opCaps.every(c => c.enabled))
+  assert.equal(noSqlCaps.find(c => c.name === 'query_semantic_sql')?.enabled, false)
 })

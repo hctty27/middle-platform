@@ -536,9 +536,148 @@
 
 .aw-mcp-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.38fr) minmax(0, 1fr);
-  gap: 14px;
+  grid-template-columns: minmax(0, 1.32fr) minmax(0, 1fr);
+  gap: 12px;
   align-items: stretch;
+}
+
+.aw-mcp-cap-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--aw-line);
+  background: var(--aw-surface-muted);
+}
+
+.aw-mcp-cap-list {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.aw-mcp-cap-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  border: 1px solid var(--aw-line);
+  background: var(--aw-surface);
+  color: var(--aw-ink-2);
+}
+
+.aw-mcp-cap-pill::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.aw-mcp-cap-pill.is-on {
+  color: var(--aw-verify);
+  background: var(--aw-verify-soft);
+  border-color: #a7f3d0;
+}
+
+.aw-mcp-cap-pill.is-off {
+  color: var(--aw-ink-3);
+  background: #f1f5f9;
+  border-color: var(--aw-line);
+}
+
+.aw-mcp-steps {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding-top: 4px;
+  font-size: 11.5px;
+  color: var(--aw-ink-3);
+}
+
+.aw-mcp-step-num {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  margin-right: 4px;
+  border-radius: 999px;
+  background: var(--aw-accent-soft);
+  color: var(--aw-accent);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.aw-mcp-workbench {
+  flex: 1;
+  min-height: 290px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: stretch;
+}
+
+.aw-mcp-workbench > .aw-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 280px;
+}
+
+.aw-mcp-tool-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.aw-mcp-tool-row {
+  display: grid;
+  grid-template-columns: minmax(175px, 210px) 74px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 7px 14px;
+  border-bottom: 1px solid var(--aw-line);
+  font-size: 12px;
+  transition: background-color 0.12s ease;
+}
+
+.aw-mcp-tool-row:last-child {
+  border-bottom: 0;
+}
+
+.aw-mcp-tool-row:hover {
+  background: var(--aw-surface-muted);
+}
+
+.aw-mcp-tool-row.is-locked {
+  opacity: 0.62;
+  background: #fafbfd;
+}
+
+.aw-mcp-tool-name {
+  font-family: var(--aw-font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--aw-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aw-mcp-tool-desc {
+  color: var(--aw-ink-2);
+  line-height: 1.45;
+  min-width: 0;
 }
 
 .aw-toolbar {
@@ -772,7 +911,8 @@
   .aw-ledger--5 {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-  .aw-mcp-grid {
+  .aw-mcp-grid,
+  .aw-mcp-workbench {
     grid-template-columns: 1fr;
   }
 }
