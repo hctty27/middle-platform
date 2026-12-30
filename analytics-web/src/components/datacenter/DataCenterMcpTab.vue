@@ -6,7 +6,7 @@ import { extractErrorMessage } from '../../api/client'
 import { mcpMonitorApi } from '../../api/mcpMonitorClient'
 import type { GameOption } from '../../types/analytics'
 import type { McpApiKey, McpRole, PersonalMcpPayload } from '../../types/mcpMonitor'
-import { buildMcpEndpoint, buildMcpSnippets, EXAMPLE_MONITOR_PROMPTS, EXAMPLE_QUERY_PROMPTS } from '../../utils/mcpSnippets'
+import { buildExamplePrompts, buildMcpEndpoint, buildMcpSnippets } from '../../utils/mcpSnippets'
 
 interface PersonalMcpState {
   busy: boolean
@@ -56,14 +56,16 @@ const mcpEndpoint = buildMcpEndpoint(window.location.origin)
 const mcpSnippets = buildMcpSnippets(mcpEndpoint, '')
 const activeSnippet = computed(() => mcpSnippets.find(s => s.id === snippetClient.value) ?? mcpSnippets[0])
 const activeExamplePrompts = computed(() =>
-  promptCategory.value === 'query' ? EXAMPLE_QUERY_PROMPTS : EXAMPLE_MONITOR_PROMPTS
+  buildExamplePrompts(promptCategory.value, props.games[0]?.name)
 )
 
 function rawKey() { return props.isSso ? props.mine.rawKey : props.newlyCreatedKey }
-function snippetContent() {
-  if (!rawKey()) return activeSnippet.value.content
-  return buildMcpSnippets(mcpEndpoint, rawKey()).find(s => s.id === snippetClient.value)!.content
+function currentSnippet() {
+  if (!rawKey()) return activeSnippet.value
+  return buildMcpSnippets(mcpEndpoint, rawKey()).find(s => s.id === snippetClient.value) ?? activeSnippet.value
 }
+function snippetContent() { return currentSnippet().content }
+function secondarySnippet() { return currentSnippet().secondary }
 
 function formatGameScope(ids: number[] | undefined): { text: string; full: string } {
   if (!ids || !ids.length) return { text: '全部游戏', full: '允许访问全部游戏' }
@@ -189,8 +191,15 @@ async function deleteMcpKey(k: McpApiKey) {
           </div>
           <el-button size="small" plain @click="copyText(snippetContent(), `已复制 ${activeSnippet.label} 配置`)">复制配置（{{ activeSnippet.filenameHint }}）</el-button>
         </div>
-        <div class="aw-panel-body" style="flex: 1; display: flex; flex-direction: column;">
-          <pre class="aw-mono" style="margin: 0; padding: 10px 12px; background: #0f172a; color: #e2e8f0; border-radius: 8px; font-size: 12px; overflow: auto; line-height: 1.55; flex: 1; max-height: 205px;">{{ snippetContent() }}</pre>
+        <div class="aw-panel-body" style="flex: 1; display: flex; flex-direction: column; gap: 8px;">
+          <pre class="aw-mono" style="margin: 0; padding: 10px 12px; background: #0f172a; color: #e2e8f0; border-radius: 8px; font-size: 12px; overflow: auto; line-height: 1.55; flex: 1; max-height: 185px;">{{ snippetContent() }}</pre>
+          <div v-if="secondarySnippet()" style="display: flex; flex-direction: column; gap: 6px;">
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+              <span class="aw-panel-sub">{{ secondarySnippet()!.label }}（{{ secondarySnippet()!.filenameHint }}）</span>
+              <el-button size="small" plain @click="copyText(secondarySnippet()!.content, `已复制 ${secondarySnippet()!.filenameHint}`)">复制（{{ secondarySnippet()!.filenameHint }}）</el-button>
+            </div>
+            <pre class="aw-mono" style="margin: 0; padding: 8px 12px; background: #0f172a; color: #e2e8f0; border-radius: 8px; font-size: 12px; overflow: auto; line-height: 1.5; max-height: 135px;">{{ secondarySnippet()!.content }}</pre>
+          </div>
         </div>
       </section>
 

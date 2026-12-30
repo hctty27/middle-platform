@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"hitall.com/middle-platform/analytics-service/internal/auth"
@@ -25,6 +26,7 @@ type KeyPrincipal struct {
 	Role             string
 	AllowedGameIDs   []int64
 	AllowSemanticSQL bool
+	CanViewIngest    bool
 	RateLimitPerMin  int
 	ClientIP         string
 }
@@ -64,6 +66,44 @@ type KeyResolver interface {
 	InsertAudit(ctx context.Context, log AuditLog) error
 }
 
+type usageStamp struct {
+	ip string
+	at time.Time
+}
+
+// usageThrottle 按 key_id + ip 做最小间隔节流，避免 AI 并发调工具时每次请求都写库更新 last_used_at。
+type usageThrottle struct {
+	mu       sync.Mutex
+	interval time.Duration
+	nowFunc  func() time.Time
+	last     map[uint64]usageStamp
+}
+
+func newUsageThrottle(interval time.Duration) *usageThrottle {
+	if interval <= 0 {
+		interval = time.Minute
+	}
+	return &usageThrottle{
+		interval: interval,
+		nowFunc:  time.Now,
+		last:     make(map[uint64]usageStamp),
+	}
+}
+
+func (u *usageThrottle) ShouldTouch(keyID uint64, ip string) bool {
+	if u == nil {
+		return true
+	}
+	now := u.nowFunc()
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if prev, ok := u.last[keyID]; ok && prev.ip == ip && now.Sub(prev.at) < u.interval {
+		return false
+	}
+	u.last[keyID] = usageStamp{ip: ip, at: now}
+	return true
+}
+
 func extractBearer(r *http.Request) string {
 	auth := strings.TrimSpace(r.Header.Get("Authorization"))
 	if len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
@@ -101,7 +141,7 @@ func writeMCPError(w http.ResponseWriter, status int, msg string) {
 	})
 }
 
-func authMiddleware(resolver KeyResolver, limiter *RateLimiter, next http.Handler) http.Handler {
+func authMiddleware(resolver KeyResolver, limiter *RateLimiter, touch *usageThrottle, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rawKey := extractBearer(r)
 		if rawKey == "" {
@@ -148,11 +188,19 @@ func authMiddleware(resolver KeyResolver, limiter *RateLimiter, next http.Handle
 			writeMCPError(w, http.StatusTooManyRequests, "请求频率超过该 MCP API Key 的每分钟限流")
 			return
 		}
-		go func(id uint64, cip string) {
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			defer cancel()
-			resolver.TouchUsage(ctx, id, cip)
-		}(key.ID, ip)
+		if touch == nil || touch.ShouldTouch(key.ID, ip) {
+			go func(id uint64, cip string) {
+				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				defer cancel()
+				resolver.TouchUsage(ctx, id, cip)
+			}(key.ID, ip)
+		}
+
+		role := validateRole(key.Role)
+		canViewIngest := key.CanViewIngest
+		if key.SSOUserID == 0 && !canViewIngest {
+			canViewIngest = role == RoleMonitorAdmin
+		}
 
 		principal := KeyPrincipal{
 			SSOUserID:        key.SSOUserID,
@@ -161,9 +209,10 @@ func authMiddleware(resolver KeyResolver, limiter *RateLimiter, next http.Handle
 			AllGames:         key.AllGames || (key.SSOUserID == 0 && len(key.AllowedGameIDs) == 0),
 			KeyID:            key.ID,
 			KeyName:          key.Name,
-			Role:             validateRole(key.Role),
+			Role:             role,
 			AllowedGameIDs:   key.AllowedGameIDs,
 			AllowSemanticSQL: key.AllowSemanticSQL,
+			CanViewIngest:    canViewIngest,
 			RateLimitPerMin:  key.RateLimitPerMin,
 			ClientIP:         ip,
 		}

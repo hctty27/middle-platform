@@ -184,6 +184,19 @@ func Run(configPath string) error {
 	} else {
 		authenticator = auth.NewHMAC(cfg.Auth.AdminSecret)
 	}
+	mcpSvc.SetIngestStatusProvider(func() map[string]any {
+		payload := map[string]any{"auth_mode": authenticator.Mode()}
+		if natsConsumer != nil {
+			payload["nats"] = natsConsumer.Stats()
+		}
+		if orderSyncer != nil {
+			payload["order_sync"] = orderSyncer.Stats()
+		}
+		if metaCache != nil {
+			payload["meta_cache"] = metaCache.Stats()
+		}
+		return payload
+	})
 
 	workerCtx, stopWorkers := context.WithCancel(context.Background())
 	var wg sync.WaitGroup

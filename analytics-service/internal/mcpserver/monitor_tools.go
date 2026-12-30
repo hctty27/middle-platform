@@ -32,11 +32,14 @@ func (s *Service) registerMonitorReadTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "list_monitor_rules",
 		Description: "查询当前生效或已暂停的监控规则列表（含状态、最近检测值、阈值、飞书渠道 ID）。",
+		Annotations: readOnlyAnnotations("查询监控规则列表"),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args listRulesArgs) (*mcp.CallToolResult, any, error) {
 		started := time.Now()
 		p, _ := PrincipalFromContext(ctx)
 		if args.GameID != 0 && !p.CanAccessGame(args.GameID) {
-			return errTextResult(fmt.Sprintf("无权访问游戏 game_id=%d", args.GameID)), nil, nil
+			msg := fmt.Sprintf("无权访问游戏 game_id=%d", args.GameID)
+			s.audit(ctx, p, "list_monitor_rules", args.GameID, args, "denied", started, msg)
+			return errTextResult(msg), nil, nil
 		}
 		if s.monitorStore == nil {
 			return errTextResult("监控存储未初始化"), nil, nil
@@ -76,11 +79,14 @@ func (s *Service) registerMonitorReadTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "get_alert_history",
 		Description: "查询监控触发/恢复/简报/异常历史记录，可用于分析近期异常原因。",
+		Annotations: readOnlyAnnotations("查询监控告警历史"),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args alertHistoryArgs) (*mcp.CallToolResult, any, error) {
 		started := time.Now()
 		p, _ := PrincipalFromContext(ctx)
 		if args.GameID != 0 && !p.CanAccessGame(args.GameID) {
-			return errTextResult(fmt.Sprintf("无权访问游戏 game_id=%d", args.GameID)), nil, nil
+			msg := fmt.Sprintf("无权访问游戏 game_id=%d", args.GameID)
+			s.audit(ctx, p, "get_alert_history", args.GameID, args, "denied", started, msg)
+			return errTextResult(msg), nil, nil
 		}
 		if s.monitorStore == nil {
 			return errTextResult("监控存储未初始化"), nil, nil
@@ -186,6 +192,7 @@ func (s *Service) registerMonitorWriteTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "preview_monitor_rule",
 		Description: "【创建前必调】Dry-Run 试跑监控规则：返回当前实时指标值、是否命中阈值，以及过去 24 小时模拟命中次数与峰值（防炸群）。不会写入数据库或发飞书。",
+		Annotations: readOnlyAnnotations("试跑并回测监控规则"),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args ruleInputArgs) (*mcp.CallToolResult, any, error) {
 		started := time.Now()
 		p, deny := s.checkGame(ctx, "preview_monitor_rule", args.GameID, args, started)
@@ -202,14 +209,18 @@ func (s *Service) registerMonitorWriteTools(srv *mcp.Server) {
 			minInt = s.monitorEngine.Config().MinIntervalSeconds
 		}
 		if !p.allowsNode(rule.GameID, rule.RegionID, rule.ServerGroupID) || rule.ValidateNode(s.meta) != nil {
-			return errTextResult("无权操作该范围的规则或节点无效"), nil, nil
+			msg := "无权操作该范围的规则或节点无效"
+			s.audit(ctx, p, "preview_monitor_rule", args.GameID, args, "denied", started, msg)
+			return errTextResult(msg), nil, nil
 		}
 		if err := monitor.ValidateRule(&rule, minInt, s.AllowedViews()); err != nil {
 			s.audit(ctx, p, "preview_monitor_rule", args.GameID, args, "error", started, err.Error())
 			return errTextResult(err.Error()), nil, nil
 		}
 		if rule.RuleType == monitor.RuleTypeSemanticSQL && !p.AllowSemanticSQL {
-			return errTextResult("当前 API Key 未授权使用自定义语义 SQL"), nil, nil
+			msg := "当前 API Key 未授权使用自定义语义 SQL"
+			s.audit(ctx, p, "preview_monitor_rule", args.GameID, args, "denied", started, msg)
+			return errTextResult(msg), nil, nil
 		}
 		res, err := s.monitorEval.Preview(ctx, rule, time.Now())
 		if err != nil {
@@ -223,6 +234,7 @@ func (s *Service) registerMonitorWriteTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "create_monitor_rule",
 		Description: "创建监控规则并由服务端确定性周期巡检与飞书推送。建议先调用 preview_monitor_rule 确认阈值合理。",
+		Annotations: additiveAnnotations("创建监控规则"),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args ruleInputArgs) (*mcp.CallToolResult, any, error) {
 		started := time.Now()
 		p, deny := s.checkGame(ctx, "create_monitor_rule", args.GameID, args, started)
@@ -240,13 +252,18 @@ func (s *Service) registerMonitorWriteTools(srv *mcp.Server) {
 			minInt, maxPerGame = cfg.MinIntervalSeconds, cfg.MaxRulesPerGame
 		}
 		if !p.allowsNode(rule.GameID, rule.RegionID, rule.ServerGroupID) || rule.ValidateNode(s.meta) != nil {
-			return errTextResult("无权操作该范围的规则或节点无效"), nil, nil
+			msg := "无权操作该范围的规则或节点无效"
+			s.audit(ctx, p, "create_monitor_rule", args.GameID, args, "denied", started, msg)
+			return errTextResult(msg), nil, nil
 		}
 		if err := monitor.ValidateRule(&rule, minInt, s.AllowedViews()); err != nil {
+			s.audit(ctx, p, "create_monitor_rule", args.GameID, args, "error", started, err.Error())
 			return errTextResult(err.Error()), nil, nil
 		}
 		if rule.RuleType == monitor.RuleTypeSemanticSQL && !p.AllowSemanticSQL {
-			return errTextResult("当前 API Key 未授权创建自定义语义 SQL 规则"), nil, nil
+			msg := "当前 API Key 未授权创建自定义语义 SQL 规则"
+			s.audit(ctx, p, "create_monitor_rule", args.GameID, args, "denied", started, msg)
+			return errTextResult(msg), nil, nil
 		}
 		if rule.Enabled {
 			if cnt, err := s.monitorStore.CountEnabledRules(ctx, rule.GameID); err == nil && cnt >= maxPerGame {
@@ -280,6 +297,7 @@ func (s *Service) registerMonitorWriteTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "update_monitor_rule",
 		Description: "修改现有监控规则（如调整阈值、改推送群、暂停/恢复启用、临时静默 X 分钟）。",
+		Annotations: updateAnnotations("更新监控规则"),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args updateRuleArgs) (*mcp.CallToolResult, any, error) {
 		started := time.Now()
 		p, _ := PrincipalFromContext(ctx)
@@ -361,6 +379,7 @@ func (s *Service) registerMonitorWriteTools(srv *mcp.Server) {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "delete_monitor_rule",
 		Description: "删除指定监控规则。",
+		Annotations: destructiveAnnotations("删除监控规则"),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args deleteRuleArgs) (*mcp.CallToolResult, any, error) {
 		started := time.Now()
 		p, _ := PrincipalFromContext(ctx)

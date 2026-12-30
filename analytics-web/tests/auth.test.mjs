@@ -317,7 +317,7 @@ test('查询可领取个人 Key；重置须确认，且只发送当前前缀；�
   assert.equal(calls.at(-1).method, 'post')
   assertHeaders(calls.at(-1).headers, true)
   assert.equal(state.rawKey, issued.raw_key)
-  assert.ok(snippets().every(s => s.content.includes(issued.raw_key)))
+  assert.ok(snippets().every(s => (s.content + (s.secondary?.content ?? '')).includes(issued.raw_key)))
   assert.ok(!JSON.stringify(auth.currentUser.value).includes(issued.raw_key))
   await personal.load(async () => false)
   assert.equal(calls.length, 4)
@@ -337,7 +337,7 @@ test('查询可领取个人 Key；重置须确认，且只发送当前前缀；�
   await personal.load()
   assert.equal(state.key.key_prefix, result.key.key_prefix)
   assert.equal(state.rawKey, '')
-  assert.ok(snippets().every(s => s.content.includes('<YOUR_MCP_API_KEY>')))
+  assert.ok(snippets().every(s => (s.content + (s.secondary?.content ?? '')).includes('<YOUR_MCP_API_KEY>') && !(s.content + (s.secondary?.content ?? '')).includes(issued.raw_key)))
 })
 
 test('无授权游戏、游戏列表为空、服务关闭或指南请求失败时不发 Key；已停用不能自行重置', async () => {
