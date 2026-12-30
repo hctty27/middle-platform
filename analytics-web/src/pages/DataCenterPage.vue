@@ -26,7 +26,7 @@ const emit = defineEmits<{
 }>()
 
 const isSso = authMode() === 'sso'
-const activeTab = ref<DataCenterTabKey>(!isSso ? 'mcp' : can('report.export') ? 'reports' : 'metrics')
+const activeTab = ref<DataCenterTabKey>(!isSso ? 'mcp' : can('dashboard.read') ? 'mine' : can('report.export') ? 'reports' : 'metrics')
 const personal = usePersonalMcp(() => activeTab.value === 'mine', () => props.games.length > 0)
 const mine = personal.state
 
@@ -156,7 +156,8 @@ onMounted(() => {
   window.addEventListener('pagehide', clearAccess)
   document.addEventListener('visibilitychange', onVisibilityChange)
   emit('tab-change', activeTab.value)
-  void loadAll()
+  void Promise.all([loadMcp(), loadMeta()])
+  if (activeTab.value === 'mine') void personal.load()
 })
 onBeforeUnmount(() => {
   clearAccess()

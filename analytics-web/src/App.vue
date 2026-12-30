@@ -42,7 +42,7 @@ const gateText = computed(() => ({
   active: ['', '']
 })[ssoState.value])
 const refInitialTab = ref<ReferenceTabKey>('overview')
-const dataSubTab = ref<DataCenterTabKey>('mcp')
+const dataSubTab = ref<DataCenterTabKey>(isSso ? 'mine' : 'mcp')
 const authDialogVisible = ref(false)
 
 const ctx = reactive<GlobalContextState>({

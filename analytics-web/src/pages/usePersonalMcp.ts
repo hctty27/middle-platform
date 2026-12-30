@@ -65,7 +65,10 @@ export function usePersonalMcp(isOpen: () => boolean, hasGames: () => boolean) {
   }
 
   watch(isOpen, (open, _, onCleanup) => {
-    if (!open) return
+    if (!open) {
+      leave()
+      return
+    }
     onCleanup(leave)
     void load()
   }, { flush: 'sync' })

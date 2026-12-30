@@ -284,6 +284,25 @@ test('数据中心初始加载、刷新、看其他页不领取；切入我的 M
   assert.equal(personal.state.rawKey, '')
 })
 
+test('默认停留在我的 MCP 时加载后切走也会立即清空明文，切回重新加载', async () => {
+  const calls = mockApi(account, c => c.url === guide ? { mcp_enabled: true } : issued)
+  await checkSession()
+  const tab = ref('mine')
+  const scope = effectScope()
+  const personal = scope.run(() => usePersonalMcp(() => tab.value === 'mine', () => true))
+  await personal.load()
+  assert.equal(personal.state.rawKey, issued.raw_key)
+  tab.value = 'reports'
+  assert.equal(personal.state.rawKey, '')
+  assert.equal(personal.state.key, null)
+  tab.value = 'mine'
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(personal.state.rawKey, issued.raw_key)
+  assert.deepEqual(calls.map(c => c.url), [me, guide, mine, guide, mine])
+  scope.stop()
+  assert.equal(personal.state.rawKey, '')
+})
+
 test('查询可领取个人 Key；重置须确认，且只发送当前前缀；离开清空，后续模板使用占位符', async () => {
   let result = issued
   const calls = mockApi({ ...account, permissions: ['dashboard.read'] }, c => c.url === guide ? { mcp_enabled: true } : result)
