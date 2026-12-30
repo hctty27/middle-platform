@@ -133,8 +133,11 @@ export interface RequestOptions {
 export const analyticsApi = {
   getMetrics: () => unwrap<MetricCatalogPayload>(client.get('/v1/meta/metrics')),
   getIngestStatus: () => unwrap<IngestStatusPayload>(client.get('/v1/ingest/status')),
-  getFilters: (filter: Partial<CommonFilter>, options?: RequestOptions) =>
-    unwrap<FilterOptionsPayload>(client.get('/v1/meta/filters', { params: buildFilterParams(filter), signal: options?.signal })),
+  getFilters: (filter: Partial<CommonFilter> & { server_q?: string }, options?: RequestOptions) => {
+    const params = buildFilterParams(filter)
+    if (filter.server_q?.trim()) params.server_q = filter.server_q.trim()
+    return unwrap<FilterOptionsPayload>(client.get('/v1/meta/filters', { params, signal: options?.signal }))
+  },
   getRealtimeOverview: (filter: CommonFilter & { date: string; compare: RealtimeCompareType }, options?: RequestOptions) =>
     unwrap<RealtimeOverviewPayload>(client.get('/v1/realtime/overview', {
       params: { ...buildFilterParams(filter), date: filter.date, compare: filter.compare },

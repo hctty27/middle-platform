@@ -3,7 +3,8 @@ import { test } from 'node:test'
 import { scopeTree, checkedScopes, selectedScopes, toggleScope, canTargetScope } from '../src/auth/dataScopes.ts'
 import {
   groupOptions, channelOptions, regionOptions, buildFilterParams, datedFilter,
-  serverLabel, savedServerLabel, serverOptions, clearedRuleFilters
+  serverLabel, savedServerLabel, serverName, serverOptions, clearedRuleFilters,
+  groupServers, sortServersNatural, compressServerSelection, mergeServerRange, formatServerRangeTag
 } from '../src/utils/filters.ts'
 
 const games = [{ id: 1, name: '游戏一' }, { id: 2, name: '游戏二' }]
@@ -69,9 +70,12 @@ const servers = [prod, sameNumber, trial]
 test('同名同号服保留各自身份，查询快照通过 server_ids 原样传递精确键', () => {
   const options = serverOptions(servers, apps, { env: 'all' })
   assert.deepEqual(options, servers)
-  assert.equal(new Set(options.map(s => serverLabel(s))).size, 3)
-  assert.match(serverLabel(prod, regions, serverGroups), /正式.*微信大区 #11.*一区组 #111.*#1.*长安/)
-  assert.match(serverLabel(trial), /测试.*大区 #12.*组 #121.*#1.*长安/)
+  assert.equal(new Set(options.map(s => serverLabel(s, regions, serverGroups))).size, 3)
+  assert.equal(serverLabel(prod, regions, serverGroups), '长安（微信大区 / 一区组）')
+  assert.equal(serverLabel(prod, regions, serverGroups, { includeEnv: true }), '长安（正式 · 微信大区 / 一区组）')
+  assert.equal(serverLabel(trial), '测试 · 长安')
+  assert.doesNotMatch(serverLabel(prod, regions, serverGroups), /#/)
+  assert.equal(serverName({ server_id: '17', server_name: '区服 #17' }), '17服')
   const serverIds = options.map(s => s.server_key)
   const snapshot = datedFilter({ gameId: 1, env: 'all', serverIds, dateRange: ['2026-01-01', '2026-01-02'] })
   serverIds.length = 0
@@ -93,9 +97,9 @@ test('具体服联动大区、组和渠道；混合环境逐服使用对应绑�
 })
 
 test('历史规则保留裸服号含义，缺失的精确键只解码展示；联动清空限制需确认', () => {
-  assert.match(savedServerLabel('1'), /旧服号 #1.*所有同号服/)
-  assert.match(savedServerLabel(prod.server_key), /正式.*#11.*#111.*#1$/)
-  assert.match(savedServerLabel('@srv:test:12:121:30312ce58cba'), /测试.*#01,区$/)
+  assert.match(savedServerLabel('1'), /旧服号 1.*所有同号服/)
+  assert.equal(savedServerLabel(prod.server_key, regions, serverGroups), '1服（正式 · 微信大区 / 一区组）')
+  assert.equal(savedServerLabel('@srv:test:12:121:30312ce58cba', regions, serverGroups), '01,区（测试 · 测试大区 / 测试组）')
   assert.equal(savedServerLabel('@srv:test:12:121:ff'), '@srv:test:12:121:ff')
   const rule = { channel_app_ids: [51], server_ids: ['1', trial.server_key] }
   assert.equal(clearedRuleFilters(rule, rule), '')
@@ -103,4 +107,35 @@ test('历史规则保留裸服号含义，缺失的精确键只解码展示；�
   assert.equal(clearedRuleFilters(rule, { channel_app_ids: [], server_ids: [] }), '渠道包、具体区服')
   assert.equal(clearedRuleFilters(rule, { server_ids: [prod.server_key] }), '渠道包')
   assert.equal(clearedRuleFilters(null, {}), '')
+})
+
+test('区服按自然序分组，并将连续数字区服压缩为 server_ranges', () => {
+  const mk = (id, name = `宸霄${id}服`) => ({
+    env: 'prod', region_id: 11, server_group_id: 111,
+    server_id: String(id), server_name: name,
+    server_key: `@srv:prod:11:111:${Buffer.from(String(id)).toString('hex')}`
+  })
+  const raw = [mk(10), mk(2), mk(1), mk(3), mk(5), mk('alpha', '先锋服')]
+  assert.deepEqual(sortServersNatural(raw).map(s => s.server_id), ['1', '2', '3', '5', '10', 'alpha'])
+  const grouped = groupServers(raw, regions, serverGroups, false)
+  assert.equal(grouped.length, 1)
+  assert.equal(grouped[0].label, '微信大区 / 一区组')
+  assert.deepEqual(grouped[0].servers.map(s => s.server_id), ['1', '2', '3', '5', '10', 'alpha'])
+
+  const picked = [mk(1).server_key, mk(2).server_key, mk(3).server_key, mk(10).server_key, mk('alpha', '先锋服').server_key]
+  const res = compressServerSelection(picked, raw)
+  assert.deepEqual(res.serverRanges, ['prod:11:111:1~3'])
+  assert.deepEqual(res.serverIds, [mk(10).server_key, mk('alpha', '先锋服').server_key])
+  assert.deepEqual(res.tags.map(t => t.label), ['宸霄1服 ~ 宸霄3服', '宸霄10服', '先锋服'])
+  assert.equal(buildFilterParams({ game_id: 1, env: 'prod', server_ids: res.serverIds, server_ranges: res.serverRanges }).server_ranges, 'prod:11:111:1~3')
+})
+
+test('大区服数量下区间直接合并，支持 1~50000 且不同区服组互不串区', () => {
+  let ranges = mergeServerRange([], { env: 'prod', region_id: 11, server_group_id: 111, from: 1n, to: 100n })
+  ranges = mergeServerRange(ranges, { env: 'prod', region_id: 11, server_group_id: 111, from: 50n, to: 200n })
+  ranges = mergeServerRange(ranges, { env: 'prod', region_id: 11, server_group_id: 111, from: 201n, to: 50000n })
+  ranges = mergeServerRange(ranges, { env: 'prod', region_id: 11, server_group_id: 112, from: 1n, to: 500n })
+  assert.deepEqual(ranges, ['prod:11:111:1~50000', 'prod:11:112:1~500'])
+  assert.equal(formatServerRangeTag(ranges[0], regions, serverGroups, false), '1服 ~ 50000服')
+  assert.equal(formatServerRangeTag(ranges[0], regions, serverGroups, true), '1服 ~ 50000服（微信大区 / 一区组）')
 })

@@ -65,6 +65,7 @@ export interface FilterOptionsPayload {
   envs: EnvOption[]
   channel_apps: ChannelAppOption[]
   servers: ServerOption[]
+  servers_truncated?: boolean
   max_lookback_days?: number | null
   min_query_date?: string
 }
@@ -76,6 +77,7 @@ export interface CommonFilter {
   server_group_ids?: number[]
   channel_app_ids?: number[]
   server_ids?: string[]
+  server_ranges?: string[]
 }
 
 export interface GlobalContextState {
@@ -85,6 +87,7 @@ export interface GlobalContextState {
   serverGroupIds: number[]
   channelAppIds: number[]
   serverIds: string[]
+  serverRanges?: string[]
   dateRange: [string, string]
 }
 

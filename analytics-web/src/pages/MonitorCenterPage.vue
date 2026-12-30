@@ -278,8 +278,8 @@ defineExpose({ reload: loadAll })
               <div style="font-weight: 600; color: var(--aw-ink);">{{ row.name }}</div>
               <div style="font-size: 11px; color: var(--aw-ink-3);">
                 {{ targetLabel(row) }} · {{ row.env === 'prod' ? '正式服' : row.env === 'test' ? '测试服' : '全部环境' }}
-                <span v-if="row.server_ids?.length" :title="row.server_ids.map(savedServerLabel).join('\n')">
-                  · {{ row.server_ids.length === 1 ? savedServerLabel(row.server_ids[0]) : `${row.server_ids.length} 项区服条件` }}
+                <span v-if="row.server_ids?.length" :title="row.server_ids.map((id: string) => savedServerLabel(id, props.regions, props.serverGroups)).join('\n')">
+                  · {{ row.server_ids.length === 1 ? savedServerLabel(row.server_ids[0], props.regions, props.serverGroups) : `${row.server_ids.length} 项区服条件` }}
                 </span>
                 <span v-if="row.channel_app_ids?.length"> · {{ row.channel_app_ids.length }}渠道</span>
               </div>

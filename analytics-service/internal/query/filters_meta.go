@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
@@ -13,7 +12,11 @@ import (
 	"hitall.com/middle-platform/analytics-service/internal/meta"
 )
 
-const maxFilterServers = 500
+const (
+	defaultFilterServers    = 8
+	searchFilterServers     = 200
+	maxServerSearchQueryLen = 64
+)
 
 type EnvOption struct {
 	Value string `json:"value"`
@@ -32,8 +35,9 @@ type FilterOptions struct {
 	ServerGroups    []meta.ServerGroup    `json:"server_groups"`
 	Games           []meta.GameInfo       `json:"games"`
 	ChannelApps     []meta.ChannelAppInfo `json:"channel_apps"`
-	Servers         []ServerOption        `json:"servers"`
-	Envs            []EnvOption           `json:"envs"`
+	Servers          []ServerOption        `json:"servers"`
+	ServersTruncated bool                  `json:"servers_truncated,omitempty"`
+	Envs             []EnvOption           `json:"envs"`
 	Timezone        string                `json:"timezone"`
 	MaxLookbackDays *int                  `json:"max_lookback_days,omitempty"`
 	MinQueryDate    string                `json:"min_query_date,omitempty"`
@@ -45,7 +49,23 @@ var defaultEnvOptions = []EnvOption{
 	{Value: "test", Label: "测试服 (test)"},
 }
 
+func normalizeServerQuery(raw string) string {
+	q := strings.TrimSpace(raw)
+	if q == "" {
+		return ""
+	}
+	runes := []rune(q)
+	if len(runes) > maxServerSearchQueryLen {
+		q = string(runes[:maxServerSearchQueryLen])
+	}
+	return q
+}
+
 func (s *Service) GetFilterOptions(ctx context.Context, principal auth.Principal, f Filter) (FilterOptions, error) {
+	return s.GetFilterOptionsWithSearch(ctx, principal, f, "")
+}
+
+func (s *Service) GetFilterOptionsWithSearch(ctx context.Context, principal auth.Principal, f Filter, serverQ string) (FilterOptions, error) {
 	if f.GameID > 0 {
 		if err := f.Authorize(principal, s.meta); err != nil {
 			return FilterOptions{}, err
@@ -55,11 +75,12 @@ func (s *Service) GetFilterOptions(ctx context.Context, principal auth.Principal
 	if f.GameID <= 0 {
 		return out, nil
 	}
-	servers, err := s.listServers(ctx, f)
+	servers, truncated, err := s.listServers(ctx, f, normalizeServerQuery(serverQ))
 	if err != nil {
 		return FilterOptions{}, err
 	}
 	out.Servers = servers
+	out.ServersTruncated = truncated
 	return out, nil
 }
 
@@ -109,41 +130,47 @@ func (s *Service) visibleNodes(p auth.Principal, gameID int64) FilterOptions {
 	return out
 }
 
-func (s *Service) listServers(ctx context.Context, f Filter) ([]ServerOption, error) {
-	key := s.buildCacheKey("list_servers", f)
-	return cachedDo(ctx, s, key, serverListCacheTTL, func(cCtx context.Context) ([]ServerOption, error) {
-		return s.listServersUncached(cCtx, f)
-	})
+type serverListResult struct {
+	Servers   []ServerOption
+	Truncated bool
 }
 
-func (s *Service) listServersUncached(ctx context.Context, f Filter) ([]ServerOption, error) {
-	gameID, env := f.GameID, f.Env
-	sinceDate := s.nowShanghai().AddDate(0, 0, -90).Format("2006-01-02")
+func (s *Service) listServers(ctx context.Context, f Filter, serverQ string) ([]ServerOption, bool, error) {
+	key := s.buildCacheKey("list_servers", f, "q:"+strings.ToLower(serverQ))
+	res, err := cachedDo(ctx, s, key, serverListCacheTTL, func(cCtx context.Context) (serverListResult, error) {
+		list, truncated, e := s.listServersUncached(cCtx, f, serverQ)
+		return serverListResult{Servers: list, Truncated: truncated}, e
+	})
+	return res.Servers, res.Truncated, err
+}
 
-	openClauses := []string{"game_id = @game_id", "server_id != ''"}
-	onlineClauses := []string{"game_id = @game_id", "server_id != ''", "stat_time_5m >= toDateTime(@since_date, 'Asia/Shanghai')"}
-	actClauses := []string{"game_id = @game_id", "original_server_id != ''", "stat_date >= toDate(@since_date)"}
+func (s *Service) listServersUncached(ctx context.Context, f Filter, serverQ string) ([]ServerOption, bool, error) {
+	gameID, env := f.GameID, f.Env
+	nowStr := s.nowShanghai().Format("2006-01-02 15:04:05")
+	limit := defaultFilterServers
+	if serverQ != "" {
+		limit = searchFilterServers
+	}
+
+	openClauses := []string{
+		"game_id = @game_id",
+		"server_id != ''",
+		"open_time > toDateTime('1970-01-02 00:00:00', 'Asia/Shanghai')",
+		"open_time <= toDateTime(@now_str, 'Asia/Shanghai')",
+	}
 	args := []any{
 		clickhouse.Named("game_id", gameID),
-		clickhouse.Named("since_date", sinceDate),
+		clickhouse.Named("now_str", nowStr),
 	}
 	openClauses, args = appendEnvFilter(openClauses, args, "env", env)
-	onlineClauses, _ = appendEnvFilter(onlineClauses, nil, "env", env)
-	actClauses, _ = appendEnvFilter(actClauses, nil, "env", env)
+
+	if serverQ != "" {
+		args = append(args, clickhouse.Named("srv_q", serverQ))
+		openClauses = append(openClauses, "(positionCaseInsensitiveUTF8(server_id, @srv_q) > 0 OR positionCaseInsensitiveUTF8(server_name, @srv_q) > 0)")
+	}
 
 	if f.Scope.Restricted() {
 		openClauses = append(openClauses, f.ScopeClause(""))
-		onlineClauses = append(onlineClauses, f.ScopeClause(""))
-		actClauses = append(actClauses, f.ScopeClause("original_server_id"))
-	}
-	merged := map[ServerIdentity]*ServerOption{}
-	ensure := func(id ServerIdentity) *ServerOption {
-		if item, ok := merged[id]; ok {
-			return item
-		}
-		item := &ServerOption{ServerIdentity: id, ServerKey: id.Key()}
-		merged[id] = item
-		return item
 	}
 
 	qCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -157,140 +184,72 @@ func (s *Service) listServersUncached(ctx context.Context, f Filter) ([]ServerOp
 		FROM %s.dwd_server_open FINAL
 		WHERE %s
 		GROUP BY env, region_id, server_group_id, server_id
-		LIMIT %d`, s.ch.Database(), strings.Join(openClauses, " AND "), maxFilterServers)
-	onlineSQL := fmt.Sprintf(`
-		SELECT env, region_id, server_group_id, server_id, argMaxIf(server_name, stat_time_5m, server_name != '') AS srv_name
-		FROM %s.dwd_server_online FINAL
-		WHERE %s
-		GROUP BY env, region_id, server_group_id, server_id
-		LIMIT %d`, s.ch.Database(), strings.Join(onlineClauses, " AND "), maxFilterServers)
-	actSQL := fmt.Sprintf(`
-		SELECT DISTINCT env, %s AS bound_group, original_server_id
-		FROM %s.dwd_user_daily_activity
-		WHERE %s AND bound_group > 0
-		LIMIT %d`, f.groupExpr("env", "channel_app_id"), s.ch.Database(), strings.Join(actClauses, " AND "), maxFilterServers)
+		ORDER BY max(open_time) DESC, server_id DESC
+		LIMIT %d`, s.ch.Database(), strings.Join(openClauses, " AND "), limit+1)
 
-	type openItem struct {
-		id       ServerIdentity
-		name     string
-		openTime string
+	rows, err := s.ch.Conn().Query(qCtx, openSQL, args...)
+	if err != nil {
+		return nil, false, fmt.Errorf("查询已开服区服列表失败: %w", err)
 	}
-	type onlineItem struct {
-		id   ServerIdentity
-		name string
-	}
-	var (
-		openList   []openItem
-		onlineList []onlineItem
-		actList    []ServerIdentity
-		firstErr   error
-		errOnce    sync.Once
-		wg         sync.WaitGroup
-	)
-	wg.Add(3)
-	go func() {
-		defer wg.Done()
-		rows, err := s.ch.Conn().Query(qCtx, openSQL, args...)
-		if err != nil {
-			errOnce.Do(func() { firstErr = fmt.Errorf("查询开服记录失败: %w", err); cancel() })
-			return
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var it openItem
-			if err := rows.Scan(&it.id.Env, &it.id.RegionID, &it.id.ServerGroupID, &it.id.ServerID, &it.name, &it.openTime); err != nil {
-				errOnce.Do(func() { firstErr = err; cancel() })
-				return
-			}
-			openList = append(openList, it)
-		}
-		if err := rows.Err(); err != nil {
-			errOnce.Do(func() { firstErr = err; cancel() })
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		oRows, err := s.ch.Conn().Query(qCtx, onlineSQL, args...)
-		if err != nil {
-			errOnce.Do(func() { firstErr = fmt.Errorf("查询在线区服列表失败: %w", err); cancel() })
-			return
-		}
-		defer oRows.Close()
-		for oRows.Next() {
-			var it onlineItem
-			if err := oRows.Scan(&it.id.Env, &it.id.RegionID, &it.id.ServerGroupID, &it.id.ServerID, &it.name); err != nil {
-				errOnce.Do(func() { firstErr = err; cancel() })
-				return
-			}
-			onlineList = append(onlineList, it)
-		}
-		if err := oRows.Err(); err != nil {
-			errOnce.Do(func() { firstErr = err; cancel() })
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		aRows, err := s.ch.Conn().Query(qCtx, actSQL, args...)
-		if err != nil {
-			errOnce.Do(func() { firstErr = fmt.Errorf("查询活跃区服列表失败: %w", err); cancel() })
-			return
-		}
-		defer aRows.Close()
-		for aRows.Next() {
-			var id ServerIdentity
-			if err := aRows.Scan(&id.Env, &id.ServerGroupID, &id.ServerID); err != nil {
-				errOnce.Do(func() { firstErr = err; cancel() })
-				return
-			}
-			actList = append(actList, id)
-		}
-		if err := aRows.Err(); err != nil {
-			errOnce.Do(func() { firstErr = err; cancel() })
-		}
-	}()
-	wg.Wait()
-	if firstErr != nil {
-		return nil, firstErr
-	}
-	for _, it := range openList {
-		item := ensure(it.id)
-		item.ServerName = strings.TrimSpace(it.name)
-		item.OpenTime = it.openTime
-	}
-	for _, it := range onlineList {
-		item := ensure(it.id)
-		if item.ServerName == "" {
-			item.ServerName = strings.TrimSpace(it.name)
-		}
-	}
-	for _, id := range actList {
-		ensure(f.withRegion(id))
-	}
+	defer rows.Close()
 
-	out := make([]ServerOption, 0, len(merged))
-	for _, item := range merged {
-		if !s.meta.ValidServerGroup(gameID, item.RegionID, item.ServerGroupID, item.Env) {
+	var out []ServerOption
+	rawCount := 0
+	for rows.Next() {
+		var id ServerIdentity
+		var name, openTime string
+		if err := rows.Scan(&id.Env, &id.RegionID, &id.ServerGroupID, &id.ServerID, &name, &openTime); err != nil {
+			return nil, false, err
+		}
+		rawCount++
+		if !s.meta.ValidServerGroup(gameID, id.RegionID, id.ServerGroupID, id.Env) {
 			continue
 		}
-		if item.ServerName == "" {
-			item.ServerName = "区服 #" + item.ServerID
+		name = strings.TrimSpace(name)
+		if name == "" {
+			name = formatFallbackServerName(id.ServerID)
 		}
-		out = append(out, *item)
+		out = append(out, ServerOption{
+			ServerIdentity: id,
+			ServerKey:      id.Key(),
+			ServerName:     name,
+			OpenTime:       openTime,
+		})
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].OpenTime != out[j].OpenTime {
-			if out[i].OpenTime == "" {
-				return false
-			}
-			if out[j].OpenTime == "" {
-				return true
-			}
-			return out[i].OpenTime > out[j].OpenTime
-		}
-		return out[i].ServerKey < out[j].ServerKey
-	})
-	if len(out) > maxFilterServers {
-		out = out[:maxFilterServers]
+	if err := rows.Err(); err != nil {
+		return nil, false, err
 	}
-	return out, nil
+
+	if serverQ == "" {
+		sort.Slice(out, func(i, j int) bool {
+			if out[i].OpenTime != out[j].OpenTime {
+				return out[i].OpenTime > out[j].OpenTime
+			}
+			if cmp := compareServerIDNatural(out[i].ServerID, out[j].ServerID); cmp != 0 {
+				return cmp > 0
+			}
+			return out[i].ServerKey < out[j].ServerKey
+		})
+	} else {
+		sort.Slice(out, func(i, j int) bool {
+			if out[i].Env != out[j].Env {
+				return out[i].Env == "prod"
+			}
+			if out[i].RegionID != out[j].RegionID {
+				return out[i].RegionID < out[j].RegionID
+			}
+			if out[i].ServerGroupID != out[j].ServerGroupID {
+				return out[i].ServerGroupID < out[j].ServerGroupID
+			}
+			if cmp := compareServerIDNatural(out[i].ServerID, out[j].ServerID); cmp != 0 {
+				return cmp < 0
+			}
+			return out[i].ServerKey < out[j].ServerKey
+		})
+	}
+	truncated := len(out) > limit || rawCount > limit
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, truncated, nil
 }

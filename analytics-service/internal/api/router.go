@@ -145,7 +145,7 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 			writeErr(w, r, err)
 			return
 		}
-		data, err := status.Query.GetFilterOptions(r.Context(), principalFrom(r), f)
+		data, err := status.Query.GetFilterOptionsWithSearch(r.Context(), principalFrom(r), f, r.URL.Query().Get("server_q"))
 		if err != nil {
 			writeErr(w, r, err)
 			return

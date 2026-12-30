@@ -46,6 +46,7 @@ type Scope struct {
 	Bindings       []meta.ChannelBinding `json:"-"`
 	ChannelAppIDs  []int64
 	ServerIDs      []string
+	ServerRanges   []string
 	DataScope      auth.DataScope
 	MinDate        string
 	Env            string
@@ -91,7 +92,7 @@ func (scope Scope) viewSQL(db, view string) (string, error) {
 	if view == "v_server_open" || view == "v_server_online" {
 		column = ""
 	}
-	f := query.Filter{GameID: scope.GameID, Env: scope.Env, Scope: scope.DataScope, Bindings: scope.Bindings, ServerIDs: scope.ServerIDs}
+	f := query.Filter{GameID: scope.GameID, Env: scope.Env, Scope: scope.DataScope, Bindings: scope.Bindings, ServerIDs: scope.ServerIDs, ServerRanges: scope.ServerRanges}
 	if scope.DataScope.Restricted() {
 		body += " AND " + f.ScopeClause(column)
 	}
@@ -105,13 +106,18 @@ func (scope Scope) viewSQL(db, view string) (string, error) {
 		}
 		body += " AND channel_app_id IN (" + strings.Join(values, ",") + ")"
 	}
-	if len(scope.ServerIDs) > 0 {
+	if len(scope.ServerIDs) > 0 || len(scope.ServerRanges) > 0 {
 		if column == "" {
 			column = "server_id"
 		}
 		for _, id := range scope.ServerIDs {
 			if _, _, err := query.ParseServerKey(id); err != nil {
 				return "", reject("区服 ID 无效")
+			}
+		}
+		for _, rng := range scope.ServerRanges {
+			if _, err := query.ParseServerRange(rng); err != nil {
+				return "", reject("区服区间无效")
 			}
 		}
 		body += " AND " + f.ServerClause(column)

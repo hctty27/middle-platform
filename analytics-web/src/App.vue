@@ -15,7 +15,8 @@ import type {
   ServerGroupOption,
   ServerOption
 } from './types/analytics'
-import { channelOptions, contextFilter, groupLabel, groupOptions, regionLabel, regionOptions, serverLabel, serverOptions, serverScopeNote } from './utils/filters'
+import { channelOptions, contextFilter, groupLabel, groupOptions, regionLabel, regionOptions, serverOptions } from './utils/filters'
+import MoreFilterPopover from './components/topbar/MoreFilterPopover.vue'
 import { describeGrant } from './auth/dataScopes'
 import { shanghaiDateString } from './utils/format'
 import { copyToClipboard } from './utils/clipboard'
@@ -52,6 +53,7 @@ const ctx = reactive<GlobalContextState>({
   serverGroupIds: [],
   channelAppIds: [],
   serverIds: [],
+  serverRanges: [],
   dateRange: [shanghaiDateString(-13), shanghaiDateString(0)]
 })
 
@@ -62,6 +64,7 @@ const scopeOptions = computed(() => ({ games: games.value, regions: regions.valu
 const accountScope = computed(() => currentUser.value ? describeGrant(currentUser.value, scopeOptions.value) : '')
 const channelApps = ref<ChannelAppOption[]>([])
 const servers = ref<ServerOption[]>([])
+const serversTruncated = ref(false)
 const filtersLoading = ref(false)
 const filterError = ref(false)
 const visibleRegions = computed(() => regionOptions(regions.value, ctx.gameId, ctx.env))
@@ -95,7 +98,7 @@ const showFullFilters = computed(() =>
 )
 
 const contextHint = computed(() => {
-  if (activeNav.value === 'monitor') return '勾选「包含测试服」可查看混合环境和旧告警'
+  if (activeNav.value === 'monitor') return '在「更多」中勾选「包含测试服」可查看混合环境和旧告警'
   if (activeNav.value === 'data') {
     if (dataSubTab.value === 'mine') return '个人 Key 继承账号的数据范围'
     if (dataSubTab.value === 'metrics') return '指标口径'
@@ -191,6 +194,7 @@ async function loadFilters(keepGame = true) {
     serverGroups.value = res.server_groups ?? []
     channelApps.value = res.channel_apps ?? []
     servers.value = serverOptions(res.servers ?? [], visibleApps.value, filter)
+    serversTruncated.value = Boolean(res.servers_truncated)
     filterError.value = false
     if (!games.value.some(g => g.id === ctx.gameId)) {
       const last = rememberedGame()
@@ -259,7 +263,9 @@ watch(() => ctx.gameId, gameId => {
 
 watch(() => [ctx.gameId, ctx.env, ctx.regionIds, ctx.serverGroupIds, ctx.channelAppIds], () => {
   servers.value = []
+  serversTruncated.value = false
   ctx.serverIds = []
+  ctx.serverRanges = []
   if (isAuthenticated.value && ctx.gameId) void loadFilters(true)
 }, { deep: true })
 
@@ -416,19 +422,18 @@ onMounted(() => {
               placeholder="全部渠道包" aria-label="渠道包" style="width: 165px;">
               <el-option v-for="c in visibleApps" :key="c.id" :value="c.id" :label="c.name || c.code" />
             </el-select>
-            <el-checkbox :model-value="ctx.env === 'all'" size="small" style="margin-right: 0;" @change="toggleTest(Boolean($event))">包含测试服</el-checkbox>
+            <MoreFilterPopover
+              :ctx="ctx"
+              :regions="visibleRegions"
+              :server-groups="visibleGroups"
+              :servers="servers"
+              :servers-truncated="serversTruncated"
+              :loading="filtersLoading"
+              :show-server-picker="showFullFilters"
+              @toggle-test="toggleTest"
+            />
           </template>
           <template v-if="showFullFilters">
-            <el-popover trigger="click" placement="bottom-start" :width="360">
-              <template #reference>
-                <el-button size="small" :type="ctx.serverIds.length ? 'primary' : 'default'" plain>更多{{ ctx.serverIds.length ? `（${ctx.serverIds.length}）` : '' }}</el-button>
-              </template>
-              <div class="aw-panel-sub" style="margin-bottom: 6px;">具体区服</div>
-              <el-select v-model="ctx.serverIds" size="small" multiple filterable clearable collapse-tags collapse-tags-tooltip aria-label="具体区服" placeholder="全部区服" :loading="filtersLoading">
-                <el-option v-for="s in servers" :key="s.server_key" :value="s.server_key" :label="serverLabel(s, visibleRegions, visibleGroups)" />
-              </el-select>
-              <div class="aw-panel-sub">{{ serverScopeNote }}</div>
-            </el-popover>
             <el-tooltip :disabled="!lookbackTooltip" :content="lookbackTooltip" placement="bottom">
               <div class="aw-date-wrap">
                 <el-date-picker

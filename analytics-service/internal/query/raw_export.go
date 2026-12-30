@@ -300,6 +300,9 @@ func buildDataGuideMarkdown(f Filter, gameName, startDate, endDate string, gener
 	if len(f.ServerIDs) > 0 {
 		b.WriteString(fmt.Sprintf("- **区服筛选**：`%s`\n", strings.Join(f.ServerIDs, ", ")))
 	}
+	if len(f.ServerRanges) > 0 {
+		b.WriteString(fmt.Sprintf("- **区服区间筛选**：`%s`\n", strings.Join(f.ServerRanges, ", ")))
+	}
 	b.WriteString(fmt.Sprintf("- **导出时间**：`%s`\n\n", generatedAt.Format("2006-01-02 15:04:05")))
 
 	b.WriteString("## 2. 后台标准 SQL 对账基准值（Ground Truth）\n")

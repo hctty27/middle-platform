@@ -6,8 +6,8 @@ import { canTargetScope } from '../../auth/dataScopes'
 import { analyticsApi, extractErrorMessage } from '../../api/client'
 import { mcpMonitorApi } from '../../api/mcpMonitorClient'
 import {
-  channelOptions, clearedRuleFilters, groupOptions, regionLabel, regionOptions,
-  savedServerLabel, serverLabel, serverOptions, serverScopeNote
+  channelOptions, clearedRuleFilters, groupOptions, groupServers, regionLabel, regionOptions,
+  savedServerLabel, serverName, serverOptions, serverScopeNote
 } from '../../utils/filters'
 import type { ChannelAppOption, GlobalContextState, ScopeOptions, ServerOption } from '../../types/analytics'
 import type {
@@ -81,6 +81,7 @@ const targetValid = computed(() => !needsTarget.value
 
 // 只补充当前选中的历史值，不能因候选列表截断或加载失败而丢失规则限制。
 const unlistedServerIds = computed(() => ruleForm.server_ids.filter(id => !ruleServers.value.some(s => s.server_key === id)))
+const ruleServerGroups = computed(() => groupServers(ruleServers.value, ruleRegions.value, ruleGroups.value, ruleForm.env === 'all'))
 const hasLegacyServers = computed(() => ruleForm.server_ids.some(id => !id.startsWith('@srv:')))
 const clearedFilters = computed(() => clearedRuleFilters(originalRule.value, ruleForm))
 const ruleScopeReady = computed(() => targetValid.value && (!clearedFilters.value || clearedFiltersConfirmed.value))
@@ -296,8 +297,10 @@ defineExpose({ openCreate, openEdit })
           </el-select>
           <el-select v-model="ruleForm.server_ids" :disabled="!targetValid" multiple filterable clearable collapse-tags collapse-tags-tooltip
             :loading="ruleFiltersLoading" placeholder="全部区服" aria-label="监控具体区服" style="width: 300px;">
-            <el-option v-for="id in unlistedServerIds" :key="id" :value="id" :label="savedServerLabel(id)" />
-            <el-option v-for="s in ruleServers" :key="s.server_key" :value="s.server_key" :label="serverLabel(s, ruleRegions, ruleGroups)" />
+            <el-option v-for="id in unlistedServerIds" :key="id" :value="id" :label="savedServerLabel(id, ruleRegions, ruleGroups)" />
+            <el-option-group v-for="g in ruleServerGroups" :key="g.key" :label="g.label">
+              <el-option v-for="s in g.servers" :key="s.server_key" :value="s.server_key" :label="serverName(s)" />
+            </el-option-group>
           </el-select>
         </div>
         <div class="aw-panel-sub">{{ serverScopeNote }}</div>

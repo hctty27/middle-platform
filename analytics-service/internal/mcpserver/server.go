@@ -377,6 +377,7 @@ type commonScopeArgs struct {
 	Env            string   `json:"env,omitempty" jsonschema:"环境：prod（默认）/ test / all（包含测试服）"`
 	ChannelAppIDs  []int64  `json:"channel_app_ids,omitempty" jsonschema:"可选：渠道包 ID 列表"`
 	ServerIDs      []string `json:"server_ids,omitempty" jsonschema:"可选：get_filters 的 server_key 列表；裸服号匹配所有可见同号服"`
+	ServerRanges   []string `json:"server_ranges,omitempty" jsonschema:"可选：纯数字区服闭区间列表，格式 env:region_id:server_group_id:from~to"`
 }
 
 func (a commonScopeArgs) toFilter() query.Filter {
@@ -387,6 +388,7 @@ func (a commonScopeArgs) toFilter() query.Filter {
 		Env:            strings.TrimSpace(a.Env),
 		ChannelAppIDs:  a.ChannelAppIDs,
 		ServerIDs:      a.ServerIDs,
+		ServerRanges:   a.ServerRanges,
 	}
 }
 

@@ -21,7 +21,7 @@ func (f *Filter) Authorize(p auth.Principal, cache *meta.Cache) error {
 	if f.Env != "prod" && f.Env != "test" && f.Env != "all" {
 		return badReq("环境应为 prod、test 或 all")
 	}
-	if len(f.RegionIDs) > MaxSliceFilterItems || len(f.ServerGroupIDs) > MaxSliceFilterItems || len(f.ChannelAppIDs) > MaxSliceFilterItems || len(f.ServerIDs) > MaxSliceFilterItems {
+	if len(f.RegionIDs) > MaxSliceFilterItems || len(f.ServerGroupIDs) > MaxSliceFilterItems || len(f.ChannelAppIDs) > MaxSliceFilterItems || len(f.ServerIDs) > MaxSliceFilterItems || len(f.ServerRanges) > MaxSliceFilterItems {
 		return badReq("筛选条件过多")
 	}
 	f.MaxLookbackDays = p.MaxLookbackDays()

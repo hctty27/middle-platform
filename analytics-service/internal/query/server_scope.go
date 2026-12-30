@@ -3,6 +3,7 @@ package query
 import (
 	"encoding/hex"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -45,9 +46,81 @@ func ParseServerKey(text string) (ServerIdentity, bool, error) {
 	return ServerIdentity{Env: parts[1], RegionID: r, ServerGroupID: g, ServerID: string(id)}, true, nil
 }
 
+var digitsOnlyRe = regexp.MustCompile(`^[0-9]{1,18}$`)
+
+// ServerRange 描述限定在单一环境、大区与区服组内的纯数字闭区间（含起止服）。
+type ServerRange struct {
+	Env           string
+	RegionID      int64
+	ServerGroupID int64
+	From          uint64
+	To            uint64
+}
+
+func (r ServerRange) String() string {
+	return fmt.Sprintf("%s:%d:%d:%d~%d", r.Env, r.RegionID, r.ServerGroupID, r.From, r.To)
+}
+
+// ParseServerRange 解析 env:region_id:server_group_id:from~to 格式的区服闭区间。
+func ParseServerRange(text string) (ServerRange, error) {
+	invalid := func(msg string) (ServerRange, error) {
+		return ServerRange{}, badReq(msg)
+	}
+	parts := strings.Split(strings.TrimSpace(text), ":")
+	if len(parts) != 4 || (parts[0] != "prod" && parts[0] != "test") {
+		return invalid("区服区间格式无效，应为 env:大区ID:区服组ID:起始服~结束服")
+	}
+	r, e1 := strconv.ParseInt(parts[1], 10, 64)
+	g, e2 := strconv.ParseInt(parts[2], 10, 64)
+	if e1 != nil || e2 != nil || r <= 0 || g <= 0 {
+		return invalid("区服区间的大区或区服组 ID 无效")
+	}
+	bounds := strings.Split(parts[3], "~")
+	if len(bounds) != 2 || !digitsOnlyRe.MatchString(bounds[0]) || !digitsOnlyRe.MatchString(bounds[1]) {
+		return invalid("区服区间起止服必须为非负整数")
+	}
+	from, e3 := strconv.ParseUint(bounds[0], 10, 64)
+	to, e4 := strconv.ParseUint(bounds[1], 10, 64)
+	if e3 != nil || e4 != nil {
+		return invalid("区服区间起止服超出范围")
+	}
+	if from > to {
+		return invalid("区服区间起始服不能大于结束服")
+	}
+	return ServerRange{Env: parts[0], RegionID: r, ServerGroupID: g, From: from, To: to}, nil
+}
+
+func formatFallbackServerName(serverID string) string {
+	if digitsOnlyRe.MatchString(serverID) {
+		return serverID + "服"
+	}
+	return serverID
+}
+
+func compareServerIDNatural(a, b string) int {
+	aOK := digitsOnlyRe.MatchString(a)
+	bOK := digitsOnlyRe.MatchString(b)
+	if aOK && bOK {
+		aNum, _ := strconv.ParseUint(a, 10, 64)
+		bNum, _ := strconv.ParseUint(b, 10, 64)
+		if aNum != bNum {
+			if aNum < bNum {
+				return -1
+			}
+			return 1
+		}
+	} else if aOK != bOK {
+		if aOK {
+			return -1
+		}
+		return 1
+	}
+	return strings.Compare(a, b)
+}
+
 func (f Filter) ValidateServers(cache *meta.Cache) error {
-	if len(f.ServerIDs) > MaxSliceFilterItems {
-		return badReq("区服过多")
+	if len(f.ServerIDs) > MaxSliceFilterItems || len(f.ServerRanges) > MaxSliceFilterItems {
+		return badReq("区服筛选条件过多")
 	}
 	for _, raw := range f.ServerIDs {
 		key, exact, err := ParseServerKey(raw)
@@ -55,6 +128,15 @@ func (f Filter) ValidateServers(cache *meta.Cache) error {
 			return err
 		}
 		if exact && (!f.includesEnv(key.Env) || !f.Scope.Allows(key.RegionID, key.ServerGroupID) || !cache.ValidServerGroup(f.GameID, key.RegionID, key.ServerGroupID, key.Env)) {
+			return ErrForbidden
+		}
+	}
+	for _, raw := range f.ServerRanges {
+		rng, err := ParseServerRange(raw)
+		if err != nil {
+			return err
+		}
+		if !f.includesEnv(rng.Env) || !f.Scope.Allows(rng.RegionID, rng.ServerGroupID) || !cache.ValidServerGroup(f.GameID, rng.RegionID, rng.ServerGroupID, rng.Env) {
 			return ErrForbidden
 		}
 	}
@@ -131,9 +213,9 @@ func (f Filter) ScopeClause(serverCol string) string {
 	return "(" + strings.Join(clauses, " OR ") + ")"
 }
 
-// ServerClause 只收窄查询，不能替代独立的 ScopeClause。服号经十六进制编码后才进入 SQL。
+// ServerClause 只收窄查询，不能替代独立的 ScopeClause。服号经十六进制编码或整数校验后才进入 SQL。
 func (f Filter) ServerClause(serverCol string) string {
-	if len(f.ServerIDs) == 0 {
+	if len(f.ServerIDs) == 0 && len(f.ServerRanges) == 0 {
 		return "1"
 	}
 	var clauses []string
@@ -160,6 +242,25 @@ func (f Filter) ServerClause(serverCol string) string {
 			clauses = append(clauses, fmt.Sprintf("(%s = '%s' AND %s IN (%s) AND %s = %s)", env, s.Env, app, strings.Join(ids, ","), serverCol, id))
 		}
 	}
+	for _, raw := range f.ServerRanges {
+		r, err := ParseServerRange(raw)
+		if err != nil {
+			return "0"
+		}
+		if !f.includesEnv(r.Env) || !f.Scope.Allows(r.RegionID, r.ServerGroupID) {
+			continue
+		}
+		rangePred := fmt.Sprintf("match(%s, '^[0-9]+$') AND toUInt64OrZero(%s) >= %d AND toUInt64OrZero(%s) <= %d", serverCol, serverCol, r.From, serverCol, r.To)
+		if serverCol == "server_id" {
+			clauses = append(clauses, fmt.Sprintf("(env = '%s' AND region_id = %d AND server_group_id = %d AND %s)", r.Env, r.RegionID, r.ServerGroupID, rangePred))
+		} else if ids := f.appIDs(r.Env, &ServerIdentity{Env: r.Env, RegionID: r.RegionID, ServerGroupID: r.ServerGroupID}); len(ids) > 0 {
+			env, app := scopeColumns(serverCol)
+			if app == "" {
+				return "0"
+			}
+			clauses = append(clauses, fmt.Sprintf("(%s = '%s' AND %s IN (%s) AND %s)", env, r.Env, app, strings.Join(ids, ","), rangePred))
+		}
+	}
 	if len(clauses) == 0 {
 		return "0"
 	}
@@ -167,6 +268,9 @@ func (f Filter) ServerClause(serverCol string) string {
 }
 
 func (f Filter) appendServerFilter(clauses []string, args []any, col string) ([]string, []any) {
+	if len(f.ServerRanges) > 0 {
+		return append(clauses, f.ServerClause(col)), args
+	}
 	for _, id := range f.ServerIDs {
 		if strings.HasPrefix(id, "@srv:") {
 			return append(clauses, f.ServerClause(col)), args

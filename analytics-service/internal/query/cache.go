@@ -234,6 +234,17 @@ func (s *Service) buildCacheKey(method string, f Filter, extra ...string) string
 			b.WriteString(srv)
 		}
 	}
+	b.WriteByte('|')
+	if len(f.ServerRanges) > 0 {
+		rngs := slices.Clone(f.ServerRanges)
+		slices.Sort(rngs)
+		for i, rng := range rngs {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			b.WriteString(rng)
+		}
+	}
 	for _, ex := range extra {
 		b.WriteByte('|')
 		b.WriteString(ex)

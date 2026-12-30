@@ -605,6 +605,7 @@ func (s *Service) registerQueryTools(srv *mcp.Server, includeSemanticSQL bool) {
 				Env:            filter.Env,
 				ChannelAppIDs:  filter.ChannelAppIDs,
 				ServerIDs:      filter.ServerIDs,
+				ServerRanges:   filter.ServerRanges,
 			})
 			if err != nil {
 				return s.failTool(ctx, p, "query_semantic_sql", args.GameID, args, started, err), nil, nil

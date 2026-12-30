@@ -64,6 +64,7 @@ type Filter struct {
 	Env             string
 	ChannelAppIDs   []int64
 	ServerIDs       []string
+	ServerRanges    []string
 }
 
 func (f Filter) MinQueryDate(now time.Time) (string, int, bool) {
@@ -161,6 +162,28 @@ func ParseFilter(q url.Values, requireGame bool) (Filter, error) {
 			f.ServerIDs = append(f.ServerIDs, p)
 			if len(f.ServerIDs) > MaxSliceFilterItems {
 				return f, badReq(fmt.Sprintf("server_ids 最多支持 %d 项", MaxSliceFilterItems))
+			}
+		}
+	}
+	if rawRanges := strings.TrimSpace(q.Get("server_ranges")); rawRanges != "" {
+		seen := map[string]struct{}{}
+		for _, part := range strings.Split(rawRanges, ",") {
+			p := strings.TrimSpace(part)
+			if p == "" {
+				continue
+			}
+			rng, err := ParseServerRange(p)
+			if err != nil {
+				return f, err
+			}
+			canon := rng.String()
+			if _, ok := seen[canon]; ok {
+				continue
+			}
+			seen[canon] = struct{}{}
+			f.ServerRanges = append(f.ServerRanges, canon)
+			if len(f.ServerRanges) > MaxSliceFilterItems {
+				return f, badReq(fmt.Sprintf("server_ranges 最多支持 %d 项", MaxSliceFilterItems))
 			}
 		}
 	}
@@ -399,5 +422,5 @@ func displayServerName(serverID, openName, onlineName string) string {
 	if s := strings.TrimSpace(onlineName); s != "" {
 		return s
 	}
-	return "区服 #" + serverID
+	return formatFallbackServerName(serverID)
 }
