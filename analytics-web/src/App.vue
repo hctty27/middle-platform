@@ -5,7 +5,7 @@ import { analyticsApi, extractErrorMessage } from './api/client'
 import { checkSession, logout } from './api/authClient'
 import {
   authMode, can, clampDateRange, clearAuth, currentUser, effectiveLookbackDays, effectiveMinQueryDate,
-  isAuthenticated, isDateBeforeMin, roleLabels, ssoState, syncLookbackWindow
+  formatUserAccess, isAuthenticated, isDateBeforeMin, ssoState, syncLookbackWindow
 } from './auth/authStore'
 import type {
   ChannelAppOption,
@@ -23,11 +23,12 @@ import { copyToClipboard } from './utils/clipboard'
 import { consumePendingDeepLink, parseDeepLink, savePendingDeepLink, type DeepLinkTarget } from './utils/deeplink'
 import AuthGateDialog from './components/AuthGateDialog.vue'
 import ReferenceDashboardPage, { type ReferenceTabKey } from './pages/ReferenceDashboardPage.vue'
+import ChatMonitorPage from './pages/ChatMonitorPage.vue'
 import DataCenterPage, { type DataCenterTabKey } from './pages/DataCenterPage.vue'
 import MonitorCenterPage from './pages/MonitorCenterPage.vue'
 import SystemPage from './pages/SystemPage.vue'
 
-type WorkspaceKey = 'reference' | 'monitor' | 'data' | 'system'
+type WorkspaceKey = 'reference' | 'chat' | 'monitor' | 'data' | 'system'
 
 const isSso = authMode() === 'sso'
 const params = new URLSearchParams(window.location.search)
@@ -63,6 +64,7 @@ const ctx = reactive<GlobalContextState>({
   serverRanges: [],
   dateRange: [shanghaiDateString(-13), shanghaiDateString(0)]
 })
+const chatDateRange = ref<[string, string]>([shanghaiDateString(0), shanghaiDateString(0)])
 
 const games = ref<GameOption[]>([])
 const regions = ref<RegionOption[]>([])
@@ -96,6 +98,7 @@ function toggleTest(include: boolean) {
 
 const systemPageRef = ref<InstanceType<typeof SystemPage> | null>(null)
 const refPageRef = ref<InstanceType<typeof ReferenceDashboardPage> | null>(null)
+const chatPageRef = ref<InstanceType<typeof ChatMonitorPage> | null>(null)
 const dataPageRef = ref<InstanceType<typeof DataCenterPage> | null>(null)
 const monitorPageRef = ref<InstanceType<typeof MonitorCenterPage> | null>(null)
 
@@ -127,9 +130,14 @@ function isDateDisabled(date: Date): boolean {
 }
 
 watch(minQueryDate, minDate => {
-  const clamped = clampDateRange(ctx.dateRange, minDate, shanghaiDateString(0))
+  const today = shanghaiDateString(0)
+  const clamped = clampDateRange(ctx.dateRange, minDate, today)
   if (clamped[0] !== ctx.dateRange[0] || clamped[1] !== ctx.dateRange[1]) {
     ctx.dateRange = clamped
+  }
+  const chatClamped = clampDateRange(chatDateRange.value, minDate, today)
+  if (chatClamped[0] !== chatDateRange.value[0] || chatClamped[1] !== chatDateRange.value[1]) {
+    chatDateRange.value = chatClamped
   }
 }, { immediate: true })
 
@@ -144,6 +152,46 @@ function dateRangeDays(startOffset: number, endOffset: number): [Date, Date] {
 function parseYMD(ymd: string): Date {
   const [y, m, d] = ymd.split('-').map(Number)
   return new Date(y, m - 1, d)
+}
+
+function formatYMD(date: Date): string {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+const chatDateShortcuts = computed(() => {
+  const limit = maxLookbackDays.value
+  const list: Array<{ text: string; value: () => [Date, Date] }> = [
+    { text: '今天', value: () => dateRangeDays(0, 0) }
+  ]
+  if (!limit || limit >= 2) list.push({ text: '昨天', value: () => dateRangeDays(-1, -1) })
+  if (!limit || limit >= 7) list.push({ text: '近 7 天', value: () => dateRangeDays(-6, 0) })
+  else if (limit > 1) list.push({ text: `近 ${limit} 天`, value: () => dateRangeDays(-(limit - 1), 0) })
+  return list
+})
+
+function onChatDateChange(val: [string, string] | null) {
+  if (!val?.[0] || !val?.[1]) return
+  const start = parseYMD(val[0])
+  const end = parseYMD(val[1])
+  const diffDays = Math.round((end.getTime() - start.getTime()) / (24 * 60 * 60 * 1000))
+  if (diffDays > 6) {
+    const clampedStart = new Date(end.getFullYear(), end.getMonth(), end.getDate() - 6)
+    let nextStart = formatYMD(clampedStart)
+    if (minQueryDate.value && nextStart < minQueryDate.value) nextStart = minQueryDate.value
+    chatDateRange.value = [nextStart, val[1]]
+    ElMessage.warning('聊天监控单次最多查询 7 天，已自动调整')
+  }
+}
+
+function resetChatDate() {
+  chatDateRange.value = clampDateRange(
+    [shanghaiDateString(0), shanghaiDateString(0)],
+    minQueryDate.value,
+    shanghaiDateString(0)
+  )
 }
 
 const dateShortcuts = computed(() => {
@@ -174,6 +222,7 @@ const dateShortcuts = computed(() => {
 const navItems = computed(() => {
   const base: Array<{ key: WorkspaceKey; label: string }> = []
   if (can('dashboard.read')) base.push({ key: 'reference', label: '参考看板' })
+  if (can('chat.read')) base.push({ key: 'chat', label: '聊天监控' })
   if (can('monitor.read')) base.push({ key: 'monitor', label: '监控中心' })
   if (can('dashboard.read')) base.push({ key: 'data', label: 'MCP 与数据中心' })
   if (can('users.manage')) base.push({ key: 'system', label: '系统管理' })
@@ -182,9 +231,16 @@ const navItems = computed(() => {
 
 function canAccessNav(nav: WorkspaceKey): boolean {
   if (nav === 'reference' || nav === 'data') return can('dashboard.read')
+  if (nav === 'chat') return can('chat.read')
   if (nav === 'monitor') return can('monitor.read')
   if (nav === 'system') return can('users.manage')
   return false
+}
+
+function ensureAccessibleNav() {
+  if (!canAccessNav(activeNav.value) && navItems.value.length > 0) {
+    activeNav.value = navItems.value[0].key
+  }
 }
 
 function applyPreFilterDeepLink(target: DeepLinkTarget) {
@@ -296,7 +352,7 @@ function handleRefresh() {
     return
   }
   const missingMcpGames = activeNav.value === 'data' && dataSubTab.value === 'mine' && !games.value.length
-  if (missingMcpGames || (noGames.value && (activeNav.value === 'reference' || activeNav.value === 'monitor'))) void refreshSession()
+  if (missingMcpGames || (noGames.value && (activeNav.value === 'reference' || activeNav.value === 'chat' || activeNav.value === 'monitor'))) void refreshSession()
   else if (activeNav.value === 'system') {
     void loadFilters(true)
     void systemPageRef.value?.reload()
@@ -304,6 +360,10 @@ function handleRefresh() {
   else if (filterError.value && isSso) void refreshSession()
   else if (filterError.value) void loadFilters(true)
   else if (activeNav.value === 'reference') refPageRef.value?.reload()
+  else if (activeNav.value === 'chat') {
+    void loadFilters(true)
+    chatPageRef.value?.reload()
+  }
   else if (activeNav.value === 'monitor') void monitorPageRef.value?.reload()
   else if (activeNav.value === 'data') void dataPageRef.value?.reload()
   else void loadFilters(true)
@@ -346,8 +406,9 @@ async function refreshSession(callback?: string | null) {
   if (pendingDeepLink.value) {
     applyPreFilterDeepLink(pendingDeepLink.value)
   } else {
-    activeNav.value = 'reference'
+    activeNav.value = navItems.value[0]?.key ?? 'reference'
   }
+  ensureAccessibleNav()
   void loadFilters(false)
 }
 
@@ -382,6 +443,7 @@ onMounted(() => {
     void refreshSession(callback)
   } else if (isAuthenticated.value) {
     if (pendingDeepLink.value) applyPreFilterDeepLink(pendingDeepLink.value)
+    else ensureAccessibleNav()
     void loadFilters(false)
   } else {
     authDialogVisible.value = true
@@ -414,7 +476,7 @@ onMounted(() => {
         <div class="aw-brand-mark">OA</div>
         <div>
           <div class="aw-brand-title">运营分析工作台</div>
-          <div class="aw-brand-sub">参考看板 · 监控 · MCP</div>
+          <div class="aw-brand-sub">看板 · 聊天 · 监控 · MCP</div>
         </div>
       </div>
 
@@ -432,6 +494,9 @@ onMounted(() => {
             <rect x="14" y="3" width="7" height="5" rx="1.5" />
             <rect x="14" y="12" width="7" height="9" rx="1.5" />
             <rect x="3" y="16" width="7" height="5" rx="1.5" />
+          </svg>
+          <svg v-else-if="item.key === 'chat'" class="aw-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
           </svg>
           <svg v-else-if="item.key === 'monitor'" class="aw-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
@@ -460,7 +525,7 @@ onMounted(() => {
             <span class="aw-status-dot is-ok" />
             <div class="account" :title="currentUser.username">
               <strong>{{ accountName }}</strong>
-              <div class="aw-panel-sub" :title="accountScope">{{ currentUser.role && roleLabels[currentUser.role] }}{{ currentUser.data_scopes?.length ? ' · 部分授权' : '' }}{{ maxLookbackDays ? ` · 近 ${maxLookbackDays} 天` : '' }}</div>
+              <div class="aw-panel-sub" :title="accountScope">{{ formatUserAccess(currentUser) }}{{ currentUser.data_scopes?.length ? ' · 部分授权' : '' }}{{ maxLookbackDays ? ` · 近 ${maxLookbackDays} 天` : '' }}</div>
             </div>
           </div>
           <el-button link size="small" :loading="signingOut" @click="signOut">退出登录</el-button>
@@ -486,7 +551,7 @@ onMounted(() => {
           <el-select v-model="ctx.gameId" size="small" filterable placeholder="选择游戏" aria-label="游戏" style="width: 142px;" :loading="filtersLoading && !games.length" :no-data-text="isSso ? '暂无可访问的游戏，请联系管理员' : '暂无数据'">
             <el-option v-for="g in games" :key="g.id" :value="g.id" :label="g.name" />
           </el-select>
-          <template v-if="showFullFilters || activeNav === 'monitor'">
+          <template v-if="showFullFilters || activeNav === 'monitor' || activeNav === 'chat'">
             <el-select v-model="ctx.regionIds" size="small" multiple filterable clearable collapse-tags collapse-tags-tooltip
               placeholder="全部大区" aria-label="大区" style="width: 120px;" @change="pruneSelections">
               <el-option v-for="r in visibleRegions" :key="r.id" :value="r.id" :label="regionLabel(r)" />
@@ -495,7 +560,7 @@ onMounted(() => {
               placeholder="全部区服组" aria-label="区服组" style="width: 162px;" @change="pruneSelections">
               <el-option v-for="g in visibleGroups" :key="g.id" :value="g.id" :label="groupLabel(g, visibleRegions)" />
             </el-select>
-            <el-select v-if="showFullFilters" v-model="ctx.channelAppIds" size="small" multiple filterable clearable collapse-tags collapse-tags-tooltip
+            <el-select v-if="showFullFilters || activeNav === 'chat'" v-model="ctx.channelAppIds" size="small" multiple filterable clearable collapse-tags collapse-tags-tooltip
               placeholder="全部渠道包" aria-label="渠道包" style="width: 165px;">
               <el-option v-for="c in visibleApps" :key="c.id" :value="c.id" :label="c.name || c.code" />
             </el-select>
@@ -510,10 +575,11 @@ onMounted(() => {
               @toggle-test="toggleTest"
             />
           </template>
-          <template v-if="showFullFilters">
+          <template v-if="showFullFilters || activeNav === 'chat'">
             <el-tooltip :disabled="!lookbackTooltip" :content="lookbackTooltip" placement="bottom">
               <div class="aw-date-wrap">
                 <el-date-picker
+                  v-if="showFullFilters"
                   v-model="ctx.dateRange"
                   type="daterange"
                   size="small"
@@ -526,6 +592,22 @@ onMounted(() => {
                   :editable="false"
                   :clearable="false"
                   style="width: 232px;"
+                />
+                <el-date-picker
+                  v-else
+                  v-model="chatDateRange"
+                  type="daterange"
+                  size="small"
+                  value-format="YYYY-MM-DD"
+                  range-separator="至"
+                  start-placeholder="开始日期"
+                  end-placeholder="结束日期"
+                  :disabled-date="isDateDisabled"
+                  :shortcuts="chatDateShortcuts"
+                  :editable="false"
+                  :clearable="false"
+                  style="width: 232px;"
+                  @change="onChatDateChange"
                 />
                 <span v-if="maxLookbackDays && minQueryDate" class="aw-lookback-pill">仅查近 {{ maxLookbackDays }} 天</span>
               </div>
@@ -555,7 +637,7 @@ onMounted(() => {
           </div>
         </div>
 
-        <section v-else-if="noGames && (activeNav === 'reference' || activeNav === 'monitor')" class="aw-panel aw-empty">
+        <section v-else-if="noGames && (activeNav === 'reference' || activeNav === 'chat' || activeNav === 'monitor')" class="aw-panel aw-empty">
           <div class="aw-empty-title">暂未分配游戏</div>
           <div class="aw-empty-desc">请联系管理员分配可访问的游戏，然后点击右上角的「刷新」。</div>
         </section>
@@ -568,6 +650,13 @@ onMounted(() => {
             :authenticated="isAuthenticated"
             :initial-tab="refInitialTab"
             @ask-ai="handleAskAi"
+          />
+          <ChatMonitorPage
+            v-else-if="activeNav === 'chat' && can('chat.read')"
+            ref="chatPageRef"
+            :ctx="ctx"
+            :date-range="chatDateRange"
+            @reset-date="resetChatDate"
           />
           <MonitorCenterPage
             v-else-if="activeNav === 'monitor' && can('monitor.read')"

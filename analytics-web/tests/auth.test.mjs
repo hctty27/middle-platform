@@ -88,22 +88,41 @@ test('待授权、禁用、封禁和离职账号不能发业务请求，即使�
   }
 })
 
-test('授权按必选查询、可选监控和独立超管映射到原角色；指定游戏非空，超管始终全部游戏与不限天数', () => {
+test('授权按独立查询、监控、聊天和超管映射到兼容角色；非超管至少选一项且指定游戏非空，超管始终全部游戏与不限天数', () => {
   assert.deepEqual(auth.roleLabels, { viewer: '查询', operator: '查询+监控', super_admin: '超级管理员' })
-  const form = { superAdmin: false, monitor: false, allGames: false, gameIds: [], dataScopes: [] }
+  assert.deepEqual(auth.featureLabels, { query: '查询', monitor: '监控', chat: '聊天' })
+  const form = { superAdmin: false, query: true, monitor: false, chat: false, allGames: false, gameIds: [], dataScopes: [] }
   assert.equal(auth.permissionGrant(form), null)
   form.gameIds = [8, 10]
-  assert.deepEqual(auth.permissionGrant(form), { role: 'viewer', all_games: false, allowed_game_ids: [8, 10], data_scopes: [], max_lookback_days: 45 })
-  assert.deepEqual(auth.permissionGrant({ ...form, maxLookbackDays: 30 }), { role: 'viewer', all_games: false, allowed_game_ids: [8, 10], data_scopes: [], max_lookback_days: 30 })
-  assert.deepEqual(auth.permissionGrant({ ...form, maxLookbackDays: null }), { role: 'viewer', all_games: false, allowed_game_ids: [8, 10], data_scopes: [], max_lookback_days: null })
+  assert.equal(auth.permissionGrant({ ...form, query: false }), null)
+  assert.deepEqual(auth.permissionGrant(form), { role: 'viewer', features: ['query'], all_games: false, allowed_game_ids: [8, 10], data_scopes: [], max_lookback_days: 45 })
+  assert.deepEqual(auth.permissionGrant({ ...form, query: false, chat: true }), { role: 'viewer', features: ['chat'], all_games: false, allowed_game_ids: [8, 10], data_scopes: [], max_lookback_days: 45 })
+  assert.deepEqual(auth.permissionGrant({ ...form, query: true, chat: true }), { role: 'viewer', features: ['query', 'chat'], all_games: false, allowed_game_ids: [8, 10], data_scopes: [], max_lookback_days: 45 })
+  assert.deepEqual(auth.permissionGrant({ ...form, maxLookbackDays: 30 }), { role: 'viewer', features: ['query'], all_games: false, allowed_game_ids: [8, 10], data_scopes: [], max_lookback_days: 30 })
+  assert.deepEqual(auth.permissionGrant({ ...form, maxLookbackDays: null }), { role: 'viewer', features: ['query'], all_games: false, allowed_game_ids: [8, 10], data_scopes: [], max_lookback_days: null })
   assert.equal(auth.permissionGrant({ ...form, maxLookbackDays: 0 }), null)
   assert.equal(auth.permissionGrant({ ...form, maxLookbackDays: 3651 }), null)
   form.monitor = true
-  assert.deepEqual(auth.permissionGrant(form), { role: 'operator', all_games: false, allowed_game_ids: [8, 10], data_scopes: [], max_lookback_days: 45 })
-  assert.deepEqual(auth.permissionGrant({ ...form, allGames: true }), { role: 'operator', all_games: true, allowed_game_ids: [], data_scopes: [], max_lookback_days: 45 })
+  assert.deepEqual(auth.permissionGrant(form), { role: 'operator', features: ['query', 'monitor'], all_games: false, allowed_game_ids: [8, 10], data_scopes: [], max_lookback_days: 45 })
+  assert.deepEqual(auth.permissionGrant({ ...form, allGames: true, chat: true }), { role: 'operator', features: ['query', 'monitor', 'chat'], all_games: true, allowed_game_ids: [], data_scopes: [], max_lookback_days: 45 })
   for (const monitor of [true, false]) {
-    assert.deepEqual(auth.permissionGrant({ ...form, monitor, superAdmin: true, maxLookbackDays: 7 }), { role: 'super_admin', all_games: true, allowed_game_ids: [], data_scopes: [], max_lookback_days: null })
+    assert.deepEqual(auth.permissionGrant({ ...form, monitor, superAdmin: true, maxLookbackDays: 7 }), { role: 'super_admin', features: ['query', 'monitor', 'chat'], all_games: true, allowed_game_ids: [], data_scopes: [], max_lookback_days: null })
   }
+})
+
+test('仅聊天权限账号可登录并拉取维度与聊天接口，不能访问看板或监控', async () => {
+  const calls = mockApi({ ...account, role: 'viewer', features: ['chat'], permissions: ['chat.read'] })
+  await checkSession()
+  assert.equal(auth.ssoState.value, 'active')
+  assert.equal(auth.can('chat.read'), true)
+  assert.equal(auth.can('dashboard.read'), false)
+  assert.equal(auth.can('monitor.read'), false)
+  await analyticsApi.getFilters({})
+  await apiClient.get('/v1/chat/status')
+  await apiClient.get('/v1/chat/records', { params: { gameId: 8, env: 'prod' } })
+  await assert.rejects(analyticsApi.getOverviewDaily({ game_id: 8, env: 'prod', start_date: '2026-12-01', end_date: '2026-12-29' }), /无权/)
+  await assert.rejects(mcpMonitorApi.listRules(8), /无权/)
+  assert.deepEqual(calls.map(c => c.url), [me, '/v1/meta/filters', '/v1/chat/status', '/v1/chat/records'])
 })
 
 test('数据期限日期计算、区间钳位与 403 后端说明保留', async () => {

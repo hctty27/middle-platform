@@ -159,6 +159,7 @@ CREATE TABLE IF NOT EXISTS analytics_user (
     all_games TINYINT(1) NOT NULL DEFAULT 0,
     data_scopes_json JSON NULL COMMENT '部分游戏的大区和区服组授权',
     max_lookback_days INT NULL COMMENT '最多可查最近天数（含今日），NULL 表示不限',
+    feature_permissions_json JSON NULL COMMENT '功能模块权限 JSON 数组：query/monitor/chat；NULL 按历史 role 兼容映射',
     last_login_at DATETIME NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,

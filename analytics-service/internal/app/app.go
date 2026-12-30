@@ -238,6 +238,8 @@ func Run(configPath string) error {
 		Addr: cfg.Server.Address,
 		Handler: logging.HTTP(cfg.Log, health.Middleware(api.Router(authenticator, api.StatusProvider{
 			Users:           users,
+			ConfigDB:        db,
+			CH:              chClient,
 			AuthMode:        authenticator.Mode(),
 			NATSCons:        natsConsumer,
 			OrderSync:       orderSyncer,

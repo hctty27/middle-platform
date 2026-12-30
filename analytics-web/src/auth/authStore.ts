@@ -3,8 +3,16 @@ import { signHmacRequest } from './signature'
 import type { DataGrant, DataScope } from './dataScopes'
 
 export type Role = 'super_admin' | 'operator' | 'viewer'
+export type Feature = 'query' | 'monitor' | 'chat'
 export type Permission = 'dashboard.read' | 'monitor.read' | 'monitor.manage' | 'report.export'
-  | 'ai.use' | 'users.manage' | 'mcp.manage' | 'raw.export'
+  | 'ai.use' | 'users.manage' | 'mcp.manage' | 'raw.export' | 'chat.read'
+
+export const ALL_FEATURES: Feature[] = ['query', 'monitor', 'chat']
+export const featureLabels: Record<Feature, string> = {
+  query: '查询',
+  monitor: '监控',
+  chat: '聊天'
+}
 
 export const DEFAULT_MAX_LOOKBACK_DAYS = 45
 export const MAX_ALLOWED_LOOKBACK_DAYS = 3650
@@ -16,6 +24,7 @@ export interface User extends DataGrant {
   name: string
   avatar: string
   role: Role | ''
+  features?: Feature[]
   status: 'pending' | 'active' | 'disabled'
   sso_status: 'normal' | 'banned' | 'resigned'
   max_lookback_days?: number | null
@@ -26,20 +35,50 @@ export interface User extends DataGrant {
 
 export const roleLabels: Record<Role, string> = { super_admin: '超级管理员', operator: '查询+监控', viewer: '查询' }
 
+export function legacyFeaturesForRole(role: Role | '' | undefined): Feature[] {
+  if (role === 'super_admin') return [...ALL_FEATURES]
+  if (role === 'operator') return ['query', 'monitor']
+  if (role === 'viewer') return ['query']
+  return []
+}
+
+export function effectiveFeatures(user: Pick<User, 'role' | 'features'> | null | undefined): Feature[] {
+  if (!user) return []
+  if (user.role === 'super_admin') return [...ALL_FEATURES]
+  if (Array.isArray(user.features) && user.features.length > 0) {
+    return ALL_FEATURES.filter(f => user.features!.includes(f))
+  }
+  return legacyFeaturesForRole(user.role)
+}
+
+export function formatUserAccess(user: Pick<User, 'role' | 'features'> | null | undefined): string {
+  if (!user || !user.role) return '未分配'
+  if (user.role === 'super_admin') return roleLabels.super_admin
+  const list = effectiveFeatures(user)
+  return list.length ? list.map(f => featureLabels[f]).join('+') : '未分配'
+}
+
 export type PermissionGrant = Required<DataGrant> & {
   role: Role
+  features: Feature[]
   max_lookback_days: number | null
 }
 
 export function permissionGrant(form: {
   superAdmin: boolean
+  query?: boolean
   monitor: boolean
+  chat?: boolean
   allGames: boolean
   gameIds: number[]
   dataScopes: DataScope[]
   maxLookbackDays?: number | null
 }): PermissionGrant | null {
-  const role: Role = form.superAdmin ? 'super_admin' : form.monitor ? 'operator' : 'viewer'
+  const features: Feature[] = form.superAdmin
+    ? [...ALL_FEATURES]
+    : ALL_FEATURES.filter(f => (f === 'query' ? (form.query ?? true) : f === 'monitor' ? form.monitor : Boolean(form.chat)))
+  if (!form.superAdmin && !features.length) return null
+  const role: Role = form.superAdmin ? 'super_admin' : features.includes('monitor') ? 'operator' : 'viewer'
   const all_games = form.superAdmin || form.allGames
   if (!all_games && !form.gameIds.length) return null
   let max_lookback_days: number | null = null
@@ -51,7 +90,9 @@ export function permissionGrant(form: {
     }
   }
   return {
-    role, all_games,
+    role,
+    features,
+    all_games,
     allowed_game_ids: all_games ? [] : [...form.gameIds],
     data_scopes: all_games ? [] : form.dataScopes,
     max_lookback_days
@@ -190,6 +231,15 @@ export function authError(status: number, detail?: string): Error | undefined {
 }
 
 // 在真正发送请求前再校验一次，包括隐藏页的异步任务、流式对话和文件下载。
+function canAccessRoute(path: string, method: string): boolean {
+  const route = path.slice('/api/analytics/v1/'.length)
+  const read = method === 'GET' || method === 'HEAD'
+  if (read && route === 'meta/filters') {
+    return can('dashboard.read') || can('monitor.read') || can('chat.read') || can('users.manage')
+  }
+  return can(requiredPermission(path, method))
+}
+
 function requiredPermission(path: string, method: string): Permission {
   const route = path.slice('/api/analytics/v1/'.length)
   const read = method === 'GET' || method === 'HEAD'
@@ -200,6 +250,7 @@ function requiredPermission(path: string, method: string): Permission {
   if (route === 'monitor/recipients/check-mobiles') return 'users.manage'
   if (route === 'monitor/recipients' && read) return 'monitor.manage'
   if (route.startsWith('monitor/')) return read ? 'monitor.read' : 'monitor.manage'
+  if (route.startsWith('chat/')) return 'chat.read'
   if (route.startsWith('export/')) return route === 'export/csv' ? 'report.export' : 'raw.export'
   return 'dashboard.read'
 }
@@ -217,7 +268,7 @@ export async function buildAuthHeaders(params: {
     const user = currentUser.value
     if (!user?.sso_user_id) throw new Error('请先登录')
     const logout = params.path === '/api/analytics/v1/auth/logout'
-    if (!logout && !can(requiredPermission(params.path, method))) throw new Error('无权执行此操作')
+    if (!logout && !canAccessRoute(params.path, method)) throw new Error('无权执行此操作')
     const headers: Record<string, string> = { 'X-Analytics-User': String(user.sso_user_id) }
     if (!read) headers['X-Analytics-Request'] = '1'
     return headers

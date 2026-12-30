@@ -244,12 +244,23 @@ func registerAuthRoutes(mux *http.ServeMux, sso *auth.SSO, s StatusProvider) {
 
 func (s StatusProvider) validGrant(g *auth.Grant) bool {
 	if g.Role == auth.SuperAdmin {
+		g.Features = auth.AllFeatures()
 		g.AllGames = true
 		g.MaxLookbackDays = nil
-	} else if g.Role != auth.Operator && g.Role != auth.Viewer {
-		return false
-	} else if !auth.ValidLookbackDays(g.MaxLookbackDays) {
-		return false
+	} else {
+		if g.Features != nil {
+			norm, ok := auth.NormalizeFeatures(g.Features)
+			if !ok {
+				return false
+			}
+			g.Features = norm
+			g.Role = auth.DeriveRoleFromFeatures(norm)
+		} else if g.Role != auth.Operator && g.Role != auth.Viewer {
+			return false
+		}
+		if !auth.ValidLookbackDays(g.MaxLookbackDays) {
+			return false
+		}
 	}
 	if g.AllGames {
 		g.AllowedGameIDs = []int64{}

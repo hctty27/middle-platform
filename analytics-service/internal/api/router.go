@@ -2,6 +2,7 @@
 package api
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -20,6 +21,8 @@ import (
 
 type StatusProvider struct {
 	Users        *auth.Store
+	ConfigDB     *sql.DB
+	CH           *ch.Client
 	AuthMode     string
 	NATSCons     *ingest.NATSConsumer
 	OrderSync    *ingest.OrderSyncer
@@ -155,6 +158,7 @@ func Router(authenticator auth.Authenticator, status StatusProvider) http.Handle
 
 	registerQueryRoutes(mux, status)
 	registerExportRoutes(mux, status, status.requireQuery)
+	registerChatRoutes(mux, status)
 	if sso, ok := authenticator.(*auth.SSO); ok {
 		registerAuthRoutes(mux, sso, status)
 	}

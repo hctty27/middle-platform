@@ -51,8 +51,9 @@ func (s *Store) Change(ctx context.Context, actor User, id int64, c Change) erro
 	}
 	var target User
 	var partial bool
+	var hasFeatures bool
 	var currentDays sql.NullInt64
-	if err = tx.QueryRowContext(ctx, `SELECT sso_user_id,role,status,sso_status,data_scopes_json IS NOT NULL,max_lookback_days FROM analytics_user WHERE id=? FOR UPDATE`, id).Scan(&target.SSOUserID, &target.Role, &target.Status, &target.SSOStatus, &partial, &currentDays); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT sso_user_id,role,status,sso_status,data_scopes_json IS NOT NULL,feature_permissions_json IS NOT NULL,max_lookback_days FROM analytics_user WHERE id=? FOR UPDATE`, id).Scan(&target.SSOUserID, &target.Role, &target.Status, &target.SSOStatus, &partial, &hasFeatures, &currentDays); err != nil {
 		return err
 	}
 	if target.SSOStatus != "normal" && c.Action != "revoke" {
@@ -64,16 +65,33 @@ func (s *Store) Change(ctx context.Context, actor User, id int64, c Change) erro
 	switch c.Action {
 	case "permissions":
 		g := c.Grant
-		if !validRole(g.Role) || (g.Role != SuperAdmin && !g.AllGames && len(g.AllowedGameIDs) == 0) {
-			return ErrDenied
-		}
-		if last && g.Role != SuperAdmin {
-			return ErrLastAdmin
-		}
+		var featuresArg any
 		if g.Role == SuperAdmin {
+			g.Features = AllFeatures()
 			g.AllGames = true
 			g.MaxLookbackDays = nil
 		} else {
+			if g.Features != nil {
+				norm, ok := NormalizeFeatures(g.Features)
+				if !ok {
+					return ErrDenied
+				}
+				g.Features = norm
+				g.Role = DeriveRoleFromFeatures(norm)
+				raw, err := json.Marshal(norm)
+				if err != nil {
+					return err
+				}
+				featuresArg = string(raw)
+			} else if hasFeatures || !validRole(g.Role) {
+				// 已拆分功能权限的账号禁止旧请求静默覆盖成单一角色。
+				return ErrDenied
+			} else {
+				g.Features = LegacyFeaturesForRole(g.Role)
+			}
+			if !g.AllGames && len(g.AllowedGameIDs) == 0 {
+				return ErrDenied
+			}
 			if !g.MaxLookbackDaysSet && g.MaxLookbackDays == nil {
 				if target.Role != SuperAdmin && currentDays.Valid && currentDays.Int64 > 0 {
 					v := int(currentDays.Int64)
@@ -85,6 +103,9 @@ func (s *Store) Change(ctx context.Context, actor User, id int64, c Change) erro
 			if !ValidLookbackDays(g.MaxLookbackDays) {
 				return ErrDenied
 			}
+		}
+		if last && g.Role != SuperAdmin {
+			return ErrLastAdmin
 		}
 		// 旧管理页不认识部分授权，不能把受限游戏静默保存成整游戏。
 		if partial && g.DataScopes == nil || !validScopes(g.DataScopes) {
@@ -110,7 +131,7 @@ func (s *Store) Change(ctx context.Context, actor User, id int64, c Change) erro
 		if g.MaxLookbackDays != nil {
 			maxDaysArg = *g.MaxLookbackDays
 		}
-		if _, err = tx.ExecContext(ctx, `UPDATE analytics_user SET role=?,all_games=?,data_scopes_json=?,max_lookback_days=?,status=IF(status='pending','active',status) WHERE id=?`, g.Role, g.AllGames, scopes, maxDaysArg, id); err != nil {
+		if _, err = tx.ExecContext(ctx, `UPDATE analytics_user SET role=?,all_games=?,data_scopes_json=?,max_lookback_days=?,feature_permissions_json=?,status=IF(status='pending','active',status) WHERE id=?`, g.Role, g.AllGames, scopes, maxDaysArg, featuresArg, id); err != nil {
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, `DELETE FROM analytics_user_game WHERE user_id=?`, id); err != nil {
@@ -180,7 +201,28 @@ func (s *Store) Preauthorize(ctx context.Context, actor User, req Preauth) (User
 	if req.SSOUserID < 1 || utf8.RuneCountInString(req.DisplayName) > 191 {
 		return User{}, ErrDenied
 	}
-	if (g.Role != Operator && g.Role != Viewer) || (!g.AllGames && len(g.AllowedGameIDs) == 0) {
+	var featuresArg any
+	if g.Role == SuperAdmin {
+		return User{}, ErrDenied
+	}
+	if g.Features != nil {
+		norm, ok := NormalizeFeatures(g.Features)
+		if !ok {
+			return User{}, ErrDenied
+		}
+		g.Features = norm
+		g.Role = DeriveRoleFromFeatures(norm)
+		raw, err := json.Marshal(norm)
+		if err != nil {
+			return User{}, err
+		}
+		featuresArg = string(raw)
+	} else if g.Role != Operator && g.Role != Viewer {
+		return User{}, ErrDenied
+	} else {
+		g.Features = LegacyFeaturesForRole(g.Role)
+	}
+	if !g.AllGames && len(g.AllowedGameIDs) == 0 {
 		return User{}, ErrDenied
 	}
 	if !g.MaxLookbackDaysSet && g.MaxLookbackDays == nil {
@@ -232,8 +274,8 @@ func (s *Store) Preauthorize(ctx context.Context, actor User, req Preauth) (User
 		return User{}, err
 	}
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO analytics_user (sso_user_id,username,display_name,avatar,role,status,sso_status,all_games,data_scopes_json,max_lookback_days,last_login_at) VALUES (?,'',?,'',?,'active','normal',?,?,?,NULL)`,
-		req.SSOUserID, req.DisplayName, g.Role, g.AllGames, scopes, maxDaysArg)
+		`INSERT INTO analytics_user (sso_user_id,username,display_name,avatar,role,status,sso_status,all_games,data_scopes_json,max_lookback_days,feature_permissions_json,last_login_at) VALUES (?,'',?,'',?,'active','normal',?,?,?,?,NULL)`,
+		req.SSOUserID, req.DisplayName, g.Role, g.AllGames, scopes, maxDaysArg, featuresArg)
 	if err != nil {
 		if check := tx.QueryRowContext(ctx, `SELECT id,sso_user_id,username,display_name,role,status,sso_status FROM analytics_user WHERE sso_user_id=?`, req.SSOUserID).
 			Scan(&existing.ID, &existing.SSOUserID, &existing.Username, &existing.Name, &existing.Role, &existing.Status, &existing.SSOStatus); check == nil {
@@ -257,6 +299,7 @@ func (s *Store) Preauthorize(ctx context.Context, actor User, req Preauth) (User
 	detail, _ := json.Marshal(struct {
 		Name            string      `json:"name,omitempty"`
 		Role            string      `json:"role"`
+		Features        []string    `json:"features,omitempty"`
 		AllGames        bool        `json:"all_games"`
 		AllowedGameIDs  []int64     `json:"allowed_game_ids"`
 		DataScopes      []DataScope `json:"data_scopes"`
@@ -264,6 +307,7 @@ func (s *Store) Preauthorize(ctx context.Context, actor User, req Preauth) (User
 	}{
 		Name:            req.DisplayName,
 		Role:            g.Role,
+		Features:        g.Features,
 		AllGames:        g.AllGames,
 		AllowedGameIDs:  g.AllowedGameIDs,
 		DataScopes:      g.DataScopes,

@@ -136,13 +136,16 @@ func TestSSOPolicy(t *testing.T) {
 		{"GET", "export/ai-bundle", 403, 204, 204}, {"POST", "ai/chat/stream", 403, 403, 403}, {"GET", "workspace/sessions", 403, 403, 403},
 		{"POST", "mcp/me", 204, 204, 204}, {"POST", "mcp/me/reset", 204, 204, 204}, {"GET", "mcp/me/audit", 204, 204, 204}, {"POST", "mcp/me/audit", 403, 403, 403}, {"GET", "mcp/audit", 403, 403, 204},
 		{"PUT", "users/1/mcp-key", 403, 403, 204}, {"POST", "mcp/keys", 403, 403, 403}, {"PUT", "mcp/keys/1", 403, 403, 403},
-		{"GET", "monitor/events", 204, 204, 204}, {"GET", "monitor/recipients", 403, 204, 204}, {"POST", "monitor/recipients/check-mobiles", 403, 403, 204}, {"POST", "monitor/test-self", 403, 204, 204},
+		{"GET", "meta/filters", 204, 204, 204},
+		{"GET", "chat/status", 403, 403, 204}, {"GET", "chat/records", 403, 403, 204}, {"GET", "chat/records/export", 403, 403, 204},
+		{"GET", "monitor/events", 403, 204, 204}, {"GET", "monitor/recipients", 403, 204, 204}, {"POST", "monitor/recipients/check-mobiles", 403, 403, 204}, {"POST", "monitor/test-self", 403, 204, 204},
 		{"POST", "monitor/rules/5/run", 403, 204, 204}, {"GET", "mcp/keys", 403, 403, 403}, {"HEAD", "mcp/keys", 403, 403, 403}, {"DELETE", "mcp/keys/1", 403, 403, 403},
 		{"GET", "meta/schema-guide", 204, 204, 204}, {"GET", "workspace/pinned", 403, 403, 403},
 		{"GET", "unknown", 403, 403, 403},
 	} {
 		for role, want := range map[string]int{Viewer: tc.viewer, Operator: tc.operator, SuperAdmin: tc.admin} {
 			store.user.Role = role
+			store.user.Features = nil
 			r := httptest.NewRequest(tc.method, "https://local.test"+apiPath+tc.path, nil)
 			r.AddCookie(&http.Cookie{Name: sessionName, Value: token})
 			r.Header.Set("X-Analytics-User", "7")
@@ -162,6 +165,7 @@ func TestSSOPolicy(t *testing.T) {
 		{"pending", "https://local.test", "1", "7", 403}, {"active", "https://other.test", "1", "7", 403}, {"active", "https://local.test", "", "7", 403}, {"active", "https://local.test", "1", "8", 401},
 	} {
 		store.user.Role = SuperAdmin
+		store.user.Features = nil
 		store.user.Status = tc.status
 		r := httptest.NewRequest("POST", "https://local.test"+apiPath+"users/2/revoke", nil)
 		r.AddCookie(&http.Cookie{Name: sessionName, Value: token})

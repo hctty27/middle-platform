@@ -1,4 +1,4 @@
-export type DeepLinkNav = 'reference' | 'monitor' | 'data' | 'system'
+export type DeepLinkNav = 'reference' | 'chat' | 'monitor' | 'data' | 'system'
 export type DeepLinkRefTab = 'realtime' | 'overview' | 'retention' | 'ltv' | 'revenue' | 'behavior'
 export type DeepLinkMonitorTab = 'rules' | 'events'
 
@@ -15,7 +15,7 @@ export interface DeepLinkTarget {
 }
 
 const STORAGE_KEY = 'analytics_pending_deeplink'
-const NAV_SET = new Set<string>(['reference', 'monitor', 'data', 'system'])
+const NAV_SET = new Set<string>(['reference', 'chat', 'monitor', 'data', 'system'])
 const REF_TAB_SET = new Set<string>(['realtime', 'overview', 'retention', 'ltv', 'revenue', 'behavior'])
 const MONITOR_TAB_SET = new Set<string>(['rules', 'events'])
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/

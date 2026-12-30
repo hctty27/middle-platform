@@ -31,7 +31,10 @@ export async function checkSession(callback?: string | null) {
     currentUser.value = user
     if (user.sso_status !== 'normal' || user.status === 'disabled') ssoState.value = 'denied'
     else if (user.status === 'pending') ssoState.value = 'pending'
-    else ssoState.value = user.status === 'active' && user.role && user.permissions?.includes('dashboard.read') ? 'active' : 'denied'
+    else {
+      const hasAny = ['dashboard.read', 'monitor.read', 'chat.read'].some(p => user.permissions?.includes(p))
+      ssoState.value = user.status === 'active' && user.role && hasAny ? 'active' : 'denied'
+    }
   } catch (error) {
     const status = axios.isAxiosError(error) ? error.response?.status : undefined
     ssoState.value = status === 401 ? 'anonymous' : status === 403 ? 'denied' : 'failed'

@@ -24,6 +24,7 @@ type Config struct {
 }
 
 type serverProfile struct {
+	monitorRead      bool
 	monitorDiscovery bool
 	monitorWrite     bool
 	semanticSQL      bool
@@ -72,6 +73,7 @@ func NewService(
 	}
 	// 启动时预构建完整组合，确保所有工具 JSON Schema 在初始化阶段即完成校验。
 	_ = s.buildServer(serverProfile{
+		monitorRead:      true,
 		monitorDiscovery: true,
 		monitorWrite:     true,
 		semanticSQL:      true,
@@ -107,6 +109,7 @@ func (s *Service) SetIngestStatusProvider(fn func() map[string]any) {
 
 func (s *Service) serverFor(p KeyPrincipal) *mcp.Server {
 	prof := serverProfile{
+		monitorRead:      p.CanReadMonitor || p.IsMonitorAdmin() || p.SSOUserID == 0,
 		monitorWrite:     p.IsMonitorAdmin(),
 		monitorDiscovery: p.IsMonitorAdmin() || p.SSOUserID == 0,
 		semanticSQL:      s.sqlExec != nil && p.AllowSemanticSQL,
@@ -211,7 +214,9 @@ func (s *Service) buildServer(prof serverProfile) *mcp.Server {
 	s.registerPrompts(srv, prof.monitorWrite)
 	s.registerDiscoveryTools(srv, prof.ingestStatus)
 	s.registerQueryTools(srv, prof.semanticSQL)
-	s.registerMonitorReadTools(srv)
+	if prof.monitorRead {
+		s.registerMonitorReadTools(srv)
+	}
 	if prof.monitorDiscovery {
 		s.registerMonitorDiscovery(srv)
 	}

@@ -4,8 +4,9 @@ import { ElMessage, ElMessageBox, type TreeInstance } from 'element-plus'
 import { userApi, type AuditLog } from '../api/authClient'
 import { extractErrorMessage } from '../api/client'
 import {
-  can, currentUser, DEFAULT_MAX_LOOKBACK_DAYS, formatLookbackDays, MAX_ALLOWED_LOOKBACK_DAYS,
-  permissionGrant, roleLabels, type Role, type User
+  ALL_FEATURES, can, currentUser, DEFAULT_MAX_LOOKBACK_DAYS, effectiveFeatures, featureLabels,
+  formatLookbackDays, formatUserAccess, MAX_ALLOWED_LOOKBACK_DAYS, permissionGrant,
+  type Feature, type User
 } from '../auth/authStore'
 import { checkedScopes, describeGrant, scopeTree, selectedScopes, toggleScope, type ScopeNode } from '../auth/dataScopes'
 import type { ScopeOptions } from '../types/analytics'
@@ -19,7 +20,7 @@ const loading = ref(false)
 const error = ref('')
 const keyword = ref('')
 const status = ref<User['status'] | 'all' | 'preauth' | 'banned' | 'resigned'>('all')
-const roleFilter = ref<Role | 'all'>('all')
+const roleFilter = ref<Feature | 'super_admin' | 'all'>('all')
 const statusLabels = { pending: '待授权', active: '已启用', disabled: '已禁用' }
 const ssoLabels = { normal: '正常', banned: '已封禁', resigned: '已离职' }
 const keyLabels = { none: '未领取', enabled: '已启用', disabled: '已停用' }
@@ -44,7 +45,7 @@ function auditDetail(log: AuditLog) {
     try {
       const grant = JSON.parse(log.detail) as User & { name?: string }
       const prefix = log.action === 'preauth' && grant.name ? `${grant.name} · ` : ''
-      return `${prefix}${grant.role && roleLabels[grant.role]} · ${gameScope(grant)} · ${formatLookbackDays(grant.max_lookback_days, grant.role)}`
+      return `${prefix}${formatUserAccess(grant)} · ${gameScope(grant)} · ${formatLookbackDays(grant.max_lookback_days, grant.role)}`
     } catch { return log.detail }
   }
   if (log.action === 'preauth_revoke') return log.detail ? `已撤销（${log.detail}）` : '已撤销未登录预授权'
@@ -56,7 +57,8 @@ const filteredUsers = computed(() => {
   const q = keyword.value.trim().toLowerCase()
   return users.value.filter(u => (status.value === 'all'
     || (status.value === 'preauth' ? isPreauthorized(u) : (u.sso_status === 'normal' ? u.status : u.sso_status) === status.value))
-    && (roleFilter.value === 'all' || roleFilter.value === u.role)
+    && (roleFilter.value === 'all'
+      || (roleFilter.value === 'super_admin' ? u.role === 'super_admin' : effectiveFeatures(u).includes(roleFilter.value)))
     && `${u.name} ${u.username} ${u.sso_user_id}`.toLowerCase().includes(q))
 })
 function gameScope(user: User) {
@@ -104,7 +106,9 @@ const saving = ref(false)
 const lookbackPresets = [7, 30, 45, 90, 180, 365]
 const form = reactive({
   superAdmin: false,
+  query: true,
   monitor: false,
+  chat: false,
   allGames: false,
   lookbackLimited: true,
   maxLookbackDays: DEFAULT_MAX_LOOKBACK_DAYS
@@ -164,7 +168,9 @@ function openPreauth() {
   preauthSsoId.value = ''
   preauthName.value = ''
   form.superAdmin = false
+  form.query = true
   form.monitor = false
+  form.chat = false
   form.allGames = false
   form.lookbackLimited = true
   form.maxLookbackDays = DEFAULT_MAX_LOOKBACK_DAYS
@@ -173,8 +179,11 @@ function openPreauth() {
   dialogMode.value = 'preauth'
 }
 function openEditor(user: User) {
+  const feats = user.status === 'pending' ? ['query' as Feature] : effectiveFeatures(user)
   form.superAdmin = user.role === 'super_admin'
-  form.monitor = user.role === 'operator'
+  form.query = feats.includes('query')
+  form.monitor = feats.includes('monitor')
+  form.chat = feats.includes('chat')
   form.allGames = user.all_games
   if (user.status === 'pending' || user.role === 'super_admin') {
     form.lookbackLimited = true
@@ -280,7 +289,8 @@ async function confirmAction(user: User, action: 'active' | 'disabled' | 'revoke
         <div class="aw-toolbar">
           <el-select v-model="roleFilter" size="small" aria-label="权限" style="width: 120px;">
             <el-option value="all" label="全部权限" />
-            <el-option v-for="(label, role) in roleLabels" :key="role" :value="role" :label="label" />
+            <el-option v-for="feat in ALL_FEATURES" :key="feat" :value="feat" :label="featureLabels[feat]" />
+            <el-option value="super_admin" label="超级管理员" />
           </el-select>
           <el-select v-model="status" size="small" aria-label="账号状态" style="width: 132px;">
             <el-option value="all" label="全部状态" />
@@ -308,8 +318,8 @@ async function confirmAction(user: User, action: 'active' | 'disabled' | 'revoke
               <span v-else class="aw-status-pill" :class="{ 'is-ok': row.status === 'active', 'is-muted': row.status === 'disabled', pending: row.status === 'pending' }">{{ statusLabels[row.status] }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="权限" width="104">
-            <template #default="{ row }: { row: User }">{{ row.role ? roleLabels[row.role] : '未分配' }}</template>
+          <el-table-column label="权限" width="132">
+            <template #default="{ row }: { row: User }">{{ formatUserAccess(row) }}</template>
           </el-table-column>
           <el-table-column label="数据范围" min-width="160" show-overflow-tooltip>
             <template #default="{ row }">{{ gameScope(row) }}</template>
@@ -397,19 +407,24 @@ async function confirmAction(user: User, action: 'active' | 'disabled' | 'revoke
         <el-form-item v-else-if="editing" label="账号">
           <strong>{{ displayNameOf(editing) }}（SSO ID {{ editing.sso_user_id }}）</strong>
         </el-form-item>
-        <el-form-item label="业务权限">
+        <el-form-item label="业务权限" required>
           <div>
-            <el-checkbox :model-value="true" disabled>查询（必选）</el-checkbox>
-            <div class="aw-panel-sub">看板、AI、汇总导出、语义 SQL、个人 MCP 和监控记录。</div>
+            <el-checkbox v-if="dialogMode === 'edit' && form.superAdmin" :model-value="true" disabled>查询</el-checkbox>
+            <el-checkbox v-else v-model="form.query">查询</el-checkbox>
+            <div class="aw-panel-sub">参考看板、汇总导出、语义 SQL 和个人 MCP Key。</div>
             <el-checkbox v-if="dialogMode === 'edit' && form.superAdmin" :model-value="true" disabled>监控</el-checkbox>
             <el-checkbox v-else v-model="form.monitor">监控</el-checkbox>
-            <div class="aw-panel-sub">可创建、编辑和运行监控规则（含自定义 SQL 规则），并导出明细底表与分析包。</div>
-            <div v-if="dialogMode === 'preauth'" class="aw-panel-sub">预授权仅支持查询和监控角色；如需授予超级管理员，请在用户首次登录后调整。</div>
+            <div class="aw-panel-sub">监控中心（查看、创建、编辑和运行规则，含自定义 SQL 规则），以及明细底表与分析包导出。</div>
+            <el-checkbox v-if="dialogMode === 'edit' && form.superAdmin" :model-value="true" disabled>聊天</el-checkbox>
+            <el-checkbox v-else v-model="form.chat">聊天</el-checkbox>
+            <div class="aw-panel-sub">聊天监控（检索、实时盯屏、查看上下文与导出 CSV）。</div>
+            <div v-if="!(dialogMode === 'edit' && form.superAdmin) && !form.query && !form.monitor && !form.chat" class="blocked">请至少选择一项业务权限</div>
+            <div v-if="dialogMode === 'preauth'" class="aw-panel-sub">预授权仅支持业务权限；如需授予超级管理员，请在用户首次登录后调整。</div>
           </div>
         </el-form-item>
         <el-form-item v-if="dialogMode === 'edit'" label="管理权限">
           <el-checkbox v-model="form.superAdmin">超级管理员</el-checkbox>
-          <div class="aw-panel-sub">包含查询和监控，可管理用户、MCP 和通知渠道。</div>
+          <div class="aw-panel-sub">包含查询、监控和聊天，可管理用户、MCP 和通知渠道。</div>
         </el-form-item>
         <el-form-item v-if="dialogMode === 'edit' && form.superAdmin" label="数据范围">超级管理员可访问全部游戏（含未来新增）</el-form-item>
         <el-form-item v-else label="数据范围" required>

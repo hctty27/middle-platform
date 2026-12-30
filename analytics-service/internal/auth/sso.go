@@ -177,11 +177,18 @@ func (a *SSO) authorize(w http.ResponseWriter, r *http.Request, next http.Handle
 		authError(w, 401, "登录账号已变化，请刷新页面")
 		return
 	}
-	if path != "auth/me" && path != "auth/logout" && !u.Can(requiredPermission(r.Method, path)) {
+	if path != "auth/me" && path != "auth/logout" && !canAccessRoute(u, r.Method, path) {
 		authError(w, 403, "没有此功能的访问权限")
 		return
 	}
 	next.ServeHTTP(w, r.WithContext(WithPrincipal(r.Context(), u.principal())))
+}
+
+func canAccessRoute(u User, method, path string) bool {
+	if (method == "GET" || method == "HEAD") && path == "meta/filters" {
+		return u.Can("dashboard.read") || u.Can("monitor.read") || u.Can("chat.read") || u.Can("users.manage")
+	}
+	return u.Can(requiredPermission(method, path))
 }
 
 func requiredPermission(method, path string) string {
@@ -213,6 +220,10 @@ func requiredPermission(method, path string) string {
 			return "report.export"
 		}
 		return "raw.export"
+	case "chat":
+		if read {
+			return "chat.read"
+		}
 	case "meta", "realtime", "overview", "retention", "revenue", "ltv", "behavior":
 		if read {
 			return "dashboard.read"

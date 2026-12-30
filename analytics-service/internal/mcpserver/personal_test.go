@@ -37,16 +37,30 @@ func TestPersonalTools(t *testing.T) {
 		return body
 	}
 	tools := rpc("tools/list", nil)
-	for _, name := range []string{"list_monitor_rules", "get_alert_history", "query_semantic_sql", "get_schema_guide"} {
+	for _, name := range []string{"query_semantic_sql", "get_schema_guide"} {
 		if !strings.Contains(tools, `"name":"`+name+`"`) {
 			t.Errorf("missing %s", name)
 		}
 	}
-	for _, name := range []string{"list_monitor_templates", "list_monitor_recipients", "create_monitor_rule", "delete_monitor_rule"} {
+	for _, name := range []string{"list_monitor_rules", "get_alert_history", "list_monitor_templates", "list_monitor_recipients", "create_monitor_rule", "delete_monitor_rule"} {
 		if strings.Contains(tools, `"name":"`+name+`"`) {
 			t.Errorf("unexpected %s", name)
 		}
 	}
+	key.CanReadMonitor = true
+	resolver.mu.Lock()
+	resolver.keys[HashKey(raw)] = key
+	resolver.mu.Unlock()
+	monTools := rpc("tools/list", nil)
+	for _, name := range []string{"list_monitor_rules", "get_alert_history"} {
+		if !strings.Contains(monTools, `"name":"`+name+`"`) {
+			t.Errorf("missing monitor read tool %s", name)
+		}
+	}
+	key.CanReadMonitor = false
+	resolver.mu.Lock()
+	resolver.keys[HashKey(raw)] = key
+	resolver.mu.Unlock()
 	sql := func(id int, query string) string {
 		return rpc("tools/call", map[string]any{"name": "query_semantic_sql", "arguments": map[string]any{"game_id": id, "sql": query}})
 	}

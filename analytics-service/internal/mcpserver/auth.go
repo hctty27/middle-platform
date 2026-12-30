@@ -26,6 +26,7 @@ type KeyPrincipal struct {
 	Role             string
 	AllowedGameIDs   []int64
 	AllowSemanticSQL bool
+	CanReadMonitor   bool
 	CanViewIngest    bool
 	IsSuperAdmin     bool
 	RateLimitPerMin  int
@@ -198,6 +199,7 @@ func authMiddleware(resolver KeyResolver, limiter *RateLimiter, touch *usageThro
 		}
 
 		role := validateRole(key.Role)
+		canReadMonitor := key.CanReadMonitor || key.SSOUserID == 0 || role == RoleMonitorAdmin
 		canViewIngest := key.CanViewIngest
 		if key.SSOUserID == 0 && !canViewIngest {
 			canViewIngest = role == RoleMonitorAdmin
@@ -213,6 +215,7 @@ func authMiddleware(resolver KeyResolver, limiter *RateLimiter, touch *usageThro
 			Role:             role,
 			AllowedGameIDs:   key.AllowedGameIDs,
 			AllowSemanticSQL: key.AllowSemanticSQL,
+			CanReadMonitor:   canReadMonitor,
 			CanViewIngest:    canViewIngest,
 			IsSuperAdmin:     key.IsSuperAdmin,
 			RateLimitPerMin:  key.RateLimitPerMin,

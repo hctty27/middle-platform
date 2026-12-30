@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -45,7 +46,8 @@ func (s *Store) PersonalKey(ctx context.Context, actor User, expectedPrefix stri
 	defer tx.Rollback()
 	var role string
 	var all bool
-	err = tx.QueryRowContext(ctx, `SELECT role,(all_games OR data_scopes_json IS NOT NULL) FROM analytics_user WHERE id=? AND sso_user_id=? AND status='active' AND sso_status='normal' FOR UPDATE`, actor.ID, actor.SSOUserID).Scan(&role, &all)
+	var rawFeatures []byte
+	err = tx.QueryRowContext(ctx, `SELECT role,(all_games OR data_scopes_json IS NOT NULL),feature_permissions_json FROM analytics_user WHERE id=? AND sso_user_id=? AND status='active' AND sso_status='normal' FOR UPDATE`, actor.ID, actor.SSOUserID).Scan(&role, &all, &rawFeatures)
 	if errors.Is(err, sql.ErrNoRows) {
 		return PersonalKeyResult{}, ErrDenied
 	}
@@ -53,6 +55,18 @@ func (s *Store) PersonalKey(ctx context.Context, actor User, expectedPrefix stri
 		return PersonalKeyResult{}, err
 	}
 	if !validRole(role) {
+		return PersonalKeyResult{}, ErrDenied
+	}
+	u := User{Role: role, Status: "active", SSOStatus: "normal"}
+	if rawFeatures != nil {
+		var parsed []string
+		if json.Unmarshal(rawFeatures, &parsed) != nil {
+			return PersonalKeyResult{}, ErrDenied
+		}
+		u.Features = parsed
+	}
+	u.applyRole()
+	if !u.Can("dashboard.read") {
 		return PersonalKeyResult{}, ErrDenied
 	}
 	if !all {

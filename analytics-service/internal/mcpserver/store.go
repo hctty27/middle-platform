@@ -32,6 +32,7 @@ type APIKey struct {
 	MaxLookbackDays  *int             `json:"-"`
 	SSOUserID        int64            `json:"-"`
 	AllGames         bool             `json:"-"`
+	CanReadMonitor   bool             `json:"-"`
 	CanViewIngest    bool             `json:"-"`
 	IsSuperAdmin     bool             `json:"-"`
 	ID               uint64           `json:"id"`
@@ -220,6 +221,7 @@ func (s *Store) LookupByHash(ctx context.Context, hash string) (APIKey, error) {
 		k.SSOUserID, k.AllGames, k.AllowedGameIDs, k.DataScopes = u.SSOUserID, u.AllGames, u.AllowedGameIDs, u.DataScopes
 		k.MaxLookbackDays = auth.CloneIntPtr(u.MaxLookbackDays)
 		k.AllowSemanticSQL = true
+		k.CanReadMonitor = u.Can("monitor.read") || u.Can("monitor.manage") || u.Can("users.manage")
 		k.CanViewIngest = u.Can("monitor.manage") || u.Can("users.manage")
 		k.IsSuperAdmin = u.Can("users.manage")
 		k.Role = RoleReadonly
@@ -231,6 +233,7 @@ func (s *Store) LookupByHash(ctx context.Context, hash string) (APIKey, error) {
 	if k.Role == "personal" {
 		return APIKey{}, ErrNotFound
 	}
+	k.CanReadMonitor = true
 	k.CanViewIngest = validateRole(k.Role) == RoleMonitorAdmin
 	k.IsSuperAdmin = k.CanViewIngest
 	return k, nil
