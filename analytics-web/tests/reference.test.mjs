@@ -16,7 +16,7 @@ function setupQuery(t) {
   const query = scope.run(() => useReferenceQuery(
     props,
     () => tab.value === 'products' ? null : { tab: tab.value },
-    filter => new Promise((resolve, reject) => calls.push({ filter, page: page.value, resolve, reject })),
+    (filter, signal) => new Promise((resolve, reject) => calls.push({ filter, signal, page: page.value, resolve, reject })),
     err => err.message,
     page
   ))
@@ -117,4 +117,21 @@ test('翻页保留页码，筛选变更只查询一次第一页，旧请求不�
   calls[1].resolve('过期分页')
   await nextTick()
   assert.equal(loading.value, true)
+})
+
+test('筛选变更、清空游戏与卸载均主动 abort 在途请求的 AbortSignal', async t => {
+  const { props, calls, scope } = setupQuery(t)
+  assert.equal(calls[0].signal.aborted, false)
+  props.ctx.gameId = 2
+  await nextTick()
+  assert.equal(calls[0].signal.aborted, true)
+  assert.equal(calls[1].signal.aborted, false)
+  props.ctx.gameId = null
+  await nextTick()
+  assert.equal(calls[1].signal.aborted, true)
+  props.ctx.gameId = 3
+  await nextTick()
+  assert.equal(calls[2].signal.aborted, false)
+  scope.stop()
+  assert.equal(calls[2].signal.aborted, true)
 })

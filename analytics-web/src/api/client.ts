@@ -126,36 +126,45 @@ function parseFilename(disposition: string, fallback: string): string {
   return match?.[1] || fallback
 }
 
+export interface RequestOptions {
+  signal?: AbortSignal
+}
+
 export const analyticsApi = {
   getMetrics: () => unwrap<MetricCatalogPayload>(client.get('/v1/meta/metrics')),
   getIngestStatus: () => unwrap<IngestStatusPayload>(client.get('/v1/ingest/status')),
-  getFilters: (filter: Partial<CommonFilter>) =>
-    unwrap<FilterOptionsPayload>(client.get('/v1/meta/filters', { params: buildFilterParams(filter) })),
-  getRealtimeOverview: (filter: CommonFilter & { date: string; compare: RealtimeCompareType }) =>
+  getFilters: (filter: Partial<CommonFilter>, options?: RequestOptions) =>
+    unwrap<FilterOptionsPayload>(client.get('/v1/meta/filters', { params: buildFilterParams(filter), signal: options?.signal })),
+  getRealtimeOverview: (filter: CommonFilter & { date: string; compare: RealtimeCompareType }, options?: RequestOptions) =>
     unwrap<RealtimeOverviewPayload>(client.get('/v1/realtime/overview', {
-      params: { ...buildFilterParams(filter), date: filter.date, compare: filter.compare }
+      params: { ...buildFilterParams(filter), date: filter.date, compare: filter.compare },
+      signal: options?.signal
     })),
-  getRealtimeTrend: (filter: CommonFilter & { date: string; compare: RealtimeCompareType }) =>
+  getRealtimeTrend: (filter: CommonFilter & { date: string; compare: RealtimeCompareType }, options?: RequestOptions) =>
     unwrap<RealtimeTrendPayload>(client.get('/v1/realtime/trend', {
-      params: { ...buildFilterParams(filter), date: filter.date, compare: filter.compare }
+      params: { ...buildFilterParams(filter), date: filter.date, compare: filter.compare },
+      signal: options?.signal
     })),
-  getOverviewSummary: (filter: CommonFilter & { start_date: string; end_date: string; entity_type?: EntityType }) =>
+  getOverviewSummary: (filter: CommonFilter & { start_date: string; end_date: string; entity_type?: EntityType }, options?: RequestOptions) =>
     unwrap<OverviewSummaryPayload>(client.get('/v1/overview/summary', {
       params: {
         ...buildFilterParams(filter),
         start_date: filter.start_date,
         end_date: filter.end_date,
         ...(filter.entity_type ? { entity_type: filter.entity_type } : {})
-      }
+      },
+      signal: options?.signal
     })),
-  getOverviewDaily: (filter: CommonFilter & { start_date: string; end_date: string; entity_type?: EntityType }) =>
+  getOverviewDaily: (filter: CommonFilter & { start_date: string; end_date: string; entity_type?: EntityType; include_summary?: boolean }, options?: RequestOptions) =>
     unwrap<OverviewDailyPayload>(client.get('/v1/overview/daily', {
       params: {
         ...buildFilterParams(filter),
         start_date: filter.start_date,
         end_date: filter.end_date,
-        ...(filter.entity_type ? { entity_type: filter.entity_type } : {})
-      }
+        ...(filter.entity_type ? { entity_type: filter.entity_type } : {}),
+        ...(filter.include_summary === false ? { include_summary: '0' } : {})
+      },
+      signal: options?.signal
     })),
   getRetentionCohort: (filter: CommonFilter & {
     start_date: string
@@ -163,7 +172,7 @@ export const analyticsApi = {
     cohort_type: CohortType
     entity_type: EntityType
     retention_type: RetentionType
-  }) => unwrap<RetentionCohortPayload>(client.get('/v1/retention/cohort', {
+  }, options?: RequestOptions) => unwrap<RetentionCohortPayload>(client.get('/v1/retention/cohort', {
     params: {
       ...buildFilterParams(filter),
       start_date: filter.start_date,
@@ -171,7 +180,8 @@ export const analyticsApi = {
       cohort_type: filter.cohort_type,
       entity_type: filter.entity_type,
       retention_type: filter.retention_type
-    }
+    },
+    signal: options?.signal
   })),
   getRetentionPayBuckets: (filter: CommonFilter & {
     start_date: string
@@ -179,7 +189,7 @@ export const analyticsApi = {
     cohort_type: CohortType
     entity_type: EntityType
     retention_type: RetentionType
-  }) => unwrap<RetentionPayBucketPayload>(client.get('/v1/retention/pay-buckets', {
+  }, options?: RequestOptions) => unwrap<RetentionPayBucketPayload>(client.get('/v1/retention/pay-buckets', {
     params: {
       ...buildFilterParams(filter),
       start_date: filter.start_date,
@@ -187,9 +197,10 @@ export const analyticsApi = {
       cohort_type: filter.cohort_type,
       entity_type: filter.entity_type,
       retention_type: filter.retention_type
-    }
+    },
+    signal: options?.signal
   })),
-  getLtvCohort: (filter: CommonFilter & { start_date: string; end_date: string; cohort_type: CohortType; entity_type?: EntityType }) =>
+  getLtvCohort: (filter: CommonFilter & { start_date: string; end_date: string; cohort_type: CohortType; entity_type?: EntityType }, options?: RequestOptions) =>
     unwrap<LTVCohortPayload>(client.get('/v1/ltv/cohort', {
       params: {
         ...buildFilterParams(filter),
@@ -197,9 +208,10 @@ export const analyticsApi = {
         end_date: filter.end_date,
         cohort_type: filter.cohort_type,
         ...(filter.entity_type ? { entity_type: filter.entity_type } : {})
-      }
+      },
+      signal: options?.signal
     })),
-  getLtvPayBuckets: (filter: CommonFilter & { start_date: string; end_date: string; cohort_type: CohortType; entity_type: EntityType }) =>
+  getLtvPayBuckets: (filter: CommonFilter & { start_date: string; end_date: string; cohort_type: CohortType; entity_type: EntityType }, options?: RequestOptions) =>
     unwrap<LTVPayBucketPayload>(client.get('/v1/ltv/pay-buckets', {
       params: {
         ...buildFilterParams(filter),
@@ -207,19 +219,23 @@ export const analyticsApi = {
         end_date: filter.end_date,
         cohort_type: filter.cohort_type,
         entity_type: filter.entity_type
-      }
+      },
+      signal: options?.signal
     })),
-  getChannelRevenue: (filter: CommonFilter & { start_date: string; end_date: string }) =>
+  getChannelRevenue: (filter: CommonFilter & { start_date: string; end_date: string }, options?: RequestOptions) =>
     unwrap<ChannelRevenuePayload>(client.get('/v1/revenue/channels', {
-      params: { ...buildFilterParams(filter), start_date: filter.start_date, end_date: filter.end_date }
+      params: { ...buildFilterParams(filter), start_date: filter.start_date, end_date: filter.end_date },
+      signal: options?.signal
     })),
-  getPayTiers: (filter: CommonFilter & { start_date: string; end_date: string; mode: PayTierMode }) =>
+  getPayTiers: (filter: CommonFilter & { start_date: string; end_date: string; mode: PayTierMode }, options?: RequestOptions) =>
     unwrap<PayTiersPayload>(client.get('/v1/revenue/tiers', {
-      params: { ...buildFilterParams(filter), start_date: filter.start_date, end_date: filter.end_date, mode: filter.mode }
+      params: { ...buildFilterParams(filter), start_date: filter.start_date, end_date: filter.end_date, mode: filter.mode },
+      signal: options?.signal
     })),
-  getMonthlyRevenue: (filter: CommonFilter & { months?: number }) =>
+  getMonthlyRevenue: (filter: CommonFilter & { months?: number }, options?: RequestOptions) =>
     unwrap<MonthlyRevenuePayload>(client.get('/v1/revenue/monthly', {
-      params: { ...buildFilterParams(filter), months: filter.months ?? 6 }
+      params: { ...buildFilterParams(filter), months: filter.months ?? 6 },
+      signal: options?.signal
     })),
   getProductRevenue: (filter: CommonFilter & {
     start_date: string
@@ -230,7 +246,7 @@ export const analyticsApi = {
     sort_order: SortOrder
     page: number
     page_size: number
-  }) => {
+  }, options?: RequestOptions) => {
     const params: Record<string, string | number> = {
       ...buildFilterParams(filter),
       start_date: filter.start_date,
@@ -242,11 +258,12 @@ export const analyticsApi = {
       page_size: filter.page_size
     }
     if (filter.keyword?.trim()) params.keyword = filter.keyword.trim()
-    return unwrap<ProductRevenuePayload>(client.get('/v1/revenue/products', { params }))
+    return unwrap<ProductRevenuePayload>(client.get('/v1/revenue/products', { params, signal: options?.signal }))
   },
-  getOnlineDuration: (filter: CommonFilter & { start_date: string; end_date: string }) =>
+  getOnlineDuration: (filter: CommonFilter & { start_date: string; end_date: string }, options?: RequestOptions) =>
     unwrap<OnlineDurationPayload>(client.get('/v1/behavior/online-duration', {
-      params: { ...buildFilterParams(filter), start_date: filter.start_date, end_date: filter.end_date }
+      params: { ...buildFilterParams(filter), start_date: filter.start_date, end_date: filter.end_date },
+      signal: options?.signal
     })),
   getLevelDistribution: (filter: CommonFilter & {
     start_date: string
@@ -256,7 +273,7 @@ export const analyticsApi = {
     bucket_size: number
     page: number
     page_size: number
-  }) => unwrap<LevelDistributionPayload>(client.get('/v1/behavior/levels', {
+  }, options?: RequestOptions) => unwrap<LevelDistributionPayload>(client.get('/v1/behavior/levels', {
     params: {
       ...buildFilterParams(filter),
       start_date: filter.start_date,
@@ -266,7 +283,8 @@ export const analyticsApi = {
       bucket_size: filter.bucket_size,
       page: filter.page,
       page_size: filter.page_size
-    }
+    },
+    signal: options?.signal
   })),
   getStageFunnel: (filter: CommonFilter & {
     start_date: string
@@ -276,7 +294,7 @@ export const analyticsApi = {
     search?: string
     page: number
     page_size: number
-  }) => {
+  }, options?: RequestOptions) => {
     const params: Record<string, string | number> = {
       ...buildFilterParams(filter),
       start_date: filter.start_date,
@@ -287,21 +305,22 @@ export const analyticsApi = {
       page_size: filter.page_size
     }
     if (filter.search?.trim()) params.search = filter.search.trim()
-    return unwrap<StageFunnelPayload>(client.get('/v1/behavior/stages', { params }))
+    return unwrap<StageFunnelPayload>(client.get('/v1/behavior/stages', { params, signal: options?.signal }))
   },
   getProfessionStats: (filter: CommonFilter & {
     start_date: string
     end_date: string
     scope: BehaviorScope
     churn_days: number
-  }) => unwrap<ProfessionStatsPayload>(client.get('/v1/behavior/professions', {
+  }, options?: RequestOptions) => unwrap<ProfessionStatsPayload>(client.get('/v1/behavior/professions', {
     params: {
       ...buildFilterParams(filter),
       start_date: filter.start_date,
       end_date: filter.end_date,
       scope: filter.scope,
       churn_days: filter.churn_days
-    }
+    },
+    signal: options?.signal
   })),
   downloadExportCSV: async (filter: CommonFilter & {
     report: ExportReportType

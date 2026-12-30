@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -266,18 +267,33 @@ func (c *NATSConsumer) Run(ctx context.Context) {
 			}
 		}
 		buf = buf[:0]
-		c.flushGroup(ctx, "role", len(roles), func(wCtx context.Context) error {
+		var flushWG sync.WaitGroup
+		dispatch := func(kind string, count int, writeFn func(context.Context) error, msgs []*nats.Msg, counter *atomic.Uint64) {
+			if count == 0 {
+				return
+			}
+			flushWG.Add(1)
+			go func() {
+				defer flushWG.Done()
+				c.flushGroup(ctx, kind, count, writeFn, msgs, counter)
+			}()
+		}
+		dispatch("role", len(roles), func(wCtx context.Context) error {
 			return c.writer.InsertRoleEvents(wCtx, roles)
 		}, roleMsgs, &c.roleWritten)
-		c.flushGroup(ctx, "server_online", len(onlines), func(wCtx context.Context) error {
+		dispatch("server_online", len(onlines), func(wCtx context.Context) error {
 			return c.writer.InsertServerOnline(wCtx, onlines)
 		}, onlineMsgs, &c.serverOnlineWritten)
-		c.flushGroup(ctx, "server_open", len(opens), func(wCtx context.Context) error {
+		dispatch("server_open", len(opens), func(wCtx context.Context) error {
 			return c.writer.InsertServerOpen(wCtx, opens)
 		}, openMsgs, &c.serverOpenWritten)
-		c.flushGroup(ctx, "chat", len(chats), func(wCtx context.Context) error {
+		dispatch("chat", len(chats), func(wCtx context.Context) error {
 			return c.writer.InsertChatMessages(wCtx, chats)
 		}, chatMsgs, &c.chatWritten)
+		flushWG.Wait()
+		if c.conn != nil {
+			_ = c.conn.FlushTimeout(2 * time.Second)
+		}
 	}
 
 	ticker := time.NewTicker(flushInterval)
@@ -418,8 +434,10 @@ func (c *NATSConsumer) flushGroup(ctx context.Context, kind string, count int, w
 		return
 	}
 	counter.Add(uint64(count))
+	// 批量异步 ACK + 统一 Flush，避免每条消息串行等待 RTT 卡死消费吞吐；
+	// 极端断网重投由 ClickHouse ReplacingMergeTree 按主键幂等去重兜底。
 	for _, m := range msgs {
-		_ = m.AckSync()
+		_ = m.Ack()
 	}
 }
 

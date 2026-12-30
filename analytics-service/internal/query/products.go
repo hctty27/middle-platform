@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
@@ -187,14 +188,14 @@ func productOrderClause(granularity, sortBy, sortOrder string) string {
 }
 
 func (s *Service) productBaseClauses(f Filter, startDate, endDate string) ([]string, []any) {
-	clauses := []string{
+	clauses := append([]string{
 		"game_id = @game_id",
 		f.ScopeClause("original_server_id"),
 		"payment_status = 1",
 		"paid_at IS NOT NULL",
 		"toDate(assumeNotNull(paid_at)) >= toDate(@start_date)",
 		"toDate(assumeNotNull(paid_at)) <= toDate(@end_date)",
-	}
+	}, orderCreatedAtClauses("created_at", "start_date", "end_date")...)
 	args := []any{
 		clickhouse.Named("game_id", f.GameID),
 		clickhouse.Named("start_date", startDate),
@@ -287,94 +288,131 @@ func (s *Service) GetAllProductRevenue(ctx context.Context, f Filter, startDate,
 
 func (s *Service) queryProductRevenue(ctx context.Context, f Filter, startDate, endDate, granularity, keyword, sortBy, sortOrder string) (ProductRevenueResult, error) {
 	keyword = strings.TrimSpace(keyword)
+	key := s.buildCacheKey("product_revenue", f, startDate, endDate, granularity, keyword, sortBy, sortOrder)
+	return cachedDo(ctx, s, key, s.rangeCacheTTL(endDate), func(cCtx context.Context) (ProductRevenueResult, error) {
+		return s.queryProductRevenueUncached(cCtx, f, startDate, endDate, granularity, keyword, sortBy, sortOrder)
+	})
+}
 
+func (s *Service) queryProductRevenueUncached(ctx context.Context, f Filter, startDate, endDate, granularity, keyword, sortBy, sortOrder string) (ProductRevenueResult, error) {
 	qCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 
-	// 1. 查询全盘周期总计（用于精确跨商品付费人数去重 & 汇总模式占比分母）
 	baseClauses, baseArgs := s.productBaseClauses(f, startDate, endDate)
 	where := strings.Join(baseClauses, " AND ")
 	sumSQL := fmt.Sprintf(`
 		SELECT %s
 		FROM %s.dwd_game_order FINAL
 		WHERE %s`, productTotalsExpr, s.ch.Database(), where)
-
-	var summary ProductRevenueRow
-	summary.ProductName = "全盘汇总(精确去重)"
-	if err := s.ch.Conn().QueryRow(qCtx, sumSQL, baseArgs...).Scan(&summary.PaidOrders, &summary.PayingUsers, &summary.RevenueCent); err != nil {
-		return ProductRevenueResult{}, fmt.Errorf("查询商品营收汇总失败: %w", err)
+	rowsSQL := buildProductRowsSQL(s.ch.Database(), where, granularity, keyword, sortBy, sortOrder)
+	rowArgs := baseArgs
+	if keyword != "" {
+		rowArgs = append(append([]any(nil), baseArgs...), clickhouse.Named("kw", keyword))
 	}
-	finalizeProductRow(&summary, summary.PaidOrders, summary.PayingUsers, summary.RevenueCent)
 
-	// 2. 按日模式先取每日全盘分母（确保每日占比以当日全盘总额为准）
 	type dayTotals struct {
 		orders uint64
 		payers uint64
 		rev    uint64
 	}
-	dailyDenom := map[string]dayTotals{}
+	type rawProdRow struct {
+		row     ProductRevenueRow
+		key     string
+		hasName bool
+	}
+	var (
+		summary    = ProductRevenueRow{ProductName: "全盘汇总(精确去重)"}
+		dailyDenom = map[string]dayTotals{}
+		rawRows    = make([]rawProdRow, 0, 64)
+		firstErr   error
+		errOnce    sync.Once
+		wg         sync.WaitGroup
+	)
+	recordErr := func(err error) {
+		errOnce.Do(func() { firstErr = err; cancel() })
+	}
+
+	// 并发执行全盘汇总、按日分母（如需要）及商品分组查询，避免 2~3 次串行扫描 dwd_game_order。
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		if err := s.ch.Conn().QueryRow(qCtx, sumSQL, baseArgs...).Scan(&summary.PaidOrders, &summary.PayingUsers, &summary.RevenueCent); err != nil {
+			recordErr(fmt.Errorf("查询商品营收汇总失败: %w", err))
+			return
+		}
+		finalizeProductRow(&summary, summary.PaidOrders, summary.PayingUsers, summary.RevenueCent)
+	}()
 	if granularity == ProductGranularityDaily {
-		dSQL := fmt.Sprintf(`
-			SELECT
-				toString(toDate(assumeNotNull(paid_at))) AS d,
-				%s
-			FROM %s.dwd_game_order FINAL
-			WHERE %s
-			GROUP BY d`, productTotalsExpr, s.ch.Database(), where)
-		dRows, err := s.ch.Conn().Query(qCtx, dSQL, baseArgs...)
-		if err != nil {
-			return ProductRevenueResult{}, fmt.Errorf("查询按日商品分母失败: %w", err)
-		}
-		for dRows.Next() {
-			var d string
-			var dt dayTotals
-			if err := dRows.Scan(&d, &dt.orders, &dt.payers, &dt.rev); err != nil {
-				dRows.Close()
-				return ProductRevenueResult{}, err
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			dSQL := fmt.Sprintf(`
+				SELECT
+					toString(toDate(assumeNotNull(paid_at))) AS d,
+					%s
+				FROM %s.dwd_game_order FINAL
+				WHERE %s
+				GROUP BY d`, productTotalsExpr, s.ch.Database(), where)
+			dRows, err := s.ch.Conn().Query(qCtx, dSQL, baseArgs...)
+			if err != nil {
+				recordErr(fmt.Errorf("查询按日商品分母失败: %w", err))
+				return
 			}
-			dailyDenom[d] = dt
+			defer dRows.Close()
+			for dRows.Next() {
+				var d string
+				var dt dayTotals
+				if err := dRows.Scan(&d, &dt.orders, &dt.payers, &dt.rev); err != nil {
+					recordErr(err)
+					return
+				}
+				dailyDenom[d] = dt
+			}
+			if err := dRows.Err(); err != nil {
+				recordErr(err)
+			}
+		}()
+	}
+	go func() {
+		defer wg.Done()
+		rRows, err := s.ch.Conn().Query(qCtx, rowsSQL, rowArgs...)
+		if err != nil {
+			recordErr(fmt.Errorf("查询商品/礼包营收明细失败: %w", err))
+			return
 		}
-		if err := dRows.Err(); err != nil {
-			dRows.Close()
-			return ProductRevenueResult{}, err
+		defer rRows.Close()
+		for rRows.Next() {
+			var it rawProdRow
+			var hasName uint8
+			if err := rRows.Scan(&it.row.StatDate, &it.key, &it.row.ProductID, &it.row.ProductName, &hasName,
+				&it.row.PaidOrders, &it.row.PayingUsers, &it.row.RevenueCent); err != nil {
+				recordErr(err)
+				return
+			}
+			it.hasName = hasName != 0
+			rawRows = append(rawRows, it)
 		}
-		dRows.Close()
+		if err := rRows.Err(); err != nil {
+			recordErr(err)
+		}
+	}()
+	wg.Wait()
+	if firstErr != nil {
+		return ProductRevenueResult{}, firstErr
 	}
 
-	// 3. 查询商品分组聚合；优先按 product_id，其次 product_name，均空归为“未上报商品”
-	rowsSQL := buildProductRowsSQL(s.ch.Database(), where, granularity, keyword, sortBy, sortOrder)
-	args := baseArgs
-	if keyword != "" {
-		args = append(args, clickhouse.Named("kw", keyword))
-	}
-
-	rRows, err := s.ch.Conn().Query(qCtx, rowsSQL, args...)
-	if err != nil {
-		return ProductRevenueResult{}, fmt.Errorf("查询商品/礼包营收明细失败: %w", err)
-	}
-	defer rRows.Close()
-
-	allRows := make([]ProductRevenueRow, 0, 64)
+	allRows := make([]ProductRevenueRow, 0, len(rawRows))
 	dailyTotals := dailyProductTotals{}
-	for rRows.Next() {
-		var row ProductRevenueRow
-		var key string
-		var hasName uint8
-		if err := rRows.Scan(&row.StatDate, &key, &row.ProductID, &row.ProductName, &hasName,
-			&row.PaidOrders, &row.PayingUsers, &row.RevenueCent); err != nil {
-			return ProductRevenueResult{}, err
-		}
+	for _, it := range rawRows {
+		row := it.row
 		if granularity == ProductGranularityDaily {
-			dailyTotals.add(key, row, hasName != 0)
+			dailyTotals.add(it.key, row, it.hasName)
 			dt := dailyDenom[row.StatDate]
 			finalizeProductRow(&row, dt.orders, dt.payers, dt.rev)
 		} else {
 			finalizeProductRow(&row, summary.PaidOrders, summary.PayingUsers, summary.RevenueCent)
 		}
 		allRows = append(allRows, row)
-	}
-	if err := rRows.Err(); err != nil {
-		return ProductRevenueResult{}, err
 	}
 
 	// 4. 构建图表数据（汇总模式直接用全量；按日模式另外按商品聚合 Top 8/10）

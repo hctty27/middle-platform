@@ -76,7 +76,7 @@ const activePreset = computed(() => {
 const { data, loading, error, reload } = useReferenceQuery(
   props,
   () => ({ date: date.value, compare: compareParam.value }),
-  filter => Promise.all([analyticsApi.getRealtimeOverview(filter), analyticsApi.getRealtimeTrend(filter)]),
+  (filter, signal) => Promise.all([analyticsApi.getRealtimeOverview(filter, { signal }), analyticsApi.getRealtimeTrend(filter, { signal })]),
   err => extractErrorMessage(err, '加载实时监控失败')
 )
 const overview = computed(() => data.value?.[0])

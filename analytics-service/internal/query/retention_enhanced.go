@@ -220,7 +220,7 @@ func (s *Service) buildEntityFollowCTE(f Filter, startDate, actEndStr, entityTyp
 	}
 
 	if retentionType == RetentionPayingRepurchase {
-		ordWhere := []string{
+		ordWhere := append([]string{
 			"game_id = @game_id",
 			f.ScopeClause("original_server_id"),
 			"payment_status = 1",
@@ -228,7 +228,7 @@ func (s *Service) buildEntityFollowCTE(f Filter, startDate, actEndStr, entityTyp
 			entityCol + " != ''",
 			"toDate(assumeNotNull(paid_at)) > toDate(@start_date)",
 			"toDate(assumeNotNull(paid_at)) <= toDate(@act_end_date)",
-		}
+		}, orderCreatedAtClauses("created_at", "start_date", "act_end_date")...)
 		args = append(args, clickhouse.Named("act_end_date", actEndStr))
 		ordWhere, args = appendEnvFilter(ordWhere, args, "env", f.Env)
 		cte := fmt.Sprintf(`follow_events AS (
@@ -286,6 +286,13 @@ func entityRetentionHorizonExprs() string {
 
 // GetRetentionCohortWithOptions 返回支持主体口径（账号/角色）与留存类型（活跃/付费活跃/付费复购）的分群留存矩阵。
 func (s *Service) GetRetentionCohortWithOptions(ctx context.Context, f Filter, startDate, endDate, cohortType, entityType, retentionType string) (RetentionCohortResult, error) {
+	key := s.buildCacheKey("retention_cohort", f, startDate, endDate, cohortType, entityType, retentionType)
+	return cachedDo(ctx, s, key, s.rangeCacheTTL(endDate), func(cCtx context.Context) (RetentionCohortResult, error) {
+		return s.getRetentionCohortUncached(cCtx, f, startDate, endDate, cohortType, entityType, retentionType)
+	})
+}
+
+func (s *Service) getRetentionCohortUncached(ctx context.Context, f Filter, startDate, endDate, cohortType, entityType, retentionType string) (RetentionCohortResult, error) {
 	today := s.nowShanghai()
 	todayDay := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, ch.ShanghaiLoc)
 	endDT, _ := time.ParseInLocation("2006-01-02", endDate, ch.ShanghaiLoc)
@@ -305,7 +312,7 @@ func (s *Service) GetRetentionCohortWithOptions(ctx context.Context, f Filter, s
 
 	var sqlText string
 	if isPayingRetention(retentionType) {
-		d0OrdWhere := []string{
+		d0OrdWhere := append([]string{
 			"game_id = @game_id",
 			f.ScopeClause("original_server_id"),
 			"payment_status = 1",
@@ -313,7 +320,7 @@ func (s *Service) GetRetentionCohortWithOptions(ctx context.Context, f Filter, s
 			entityCol + " != ''",
 			"toDate(assumeNotNull(paid_at)) >= toDate(@start_date)",
 			"toDate(assumeNotNull(paid_at)) <= toDate(@end_date)",
-		}
+		}, orderCreatedAtClauses("created_at", "start_date", "end_date")...)
 		d0OrdWhere, args = appendEnvFilter(d0OrdWhere, args, "env", f.Env)
 		// 付费留存：分母为 cohort_date 当天有成功支付的主体（与账号/角色口径一致）
 		sqlText = fmt.Sprintf(`WITH
@@ -413,6 +420,13 @@ func buildRetentionBucketCTE(retentionType string) string {
 
 // GetRetentionByPayBucket 按 D0 当日累计充值 8 档分层统计留存率（仅对成熟分群加权）。
 func (s *Service) GetRetentionByPayBucket(ctx context.Context, f Filter, startDate, endDate, cohortType, entityType, retentionType string) (RetentionPayBucketResult, error) {
+	key := s.buildCacheKey("retention_pay_buckets", f, startDate, endDate, cohortType, entityType, retentionType)
+	return cachedDo(ctx, s, key, s.rangeCacheTTL(endDate), func(cCtx context.Context) (RetentionPayBucketResult, error) {
+		return s.getRetentionByPayBucketUncached(cCtx, f, startDate, endDate, cohortType, entityType, retentionType)
+	})
+}
+
+func (s *Service) getRetentionByPayBucketUncached(ctx context.Context, f Filter, startDate, endDate, cohortType, entityType, retentionType string) (RetentionPayBucketResult, error) {
 	today := s.nowShanghai()
 	todayDay := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, ch.ShanghaiLoc)
 	endDT, _ := time.ParseInLocation("2006-01-02", endDate, ch.ShanghaiLoc)
@@ -430,7 +444,7 @@ func (s *Service) GetRetentionByPayBucket(ctx context.Context, f Filter, startDa
 	cohortCTE, args := buildEntityCohortCTE(s.ch.Database(), f, startDate, endDate, cohortType, entityType)
 	followCTE, args := s.buildEntityFollowCTE(f, startDate, actEndStr, entityType, retentionType, args)
 
-	d0OrdWhere := []string{
+	d0OrdWhere := append([]string{
 		"game_id = @game_id",
 		f.ScopeClause("original_server_id"),
 		"payment_status = 1",
@@ -438,7 +452,7 @@ func (s *Service) GetRetentionByPayBucket(ctx context.Context, f Filter, startDa
 		entityCol + " != ''",
 		"toDate(assumeNotNull(paid_at)) >= toDate(@start_date)",
 		"toDate(assumeNotNull(paid_at)) <= toDate(@end_date)",
-	}
+	}, orderCreatedAtClauses("created_at", "start_date", "end_date")...)
 	d0OrdWhere, args = appendEnvFilter(d0OrdWhere, args, "env", f.Env)
 
 	sqlText := fmt.Sprintf(`WITH

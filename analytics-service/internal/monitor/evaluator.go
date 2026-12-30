@@ -347,6 +347,8 @@ func (e *Evaluator) evalRevenueStallOrDrop(ctx context.Context, r MonitorRule, n
 	sumWindow := func(s, ed time.Time) (float64, uint64, error) {
 		clauses, args := baseRuleClauses(r, e.meta, "original_server_id")
 		clauses = append(clauses, "payment_status = 1", "paid_at IS NOT NULL",
+			"created_at >= toDateTime(@start_ts, 'Asia/Shanghai') - INTERVAL 30 DAY",
+			"created_at <= toDateTime(@end_ts, 'Asia/Shanghai')",
 			"assumeNotNull(paid_at) >= @start_ts", "assumeNotNull(paid_at) <= @end_ts")
 		args = append(args,
 			clickhouse.Named("start_ts", s.Format("2006-01-02 15:04:05")),
@@ -394,6 +396,8 @@ func (e *Evaluator) evalBigOrder(ctx context.Context, r MonitorRule, nowSH time.
 	endTS := nowSH.Format("2006-01-02 15:04:05")
 	clauses, args := baseRuleClauses(r, e.meta, "original_server_id")
 	clauses = append(clauses, "payment_status = 1", "paid_at IS NOT NULL",
+		"created_at >= toDateTime(@start_ts, 'Asia/Shanghai') - INTERVAL 30 DAY",
+		"created_at <= toDateTime(@end_ts, 'Asia/Shanghai')",
 		"assumeNotNull(paid_at) >= @start_ts", "assumeNotNull(paid_at) <= @end_ts")
 	args = append(args, clickhouse.Named("start_ts", startTS), clickhouse.Named("end_ts", endTS))
 	where := strings.Join(clauses, " AND ")
@@ -667,6 +671,8 @@ func (e *Evaluator) backtest24h(ctx context.Context, r MonitorRule, nowSH time.T
 		winMin := cfgInt(r.Config, "window_minutes", 5, 1, 120)
 		clauses, args := baseRuleClauses(r, e.meta, "original_server_id")
 		clauses = append(clauses, "payment_status = 1", "paid_at IS NOT NULL",
+			"created_at >= toDateTime(@start_ts, 'Asia/Shanghai') - INTERVAL 30 DAY",
+			"created_at <= toDateTime(@end_ts, 'Asia/Shanghai')",
 			"assumeNotNull(paid_at) >= @start_ts", "assumeNotNull(paid_at) <= @end_ts")
 		args = append(args, clickhouse.Named("start_ts", startTS), clickhouse.Named("end_ts", endTS))
 		q := fmt.Sprintf(`
@@ -706,6 +712,8 @@ func (e *Evaluator) backtest24h(ctx context.Context, r MonitorRule, nowSH time.T
 		winMin := cfgInt(r.Config, "window_minutes", 60, 5, 1440)
 		clauses, args := baseRuleClauses(r, e.meta, "original_server_id")
 		clauses = append(clauses, "payment_status = 1", "paid_at IS NOT NULL",
+			"created_at >= toDateTime(@start_ts, 'Asia/Shanghai') - INTERVAL 30 DAY",
+			"created_at <= toDateTime(@end_ts, 'Asia/Shanghai')",
 			"assumeNotNull(paid_at) >= @start_ts", "assumeNotNull(paid_at) <= @end_ts")
 		args = append(args, clickhouse.Named("start_ts", startTS), clickhouse.Named("end_ts", endTS))
 		q := fmt.Sprintf(`

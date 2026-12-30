@@ -164,6 +164,13 @@ func resolveRealtimeCompareDate(f Filter, dateStr, compareType string, now time.
 }
 
 func (s *Service) GetRealtimeOverview(ctx context.Context, f Filter, dateStr, compareType string) (RealtimeOverview, error) {
+	key := s.buildCacheKey("realtime_overview", f, dateStr, compareType)
+	return cachedDo(ctx, s, key, realtimeCacheTTL, func(cCtx context.Context) (RealtimeOverview, error) {
+		return s.getRealtimeOverviewUncached(cCtx, f, dateStr, compareType)
+	})
+}
+
+func (s *Service) getRealtimeOverviewUncached(ctx context.Context, f Filter, dateStr, compareType string) (RealtimeOverview, error) {
 	now := s.nowShanghai()
 	isToday := dateStr == now.Format("2006-01-02")
 	compareDateStr, compareNote, err := resolveRealtimeCompareDate(f, dateStr, compareType, now)
@@ -454,23 +461,45 @@ func (s *Service) queryActivityMini(ctx context.Context, f Filter, dateStr strin
 	sqlText := fmt.Sprintf(`
 		SELECT
 			toUInt64(count()) AS dau,
-			toUInt64(sum(has_eff)) AS eff_cnt,
-			toUInt64(sum(dur_sec)) AS total_sec
+			toUInt64(sum(has_eff)) AS eff_cnt
 		FROM (
 			SELECT
 				env,
 				open_id,
-				max(has_effective_create) AS has_eff,
-				sum(online_duration_sec) AS dur_sec
-			FROM %s.v_daily_activity
+				max(has_effective_create) AS has_eff
+			FROM %s.dwd_user_daily_activity
 			WHERE %s
 			GROUP BY env, open_id
 		)`, s.ch.Database(), strings.Join(clauses, " AND "))
 
-	var out actMini
-	if err := s.ch.Conn().QueryRow(ctx, sqlText, args...).Scan(&out.dau, &out.effectiveCreate, &out.totalOnlineSec); err != nil {
-		return actMini{}, fmt.Errorf("查询实时活跃指标失败: %w", err)
+	var (
+		out      actMini
+		durSec   uint64
+		firstErr error
+		errOnce  sync.Once
+		wg       sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		if err := s.ch.Conn().QueryRow(ctx, sqlText, args...).Scan(&out.dau, &out.effectiveCreate); err != nil {
+			errOnce.Do(func() { firstErr = fmt.Errorf("查询实时活跃指标失败: %w", err) })
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		m, err := s.queryOnlineDurationSecByDate(ctx, f, dateStr, dateStr, false)
+		if err != nil {
+			errOnce.Do(func() { firstErr = fmt.Errorf("查询实时在线时长失败: %w", err) })
+			return
+		}
+		durSec = m["__total__"]
+	}()
+	wg.Wait()
+	if firstErr != nil {
+		return actMini{}, firstErr
 	}
+	out.totalOnlineSec = durSec
 	return out, nil
 }
 
@@ -519,6 +548,8 @@ func (s *Service) queryOrderMini(ctx context.Context, f Filter, startTS, endTS s
 		f.ScopeClause("original_server_id"),
 		"payment_status = 1",
 		"paid_at IS NOT NULL",
+		"created_at >= toDateTime(@start_ts, 'Asia/Shanghai') - INTERVAL 30 DAY",
+		"created_at <= toDateTime(@end_ts, 'Asia/Shanghai')",
 		"assumeNotNull(paid_at) >= toDateTime(@start_ts, 'Asia/Shanghai')",
 		"assumeNotNull(paid_at) <= toDateTime(@end_ts, 'Asia/Shanghai')",
 	}
@@ -585,37 +616,14 @@ func (s *Service) queryTopServers(ctx context.Context, f Filter, dateStr, slotEn
 		ORDER BY ccu DESC, pcu DESC
 		LIMIT 50`, s.ch.Database(), strings.Join(onClauses, " AND "))
 
-	onRows, err := s.ch.Conn().Query(ctx, onSQL, onArgs...)
-	if err != nil {
-		return nil, fmt.Errorf("查询实时区服在线榜失败: %w", err)
-	}
-	for onRows.Next() {
-		var id ServerIdentity
-		var name string
-		var ccu, pcu uint64
-		if err := onRows.Scan(&id.Env, &id.RegionID, &id.ServerGroupID, &id.ServerID, &name, &ccu, &pcu); err != nil {
-			onRows.Close()
-			return nil, err
-		}
-		item := ensure(id)
-		item.CCU = ccu
-		item.PCU = pcu
-		if strings.TrimSpace(name) != "" {
-			onlineNames[id] = strings.TrimSpace(name)
-		}
-	}
-	if err := onRows.Err(); err != nil {
-		onRows.Close()
-		return nil, err
-	}
-	onRows.Close()
-
 	ordClauses := []string{
 		"game_id = @game_id",
 		f.ScopeClause("original_server_id"),
 		"payment_status = 1",
 		"paid_at IS NOT NULL",
 		"original_server_id != ''",
+		"created_at >= toDateTime(@start_ts, 'Asia/Shanghai') - INTERVAL 30 DAY",
+		"created_at <= toDateTime(@paid_end, 'Asia/Shanghai')",
 		"assumeNotNull(paid_at) >= toDateTime(@start_ts, 'Asia/Shanghai')",
 		"assumeNotNull(paid_at) <= toDateTime(@paid_end, 'Asia/Shanghai')",
 	}
@@ -640,26 +648,80 @@ func (s *Service) queryTopServers(ctx context.Context, f Filter, dateStr, slotEn
 		ORDER BY rev DESC
 		LIMIT 50`, f.groupExpr("env", "channel_app_id"), s.ch.Database(), strings.Join(ordClauses, " AND "))
 
-	ordRows, err := s.ch.Conn().Query(ctx, ordSQL, ordArgs...)
-	if err != nil {
-		return nil, fmt.Errorf("查询实时区服充值榜失败: %w", err)
+	type onRowItem struct {
+		id       ServerIdentity
+		name     string
+		ccu, pcu uint64
 	}
-	for ordRows.Next() {
-		var id ServerIdentity
-		var rev, cnt uint64
-		if err := ordRows.Scan(&id.Env, &id.ServerGroupID, &id.ServerID, &rev, &cnt); err != nil {
-			ordRows.Close()
-			return nil, err
+	type ordRowItem struct {
+		id       ServerIdentity
+		rev, cnt uint64
+	}
+	var (
+		onList   []onRowItem
+		ordList  []ordRowItem
+		firstErr error
+		errOnce  sync.Once
+		wg       sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		onRows, err := s.ch.Conn().Query(ctx, onSQL, onArgs...)
+		if err != nil {
+			errOnce.Do(func() { firstErr = fmt.Errorf("查询实时区服在线榜失败: %w", err) })
+			return
 		}
-		item := ensure(f.withRegion(id))
-		item.RevenueCent = rev
-		item.PaidOrders = cnt
+		defer onRows.Close()
+		for onRows.Next() {
+			var it onRowItem
+			if err := onRows.Scan(&it.id.Env, &it.id.RegionID, &it.id.ServerGroupID, &it.id.ServerID, &it.name, &it.ccu, &it.pcu); err != nil {
+				errOnce.Do(func() { firstErr = err })
+				return
+			}
+			onList = append(onList, it)
+		}
+		if err := onRows.Err(); err != nil {
+			errOnce.Do(func() { firstErr = err })
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		ordRows, err := s.ch.Conn().Query(ctx, ordSQL, ordArgs...)
+		if err != nil {
+			errOnce.Do(func() { firstErr = fmt.Errorf("查询实时区服充值榜失败: %w", err) })
+			return
+		}
+		defer ordRows.Close()
+		for ordRows.Next() {
+			var it ordRowItem
+			if err := ordRows.Scan(&it.id.Env, &it.id.ServerGroupID, &it.id.ServerID, &it.rev, &it.cnt); err != nil {
+				errOnce.Do(func() { firstErr = err })
+				return
+			}
+			ordList = append(ordList, it)
+		}
+		if err := ordRows.Err(); err != nil {
+			errOnce.Do(func() { firstErr = err })
+		}
+	}()
+	wg.Wait()
+	if firstErr != nil {
+		return nil, firstErr
 	}
-	if err := ordRows.Err(); err != nil {
-		ordRows.Close()
-		return nil, err
+	for _, it := range onList {
+		item := ensure(it.id)
+		item.CCU = it.ccu
+		item.PCU = it.pcu
+		if strings.TrimSpace(it.name) != "" {
+			onlineNames[it.id] = strings.TrimSpace(it.name)
+		}
 	}
-	ordRows.Close()
+	for _, it := range ordList {
+		item := ensure(f.withRegion(it.id))
+		item.RevenueCent = it.rev
+		item.PaidOrders = it.cnt
+	}
 
 	if len(merged) == 0 {
 		return []TopServerRow{}, nil
@@ -724,6 +786,13 @@ func (s *Service) GetRealtimeTrend(ctx context.Context, f Filter, dateStr, compa
 	if compareType == "" {
 		compareType = "yesterday"
 	}
+	key := s.buildCacheKey("realtime_trend", f, dateStr, compareType)
+	return cachedDo(ctx, s, key, realtimeCacheTTL, func(cCtx context.Context) (RealtimeTrend, error) {
+		return s.getRealtimeTrendUncached(cCtx, f, dateStr, compareType)
+	})
+}
+
+func (s *Service) getRealtimeTrendUncached(ctx context.Context, f Filter, dateStr, compareType string) (RealtimeTrend, error) {
 	now := s.nowShanghai()
 	compareDate, compareNote, err := resolveRealtimeCompareDate(f, dateStr, compareType, now)
 	if err != nil {
@@ -994,13 +1063,15 @@ func (s *Service) queryRevenueSlots(ctx context.Context, f Filter, dates []strin
 		dateClauses[i] = fmt.Sprintf("toDate(@%s)", p)
 		args = append(args, clickhouse.Named(p, d))
 	}
-	clauses := []string{
+	createdClauses, createdArgs := orderCreatedAtDateListClauses("created_at", dates)
+	args = append(args, createdArgs...)
+	clauses := append([]string{
 		"game_id = @game_id",
 		f.ScopeClause("original_server_id"),
 		"payment_status = 1",
 		"paid_at IS NOT NULL",
 		fmt.Sprintf("toDate(assumeNotNull(paid_at)) IN (%s)", strings.Join(dateClauses, ", ")),
-	}
+	}, createdClauses...)
 	clauses, args = appendEnvFilter(clauses, args, "env", f.Env)
 	clauses, args = appendInt64SliceFilter(clauses, args, "channel_app_id", "ch", f.ChannelAppIDs)
 	clauses, args = f.appendServerFilter(clauses, args, "original_server_id")
@@ -1046,13 +1117,15 @@ func (s *Service) queryHourlyOrders(ctx context.Context, f Filter, dates []strin
 		dateClauses[i] = fmt.Sprintf("toDate(@%s)", p)
 		args = append(args, clickhouse.Named(p, d))
 	}
-	clauses := []string{
+	createdClauses, createdArgs := orderCreatedAtDateListClauses("created_at", dates)
+	args = append(args, createdArgs...)
+	clauses := append([]string{
 		"game_id = @game_id",
 		f.ScopeClause("original_server_id"),
 		"payment_status = 1",
 		"paid_at IS NOT NULL",
 		fmt.Sprintf("toDate(assumeNotNull(paid_at)) IN (%s)", strings.Join(dateClauses, ", ")),
-	}
+	}, createdClauses...)
 	clauses, args = appendEnvFilter(clauses, args, "env", f.Env)
 	clauses, args = appendInt64SliceFilter(clauses, args, "channel_app_id", "ch", f.ChannelAppIDs)
 	clauses, args = f.appendServerFilter(clauses, args, "original_server_id")

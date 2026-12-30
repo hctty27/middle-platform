@@ -85,12 +85,14 @@ defineExpose({ reload, setTab: (tab: ReferenceTabKey) => { activeTab.value = tab
     <div v-if="!authenticated || !ctx.gameId" class="aw-panel-sub" role="status">
       {{ authenticated ? '请先在顶部选择游戏' : '请先连接分析服务' }}
     </div>
-    <RealtimeTab v-else-if="activeTab === 'realtime'" ref="rtRef" :ctx="ctx" :authenticated="authenticated" />
-    <OverviewTab v-else-if="activeTab === 'overview'" ref="overviewRef" :ctx="ctx" :authenticated="authenticated" />
-    <RetentionTab v-else-if="activeTab === 'retention'" ref="retentionRef" :ctx="ctx" :authenticated="authenticated" />
-    <LtvTab v-else-if="activeTab === 'ltv'" ref="ltvRef" :ctx="ctx" :authenticated="authenticated" />
-    <RevenueTab v-else-if="activeTab === 'revenue'" ref="revenueRef" :ctx="ctx" :authenticated="authenticated" />
-    <BehaviorTab v-else ref="behaviorRef" :ctx="ctx" :authenticated="authenticated" />
+    <KeepAlive v-else>
+      <RealtimeTab v-if="activeTab === 'realtime'" ref="rtRef" :ctx="ctx" :authenticated="authenticated" />
+      <OverviewTab v-else-if="activeTab === 'overview'" ref="overviewRef" :ctx="ctx" :authenticated="authenticated" />
+      <RetentionTab v-else-if="activeTab === 'retention'" ref="retentionRef" :ctx="ctx" :authenticated="authenticated" />
+      <LtvTab v-else-if="activeTab === 'ltv'" ref="ltvRef" :ctx="ctx" :authenticated="authenticated" />
+      <RevenueTab v-else-if="activeTab === 'revenue'" ref="revenueRef" :ctx="ctx" :authenticated="authenticated" />
+      <BehaviorTab v-else ref="behaviorRef" :ctx="ctx" :authenticated="authenticated" />
+    </KeepAlive>
   </div>
 </template>
 

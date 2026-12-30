@@ -42,7 +42,7 @@ func registerQueryRoutes(mux *http.ServeMux, status StatusProvider) {
 		return status.Query.GetOverviewSummaryWithOptions(r.Context(), f, startDate, endDate, entityType)
 	}))
 
-	// 核心大盘每日明细 + 精确去重合计行
+	// 核心大盘每日明细 + 精确去重合计行（支持 include_summary=0 跳过重复汇总计算）
 	mux.HandleFunc("GET /api/analytics/v1/overview/daily", status.queryHandler(func(r *http.Request, p auth.Principal, f query.Filter, now time.Time) (any, error) {
 		q := r.URL.Query()
 		startDate, endDate, err := query.ParseDateRangeForPrincipal(p, q.Get("start_date"), q.Get("end_date"), 14, now)
@@ -53,7 +53,9 @@ func registerQueryRoutes(mux *http.ServeMux, status StatusProvider) {
 		if err != nil {
 			return nil, err
 		}
-		return status.Query.GetOverviewDailyWithOptions(r.Context(), f, startDate, endDate, entityType)
+		incRaw := strings.TrimSpace(strings.ToLower(q.Get("include_summary")))
+		includeSummary := incRaw != "0" && incRaw != "false"
+		return status.Query.GetOverviewDailyWithSummary(r.Context(), f, startDate, endDate, entityType, includeSummary)
 	}))
 
 	// 留存分群矩阵（精确分子/分母 + 加权汇总）

@@ -192,6 +192,13 @@ type OnlineDurationResult struct {
 }
 
 func (s *Service) GetOnlineDuration(ctx context.Context, f Filter, startDate, endDate string) (OnlineDurationResult, error) {
+	key := s.buildCacheKey("online_duration", f, startDate, endDate)
+	return cachedDo(ctx, s, key, s.rangeCacheTTL(endDate), func(cCtx context.Context) (OnlineDurationResult, error) {
+		return s.getOnlineDurationUncached(cCtx, f, startDate, endDate)
+	})
+}
+
+func (s *Service) getOnlineDurationUncached(ctx context.Context, f Filter, startDate, endDate string) (OnlineDurationResult, error) {
 	qCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
@@ -546,7 +553,21 @@ func buildLevelBucketRows(raws []rawLevelBucket, bucketSize int32) (LevelDistrib
 	return summary, rows
 }
 
+type cachedLevelBuckets struct {
+	summary LevelDistributionSummary
+	rows    []LevelBucketRow
+}
+
 func (s *Service) queryAllLevelBuckets(ctx context.Context, f Filter, startDate, endDate, scope string, churnDays int, bucketSize int32) (LevelDistributionSummary, []LevelBucketRow, error) {
+	key := s.buildCacheKey("level_buckets", f, startDate, endDate, scope, strconv.Itoa(churnDays), strconv.Itoa(int(bucketSize)))
+	res, err := cachedDo(ctx, s, key, s.rangeCacheTTL(endDate), func(cCtx context.Context) (cachedLevelBuckets, error) {
+		sum, rows, err := s.queryAllLevelBucketsUncached(cCtx, f, startDate, endDate, scope, churnDays, bucketSize)
+		return cachedLevelBuckets{summary: sum, rows: rows}, err
+	})
+	return res.summary, res.rows, err
+}
+
+func (s *Service) queryAllLevelBucketsUncached(ctx context.Context, f Filter, startDate, endDate, scope string, churnDays int, bucketSize int32) (LevelDistributionSummary, []LevelBucketRow, error) {
 	qCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
@@ -831,7 +852,22 @@ func buildStageFunnel(groups []rawStageGroup) (StageFunnelSummary, []StageFunnel
 	return summary, chartRows, allRows
 }
 
+type cachedStageRows struct {
+	summary   StageFunnelSummary
+	chartRows []StageFunnelRow
+	allRows   []StageFunnelRow
+}
+
 func (s *Service) queryAllStageRows(ctx context.Context, f Filter, startDate, endDate, scope string, churnDays int, search string) (StageFunnelSummary, []StageFunnelRow, []StageFunnelRow, error) {
+	key := s.buildCacheKey("stage_rows", f, startDate, endDate, scope, strconv.Itoa(churnDays), strings.ToLower(strings.TrimSpace(search)))
+	res, err := cachedDo(ctx, s, key, s.rangeCacheTTL(endDate), func(cCtx context.Context) (cachedStageRows, error) {
+		sum, chartRows, allRows, err := s.queryAllStageRowsUncached(cCtx, f, startDate, endDate, scope, churnDays, search)
+		return cachedStageRows{summary: sum, chartRows: chartRows, allRows: allRows}, err
+	})
+	return res.summary, res.chartRows, res.allRows, err
+}
+
+func (s *Service) queryAllStageRowsUncached(ctx context.Context, f Filter, startDate, endDate, scope string, churnDays int, search string) (StageFunnelSummary, []StageFunnelRow, []StageFunnelRow, error) {
 	qCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
@@ -947,6 +983,13 @@ func displayProfessionName(profID, profName string) string {
 }
 
 func (s *Service) GetProfessionStats(ctx context.Context, f Filter, startDate, endDate, scope string, churnDays int) (ProfessionStatsResult, error) {
+	key := s.buildCacheKey("profession_stats", f, startDate, endDate, scope, strconv.Itoa(churnDays))
+	return cachedDo(ctx, s, key, s.rangeCacheTTL(endDate), func(cCtx context.Context) (ProfessionStatsResult, error) {
+		return s.getProfessionStatsUncached(cCtx, f, startDate, endDate, scope, churnDays)
+	})
+}
+
+func (s *Service) getProfessionStatsUncached(ctx context.Context, f Filter, startDate, endDate, scope string, churnDays int) (ProfessionStatsResult, error) {
 	qCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
@@ -992,6 +1035,10 @@ func (s *Service) GetProfessionStats(ctx context.Context, f Filter, startDate, e
 			"payment_status = 1",
 			"paid_at IS NOT NULL",
 			"role_id != ''",
+			"role_id IN (SELECT r_role_id FROM roles)",
+		}
+		if scope == BehaviorScopeCreated {
+			ordWhere = append(ordWhere, "created_at >= toDateTime(@start_date, 'Asia/Shanghai') - INTERVAL 1 DAY")
 		}
 		ordWhere, _ = appendEnvFilter(ordWhere, nil, "env", f.Env)
 
@@ -1037,40 +1084,60 @@ GROUP BY p_id`, roleCTE, s.ch.Database(), strings.Join(ordWhere, " AND "))
 		}
 	}()
 
-	// 2. 轻量查询职业名称映射
+	// 2. 职业名称映射（argMaxIf 天然幂等无需 FINAL；限定创角/登录事件及时间窗口并做 10 分钟缓存）
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		args := []any{clickhouse.Named("game_id", f.GameID)}
-		where := []string{"game_id = @game_id", f.ScopeClause("original_server_id"), "profession_id != ''"}
-		where, args = appendEnvFilter(where, args, "env", f.Env)
+		nameSince := s.nowShanghai().AddDate(0, 0, -30).Format("2006-01-02")
+		if startDate != "" && startDate < nameSince {
+			nameSince = startDate
+		}
+		m, err := cachedDo(qCtx, s, s.buildCacheKey("profession_names", f, nameSince), professionNameCacheTTL, func(cCtx context.Context) (map[string]string, error) {
+			args := []any{
+				clickhouse.Named("game_id", f.GameID),
+				clickhouse.Named("name_since", nameSince),
+			}
+			where := []string{
+				"game_id = @game_id",
+				f.ScopeClause("original_server_id"),
+				"event_type IN ('role_create', 'role_login')",
+				"toDate(event_time) >= toDate(@name_since)",
+				"profession_id != ''",
+			}
+			where, args = appendEnvFilter(where, args, "env", f.Env)
 
-		sqlText := fmt.Sprintf(`SELECT
+			sqlText := fmt.Sprintf(`SELECT
     profession_id AS p_id,
     argMaxIf(profession_name, event_time, profession_name != '') AS p_name
-FROM %s.dwd_role_event FINAL
+FROM %s.dwd_role_event
 WHERE %s
 GROUP BY p_id
 LIMIT 500`, s.ch.Database(), strings.Join(where, " AND "))
-		rows, err := s.ch.Conn().Query(qCtx, sqlText, args...)
+			rows, err := s.ch.Conn().Query(cCtx, sqlText, args...)
+			if err != nil {
+				return nil, fmt.Errorf("查询职业名称映射失败: %w", err)
+			}
+			defer rows.Close()
+			out := map[string]string{}
+			for rows.Next() {
+				var id, name string
+				if err := rows.Scan(&id, &name); err != nil {
+					return nil, fmt.Errorf("扫描职业名称映射失败: %w", err)
+				}
+				if strings.TrimSpace(name) != "" {
+					out[strings.TrimSpace(id)] = strings.TrimSpace(name)
+				}
+			}
+			if err := rows.Err(); err != nil {
+				return nil, fmt.Errorf("读取职业名称映射失败: %w", err)
+			}
+			return out, nil
+		})
 		if err != nil {
-			recordErr(fmt.Errorf("查询职业名称映射失败: %w", err))
+			recordErr(err)
 			return
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var id, name string
-			if err := rows.Scan(&id, &name); err != nil {
-				recordErr(fmt.Errorf("扫描职业名称映射失败: %w", err))
-				return
-			}
-			if strings.TrimSpace(name) != "" {
-				nameMap[strings.TrimSpace(id)] = strings.TrimSpace(name)
-			}
-		}
-		if err := rows.Err(); err != nil {
-			recordErr(fmt.Errorf("读取职业名称映射失败: %w", err))
-		}
+		nameMap = m
 	}()
 
 	wg.Wait()

@@ -265,11 +265,19 @@ func finalizeChannelRevenueRow(r *ChannelRevenueRow, totalRevenueCent uint64) {
 
 // GetChannelRevenue 返回区间内按渠道包拆分的活跃/新增/营收对比表及精确去重汇总行。
 func (s *Service) GetChannelRevenue(ctx context.Context, f Filter, startDate, endDate string) (ChannelRevenueResult, error) {
+	key := s.buildCacheKey("channel_revenue", f, startDate, endDate)
+	return cachedDo(ctx, s, key, s.rangeCacheTTL(endDate), func(cCtx context.Context) (ChannelRevenueResult, error) {
+		return s.getChannelRevenueUncached(cCtx, f, startDate, endDate)
+	})
+}
+
+func (s *Service) getChannelRevenueUncached(ctx context.Context, f Filter, startDate, endDate string) (ChannelRevenueResult, error) {
 	qCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 
 	var (
-		summary  OverviewRow
+		sumAct   map[string]activityAgg
+		sumOrd   map[string]orderAgg
 		actByCh  = map[int64]activityAgg{}
 		regByCh  = map[int64]uint64{}
 		ordByCh  = map[int64]orderAgg{}
@@ -278,15 +286,25 @@ func (s *Service) GetChannelRevenue(ctx context.Context, f Filter, startDate, en
 		wg       sync.WaitGroup
 	)
 
-	wg.Add(4)
+	// 仅查询渠道报表所需的全盘去重活跃与订单汇总，避免触发无用的在线/新增角色/短时留存查询。
+	wg.Add(5)
 	go func() {
 		defer wg.Done()
-		row, err := s.queryPeriodSummary(qCtx, f, startDate, endDate, EntityOpenID)
+		m, err := s.queryActivityByDate(qCtx, f, startDate, endDate, EntityOpenID, false)
 		if err != nil {
 			errOnce.Do(func() { firstErr = err; cancel() })
 			return
 		}
-		summary = row
+		sumAct = m
+	}()
+	go func() {
+		defer wg.Done()
+		m, err := s.queryOrdersByDate(qCtx, f, startDate, endDate, EntityOpenID, false)
+		if err != nil {
+			errOnce.Do(func() { firstErr = err; cancel() })
+			return
+		}
+		sumOrd = m
 	}()
 	go func() {
 		defer wg.Done()
@@ -320,6 +338,18 @@ func (s *Service) GetChannelRevenue(ctx context.Context, f Filter, startDate, en
 	if firstErr != nil {
 		return ChannelRevenueResult{}, firstErr
 	}
+
+	var totalNewReg uint64
+	for _, cnt := range regByCh {
+		totalNewReg += cnt
+	}
+	actTot := sumAct["__total__"]
+	summary := OverviewRow{
+		DAU:        actTot.dau,
+		NewReg:     totalNewReg,
+		RollingReg: actTot.rollingReg,
+	}
+	finalizeOverviewRow(&summary, sumOrd["__total__"])
 
 	chSet := map[int64]struct{}{}
 	for id := range actByCh {
@@ -412,10 +442,16 @@ func (s *Service) queryChannelActivity(ctx context.Context, f Filter, startDate,
 	aWhere, args = appendInt64SliceFilter(aWhere, args, "a.channel_app_id", "ch", f.ChannelAppIDs)
 	aWhere, args = f.appendServerFilter(aWhere, args, "a.original_server_id")
 
-	sqlText := fmt.Sprintf(`WITH first_seen AS (
+	sqlText := fmt.Sprintf(`WITH
+act AS (
+    SELECT a.env, a.channel_app_id, a.original_server_id, a.open_id, a.has_create
+    FROM %s.dwd_user_daily_activity AS a
+    WHERE %s
+),
+first_seen AS (
     SELECT env, open_id, argMinMerge(first_channel_app_id) AS first_ch, argMinMerge(first_server_id) AS first_srv
     FROM %s.dim_user_first_seen
-    WHERE %s
+    WHERE %s AND open_id IN (SELECT DISTINCT open_id FROM act)
     GROUP BY env, open_id
     HAVING %s
 )
@@ -423,11 +459,11 @@ SELECT
     a.channel_app_id AS ch_id,
     uniqExact(tuple(a.env, a.open_id)) AS dau,
     uniqExactIf(tuple(a.env, a.open_id), a.has_create = 1 AND fs.first_srv != '' AND %s) AS rolling_reg
-FROM %s.dwd_user_daily_activity AS a
+FROM act AS a
 LEFT JOIN first_seen AS fs ON a.env = fs.env AND a.open_id = fs.open_id
-WHERE %s
-GROUP BY ch_id`, s.ch.Database(), strings.Join(fsWhere, " AND "), f.ScopeClause("first_srv"), f.changedServer("a.original_server_id", "a.env", "a.channel_app_id"),
-		s.ch.Database(), strings.Join(aWhere, " AND "))
+GROUP BY ch_id`, s.ch.Database(), strings.Join(aWhere, " AND "),
+		s.ch.Database(), strings.Join(fsWhere, " AND "), f.ScopeClause("first_srv"),
+		f.changedServer("a.original_server_id", "a.env", "a.channel_app_id"))
 
 	rows, err := s.ch.Conn().Query(ctx, sqlText, args...)
 	if err != nil {
@@ -513,31 +549,36 @@ func (s *Service) queryChannelOrders(ctx context.Context, f Filter, startDate, e
 	dimWhere := []string{"game_id = @game_id"}
 	dimWhere, args = appendEnvFilter(dimWhere, args, "env", f.Env)
 
-	oWhere := []string{
+	oWhere := append([]string{
 		"o.game_id = @game_id",
 		f.ScopeClause("o.original_server_id"),
 		"o.payment_status = 1",
 		"o.paid_at IS NOT NULL",
 		"toDate(assumeNotNull(o.paid_at)) >= toDate(@start_date)",
 		"toDate(assumeNotNull(o.paid_at)) <= toDate(@end_date)",
-	}
+	}, orderCreatedAtClauses("o.created_at", "start_date", "end_date")...)
 	oWhere, args = appendEnvFilter(oWhere, args, "o.env", f.Env)
 	oWhere, args = appendInt64SliceFilter(oWhere, args, "o.channel_app_id", "ch", f.ChannelAppIDs)
 	oWhere, args = f.appendServerFilter(oWhere, args, "o.original_server_id")
 
 	dimClause := strings.Join(dimWhere, " AND ")
 	sqlText := fmt.Sprintf(`WITH
+ord AS (
+    SELECT o.channel_app_id, o.env, o.open_id, o.paid_at, o.amount_cent, o.paid_amount_cent
+    FROM %s.dwd_game_order AS o FINAL
+    WHERE %s
+),
 first_pay AS (
     SELECT env, open_id, toDate(min(first_pay_time)) AS first_pay_date
     FROM %s.dim_user_first_pay
-    WHERE %s
+    WHERE %s AND open_id IN (SELECT DISTINCT open_id FROM ord WHERE open_id != '')
     GROUP BY env, open_id
     HAVING %s
 ),
 first_seen AS (
     SELECT env, open_id, toDate(min(first_reg_time)) AS first_reg_date
     FROM %s.dim_user_first_seen
-    WHERE %s
+    WHERE %s AND open_id IN (SELECT DISTINCT open_id FROM ord WHERE open_id != '')
     GROUP BY env, open_id
     HAVING %s
 )
@@ -548,13 +589,12 @@ SELECT
     uniqExactIf(tuple(o.env, o.open_id), o.open_id != '') AS paying_users,
     uniqExactIf(tuple(o.env, o.open_id), o.open_id != '' AND fp.first_pay_date >= toDate('2000-01-01') AND fp.first_pay_date = toDate(assumeNotNull(o.paid_at))) AS new_paying_users,
     uniqExactIf(tuple(o.env, o.open_id), o.open_id != '' AND fs.first_reg_date >= toDate('2000-01-01') AND fs.first_reg_date = toDate(assumeNotNull(o.paid_at))) AS new_reg_paying_users
-FROM %s.dwd_game_order AS o FINAL
+FROM ord AS o
 LEFT JOIN first_pay AS fp ON o.env = fp.env AND o.open_id = fp.open_id
 LEFT JOIN first_seen AS fs ON o.env = fs.env AND o.open_id = fs.open_id
-WHERE %s
-GROUP BY ch_id`, s.ch.Database(), dimClause, f.ScopeClause("argMinMerge(first_pay_server_id)"),
-		s.ch.Database(), dimClause, f.ScopeClause("argMinMerge(first_server_id)"),
-		s.ch.Database(), strings.Join(oWhere, " AND "))
+GROUP BY ch_id`, s.ch.Database(), strings.Join(oWhere, " AND "),
+		s.ch.Database(), dimClause, f.ScopeClause("argMinMerge(first_pay_server_id)"),
+		s.ch.Database(), dimClause, f.ScopeClause("argMinMerge(first_server_id)"))
 
 	rows, err := s.ch.Conn().Query(ctx, sqlText, args...)
 	if err != nil {
@@ -632,6 +672,13 @@ func buildPayTiersResult(startDate, endDate, mode string, raw map[string]PayTier
 
 // GetPayTiers 返回区间内付费档位分布（支持单笔订单 order 或用户累计充值 user）。
 func (s *Service) GetPayTiers(ctx context.Context, f Filter, startDate, endDate, mode string) (PayTiersResult, error) {
+	key := s.buildCacheKey("pay_tiers", f, startDate, endDate, mode)
+	return cachedDo(ctx, s, key, s.rangeCacheTTL(endDate), func(cCtx context.Context) (PayTiersResult, error) {
+		return s.getPayTiersUncached(cCtx, f, startDate, endDate, mode)
+	})
+}
+
+func (s *Service) getPayTiersUncached(ctx context.Context, f Filter, startDate, endDate, mode string) (PayTiersResult, error) {
 	qCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 
@@ -640,14 +687,14 @@ func (s *Service) GetPayTiers(ctx context.Context, f Filter, startDate, endDate,
 		clickhouse.Named("start_date", startDate),
 		clickhouse.Named("end_date", endDate),
 	}
-	where := []string{
+	where := append([]string{
 		"game_id = @game_id",
 		f.ScopeClause("original_server_id"),
 		"payment_status = 1",
 		"paid_at IS NOT NULL",
 		"toDate(assumeNotNull(paid_at)) >= toDate(@start_date)",
 		"toDate(assumeNotNull(paid_at)) <= toDate(@end_date)",
-	}
+	}, orderCreatedAtClauses("created_at", "start_date", "end_date")...)
 	if mode == TierModeUser {
 		where = append(where, "open_id != ''")
 	}
@@ -782,6 +829,13 @@ type monthChOrd struct {
 
 // GetMonthlyRevenue 返回按月汇总（跨渠道精确去重）与按月×渠道明细营收台账。
 func (s *Service) GetMonthlyRevenue(ctx context.Context, f Filter, startMonth, endMonth, startDate, endDate string, monthList []string) (MonthlyRevenueResult, error) {
+	key := s.buildCacheKey("monthly_revenue", f, startMonth, endMonth, startDate, endDate)
+	return cachedDo(ctx, s, key, s.rangeCacheTTL(endDate), func(cCtx context.Context) (MonthlyRevenueResult, error) {
+		return s.getMonthlyRevenueUncached(cCtx, f, startMonth, endMonth, startDate, endDate, monthList)
+	})
+}
+
+func (s *Service) getMonthlyRevenueUncached(ctx context.Context, f Filter, startMonth, endMonth, startDate, endDate string, monthList []string) (MonthlyRevenueResult, error) {
 	effectiveStart := ""
 	windowNote := ""
 	if minDate, maxDays, limited := f.MinQueryDate(s.nowShanghai()); limited {
@@ -970,14 +1024,14 @@ GROUP BY month_str, ch_id`, s.ch.Database(), strings.Join(where, " AND "), strin
 			clickhouse.Named("start_date", startDate),
 			clickhouse.Named("end_date", endDate),
 		}
-		where := []string{
+		where := append([]string{
 			"game_id = @game_id",
 			f.ScopeClause("original_server_id"),
 			"payment_status = 1",
 			"paid_at IS NOT NULL",
 			"toDate(assumeNotNull(paid_at)) >= toDate(@start_date)",
 			"toDate(assumeNotNull(paid_at)) <= toDate(@end_date)",
-		}
+		}, orderCreatedAtClauses("created_at", "start_date", "end_date")...)
 		where, args = appendEnvFilter(where, args, "env", f.Env)
 		where, args = appendInt64SliceFilter(where, args, "channel_app_id", "ch", f.ChannelAppIDs)
 		where, args = f.appendServerFilter(where, args, "original_server_id")
@@ -1017,14 +1071,14 @@ GROUP BY month_str`, s.ch.Database(), strings.Join(where, " AND ")), args...)
 			clickhouse.Named("start_date", startDate),
 			clickhouse.Named("end_date", endDate),
 		}
-		where := []string{
+		where := append([]string{
 			"game_id = @game_id",
 			f.ScopeClause("original_server_id"),
 			"payment_status = 1",
 			"paid_at IS NOT NULL",
 			"toDate(assumeNotNull(paid_at)) >= toDate(@start_date)",
 			"toDate(assumeNotNull(paid_at)) <= toDate(@end_date)",
-		}
+		}, orderCreatedAtClauses("created_at", "start_date", "end_date")...)
 		where, args = appendEnvFilter(where, args, "env", f.Env)
 		where, args = appendInt64SliceFilter(where, args, "channel_app_id", "ch", f.ChannelAppIDs)
 		where, args = f.appendServerFilter(where, args, "original_server_id")

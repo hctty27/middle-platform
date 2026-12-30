@@ -33,9 +33,9 @@ const { data, loading, error, reload } = useReferenceQuery(
     entity_type: entityType.value,
     retention_type: retentionType.value
   }),
-  async filter => filter.view === 'cohort'
-    ? { cohort: await analyticsApi.getRetentionCohort(filter) }
-    : { buckets: await analyticsApi.getRetentionPayBuckets(filter) },
+  async (filter, signal) => filter.view === 'cohort'
+    ? { cohort: await analyticsApi.getRetentionCohort(filter, { signal }) }
+    : { buckets: await analyticsApi.getRetentionPayBuckets(filter, { signal }) },
   err => extractErrorMessage(err, '加载留存分析失败')
 )
 const cohortData = computed(() => data.value?.cohort)

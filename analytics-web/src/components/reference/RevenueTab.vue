@@ -20,10 +20,10 @@ const productsRef = ref<InstanceType<typeof ProductsTab> | null>(null)
 const { data, loading, error, reload } = useReferenceQuery(
   props,
   () => subTab.value === 'products' ? null : { tab: subTab.value, mode: tierMode.value, months: months.value },
-  async filter => {
-    if (filter.tab === 'channels') return { channels: await analyticsApi.getChannelRevenue(filter) }
-    if (filter.tab === 'tiers') return { tiers: await analyticsApi.getPayTiers(filter) }
-    return { monthly: await analyticsApi.getMonthlyRevenue(filter) }
+  async (filter, signal) => {
+    if (filter.tab === 'channels') return { channels: await analyticsApi.getChannelRevenue(filter, { signal }) }
+    if (filter.tab === 'tiers') return { tiers: await analyticsApi.getPayTiers(filter, { signal }) }
+    return { monthly: await analyticsApi.getMonthlyRevenue(filter, { signal }) }
   },
   err => extractErrorMessage(err, '加载营收分析失败')
 )

@@ -21,8 +21,8 @@ clickhouse:
   dsn: ""
   # 可选：独立只读账号 DSN（ANALYTICS_CLICKHOUSE_RO_DSN 可覆盖）；仅限 readonly=1 且仅授权四张语义视图，留空禁用自定义 SQL
   readOnlyDsn: ""
-  maxOpenConns: 10
-  maxIdleConns: 4
+  maxOpenConns: 32
+  maxIdleConns: 8
 
 nats:
   # ANALYTICS_NATS_ENABLED / ANALYTICS_NATS_URL 可覆盖
@@ -33,7 +33,7 @@ nats:
   subjectPrefix: "sdk.ops.analytics"
   durable: "analytics-ingest-v1"
   replicas: 1
-  batchSize: 500
+  batchSize: 2000
   flushInterval: "1s"
   ackWait: "120s"
   maxDeliver: 10
@@ -42,7 +42,7 @@ nats:
 orderSync:
   enabled: true
   interval: "5s"
-  batchSize: 500
+  batchSize: 1000
   reconcileInterval: "1h"
   reconcileLookback: "24h"
 

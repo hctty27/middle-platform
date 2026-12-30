@@ -257,10 +257,10 @@ func (s *OrderSyncer) BackfillOrders(ctx context.Context, fromUTC, toUTC *time.T
 
 func (s *OrderSyncer) fetchBatch(ctx context.Context, wmAt time.Time, wmID uint64, limit int) ([]ch.GameOrderRow, time.Time, uint64, error) {
 	const query = orderSelect + `
-		WHERE (updated_at > ?) OR (updated_at = ? AND id > ?)
+		WHERE (updated_at, id) > (?, ?)
 		ORDER BY updated_at ASC, id ASC
 		LIMIT ?`
-	rows, err := s.queryOrderRows(ctx, query, wmAt.UTC(), wmAt.UTC(), wmID, limit)
+	rows, err := s.queryOrderRows(ctx, query, wmAt.UTC(), wmID, limit)
 	if err != nil || len(rows) == 0 {
 		return rows, wmAt, wmID, err
 	}

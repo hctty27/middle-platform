@@ -23,15 +23,15 @@ const { data, loading, error, reload } = useReferenceQuery(
     churn_days: churnDays.value,
     search: appliedSearch.value
   },
-  async filter => {
-    if (filter.tab === 'online') return { online: await analyticsApi.getOnlineDuration(filter) }
+  async (filter, signal) => {
+    if (filter.tab === 'online') return { online: await analyticsApi.getOnlineDuration(filter, { signal }) }
     if (filter.tab === 'levels') {
-      return { levels: await analyticsApi.getLevelDistribution({ ...filter, bucket_size: 10, page: 1, page_size: 50 }) }
+      return { levels: await analyticsApi.getLevelDistribution({ ...filter, bucket_size: 10, page: 1, page_size: 50 }, { signal }) }
     }
     if (filter.tab === 'stages') {
-      return { stages: await analyticsApi.getStageFunnel({ ...filter, page: stagePage.value, page_size: 20 }) }
+      return { stages: await analyticsApi.getStageFunnel({ ...filter, page: stagePage.value, page_size: 20 }, { signal }) }
     }
-    return { professions: await analyticsApi.getProfessionStats(filter) }
+    return { professions: await analyticsApi.getProfessionStats(filter, { signal }) }
   },
   err => extractErrorMessage(err, '加载行为与流失分析失败'),
   stagePage

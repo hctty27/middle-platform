@@ -40,7 +40,7 @@ const { data: payload, loading, error, reload } = useReferenceQuery(
     sort_order: sortOrder.value,
     page_size: pageSize.value
   },
-  filter => analyticsApi.getProductRevenue({ ...filter, page: page.value }),
+  (filter, signal) => analyticsApi.getProductRevenue({ ...filter, page: page.value }, { signal }),
   err => extractErrorMessage(err, '加载商品/礼包营收失败'),
   page
 )

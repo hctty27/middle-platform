@@ -133,8 +133,8 @@ func Load(path string) (Config, error) {
 			ConnMaxLifetime: "30m",
 		},
 		ClickHouse: ClickHouse{
-			MaxOpenConns: 10,
-			MaxIdleConns: 4,
+			MaxOpenConns: 32,
+			MaxIdleConns: 8,
 		},
 		NATS: NATS{
 			Enabled:        false,
@@ -143,7 +143,7 @@ func Load(path string) (Config, error) {
 			SubjectPrefix:  opsanalytics.DefaultSubjectPrefix,
 			Durable:        "analytics-ingest-v1",
 			Replicas:       1,
-			BatchSize:      500,
+			BatchSize:      2000,
 			FlushInterval:  "1s",
 			AckWait:        "120s",
 			MaxDeliver:     10,
@@ -152,7 +152,7 @@ func Load(path string) (Config, error) {
 		OrderSync: OrderSync{
 			Enabled:           true,
 			Interval:          "5s",
-			BatchSize:         500,
+			BatchSize:         1000,
 			ReconcileInterval: "1h",
 			ReconcileLookback: "24h",
 		},
@@ -283,7 +283,7 @@ func validateNATS(n NATS) error {
 	if n.Replicas != 1 && n.Replicas != 3 && n.Replicas != 5 {
 		return errors.New("nats.replicas 只能是 1、3 或 5")
 	}
-	if n.BatchSize < 1 || n.BatchSize > 5000 || n.MaxDeliver < 1 || n.MaxDeliver > 100 {
+	if n.BatchSize < 1 || n.BatchSize > 10000 || n.MaxDeliver < 1 || n.MaxDeliver > 100 {
 		return errors.New("nats batchSize/maxDeliver 配置不合法")
 	}
 	for name, raw := range map[string]string{

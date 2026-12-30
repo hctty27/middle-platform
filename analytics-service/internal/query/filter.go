@@ -76,16 +76,19 @@ type Service struct {
 		Database() string
 		Conn() driver.Conn
 	}
-	meta *meta.Cache
-	now  func() time.Time
+	meta  *meta.Cache
+	now   func() time.Time
+	cache *queryCache
 }
 
 // NewService 创建运营分析查询服务。
 func NewService(chClient *ch.Client, metaCache *meta.Cache) *Service {
+	nowFn := func() time.Time { return time.Now().In(ch.ShanghaiLoc) }
 	return &Service{
-		ch:   chClient,
-		meta: metaCache,
-		now:  func() time.Time { return time.Now().In(ch.ShanghaiLoc) },
+		ch:    chClient,
+		meta:  metaCache,
+		now:   nowFn,
+		cache: newQueryCache(defaultCacheMaxEntries, nowFn),
 	}
 }
 

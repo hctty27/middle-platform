@@ -26,9 +26,9 @@ const { data, loading, error, reload } = useReferenceQuery(
     cohort_type: cohortType.value,
     entity_type: entityType.value
   }),
-  async filter => filter.view === 'cohort'
-    ? { cohort: await analyticsApi.getLtvCohort(filter) }
-    : { buckets: await analyticsApi.getLtvPayBuckets(filter) },
+  async (filter, signal) => filter.view === 'cohort'
+    ? { cohort: await analyticsApi.getLtvCohort(filter, { signal }) }
+    : { buckets: await analyticsApi.getLtvPayBuckets(filter, { signal }) },
   err => extractErrorMessage(err, '加载累计 LTV 失败')
 )
 

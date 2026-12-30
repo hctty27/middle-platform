@@ -20,7 +20,10 @@ const exporting = ref(false)
 const { data, loading, error, reload } = useReferenceQuery(
   props,
   () => ({ entity_type: entityType.value }),
-  filter => Promise.all([analyticsApi.getOverviewSummary(filter), analyticsApi.getOverviewDaily(filter)]),
+  (filter, signal) => Promise.all([
+    analyticsApi.getOverviewSummary(filter, { signal }),
+    analyticsApi.getOverviewDaily({ ...filter, include_summary: false }, { signal })
+  ]),
   err => extractErrorMessage(err, '加载核心大盘失败')
 )
 const summaryData = computed(() => data.value?.[0])
@@ -30,7 +33,9 @@ const isRoleMode = computed(() => entityType.value === 'role_id')
 const entityName = computed(() => (isRoleMode.value ? '角色' : '账号'))
 
 const rows = computed<OverviewRow[]>(() => dailyData.value?.rows ?? [])
-const summaryRow = computed<OverviewRow | null>(() => dailyData.value?.summary ?? summaryData.value?.current ?? null)
+const summaryRow = computed<OverviewRow | null>(() =>
+  summaryData.value?.current ?? (dailyData.value?.summary?.stat_date ? dailyData.value.summary : null)
+)
 
 const kpiCards = computed(() => {
   const c = summaryData.value?.current

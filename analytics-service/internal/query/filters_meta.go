@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
@@ -109,6 +110,13 @@ func (s *Service) visibleNodes(p auth.Principal, gameID int64) FilterOptions {
 }
 
 func (s *Service) listServers(ctx context.Context, f Filter) ([]ServerOption, error) {
+	key := s.buildCacheKey("list_servers", f)
+	return cachedDo(ctx, s, key, serverListCacheTTL, func(cCtx context.Context) ([]ServerOption, error) {
+		return s.listServersUncached(cCtx, f)
+	})
+}
+
+func (s *Service) listServersUncached(ctx context.Context, f Filter) ([]ServerOption, error) {
 	gameID, env := f.GameID, f.Env
 	sinceDate := s.nowShanghai().AddDate(0, 0, -90).Format("2006-01-02")
 
@@ -141,7 +149,6 @@ func (s *Service) listServers(ctx context.Context, f Filter) ([]ServerOption, er
 	qCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	// 1. dwd_server_open FINAL（权威区服名与开服时间）
 	openSQL := fmt.Sprintf(`
 		SELECT
 			env, region_id, server_group_id, server_id,
@@ -151,80 +158,114 @@ func (s *Service) listServers(ctx context.Context, f Filter) ([]ServerOption, er
 		WHERE %s
 		GROUP BY env, region_id, server_group_id, server_id
 		LIMIT %d`, s.ch.Database(), strings.Join(openClauses, " AND "), maxFilterServers)
-
-	rows, err := s.ch.Conn().Query(qCtx, openSQL, args...)
-	if err != nil {
-		return nil, fmt.Errorf("查询开服记录失败: %w", err)
-	}
-	for rows.Next() {
-		var id ServerIdentity
-		var name, openTime string
-		if err := rows.Scan(&id.Env, &id.RegionID, &id.ServerGroupID, &id.ServerID, &name, &openTime); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		item := ensure(id)
-		item.ServerName = strings.TrimSpace(name)
-		item.OpenTime = openTime
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	rows.Close()
-
-	// 2. dwd_server_online（近 90 天去重补充名称）
 	onlineSQL := fmt.Sprintf(`
 		SELECT env, region_id, server_group_id, server_id, argMaxIf(server_name, stat_time_5m, server_name != '') AS srv_name
 		FROM %s.dwd_server_online FINAL
 		WHERE %s
 		GROUP BY env, region_id, server_group_id, server_id
 		LIMIT %d`, s.ch.Database(), strings.Join(onlineClauses, " AND "), maxFilterServers)
-	oRows, err := s.ch.Conn().Query(qCtx, onlineSQL, args...)
-	if err != nil {
-		return nil, fmt.Errorf("查询在线区服列表失败: %w", err)
-	}
-	for oRows.Next() {
-		var id ServerIdentity
-		var name string
-		if err := oRows.Scan(&id.Env, &id.RegionID, &id.ServerGroupID, &id.ServerID, &name); err != nil {
-			oRows.Close()
-			return nil, err
-		}
-		item := ensure(id)
-		if item.ServerName == "" {
-			item.ServerName = strings.TrimSpace(name)
-		}
-	}
-	if err := oRows.Err(); err != nil {
-		oRows.Close()
-		return nil, err
-	}
-	oRows.Close()
-
-	// 3. dwd_user_daily_activity（近 90 天去重兜底）
 	actSQL := fmt.Sprintf(`
 		SELECT DISTINCT env, %s AS bound_group, original_server_id
 		FROM %s.dwd_user_daily_activity
 		WHERE %s AND bound_group > 0
 		LIMIT %d`, f.groupExpr("env", "channel_app_id"), s.ch.Database(), strings.Join(actClauses, " AND "), maxFilterServers)
-	aRows, err := s.ch.Conn().Query(qCtx, actSQL, args...)
-	if err != nil {
-		return nil, fmt.Errorf("查询活跃区服列表失败: %w", err)
+
+	type openItem struct {
+		id       ServerIdentity
+		name     string
+		openTime string
 	}
-	for aRows.Next() {
-		var id ServerIdentity
-		if err := aRows.Scan(&id.Env, &id.ServerGroupID, &id.ServerID); err != nil {
-			aRows.Close()
-			return nil, err
+	type onlineItem struct {
+		id   ServerIdentity
+		name string
+	}
+	var (
+		openList   []openItem
+		onlineList []onlineItem
+		actList    []ServerIdentity
+		firstErr   error
+		errOnce    sync.Once
+		wg         sync.WaitGroup
+	)
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		rows, err := s.ch.Conn().Query(qCtx, openSQL, args...)
+		if err != nil {
+			errOnce.Do(func() { firstErr = fmt.Errorf("查询开服记录失败: %w", err); cancel() })
+			return
 		}
+		defer rows.Close()
+		for rows.Next() {
+			var it openItem
+			if err := rows.Scan(&it.id.Env, &it.id.RegionID, &it.id.ServerGroupID, &it.id.ServerID, &it.name, &it.openTime); err != nil {
+				errOnce.Do(func() { firstErr = err; cancel() })
+				return
+			}
+			openList = append(openList, it)
+		}
+		if err := rows.Err(); err != nil {
+			errOnce.Do(func() { firstErr = err; cancel() })
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		oRows, err := s.ch.Conn().Query(qCtx, onlineSQL, args...)
+		if err != nil {
+			errOnce.Do(func() { firstErr = fmt.Errorf("查询在线区服列表失败: %w", err); cancel() })
+			return
+		}
+		defer oRows.Close()
+		for oRows.Next() {
+			var it onlineItem
+			if err := oRows.Scan(&it.id.Env, &it.id.RegionID, &it.id.ServerGroupID, &it.id.ServerID, &it.name); err != nil {
+				errOnce.Do(func() { firstErr = err; cancel() })
+				return
+			}
+			onlineList = append(onlineList, it)
+		}
+		if err := oRows.Err(); err != nil {
+			errOnce.Do(func() { firstErr = err; cancel() })
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		aRows, err := s.ch.Conn().Query(qCtx, actSQL, args...)
+		if err != nil {
+			errOnce.Do(func() { firstErr = fmt.Errorf("查询活跃区服列表失败: %w", err); cancel() })
+			return
+		}
+		defer aRows.Close()
+		for aRows.Next() {
+			var id ServerIdentity
+			if err := aRows.Scan(&id.Env, &id.ServerGroupID, &id.ServerID); err != nil {
+				errOnce.Do(func() { firstErr = err; cancel() })
+				return
+			}
+			actList = append(actList, id)
+		}
+		if err := aRows.Err(); err != nil {
+			errOnce.Do(func() { firstErr = err; cancel() })
+		}
+	}()
+	wg.Wait()
+	if firstErr != nil {
+		return nil, firstErr
+	}
+	for _, it := range openList {
+		item := ensure(it.id)
+		item.ServerName = strings.TrimSpace(it.name)
+		item.OpenTime = it.openTime
+	}
+	for _, it := range onlineList {
+		item := ensure(it.id)
+		if item.ServerName == "" {
+			item.ServerName = strings.TrimSpace(it.name)
+		}
+	}
+	for _, id := range actList {
 		ensure(f.withRegion(id))
 	}
-	if err := aRows.Err(); err != nil {
-		aRows.Close()
-		return nil, err
-	}
-	aRows.Close()
 
 	out := make([]ServerOption, 0, len(merged))
 	for _, item := range merged {

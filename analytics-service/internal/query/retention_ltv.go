@@ -678,6 +678,13 @@ func (s *Service) GetLTVCohort(ctx context.Context, f Filter, startDate, endDate
 // GetLTVCohortWithOptions 返回支持账号/角色主体口径的分群累计 LTV 矩阵（含 LTV 值与相对首日付费倍数）。
 func (s *Service) GetLTVCohortWithOptions(ctx context.Context, f Filter, startDate, endDate, cohortType, entityType string) (LTVCohortResult, error) {
 	entityType = normalizeOverviewEntityType(entityType)
+	key := s.buildCacheKey("ltv_cohort", f, startDate, endDate, cohortType, entityType)
+	return cachedDo(ctx, s, key, s.rangeCacheTTL(endDate), func(cCtx context.Context) (LTVCohortResult, error) {
+		return s.getLTVCohortUncached(cCtx, f, startDate, endDate, cohortType, entityType)
+	})
+}
+
+func (s *Service) getLTVCohortUncached(ctx context.Context, f Filter, startDate, endDate, cohortType, entityType string) (LTVCohortResult, error) {
 	today := s.nowShanghai()
 	entityCol := "open_id"
 	if entityType == EntityRoleID {
@@ -686,14 +693,14 @@ func (s *Service) GetLTVCohortWithOptions(ctx context.Context, f Filter, startDa
 
 	cohortCTE, args := buildEntityCohortCTE(s.ch.Database(), f, startDate, endDate, cohortType, entityType)
 
-	ordWhere := []string{
+	ordWhere := append([]string{
 		"game_id = @game_id",
 		f.ScopeClause("original_server_id"),
 		"payment_status = 1",
 		"paid_at IS NOT NULL",
 		entityCol + " != ''",
 		"toDate(assumeNotNull(paid_at)) >= toDate(@start_date)",
-	}
+	}, orderCreatedAtClauses("created_at", "start_date", "")...)
 	ordWhere, args = appendEnvFilter(ordWhere, args, "env", f.Env)
 
 	sqlText := fmt.Sprintf(`WITH
@@ -770,6 +777,13 @@ ORDER BY c.cohort_date ASC`, cohortCTE, entityCol, s.ch.Database(), strings.Join
 // GetLTVByPayBucket 按 D0 首日累计实付金额 8 档分层统计累计 LTV 与相对首日付费倍数（与留存分层同口径）。
 func (s *Service) GetLTVByPayBucket(ctx context.Context, f Filter, startDate, endDate, cohortType, entityType string) (LTVPayBucketResult, error) {
 	entityType = normalizeOverviewEntityType(entityType)
+	key := s.buildCacheKey("ltv_pay_buckets", f, startDate, endDate, cohortType, entityType)
+	return cachedDo(ctx, s, key, s.rangeCacheTTL(endDate), func(cCtx context.Context) (LTVPayBucketResult, error) {
+		return s.getLTVByPayBucketUncached(cCtx, f, startDate, endDate, cohortType, entityType)
+	})
+}
+
+func (s *Service) getLTVByPayBucketUncached(ctx context.Context, f Filter, startDate, endDate, cohortType, entityType string) (LTVPayBucketResult, error) {
 	today := s.nowShanghai()
 	entityCol := "open_id"
 	if entityType == EntityRoleID {
@@ -778,14 +792,14 @@ func (s *Service) GetLTVByPayBucket(ctx context.Context, f Filter, startDate, en
 
 	cohortCTE, args := buildEntityCohortCTE(s.ch.Database(), f, startDate, endDate, cohortType, entityType)
 
-	ordWhere := []string{
+	ordWhere := append([]string{
 		"game_id = @game_id",
 		f.ScopeClause("original_server_id"),
 		"payment_status = 1",
 		"paid_at IS NOT NULL",
 		entityCol + " != ''",
 		"toDate(assumeNotNull(paid_at)) >= toDate(@start_date)",
-	}
+	}, orderCreatedAtClauses("created_at", "start_date", "")...)
 	ordWhere, args = appendEnvFilter(ordWhere, args, "env", f.Env)
 
 	sqlText := fmt.Sprintf(`WITH
