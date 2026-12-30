@@ -79,7 +79,7 @@ func BuildSchemaGuideMarkdown(allowedViews []string) string {
 
 	sb.WriteString("## 3. 指令式监控规则创建标准流程\n")
 	sb.WriteString("当用户通过自然语言要求创建监控告警（如“监控测试服瞬时批量注册”“监控微信大区在线降 0 并推飞书”）时，请严格按以下 4 步执行：\n")
-	sb.WriteString("1. **范围消歧**：依次调用 `list_games`、`get_filters`（查 `regions` / `server_groups` / `channel_apps` / `servers` / `envs`）与 `list_notify_channels`（获取飞书应用私聊/飞书群通知渠道 `id`/`code`），绝不臆测 ID。\n")
+	sb.WriteString("1. **范围消歧**：依次调用 `list_games`、`get_filters`（查 `regions` / `server_groups` / `channel_apps` / `servers` / `envs`）与 `list_monitor_recipients`（获取可接收该规则飞书应用私聊通知的同事 `sso_user_id` 及飞书可达状态），绝不臆测 ID。个人 Key 创建规则时未指定通知人默认通知本人。\n")
 	sb.WriteString("2. **模板匹配**：优先调用 `list_monitor_templates` 选用内置模板（`burst_registration` / `online_zero_or_drop` / `revenue_stall_or_drop` / `big_order` / `ingest_health` / `daily_digest`）；模板不覆盖时才使用 `rule_type: \"semantic_sql\"`。\n")
 	sb.WriteString("3. **强制试跑回测**：先调用 `preview_monitor_rule` 检查当前实测值及过去 24 小时模拟命中次数，向用户汇报是否容易误报或刷屏。\n")
 	sb.WriteString("4. **创建并回显摘要**：调用 `create_monitor_rule` 保存规则，清晰回显规则 ID、范围、阈值、检测周期、连续命中防抖次数、冷却时间及推送群名。\n\n")

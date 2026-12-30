@@ -12,6 +12,50 @@ import (
 	"time"
 )
 
+func TestNormalizeAndMaskMobile(t *testing.T) {
+	got, err := NormalizeMobile(" 138-0000 1234 ")
+	if err != nil || got != "13800001234" {
+		t.Fatalf("NormalizeMobile cn failed: %q %v", got, err)
+	}
+	got, err = NormalizeMobile("+852 9123-4567")
+	if err != nil || got != "+85291234567" {
+		t.Fatalf("NormalizeMobile e164 failed: %q %v", got, err)
+	}
+	for _, bad := range []string{"", "12345", "12800001234", "abc", "+12"} {
+		if _, err := NormalizeMobile(bad); err == nil {
+			t.Errorf("expected error for invalid mobile %q", bad)
+		}
+	}
+	if masked := MaskMobile("13800001234"); masked != "138****1234" {
+		t.Fatalf("MaskMobile = %q, want 138****1234", masked)
+	}
+	if masked := MaskMobile("+85291234567"); masked != "+85****567" {
+		t.Fatalf("MaskMobile e164 = %q", masked)
+	}
+}
+
+func TestBuildCardObjectAndTemplate(t *testing.T) {
+	if got := TemplateForSeverity("recovered", "critical"); got != "green" {
+		t.Fatalf("expected green, got %s", got)
+	}
+	if got := TemplateForSeverity("firing", "critical"); got != "red" {
+		t.Fatalf("expected red, got %s", got)
+	}
+	card := BuildCardObject(CardMessage{
+		Title:        "测试标题",
+		Template:     TemplateForSeverity("firing", "warning"),
+		Fields:       []CardField{{Label: "游戏", Value: "测试游戏"}},
+		SummaryMD:    "正文内容",
+		DashboardURL: "https://example.invalid/analytics/",
+		FooterNote:   "页脚",
+	})
+	raw, _ := json.Marshal(card)
+	s := string(raw)
+	if !strings.Contains(s, "打开运营分析台") || strings.Contains(s, "at id=all") {
+		t.Fatalf("unexpected card json: %s", s)
+	}
+}
+
 func TestFeishuAppTokenCacheAndRetry(t *testing.T) {
 	var tokenCalls int32
 	var msgCalls int32
@@ -27,7 +71,6 @@ func TestFeishuAppTokenCacheAndRetry(t *testing.T) {
 			n := atomic.AddInt32(&msgCalls, 1)
 			authHeader := r.Header.Get("Authorization")
 			if n == 1 && authHeader == "Bearer tok-1" {
-				// Simulate expired/invalid token on first send.
 				_, _ = w.Write([]byte(`{"code":99991663,"msg":"tenant access token invalid"}`))
 				return
 			}
@@ -64,10 +107,9 @@ func TestFeishuAppTokenCacheAndRetry(t *testing.T) {
 	client.NowFunc = func() time.Time { return now }
 
 	card := CardMessage{
-		Title:      "测试私聊卡片",
-		Template:   TemplateForSeverity("firing", "critical"),
-		SummaryMD:  "线上告警测试",
-		MentionAll: true,
+		Title:     "测试私聊卡片",
+		Template:  TemplateForSeverity("firing", "critical"),
+		SummaryMD: "线上告警测试",
 	}
 	if err := client.SendCardToOpenID(context.Background(), "ou_test_1", card, "dedup-1"); err != nil {
 		t.Fatalf("first send failed: %v", err)
@@ -75,22 +117,45 @@ func TestFeishuAppTokenCacheAndRetry(t *testing.T) {
 	if got := atomic.LoadInt32(&tokenCalls); got != 2 {
 		t.Fatalf("expected 2 token calls after retry, got %d", got)
 	}
-
-	// Second call within TTL must reuse cached tok-2.
 	if err := client.SendCardToOpenID(context.Background(), "ou_test_1", card, "dedup-2"); err != nil {
 		t.Fatalf("second send failed: %v", err)
 	}
 	if got := atomic.LoadInt32(&tokenCalls); got != 2 {
 		t.Fatalf("expected cached token reuse (2 calls), got %d", got)
 	}
-
-	// Advance past expiry (7200 - 300 = 6900s) -> must refresh token.
 	now = now.Add(7000 * time.Second)
 	if err := client.SendCardToOpenID(context.Background(), "ou_test_1", card, "dedup-3"); err != nil {
 		t.Fatalf("third send after expiry failed: %v", err)
 	}
 	if got := atomic.LoadInt32(&tokenCalls); got != 3 {
 		t.Fatalf("expected token refresh after expiry (3 calls), got %d", got)
+	}
+}
+
+func TestFeishuAppOutOfScopeErrorTranslation(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		code   int
+	}{
+		{http.StatusBadRequest, 230013},
+		{http.StatusOK, 232024},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.URL.Path == "/open-apis/auth/v3/tenant_access_token/internal" {
+				_, _ = w.Write([]byte(`{"code":0,"tenant_access_token":"tok","expire":7200}`))
+				return
+			}
+			w.WriteHeader(tc.status)
+			_, _ = fmt.Fprintf(w, `{"code":%d,"msg":"user out of availability"}`, tc.code)
+		}))
+		client := NewFeishuAppClient(FeishuAppConfig{AppID: "cli_dummy", AppSecret: "sec_dummy", BaseURL: srv.URL})
+		client.HTTPClient = srv.Client()
+		err := client.SendCardToOpenID(context.Background(), "ou_1", CardMessage{Title: "t"}, "d1")
+		srv.Close()
+		if err == nil || !strings.Contains(err.Error(), "BI 数据后台") || !strings.Contains(err.Error(), "可用范围") {
+			t.Fatalf("status=%d code=%d: expected friendly out-of-scope error, got %v", tc.status, tc.code, err)
+		}
 	}
 }
 
@@ -124,10 +189,8 @@ func TestFeishuAppResolveOpenIDsChunkAndCache(t *testing.T) {
 			for _, m := range req.Mobiles {
 				switch m {
 				case "13800000099":
-					// Resigned user must be skipped even if returned.
 					list = append(list, map[string]any{"mobile": m, "user_id": "ou_resigned", "status": map[string]bool{"is_resigned": true}})
 				case "13800000098":
-					// Unmatched user (empty user_id).
 					list = append(list, map[string]any{"mobile": m})
 				default:
 					list = append(list, map[string]any{"mobile": m, "user_id": "ou_" + m})
@@ -155,7 +218,7 @@ func TestFeishuAppResolveOpenIDsChunkAndCache(t *testing.T) {
 	for i := 0; i < 53; i++ {
 		mobiles = append(mobiles, fmt.Sprintf("1380000%04d", i))
 	}
-	mobiles = append(mobiles, "13800000099", "13800000098", "13800000000") // duplicate
+	mobiles = append(mobiles, "13800000099", "13800000098", "13800000000")
 
 	got, err := client.ResolveOpenIDsByMobile(context.Background(), mobiles)
 	if err != nil {
@@ -174,7 +237,6 @@ func TestFeishuAppResolveOpenIDsChunkAndCache(t *testing.T) {
 		t.Fatal("unmatched user should not be returned")
 	}
 
-	// Second call for cached mobile should not call batch_get_id.
 	before := atomic.LoadInt32(&batchCalls)
 	got2, err := client.ResolveOpenIDsByMobile(context.Background(), []string{"13800000001"})
 	if err != nil || got2["13800000001"] != "ou_13800000001" {
@@ -184,12 +246,22 @@ func TestFeishuAppResolveOpenIDsChunkAndCache(t *testing.T) {
 		t.Fatal("expected cache hit with no extra API call")
 	}
 
+	// InvalidateOpenIDCache must force fresh lookup.
+	client.InvalidateOpenIDCache()
+	_, err = client.ResolveOpenIDsByMobile(context.Background(), []string{"13800000001"})
+	if err != nil {
+		t.Fatalf("lookup after invalidate failed: %v", err)
+	}
+	if atomic.LoadInt32(&batchCalls) != before+1 {
+		t.Fatal("expected API call after InvalidateOpenIDCache")
+	}
+
 	// Unmatched user must not be cached.
 	_, err = client.ResolveOpenIDsByMobile(context.Background(), []string{"13800000098"})
 	if err != nil {
 		t.Fatalf("retry unmatched failed: %v", err)
 	}
-	if atomic.LoadInt32(&batchCalls) != before+1 {
+	if atomic.LoadInt32(&batchCalls) != before+2 {
 		t.Fatal("expected unmatched mobile to NOT be cached")
 	}
 }

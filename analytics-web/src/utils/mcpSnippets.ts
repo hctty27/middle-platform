@@ -98,15 +98,15 @@ export function buildExamplePrompts(category: McpPromptCategory, gameName?: stri
   const target = (gameName || '').trim() || '当前游戏'
   if (category === 'monitor') {
     return [
-      `帮我查下「${target}」的筛选范围和飞书告警群，然后监控测试服 5 分钟内瞬时批量注册超过 50 个，先回测最近 24 小时会不会炸群，再创建规则。`,
-      `监控「${target}」微信大区在线人数降到 0（或连续 15 分钟没有在线快照上报），推到飞书告警群，恢复后发绿卡通知。`,
+      `帮我查下「${target}」的筛选范围和可通知同事，然后监控测试服 5 分钟内瞬时批量注册超过 50 个，先回测最近 24 小时会不会误报，再创建规则并通知我本人。`,
+      `监控「${target}」微信大区在线人数降到 0（或连续 15 分钟没有在线快照上报），飞书私聊通知我，恢复后发绿卡通知。`,
       `监控「${target}」正式服近 1 小时充值较昨日同窗下跌超 50%，连续命中 2 次再告警，冷却 30 分钟。`,
-      `每天早上 09:30 自动向飞书运营群推送「${target}」昨日核心大盘日报和 Top 5 商品/礼包。`
+      `每天早上 09:30 自动通过飞书应用私聊向我推送「${target}」昨日核心大盘日报和 Top 5 商品/礼包。`
     ]
   }
   if (category === 'monitor-read') {
     return [
-      `列出「${target}」当前所有监控规则，按启用状态整理阈值、飞书渠道和最近一次检测结果。`,
+      `列出「${target}」当前所有监控规则，按启用状态整理阈值、通知人和最近一次检测结果。`,
       `排查「${target}」最近触发过的监控告警和恢复记录，结合大盘数据分析可能的原因。`,
       `检查「${target}」近期是否有重复触发或检测报错的监控规则，帮我汇总需要关注的异常项。`,
       `对比「${target}」最近告警发生时段与实时在线/充值趋势，判断是业务波动还是数据延迟。`
@@ -178,11 +178,11 @@ export function buildMcpCapabilities(opts: {
       lockedReason: canMonitorManage ? undefined : '需「查询+监控」权限'
     },
     {
-      name: 'list_notify_channels',
+      name: 'list_monitor_recipients',
       tab: 'monitor',
       kind: 'tool',
       accessLabel: '监控管理',
-      summary: '查看已配置的飞书通知群渠道别名（不含 Webhook 密钥）',
+      summary: '查看该规则范围内可接收飞书应用私聊通知的同事及可达状态（不含手机号）',
       enabled: canMonitorManage,
       lockedReason: canMonitorManage ? undefined : '需「查询+监控」权限'
     },
@@ -209,7 +209,7 @@ export function buildMcpCapabilities(opts: {
       tab: 'monitor',
       kind: 'tool',
       accessLabel: '监控写入',
-      summary: '更新已有监控规则的阈值、周期、筛选范围或告警群',
+      summary: '更新已有监控规则的阈值、周期、筛选范围或通知人',
       enabled: canMonitorManage,
       lockedReason: canMonitorManage ? undefined : '需「查询+监控」权限'
     },
@@ -251,7 +251,7 @@ export function buildMcpCapabilities(opts: {
       tab: 'extras',
       kind: 'prompt',
       accessLabel: 'Prompt',
-      summary: '按“查范围→查渠道→24h回测→确认创建”标准流程配置监控',
+      summary: '按“查范围→查通知人→24h回测→确认创建”标准流程配置监控',
       enabled: canMonitorManage,
       lockedReason: canMonitorManage ? undefined : '需「查询+监控」权限'
     },

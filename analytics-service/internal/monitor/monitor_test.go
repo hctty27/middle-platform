@@ -262,6 +262,18 @@ type fakeUserLookup struct {
 	users []auth.User
 }
 
+func (f fakeUserLookup) Users(_ context.Context, id int64) ([]auth.User, error) {
+	if id == 0 {
+		return append([]auth.User(nil), f.users...), nil
+	}
+	for _, u := range f.users {
+		if u.SSOUserID == id {
+			return []auth.User{u}, nil
+		}
+	}
+	return []auth.User{}, nil
+}
+
 func (f fakeUserLookup) UsersBySSOIDs(_ context.Context, ids []int64) ([]auth.User, error) {
 	want := make(map[int64]bool, len(ids))
 	for _, id := range ids {
@@ -277,13 +289,15 @@ func (f fakeUserLookup) UsersBySSOIDs(_ context.Context, ids []int64) ([]auth.Us
 }
 
 type fakeAppNotifier struct {
-	configured bool
-	openIDs    map[string]string
-	sentTo     []string
-	failOpenID string
+	configured  bool
+	openIDs     map[string]string
+	sentTo      []string
+	failOpenID  string
+	invalidated int
 }
 
-func (f *fakeAppNotifier) Configured() bool { return f.configured }
+func (f *fakeAppNotifier) Configured() bool       { return f.configured }
+func (f *fakeAppNotifier) InvalidateOpenIDCache() { f.invalidated++ }
 func (f *fakeAppNotifier) ResolveOpenIDsByMobile(_ context.Context, _ []string) (map[string]string, error) {
 	return f.openIDs, nil
 }
@@ -342,6 +356,7 @@ func TestEngineDispatchFeishuAppDedupAndScope(t *testing.T) {
 			"13800000002": "ou_2",
 			"13800000003": "ou_3",
 			"13800000004": "ou_4",
+			"13900000005": "ou_5",
 		},
 		failOpenID: "ou_4",
 	}
@@ -350,24 +365,57 @@ func TestEngineDispatchFeishuAppDedupAndScope(t *testing.T) {
 		{SSOUserID: 2, Username: "13800000002", Name: "李四", Status: "active", SSOStatus: "resigned", AllGames: true, Permissions: []string{"monitor.read"}},
 		{SSOUserID: 3, Username: "13800000003", Name: "王五", Status: "active", SSOStatus: "normal", AllowedGameIDs: []int64{2}, Permissions: []string{"monitor.read"}},
 		{SSOUserID: 4, Username: "13800000004", Name: "赵六", Status: "active", SSOStatus: "normal", AllowedGameIDs: []int64{1}, Permissions: []string{"monitor.read"}},
+		{SSOUserID: 5, Username: "", Name: "预授权", Status: "active", SSOStatus: "normal", AllGames: true, Permissions: []string{"monitor.read"}},
 	}}
-	e := NewEngine(nil, nil, nil, nil, EngineConfig{})
+	e := NewEngine(nil, nil, nil, EngineConfig{})
 	e.SetFeishuApp(app)
 	e.SetUserLookup(lookup)
 
-	rule := MonitorRule{ID: 7, GameID: 1, Name: "test", NotifySSOUserID: 1}
-	sent, errs := e.sendToSSOUsers(context.Background(), []int64{1, 1, 2, 3, 4}, &rule, notify.CardMessage{Title: "t"}, "m-7-firing-1")
-	if sent != 1 {
-		t.Fatalf("expected 1 sent (user 1 deduped), got %d errs=%v", sent, errs)
+	rule := MonitorRule{
+		ID:                 7,
+		GameID:             1,
+		Name:               "test",
+		NotifySSOUserIDs:   []int64{1, 1, 2, 3, 4},
+		NotifyExtraMobiles: []string{"13800000001", "13900000005", "13900000006"},
 	}
-	if len(app.sentTo) != 1 || app.sentTo[0] != "ou_1" {
+	status, nErr := e.dispatch(context.Background(), rule, MonitorEvent{EventType: EventFiring}, EvalOutput{Summary: "s"}, time.Now())
+	if status != NotifySent {
+		t.Fatalf("expected NotifySent on partial success, got %s err=%s", status, nErr)
+	}
+	// 张三 (ou_1) deduped across SSO + extra mobile; 13900000005 (ou_5) sent; 13900000006 out of scope.
+	if len(app.sentTo) != 2 || app.sentTo[0] != "ou_1" || app.sentTo[1] != "ou_5" {
 		t.Fatalf("unexpected sentTo: %v", app.sentTo)
 	}
-	joined := strings.Join(errs, "; ")
-	if !strings.Contains(joined, "李四") || !strings.Contains(joined, "王五") || !strings.Contains(joined, "赵六") {
-		t.Fatalf("expected partial skip/fail summary without leaking phones: %s", joined)
+	if !strings.Contains(nErr, "李四") || !strings.Contains(nErr, "王五") || !strings.Contains(nErr, "赵六") || !strings.Contains(nErr, "139****0006") {
+		t.Fatalf("expected partial skip/fail summary: %s", nErr)
 	}
-	if strings.Contains(joined, "13800000") {
-		t.Fatalf("must not leak mobile numbers in notify error: %s", joined)
+	if strings.Contains(nErr, "13800000") || strings.Contains(nErr, "13900000006") {
+		t.Fatalf("must not leak mobile numbers in notify error: %s", nErr)
+	}
+
+	// ListRecipients filters by game scope and flags out-of-scope / no_mobile users.
+	recs, cfg, err := e.ListRecipients(context.Background(), MonitorRule{GameID: 1}, true)
+	if err != nil || !cfg || app.invalidated != 1 {
+		t.Fatalf("ListRecipients failed: cfg=%v invalidated=%d err=%v", cfg, app.invalidated, err)
+	}
+	if len(recs) != 3 { // 张三, 赵六, 预授权 (李四 resigned, 王五 game 2)
+		t.Fatalf("expected 3 scoped recipients, got %+v", recs)
+	}
+	if recs[0].FeishuStatus != FeishuStatusOK || recs[2].FeishuStatus != FeishuStatusNoMobile {
+		t.Fatalf("unexpected recipient statuses: %+v", recs)
+	}
+
+	// CheckExtraMobiles flags invalid, ok, and out_of_scope.
+	checks, _ := e.CheckExtraMobiles(context.Background(), []string{"13900000005", "13900000006", "bad-phone"}, false)
+	if len(checks) != 3 || checks[0].FeishuStatus != FeishuStatusOK || checks[1].FeishuStatus != FeishuStatusOutOfScope || checks[2].FeishuStatus != FeishuStatusInvalid {
+		t.Fatalf("unexpected mobile checks: %+v", checks)
+	}
+
+	// TestNotifyUser sends to active user and errors on missing mobile.
+	if err := e.TestNotifyUser(context.Background(), 1); err != nil {
+		t.Fatalf("TestNotifyUser(1) failed: %v", err)
+	}
+	if err := e.TestNotifyUser(context.Background(), 5); err == nil || !strings.Contains(err.Error(), "手机号") {
+		t.Fatalf("expected no-mobile error for user 5, got %v", err)
 	}
 }

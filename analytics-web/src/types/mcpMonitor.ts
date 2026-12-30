@@ -43,18 +43,25 @@ export interface SchemaGuidePayload {
   semantic_sql_enabled: boolean
 }
 
-export interface NotifyChannel {
-  id: number
-  code?: string
+export type FeishuReachabilityStatus =
+  | 'ok'
+  | 'out_of_scope'
+  | 'no_mobile'
+  | 'unconfigured'
+  | 'check_failed'
+  | 'invalid'
+
+export interface MonitorRecipient {
+  sso_user_id: number
   name: string
-  channel_type?: 'feishu_webhook' | 'feishu_app' | string
-  webhook_url?: string
-  has_secret?: boolean
-  sso_user_ids?: number[]
-  enabled: boolean
-  description?: string
-  created_at?: string
-  updated_at?: string
+  feishu_status: FeishuReachabilityStatus
+  feishu_message?: string
+}
+
+export interface MobileCheckResult {
+  mobile: string
+  feishu_status: FeishuReachabilityStatus
+  feishu_message?: string
 }
 
 export interface MonitorTemplateParam {
@@ -98,8 +105,9 @@ export interface MonitorRule {
   consecutive_hits: number
   cooldown_minutes: number
   notify_on_recover: boolean
-  notify_channel_ids: number[]
-  notify_sso_user_id?: number
+  notify_sso_user_ids: number[]
+  notify_extra_mobiles: string[]
+  notify_extra_mobile_count?: number
   enabled: boolean
   muted_until: string | null
   state: 'ok' | 'firing'
@@ -135,8 +143,8 @@ export interface MonitorRuleDraft {
   consecutive_hits: number
   cooldown_minutes: number
   notify_on_recover: boolean
-  notify_channel_ids: number[]
-  notify_sso_user_id?: number
+  notify_sso_user_ids: number[]
+  notify_extra_mobiles: string[]
   enabled: boolean
   muted_until?: string | null
 }

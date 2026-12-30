@@ -9,10 +9,21 @@ import (
 	"sync"
 	"time"
 
+	"errors"
+
 	"hitall.com/middle-platform/analytics-service/internal/auth"
 	"hitall.com/middle-platform/analytics-service/internal/ch"
 	"hitall.com/middle-platform/analytics-service/internal/meta"
 	"hitall.com/middle-platform/analytics-service/internal/notify"
+)
+
+var ErrRecipientForbidden = errors.New("仅可选择对该规则范围有权限的在职成员")
+
+const (
+	msgNoMobile     = "尚未首次登录系统，暂无手机号"
+	msgUnconfigured = "服务端未配置飞书应用凭据"
+	msgOutOfScope   = "不在飞书应用「BI 数据后台」可用范围内，或手机号与飞书不一致"
+	msgCheckFailed  = "飞书状态探测失败，保存不受影响"
 )
 
 type EngineConfig struct {
@@ -25,11 +36,13 @@ type EngineConfig struct {
 }
 
 type UserLookup interface {
+	Users(ctx context.Context, id int64) ([]auth.User, error)
 	UsersBySSOIDs(ctx context.Context, ssoIDs []int64) ([]auth.User, error)
 }
 
 type AppNotifier interface {
 	Configured() bool
+	InvalidateOpenIDCache()
 	ResolveOpenIDsByMobile(ctx context.Context, mobiles []string) (map[string]string, error)
 	SendCardToOpenID(ctx context.Context, openID string, card notify.CardMessage, dedupUUID string) error
 }
@@ -38,7 +51,6 @@ type Engine struct {
 	store     *Store
 	evaluator *Evaluator
 	meta      *meta.Cache
-	sender    *notify.Sender
 	feishuApp AppNotifier
 	users     UserLookup
 	cfg       EngineConfig
@@ -49,7 +61,7 @@ func (e *Engine) SetFeishuApp(app AppNotifier)   { e.feishuApp = app }
 func (e *Engine) SetUserLookup(users UserLookup) { e.users = users }
 func (e *Engine) FeishuAppConfigured() bool      { return e != nil && e.feishuApp != nil && e.feishuApp.Configured() }
 
-func NewEngine(store *Store, evaluator *Evaluator, metaCache *meta.Cache, sender *notify.Sender, cfg EngineConfig) *Engine {
+func NewEngine(store *Store, evaluator *Evaluator, metaCache *meta.Cache, cfg EngineConfig) *Engine {
 	if cfg.TickInterval <= 0 {
 		cfg.TickInterval = 30 * time.Second
 	}
@@ -62,14 +74,10 @@ func NewEngine(store *Store, evaluator *Evaluator, metaCache *meta.Cache, sender
 	if cfg.MinIntervalSeconds < 30 {
 		cfg.MinIntervalSeconds = 60
 	}
-	if sender == nil {
-		sender = notify.NewSender()
-	}
 	return &Engine{
 		store:     store,
 		evaluator: evaluator,
 		meta:      metaCache,
-		sender:    sender,
 		cfg:       cfg,
 		nowFunc:   time.Now,
 	}
@@ -190,13 +198,194 @@ func userDisplayLabel(u auth.User, fallbackID int64) string {
 	return fmt.Sprintf("SSO#%d", fallbackID)
 }
 
-func (e *Engine) sendToSSOUsers(ctx context.Context, ssoIDs []int64, rule *MonitorRule, card notify.CardMessage, dedupPrefix string) (int, []string) {
-	if e.feishuApp == nil || !e.feishuApp.Configured() {
-		return 0, []string{"未配置飞书应用凭据"}
+// ListRecipients 返回有权限接收指定范围规则告警的在职系统用户，并探测飞书应用可达性（绝不返回手机号或角色）。
+func (e *Engine) ListRecipients(ctx context.Context, scopeRule MonitorRule, refresh bool) ([]RecipientOption, bool, error) {
+	configured := e.FeishuAppConfigured()
+	if refresh && e.feishuApp != nil {
+		e.feishuApp.InvalidateOpenIDCache()
 	}
 	if e.users == nil {
-		return 0, []string{"SSO 用户查询未就绪"}
+		return []RecipientOption{}, configured, nil
 	}
+	allUsers, err := e.users.Users(ctx, 0)
+	if err != nil {
+		return nil, configured, err
+	}
+
+	eligible := make([]auth.User, 0, len(allUsers))
+	for _, u := range allUsers {
+		if scopeRule.GameID > 0 {
+			if ok, _ := CanReceiveRule(u, scopeRule); !ok {
+				continue
+			}
+		} else {
+			if u.SSOStatus != "normal" || u.Status != "active" || !u.Can("monitor.read") {
+				continue
+			}
+		}
+		eligible = append(eligible, u)
+	}
+	slices.SortFunc(eligible, func(a, b auth.User) int {
+		if a.SSOUserID < b.SSOUserID {
+			return -1
+		}
+		if a.SSOUserID > b.SSOUserID {
+			return 1
+		}
+		return 0
+	})
+
+	mobiles := make([]string, 0, len(eligible))
+	for _, u := range eligible {
+		if m := strings.TrimSpace(u.Username); m != "" {
+			mobiles = append(mobiles, m)
+		}
+	}
+
+	var openIDs map[string]string
+	probeFailed := false
+	if configured && len(mobiles) > 0 {
+		openIDs, err = e.feishuApp.ResolveOpenIDsByMobile(ctx, mobiles)
+		if err != nil {
+			probeFailed = true
+		}
+	}
+
+	out := make([]RecipientOption, 0, len(eligible))
+	for _, u := range eligible {
+		opt := RecipientOption{
+			SSOUserID: u.SSOUserID,
+			Name:      userDisplayLabel(u, u.SSOUserID),
+		}
+		m := strings.TrimSpace(u.Username)
+		switch {
+		case m == "":
+			opt.FeishuStatus = FeishuStatusNoMobile
+			opt.FeishuMessage = msgNoMobile
+		case !configured:
+			opt.FeishuStatus = FeishuStatusUnconfigured
+			opt.FeishuMessage = msgUnconfigured
+		case probeFailed:
+			opt.FeishuStatus = FeishuStatusCheckFailed
+			opt.FeishuMessage = msgCheckFailed
+		case openIDs[m] == "":
+			opt.FeishuStatus = FeishuStatusOutOfScope
+			opt.FeishuMessage = msgOutOfScope
+		default:
+			opt.FeishuStatus = FeishuStatusOK
+		}
+		out = append(out, opt)
+	}
+	return out, configured, nil
+}
+
+// CheckExtraMobiles 校验并探测超管输入的系统外飞书手机号是否可触达。
+func (e *Engine) CheckExtraMobiles(ctx context.Context, rawMobiles []string, refresh bool) ([]MobileCheckResult, bool) {
+	configured := e.FeishuAppConfigured()
+	if refresh && e.feishuApp != nil {
+		e.feishuApp.InvalidateOpenIDCache()
+	}
+	results := make([]MobileCheckResult, 0, len(rawMobiles))
+	seen := make(map[string]bool, len(rawMobiles))
+	validMobiles := make([]string, 0, len(rawMobiles))
+
+	for _, raw := range rawMobiles {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		norm, err := notify.NormalizeMobile(trimmed)
+		if err != nil {
+			results = append(results, MobileCheckResult{
+				Mobile:        trimmed,
+				FeishuStatus:  FeishuStatusInvalid,
+				FeishuMessage: err.Error(),
+			})
+			continue
+		}
+		if seen[norm] {
+			continue
+		}
+		seen[norm] = true
+		validMobiles = append(validMobiles, norm)
+		results = append(results, MobileCheckResult{Mobile: norm})
+	}
+
+	var openIDs map[string]string
+	probeFailed := false
+	if configured && len(validMobiles) > 0 {
+		var err error
+		openIDs, err = e.feishuApp.ResolveOpenIDsByMobile(ctx, validMobiles)
+		if err != nil {
+			probeFailed = true
+		}
+	}
+
+	for i := range results {
+		if results[i].FeishuStatus == FeishuStatusInvalid {
+			continue
+		}
+		switch {
+		case !configured:
+			results[i].FeishuStatus = FeishuStatusUnconfigured
+			results[i].FeishuMessage = msgUnconfigured
+		case probeFailed:
+			results[i].FeishuStatus = FeishuStatusCheckFailed
+			results[i].FeishuMessage = msgCheckFailed
+		case openIDs[results[i].Mobile] == "":
+			results[i].FeishuStatus = FeishuStatusOutOfScope
+			results[i].FeishuMessage = msgOutOfScope
+		default:
+			results[i].FeishuStatus = FeishuStatusOK
+		}
+	}
+	return results, configured
+}
+
+type dmTarget struct {
+	label  string
+	mobile string
+	dedup  string
+}
+
+func (e *Engine) sendTargets(ctx context.Context, targets []dmTarget, card notify.CardMessage) (int, []string) {
+	if e.feishuApp == nil || !e.feishuApp.Configured() {
+		return 0, []string{msgUnconfigured}
+	}
+	if len(targets) == 0 {
+		return 0, nil
+	}
+	mobiles := make([]string, 0, len(targets))
+	for _, t := range targets {
+		mobiles = append(mobiles, t.mobile)
+	}
+	openIDs, err := e.feishuApp.ResolveOpenIDsByMobile(ctx, mobiles)
+	if err != nil {
+		return 0, []string{"飞书用户ID解析失败: " + err.Error()}
+	}
+
+	var errs []string
+	sent := 0
+	for _, t := range targets {
+		oid := openIDs[t.mobile]
+		if oid == "" {
+			errs = append(errs, fmt.Sprintf("%s: %s", t.label, msgOutOfScope))
+			continue
+		}
+		if err := e.feishuApp.SendCardToOpenID(ctx, oid, card, t.dedup); err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %s", t.label, err.Error()))
+			continue
+		}
+		sent++
+	}
+	return sent, errs
+}
+
+func (e *Engine) resolveRuleTargets(ctx context.Context, ssoIDs []int64, extraMobiles []string, rule *MonitorRule, dedupPrefix string) ([]dmTarget, []string) {
+	var errs []string
+	targets := make([]dmTarget, 0, len(ssoIDs)+len(extraMobiles))
+	seenMobile := make(map[string]bool, len(ssoIDs)+len(extraMobiles))
+
 	uniqueIDs := make([]int64, 0, len(ssoIDs))
 	seenID := make(map[int64]bool, len(ssoIDs))
 	for _, id := range ssoIDs {
@@ -205,114 +394,137 @@ func (e *Engine) sendToSSOUsers(ctx context.Context, ssoIDs []int64, rule *Monit
 			uniqueIDs = append(uniqueIDs, id)
 		}
 	}
-	if len(uniqueIDs) == 0 {
-		return 0, nil
-	}
 
-	users, err := e.users.UsersBySSOIDs(ctx, uniqueIDs)
-	if err != nil {
-		return 0, []string{"读取接收人信息失败"}
-	}
-	byID := make(map[int64]auth.User, len(users))
-	for _, u := range users {
-		byID[u.SSOUserID] = u
-	}
-
-	var errs []string
-	targets := make([]auth.User, 0, len(uniqueIDs))
-	mobiles := make([]string, 0, len(uniqueIDs))
-	for _, id := range uniqueIDs {
-		u, ok := byID[id]
-		if !ok {
-			errs = append(errs, fmt.Sprintf("SSO#%d: 用户不存在", id))
-			continue
-		}
-		if rule != nil {
-			if allowed, reason := CanReceiveRule(u, *rule); !allowed {
-				errs = append(errs, fmt.Sprintf("%s: 已跳过(%s)", userDisplayLabel(u, id), reason))
-				continue
+	if len(uniqueIDs) > 0 {
+		if e.users == nil {
+			errs = append(errs, "SSO 用户查询未就绪")
+		} else {
+			users, err := e.users.UsersBySSOIDs(ctx, uniqueIDs)
+			if err != nil {
+				errs = append(errs, "读取接收人信息失败")
+			} else {
+				byID := make(map[int64]auth.User, len(users))
+				for _, u := range users {
+					byID[u.SSOUserID] = u
+				}
+				for _, id := range uniqueIDs {
+					u, ok := byID[id]
+					if !ok {
+						errs = append(errs, fmt.Sprintf("SSO#%d: 用户不存在", id))
+						continue
+					}
+					if rule != nil {
+						if allowed, reason := CanReceiveRule(u, *rule); !allowed {
+							errs = append(errs, fmt.Sprintf("%s: 已跳过(%s)", userDisplayLabel(u, id), reason))
+							continue
+						}
+					} else if u.SSOStatus != "normal" || u.Status != "active" {
+						errs = append(errs, fmt.Sprintf("%s: 已跳过(账号未启用或已离职)", userDisplayLabel(u, id)))
+						continue
+					}
+					mobile := strings.TrimSpace(u.Username)
+					if mobile == "" {
+						errs = append(errs, fmt.Sprintf("%s: %s", userDisplayLabel(u, id), msgNoMobile))
+						continue
+					}
+					if seenMobile[mobile] {
+						continue
+					}
+					seenMobile[mobile] = true
+					targets = append(targets, dmTarget{
+						label:  userDisplayLabel(u, id),
+						mobile: mobile,
+						dedup:  fmt.Sprintf("%s-u%d", dedupPrefix, id),
+					})
+				}
 			}
-		} else if u.SSOStatus != "normal" || u.Status != "active" {
-			errs = append(errs, fmt.Sprintf("%s: 已跳过(账号未启用或已离职)", userDisplayLabel(u, id)))
-			continue
 		}
-		mobile := strings.TrimSpace(u.Username)
-		if mobile == "" {
-			errs = append(errs, fmt.Sprintf("%s: 缺少手机号", userDisplayLabel(u, id)))
-			continue
-		}
-		targets = append(targets, u)
-		mobiles = append(mobiles, mobile)
-	}
-	if len(targets) == 0 {
-		return 0, errs
 	}
 
-	openIDs, err := e.feishuApp.ResolveOpenIDsByMobile(ctx, mobiles)
-	if err != nil {
-		errs = append(errs, "飞书用户ID解析失败: "+err.Error())
-		return 0, errs
-	}
-
-	sent := 0
-	for _, u := range targets {
-		mobile := strings.TrimSpace(u.Username)
-		oid := openIDs[mobile]
-		if oid == "" {
-			errs = append(errs, fmt.Sprintf("%s: 未匹配到飞书账号或不在应用可用范围", userDisplayLabel(u, u.SSOUserID)))
+	for idx, raw := range extraMobiles {
+		mobile, err := notify.NormalizeMobile(raw)
+		if err != nil {
+			errs = append(errs, err.Error())
 			continue
 		}
-		dedup := fmt.Sprintf("%s-%d", dedupPrefix, u.SSOUserID)
-		if err := e.feishuApp.SendCardToOpenID(ctx, oid, card, dedup); err != nil {
-			errs = append(errs, fmt.Sprintf("%s: 飞书私聊发送失败", userDisplayLabel(u, u.SSOUserID)))
+		if seenMobile[mobile] {
 			continue
 		}
-		sent++
+		seenMobile[mobile] = true
+		targets = append(targets, dmTarget{
+			label:  "外部(" + notify.MaskMobile(mobile) + ")",
+			mobile: mobile,
+			dedup:  fmt.Sprintf("%s-m%d", dedupPrefix, idx),
+		})
 	}
-	return sent, errs
+	return targets, errs
 }
 
-// TestChannel 向指定通知渠道发送测试交互卡片。
-func (e *Engine) TestChannel(ctx context.Context, channelID uint64) error {
-	chInfo, err := e.store.GetChannel(ctx, channelID)
+// ValidateRecipientIDs 校验规则绑定的系统内 SSO 通知人是否存在；当 requireScoped 为 true 时，
+// 要求所有新增 ID（不在 existingIDs 中）都满足 CanReceiveRule。
+func (e *Engine) ValidateRecipientIDs(ctx context.Context, ids []int64, rule MonitorRule, requireScoped bool, existingIDs []int64) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	if e == nil || e.users == nil {
+		return badReq("仅 SSO 模式支持配置系统用户通知人")
+	}
+	found, err := e.users.UsersBySSOIDs(ctx, ids)
 	if err != nil {
 		return err
 	}
-	if chInfo.ChannelType == ChannelTypeFeishuApp {
-		card := notify.CardMessage{
-			Title:    "✅ 运营分析监控渠道连通性测试",
-			Template: notify.TemplateForSeverity(EventTest, SeverityInfo),
-			Fields: []notify.CardField{
-				{Label: "渠道名称", Value: chInfo.Name},
-				{Label: "渠道类型", Value: "飞书应用私聊"},
-				{Label: "测试时间", Value: e.nowFunc().In(ch.ShanghaiLoc).Format("2006-01-02 15:04:05")},
-			},
-			SummaryMD:    "BI 数据后台飞书应用私聊通道测试通过，后续监控告警与运营简报将按权限精准推送给您。",
-			FooterNote:   "研发中台 · 运营分析监控中心",
-			DashboardURL: e.cfg.DashboardURL,
+	byID := make(map[int64]auth.User, len(found))
+	for _, u := range found {
+		byID[u.SSOUserID] = u
+	}
+	existing := make(map[int64]bool, len(existingIDs))
+	for _, id := range existingIDs {
+		existing[id] = true
+	}
+	for _, id := range ids {
+		u, ok := byID[id]
+		if !ok {
+			return badReq(fmt.Sprintf("接收人 SSO ID %d 不存在", id))
 		}
-		sent, errs := e.sendToSSOUsers(ctx, chInfo.SSOUserIDs, nil, card, fmt.Sprintf("test-%d-%d", chInfo.ID, e.nowFunc().Unix()))
-		if sent == 0 {
-			if len(errs) > 0 {
-				return fmt.Errorf("%s", strings.Join(errs, "; "))
+		if requireScoped && !existing[id] {
+			if allowed, _ := CanReceiveRule(u, rule); !allowed {
+				return fmt.Errorf("%w: %s", ErrRecipientForbidden, userDisplayLabel(u, id))
 			}
-			return fmt.Errorf("渠道内无已启用且在职的接收人")
 		}
-		return nil
+	}
+	return nil
+}
+
+// TestNotifyUser 向当前登录的 SSO 用户本人发送一张飞书应用私聊测试卡片。
+func (e *Engine) TestNotifyUser(ctx context.Context, ssoUserID int64) error {
+	if ssoUserID <= 0 {
+		return badReq("无效的用户 ID")
+	}
+	if !e.FeishuAppConfigured() {
+		return fmt.Errorf("%s", msgUnconfigured)
 	}
 	card := notify.CardMessage{
-		Title:    "✅ 运营分析监控渠道连通性测试",
+		Title:    "✅ 运营分析监控通知连通性测试",
 		Template: notify.TemplateForSeverity(EventTest, SeverityInfo),
 		Fields: []notify.CardField{
-			{Label: "渠道名称", Value: chInfo.Name},
-			{Label: "AI 别名 (code)", Value: chInfo.Code},
+			{Label: "通知方式", Value: "飞书应用私聊（BI 数据后台）"},
 			{Label: "测试时间", Value: e.nowFunc().In(ch.ShanghaiLoc).Format("2006-01-02 15:04:05")},
 		},
-		SummaryMD:    "飞书自定义机器人 Webhook 与加签校验通过，后续监控告警与运营简报将推送至本群。",
+		SummaryMD:    "BI 数据后台飞书应用私聊通道测试通过，后续监控告警与运营简报将直接私聊推送给您。",
 		FooterNote:   "研发中台 · 运营分析监控中心",
 		DashboardURL: e.cfg.DashboardURL,
 	}
-	return e.sender.SendFeishuCard(ctx, chInfo.WebhookURL, chInfo.SigningSecret, card)
+	dedup := fmt.Sprintf("test-self-%d-%d", ssoUserID, e.nowFunc().Unix())
+	targets, errs := e.resolveRuleTargets(ctx, []int64{ssoUserID}, nil, nil, dedup)
+	sent, sendErrs := e.sendTargets(ctx, targets, card)
+	errs = append(errs, sendErrs...)
+	if sent == 0 {
+		if len(errs) > 0 {
+			return fmt.Errorf("%s", strings.Join(errs, "; "))
+		}
+		return fmt.Errorf("未找到可发送的目标用户")
+	}
+	return nil
 }
 
 // DecideTransition 暴露纯状态机判定逻辑（方便单元测试覆盖）。
@@ -377,7 +589,6 @@ func DecideTransition(r MonitorRule, triggered bool, now time.Time, forceNotify 
 		return tr
 	}
 
-	// Not triggered
 	if r.State == StateFiring {
 		tr := Transition{
 			NewState:       StateOK,
@@ -467,49 +678,14 @@ func (e *Engine) processRule(ctx context.Context, r MonitorRule, now time.Time, 
 }
 
 func (e *Engine) dispatch(ctx context.Context, r MonitorRule, ev MonitorEvent, out EvalOutput, now time.Time) (string, string) {
-	if len(r.NotifyChannelIDs) == 0 && r.NotifySSOUserID <= 0 {
-		return NotifyFailed, "规则未绑定通知渠道或接收人"
+	if len(r.NotifySSOUserIDs) == 0 && len(r.NotifyExtraMobiles) == 0 {
+		return NotifyFailed, "规则未配置通知人"
 	}
-	var channels []NotifyChannel
-	var err error
-	if len(r.NotifyChannelIDs) > 0 {
-		channels, err = e.store.GetChannelsByIDs(ctx, r.NotifyChannelIDs)
-		if err != nil {
-			return NotifyFailed, "读取通知渠道失败: " + err.Error()
-		}
-		if len(channels) == 0 && r.NotifySSOUserID <= 0 {
-			return NotifyFailed, "绑定的通知渠道不存在或已停用"
-		}
-	}
-
 	card := e.buildCard(r, ev, out, now)
-	var errs []string
-	sentCount := 0
-	ssoUserIDs := make([]int64, 0, 8)
-	if r.NotifySSOUserID > 0 {
-		ssoUserIDs = append(ssoUserIDs, r.NotifySSOUserID)
-	}
-	for _, c := range channels {
-		switch c.ChannelType {
-		case ChannelTypeFeishuWebhook:
-			if err := e.sender.SendFeishuCard(ctx, c.WebhookURL, c.SigningSecret, card); err != nil {
-				// HTTP 错误可能包含完整 Webhook；不可写入事件或返回给规则执行者。
-				errs = append(errs, fmt.Sprintf("%s: 飞书推送失败", c.Code))
-			} else {
-				sentCount++
-			}
-		case ChannelTypeFeishuApp:
-			ssoUserIDs = append(ssoUserIDs, c.SSOUserIDs...)
-		default:
-			errs = append(errs, fmt.Sprintf("%s: 暂不支持渠道类型 %s", c.Code, c.ChannelType))
-		}
-	}
-	if len(ssoUserIDs) > 0 {
-		dedupPrefix := fmt.Sprintf("m-%d-%s-%d", r.ID, ev.EventType, now.Unix())
-		appSent, appErrs := e.sendToSSOUsers(ctx, ssoUserIDs, &r, card, dedupPrefix)
-		sentCount += appSent
-		errs = append(errs, appErrs...)
-	}
+	dedupPrefix := fmt.Sprintf("m-%d-%s-%d", r.ID, ev.EventType, now.Unix())
+	targets, errs := e.resolveRuleTargets(ctx, r.NotifySSOUserIDs, r.NotifyExtraMobiles, &r, dedupPrefix)
+	sentCount, sendErrs := e.sendTargets(ctx, targets, card)
+	errs = append(errs, sendErrs...)
 	if len(errs) > 0 {
 		if sentCount > 0 {
 			return NotifySent, strings.Join(errs, "; ")
@@ -593,7 +769,6 @@ func (e *Engine) buildCard(r MonitorRule, ev MonitorEvent, out EvalOutput, now t
 		Fields:       fields,
 		SummaryMD:    summary,
 		FooterNote:   fmt.Sprintf("规则 #%d · %s · Asia/Shanghai", r.ID, now.In(ch.ShanghaiLoc).Format("2006-01-02 15:04:05")),
-		MentionAll:   ev.EventType == EventFiring && r.Severity == SeverityCritical,
 		DashboardURL: e.cfg.DashboardURL,
 	}
 }

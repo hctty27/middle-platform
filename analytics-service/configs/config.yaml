@@ -65,7 +65,7 @@ mcp:
   enabled: true
 
 monitor:
-  # 确定性运营监控巡检引擎与飞书推送（群机器人 Webhook / 企业自建应用私聊）
+  # 确定性运营监控巡检引擎与飞书企业自建应用私聊推送
   enabled: true
   tickInterval: "30s"
   evalTimeout: "15s"

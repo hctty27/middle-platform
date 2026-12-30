@@ -6,7 +6,7 @@
 --   mysql -h <host> -P <port> -u <user> -p ops_analytics < db/ops_analytics/schema.sql
 
 -- ============================================================
--- 1. MCP Server 与确定性监控中心（5 张表）
+-- 1. MCP Server 与确定性监控中心（4 张表）
 -- ============================================================
 
 CREATE TABLE IF NOT EXISTS analytics_mcp_key (
@@ -48,22 +48,6 @@ CREATE TABLE IF NOT EXISTS analytics_mcp_audit_log (
     KEY idx_key_created (key_id, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='运营分析 MCP 调用审计日志';
 
-CREATE TABLE IF NOT EXISTS analytics_notify_channel (
-    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',
-    code VARCHAR(64) COLLATE utf8mb4_bin NOT NULL COMMENT 'AI 可读唯一别名',
-    name VARCHAR(120) NOT NULL COMMENT '渠道显示名称',
-    channel_type VARCHAR(32) COLLATE utf8mb4_bin NOT NULL DEFAULT 'feishu_webhook' COMMENT '渠道类型',
-    webhook_url VARCHAR(512) NOT NULL DEFAULT '' COMMENT '机器人 Webhook URL（feishu_webhook 使用）',
-    signing_secret VARCHAR(256) NOT NULL DEFAULT '' COMMENT '加签 Secret',
-    target_config_json TEXT NULL COMMENT 'JSON：应用私聊等渠道目标配置（如 sso_user_ids）',
-    enabled TINYINT(1) NOT NULL DEFAULT 1 COMMENT '是否启用',
-    description VARCHAR(300) NOT NULL DEFAULT '' COMMENT '用途备注',
-    created_at DATETIME(0) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at DATETIME(0) NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    PRIMARY KEY (id),
-    UNIQUE KEY uk_code (code)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='运营分析通知渠道白名单';
-
 CREATE TABLE IF NOT EXISTS analytics_monitor_rule (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',
     name VARCHAR(160) NOT NULL COMMENT '规则名称',
@@ -86,8 +70,8 @@ CREATE TABLE IF NOT EXISTS analytics_monitor_rule (
     consecutive_hits INT NOT NULL DEFAULT 1 COMMENT '连续命中触发次数',
     cooldown_minutes INT NOT NULL DEFAULT 30 COMMENT '告警静默冷却(分钟)',
     notify_on_recover TINYINT(1) NOT NULL DEFAULT 1 COMMENT '恢复是否通知',
-    notify_channel_ids_json TEXT NOT NULL COMMENT 'JSON 数组：通知渠道 ID',
-    notify_sso_user_id BIGINT NOT NULL DEFAULT 0 COMMENT '可选：同时飞书应用私聊通知的 SSO 用户 ID（0 为不启用）',
+    notify_sso_user_ids_json TEXT NOT NULL COMMENT 'JSON 数组：飞书应用私聊通知的 SSO 用户 ID',
+    notify_extra_mobiles_json TEXT NOT NULL COMMENT 'JSON 数组：超管额外配置的飞书私聊手机号（系统外同事）',
     enabled TINYINT(1) NOT NULL DEFAULT 1 COMMENT '是否启用',
     muted_until DATETIME(0) NULL COMMENT '临时静默截止时间',
     state VARCHAR(16) COLLATE utf8mb4_bin NOT NULL DEFAULT 'ok' COMMENT '运行状态 ok/firing',

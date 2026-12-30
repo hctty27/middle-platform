@@ -252,53 +252,69 @@ func registerMCPMonitorRoutes(mux *http.ServeMux, status StatusProvider) {
 		writeOK(w, map[string]any{"logs": logs})
 	})
 
-	// --- 通知渠道（飞书群机器人 / 飞书企业自建应用私聊）---
-	validateSSOUserIDs := func(r *http.Request, ids []int64) error {
-		if status.Users == nil {
-			return fmt.Errorf("%w: 仅 SSO 模式支持配置飞书应用私聊渠道", monitor.ErrBadRequest)
+	// --- 通知人（飞书企业自建应用私聊）---
+	projectRuleForPrincipal := func(p auth.Principal, rule monitor.MonitorRule) monitor.MonitorRule {
+		rule.NotifyExtraMobileCount = len(rule.NotifyExtraMobiles)
+		if p.User != nil && p.User.Role != auth.SuperAdmin {
+			rule.NotifyExtraMobiles = []string{}
 		}
-		if len(ids) == 0 {
-			return fmt.Errorf("%w: 飞书应用私聊渠道至少需要选择 1 位接收人", monitor.ErrBadRequest)
-		}
-		found, err := status.Users.UsersBySSOIDs(r.Context(), ids)
-		if err != nil {
-			return err
-		}
-		exists := make(map[int64]bool, len(found))
-		for _, u := range found {
-			exists[u.SSOUserID] = true
-		}
-		for _, id := range ids {
-			if id <= 0 || !exists[id] {
-				return fmt.Errorf("%w: 接收人 SSO ID %d 不存在", monitor.ErrBadRequest, id)
-			}
-		}
-		return nil
+		return rule
 	}
 
-	checkNotifySSOUser := func(r *http.Request, targetID, existingID int64) (int, string) {
-		if targetID < 0 {
-			return http.StatusBadRequest, "notify_sso_user_id 不能为负数"
+	authorizeRuleRecipients := func(r *http.Request, rule *monitor.MonitorRule, existing *monitor.MonitorRule) (int, string) {
+		ssoIDs, err := monitor.NormalizeNotifySSOUserIDs(rule.NotifySSOUserIDs)
+		if err != nil {
+			return http.StatusBadRequest, err.Error()
 		}
-		if targetID == 0 {
-			return 0, ""
+		rule.NotifySSOUserIDs = ssoIDs
+		mobiles, err := monitor.NormalizeNotifyExtraMobiles(rule.NotifyExtraMobiles)
+		if err != nil {
+			return http.StatusBadRequest, err.Error()
 		}
+		rule.NotifyExtraMobiles = mobiles
+
 		p := principalFrom(r)
-		if p.User == nil {
-			return http.StatusBadRequest, "仅 SSO 模式支持配置飞书应用私聊接收人"
-		}
-		if p.User.Role != auth.SuperAdmin && targetID != p.User.SSOUserID && targetID != existingID {
-			return http.StatusForbidden, "仅可设置通知自己"
-		}
-		if status.Users != nil && targetID != existingID {
-			found, err := status.Users.UsersBySSOIDs(r.Context(), []int64{targetID})
+		isNonAdmin := p.User != nil && p.User.Role != auth.SuperAdmin
+		if len(rule.NotifySSOUserIDs) > 0 {
+			if p.User == nil || status.Users == nil {
+				return http.StatusBadRequest, "仅 SSO 模式支持配置系统用户通知人"
+			}
+			found, err := status.Users.UsersBySSOIDs(r.Context(), rule.NotifySSOUserIDs)
 			if err != nil {
-				return http.StatusInternalServerError, "校验接收人失败"
+				return http.StatusInternalServerError, "校验通知人失败"
 			}
-			if len(found) == 0 {
-				return http.StatusBadRequest, "指定的 SSO 用户不存在"
+			byID := make(map[int64]auth.User, len(found))
+			for _, u := range found {
+				byID[u.SSOUserID] = u
+			}
+			keep := make(map[int64]bool)
+			if existing != nil {
+				for _, id := range existing.NotifySSOUserIDs {
+					keep[id] = true
+				}
+			}
+			for _, id := range rule.NotifySSOUserIDs {
+				u, ok := byID[id]
+				if !ok {
+					return http.StatusBadRequest, fmt.Sprintf("接收人 SSO ID %d 不存在", id)
+				}
+				if isNonAdmin && !keep[id] {
+					if allowed, _ := monitor.CanReceiveRule(u, *rule); !allowed {
+						return http.StatusForbidden, "仅可选择对该规则范围有权限的在职成员"
+					}
+				}
 			}
 		}
+
+		if isNonAdmin {
+			if len(rule.NotifyExtraMobiles) > 0 {
+				return http.StatusForbidden, "仅超级管理员可配置系统外飞书手机号通知"
+			}
+			if existing != nil {
+				rule.NotifyExtraMobiles = append([]string(nil), existing.NotifyExtraMobiles...)
+			}
+		}
+		rule.NotifyExtraMobileCount = len(rule.NotifyExtraMobiles)
 		return 0, ""
 	}
 
@@ -306,171 +322,95 @@ func registerMCPMonitorRoutes(mux *http.ServeMux, status StatusProvider) {
 		writeOK(w, map[string]any{"templates": monitor.Templates()})
 	})
 
-	mux.HandleFunc("GET /api/analytics/v1/monitor/channels", func(w http.ResponseWriter, r *http.Request) {
-		if status.MonitorStore == nil {
-			writeMCPMonitorErr(w, r, monitor.ErrMonitorNotInitialized)
-			return
-		}
-		chs, err := status.MonitorStore.ListChannels(r.Context())
-		if err != nil {
-			writeMCPMonitorErr(w, r, err)
-			return
-		}
-		feishuAppReady := status.Monitor != nil && status.Monitor.FeishuAppConfigured()
-		if user := principalFrom(r).User; user != nil && user.Role != auth.SuperAdmin {
-			options := make([]map[string]any, 0, len(chs))
-			for _, c := range chs {
-				options = append(options, map[string]any{"id": c.ID, "name": c.Name, "enabled": c.Enabled})
-			}
-			writeOK(w, map[string]any{"channels": options, "feishu_app_configured": feishuAppReady})
-			return
-		}
-		masked := make([]monitor.NotifyChannel, 0, len(chs))
-		for _, c := range chs {
-			masked = append(masked, monitor.MaskChannel(c))
-		}
-		writeOK(w, map[string]any{"channels": masked, "feishu_app_configured": feishuAppReady})
-	})
-
-	mux.HandleFunc("POST /api/analytics/v1/monitor/channels", func(w http.ResponseWriter, r *http.Request) {
-		if status.MonitorStore == nil {
-			writeMCPMonitorErr(w, r, monitor.ErrMonitorNotInitialized)
-			return
-		}
-		var req struct {
-			Code          string  `json:"code"`
-			Name          string  `json:"name"`
-			ChannelType   string  `json:"channel_type"`
-			WebhookURL    string  `json:"webhook_url"`
-			SigningSecret string  `json:"signing_secret"`
-			SSOUserIDs    []int64 `json:"sso_user_ids"`
-			Enabled       *bool   `json:"enabled"`
-			Description   string  `json:"description"`
-		}
-		if err := readJSONBody(r, 32*1024, &req); err != nil {
-			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: err.Error()})
-			return
-		}
-		chType := strings.TrimSpace(req.ChannelType)
-		if chType == monitor.ChannelTypeFeishuApp {
-			if err := validateSSOUserIDs(r, req.SSOUserIDs); err != nil {
-				writeMCPMonitorErr(w, r, err)
-				return
-			}
-		}
-		enabled := true
-		if req.Enabled != nil {
-			enabled = *req.Enabled
-		}
-		c, err := status.MonitorStore.CreateChannel(r.Context(), monitor.NotifyChannel{
-			Code:          req.Code,
-			Name:          req.Name,
-			ChannelType:   chType,
-			WebhookURL:    req.WebhookURL,
-			SigningSecret: req.SigningSecret,
-			SSOUserIDs:    req.SSOUserIDs,
-			Enabled:       enabled,
-			Description:   req.Description,
-		})
-		if err != nil {
-			writeMCPMonitorErr(w, r, err)
-			return
-		}
-		writeOK(w, map[string]any{"channel": monitor.MaskChannel(c)})
-	})
-
-	mux.HandleFunc("PUT /api/analytics/v1/monitor/channels/{id}", func(w http.ResponseWriter, r *http.Request) {
-		if status.MonitorStore == nil {
-			writeMCPMonitorErr(w, r, monitor.ErrMonitorNotInitialized)
-			return
-		}
-		id, err := strconv.ParseUint(r.PathValue("id"), 10, 64)
-		if err != nil || id == 0 {
-			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: "无效的渠道 ID"})
-			return
-		}
-		var req struct {
-			Code          string  `json:"code"`
-			Name          string  `json:"name"`
-			WebhookURL    *string `json:"webhook_url"`
-			SigningSecret *string `json:"signing_secret"`
-			SSOUserIDs    []int64 `json:"sso_user_ids"`
-			Enabled       bool    `json:"enabled"`
-			Description   string  `json:"description"`
-		}
-		if err := readJSONBody(r, 32*1024, &req); err != nil {
-			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: err.Error()})
-			return
-		}
-		existing, err := status.MonitorStore.GetChannel(r.Context(), id)
-		if err != nil {
-			writeMCPMonitorErr(w, r, err)
-			return
-		}
-		if existing.ChannelType == monitor.ChannelTypeFeishuApp {
-			if err := validateSSOUserIDs(r, req.SSOUserIDs); err != nil {
-				writeMCPMonitorErr(w, r, err)
-				return
-			}
-		}
-		c := monitor.NotifyChannel{
-			Code:        req.Code,
-			Name:        req.Name,
-			SSOUserIDs:  req.SSOUserIDs,
-			Enabled:     req.Enabled,
-			Description: req.Description,
-		}
-		keepWebhook := req.WebhookURL == nil || strings.TrimSpace(*req.WebhookURL) == ""
-		if !keepWebhook {
-			c.WebhookURL = *req.WebhookURL
-		}
-		keepSecret := req.SigningSecret == nil
-		if !keepSecret {
-			c.SigningSecret = *req.SigningSecret
-		}
-		updated, err := status.MonitorStore.UpdateChannel(r.Context(), id, c, keepWebhook, keepSecret)
-		if err != nil {
-			writeMCPMonitorErr(w, r, err)
-			return
-		}
-		writeOK(w, map[string]any{"channel": monitor.MaskChannel(updated)})
-	})
-
-	mux.HandleFunc("DELETE /api/analytics/v1/monitor/channels/{id}", func(w http.ResponseWriter, r *http.Request) {
-		if status.MonitorStore == nil {
-			writeMCPMonitorErr(w, r, monitor.ErrMonitorNotInitialized)
-			return
-		}
-		id, err := strconv.ParseUint(r.PathValue("id"), 10, 64)
-		if err != nil || id == 0 {
-			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: "无效的渠道 ID"})
-			return
-		}
-		if err := status.MonitorStore.DeleteChannel(r.Context(), id); err != nil {
-			writeMCPMonitorErr(w, r, err)
-			return
-		}
-		writeOK(w, map[string]any{"deleted": true})
-	})
-
-	mux.HandleFunc("POST /api/analytics/v1/monitor/channels/{id}/test", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /api/analytics/v1/monitor/recipients", func(w http.ResponseWriter, r *http.Request) {
 		if status.Monitor == nil {
 			writeMCPMonitorErr(w, r, monitor.ErrMonitorNotInitialized)
 			return
 		}
-		id, err := strconv.ParseUint(r.PathValue("id"), 10, 64)
-		if err != nil || id == 0 {
-			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: "无效的渠道 ID"})
+		q := r.URL.Query()
+		var scopeRule monitor.MonitorRule
+		if raw := strings.TrimSpace(q.Get("game_id")); raw != "" {
+			gid, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || gid < 0 {
+				writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: "无效的游戏 ID"})
+				return
+			}
+			scopeRule.GameID = gid
+		}
+		if raw := strings.TrimSpace(q.Get("region_id")); raw != "" {
+			rid, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || rid < 0 {
+				writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: "无效的大区 ID"})
+				return
+			}
+			scopeRule.RegionID = rid
+		}
+		if raw := strings.TrimSpace(q.Get("server_group_id")); raw != "" {
+			sgid, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || sgid < 0 {
+				writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: "无效的服组 ID"})
+				return
+			}
+			scopeRule.ServerGroupID = sgid
+		}
+		if scopeRule.GameID > 0 {
+			if err := checkRuleAccess(principalFrom(r), scopeRule); err != nil {
+				writeErr(w, r, err)
+				return
+			}
+		}
+		refresh := q.Get("refresh") == "1" || strings.EqualFold(q.Get("refresh"), "true")
+		recipients, configured, err := status.Monitor.ListRecipients(r.Context(), scopeRule, refresh)
+		if err != nil {
+			writeMCPMonitorErr(w, r, err)
 			return
 		}
-		if err := status.Monitor.TestChannel(r.Context(), id); err != nil {
-			msg := "飞书测试推送失败"
-			if status.MonitorStore != nil {
-				if chInfo, gErr := status.MonitorStore.GetChannel(r.Context(), id); gErr == nil && chInfo.ChannelType == monitor.ChannelTypeFeishuApp {
-					msg = "飞书测试推送失败: " + err.Error()
-				}
-			}
-			writeJSON(w, http.StatusBadGateway, apiResponse{Code: http.StatusBadGateway, Message: msg})
+		writeOK(w, map[string]any{
+			"recipients":            recipients,
+			"feishu_app_configured": configured,
+		})
+	})
+
+	mux.HandleFunc("POST /api/analytics/v1/monitor/recipients/check-mobiles", func(w http.ResponseWriter, r *http.Request) {
+		if status.Monitor == nil {
+			writeMCPMonitorErr(w, r, monitor.ErrMonitorNotInitialized)
+			return
+		}
+		if p := principalFrom(r); p.User != nil && p.User.Role != auth.SuperAdmin {
+			writeJSON(w, http.StatusForbidden, apiResponse{Code: http.StatusForbidden, Message: "仅超级管理员可校验系统外飞书手机号"})
+			return
+		}
+		var req struct {
+			Mobiles []string `json:"mobiles"`
+			Refresh bool     `json:"refresh"`
+		}
+		if err := readJSONBody(r, 16*1024, &req); err != nil {
+			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: err.Error()})
+			return
+		}
+		if len(req.Mobiles) > monitor.MaxNotifyExtraMobiles {
+			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: fmt.Sprintf("单次最多校验 %d 个手机号", monitor.MaxNotifyExtraMobiles)})
+			return
+		}
+		results, configured := status.Monitor.CheckExtraMobiles(r.Context(), req.Mobiles, req.Refresh)
+		writeOK(w, map[string]any{
+			"results":               results,
+			"feishu_app_configured": configured,
+		})
+	})
+
+	mux.HandleFunc("POST /api/analytics/v1/monitor/test-self", func(w http.ResponseWriter, r *http.Request) {
+		if status.Monitor == nil {
+			writeMCPMonitorErr(w, r, monitor.ErrMonitorNotInitialized)
+			return
+		}
+		p := principalFrom(r)
+		if p.User == nil || p.User.SSOUserID <= 0 {
+			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: "仅 SSO 登录用户支持发送测试私聊卡片给自己"})
+			return
+		}
+		if err := status.Monitor.TestNotifyUser(r.Context(), p.User.SSOUserID); err != nil {
+			writeJSON(w, http.StatusBadGateway, apiResponse{Code: http.StatusBadGateway, Message: "飞书测试推送失败: " + err.Error()})
 			return
 		}
 		writeOK(w, map[string]any{"sent": true})
@@ -516,6 +456,9 @@ func registerMCPMonitorRoutes(mux *http.ServeMux, status StatusProvider) {
 		rules = slices.DeleteFunc(rules, func(rule monitor.MonitorRule) bool {
 			return query.CheckGameAccess(p, rule.GameID) != nil
 		})
+		for i := range rules {
+			rules[i] = projectRuleForPrincipal(p, rules[i])
+		}
 		writeOK(w, map[string]any{"rules": rules})
 	})
 
@@ -560,7 +503,7 @@ func registerMCPMonitorRoutes(mux *http.ServeMux, status StatusProvider) {
 			writeErr(w, r, err)
 			return
 		}
-		if code, msg := checkNotifySSOUser(r, rule.NotifySSOUserID, 0); code != 0 {
+		if code, msg := authorizeRuleRecipients(r, &rule, nil); code != 0 {
 			writeJSON(w, code, apiResponse{Code: code, Message: msg})
 			return
 		}
@@ -575,7 +518,7 @@ func registerMCPMonitorRoutes(mux *http.ServeMux, status StatusProvider) {
 			writeMCPMonitorErr(w, r, err)
 			return
 		}
-		writeOK(w, map[string]any{"rule": created})
+		writeOK(w, map[string]any{"rule": projectRuleForPrincipal(principalFrom(r), created)})
 	})
 
 	mux.HandleFunc("PUT /api/analytics/v1/monitor/rules/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -606,13 +549,20 @@ func registerMCPMonitorRoutes(mux *http.ServeMux, status StatusProvider) {
 			writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: "不能更改规则所属游戏、大区或服组"})
 			return
 		}
-		var existingNotifyUser int64
-		if p := principalFrom(r); rule.NotifySSOUserID > 0 && p.User != nil && p.User.Role != auth.SuperAdmin && rule.NotifySSOUserID != p.User.SSOUserID {
-			if existing, gErr := status.MonitorStore.GetRule(r.Context(), id); gErr == nil && existing.GameID == binding.GameID && existing.RegionID == binding.RegionID && existing.ServerGroupID == binding.ServerGroupID {
-				existingNotifyUser = existing.NotifySSOUserID
+		var existingPtr *monitor.MonitorRule
+		if p := principalFrom(r); p.User != nil && p.User.Role != auth.SuperAdmin {
+			existing, gErr := status.MonitorStore.GetBoundRule(r.Context(), binding)
+			if gErr != nil {
+				writeMCPMonitorErr(w, r, gErr)
+				return
 			}
+			if existing.GameID != binding.GameID || existing.RegionID != binding.RegionID || existing.ServerGroupID != binding.ServerGroupID {
+				writeJSON(w, http.StatusBadRequest, apiResponse{Code: http.StatusBadRequest, Message: "不能更改规则所属游戏、大区或服组"})
+				return
+			}
+			existingPtr = &existing
 		}
-		if code, msg := checkNotifySSOUser(r, rule.NotifySSOUserID, existingNotifyUser); code != 0 {
+		if code, msg := authorizeRuleRecipients(r, &rule, existingPtr); code != 0 {
 			writeJSON(w, code, apiResponse{Code: code, Message: msg})
 			return
 		}
@@ -627,7 +577,7 @@ func registerMCPMonitorRoutes(mux *http.ServeMux, status StatusProvider) {
 			writeMCPMonitorErr(w, r, err)
 			return
 		}
-		writeOK(w, map[string]any{"rule": updated})
+		writeOK(w, map[string]any{"rule": projectRuleForPrincipal(principalFrom(r), updated)})
 	})
 
 	mux.HandleFunc("DELETE /api/analytics/v1/monitor/rules/{id}", func(w http.ResponseWriter, r *http.Request) {

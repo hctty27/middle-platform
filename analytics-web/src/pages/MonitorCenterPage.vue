@@ -1,23 +1,22 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { authMode, can, currentUser, type User } from '../auth/authStore'
-import { userApi } from '../api/authClient'
+import { authMode, can, currentUser } from '../auth/authStore'
 import { extractErrorMessage } from '../api/client'
 import { mcpMonitorApi } from '../api/mcpMonitorClient'
 import { regionLabel, savedServerLabel } from '../utils/filters'
 import type { GlobalContextState, ScopeOptions } from '../types/analytics'
 import type {
+  FeishuReachabilityStatus,
   MonitorEvent,
+  MonitorRecipient,
   MonitorRule,
   MonitorRuleDraft,
-  MonitorTemplateInfo,
-  NotifyChannel
+  MonitorTemplateInfo
 } from '../types/mcpMonitor'
 import { formatComparatorLabel, ruleSourceLabel } from '../utils/mcpSnippets'
 import MonitorRuleDialog from '../components/monitor/MonitorRuleDialog.vue'
 import MonitorEventsTab from '../components/monitor/MonitorEventsTab.vue'
-import MonitorChannelsTab from '../components/monitor/MonitorChannelsTab.vue'
 
 const props = defineProps<ScopeOptions & {
   ctx: GlobalContextState
@@ -25,24 +24,23 @@ const props = defineProps<ScopeOptions & {
 }>()
 
 const manageRules = computed(() => can('monitor.manage'))
-const manageChannels = computed(() => can('channels.manage'))
-const activeTab = ref<'rules' | 'events' | 'channels'>('rules')
+const isSSO = computed(() => authMode() === 'sso')
+const isSuperAdmin = computed(() => can('users.manage'))
+const activeTab = ref<'rules' | 'events'>('rules')
 const onlyCurrentGame = ref(true)
 const loading = ref(false)
+const testingSelf = ref(false)
 const rules = ref<MonitorRule[]>([])
 const events = ref<MonitorEvent[]>([])
-const channels = ref<NotifyChannel[]>([])
-const feishuAppConfigured = ref(false)
-const ssoUsers = ref<User[]>([])
+const recipients = ref<MonitorRecipient[]>([])
+const feishuAppConfigured = ref(true)
 const templates = ref<MonitorTemplateInfo[]>([])
 const tableNotReady = ref('')
 
 const ruleDialogRef = ref<InstanceType<typeof MonitorRuleDialog> | null>(null)
-const channelsTabRef = ref<InstanceType<typeof MonitorChannelsTab> | null>(null)
 
 const enabledCount = computed(() => rules.value.filter(r => r.enabled).length)
 const firingCount = computed(() => rules.value.filter(r => r.enabled && r.state === 'firing').length)
-const enabledChannelCount = computed(() => channels.value.filter(c => c.enabled).length)
 
 const gameNameMap = computed(() => {
   const m: Record<number, string> = {}
@@ -56,11 +54,39 @@ const templateNameMap = computed(() => {
   return m
 })
 
-const channelMap = computed(() => {
-  const m: Record<number, NotifyChannel> = {}
-  for (const c of channels.value) m[c.id] = c
+const recipientMap = computed(() => {
+  const m: Record<number, MonitorRecipient> = {}
+  for (const r of recipients.value) m[r.sso_user_id] = r
   return m
 })
+
+function recipientDisplayName(id: number): string {
+  const base = recipientMap.value[id]?.name || `SSO #${id}`
+  return currentUser.value?.sso_user_id === id ? `${base}（我）` : base
+}
+
+function recipientHasWarning(id: number): boolean {
+  const st = recipientMap.value[id]?.feishu_status
+  return Boolean(st && st !== 'ok')
+}
+
+function recipientTip(id: number): string {
+  const rec = recipientMap.value[id]
+  if (!rec) return ''
+  return rec.feishu_status === 'ok' ? '飞书应用私聊可达' : (rec.feishu_message || feishuStatusLabel(rec.feishu_status))
+}
+
+function feishuStatusLabel(st?: FeishuReachabilityStatus): string {
+  switch (st) {
+    case 'ok': return '可触达'
+    case 'out_of_scope': return '不在飞书范围'
+    case 'no_mobile': return '暂无手机号'
+    case 'unconfigured': return '未配置飞书'
+    case 'check_failed': return '探测失败'
+    case 'invalid': return '格式有误'
+    default: return ''
+  }
+}
 
 function isMuted(r: MonitorRule): boolean {
   if (!r.muted_until) return false
@@ -107,26 +133,18 @@ async function loadAll() {
   loading.value = true
   tableNotReady.value = ''
   try {
-    const [tplRes, chRes, rRes, evRes] = await Promise.all([
+    const [tplRes, recRes, rRes, evRes] = await Promise.all([
       mcpMonitorApi.listTemplates(),
-      manageRules.value ? mcpMonitorApi.listChannels() : { channels: [], feishu_app_configured: false },
+      manageRules.value ? mcpMonitorApi.listRecipients() : Promise.resolve({ recipients: [], feishu_app_configured: true }),
       mcpMonitorApi.listRules(listFilter.value),
       mcpMonitorApi.listEvents({ ...listFilter.value, limit: 80 })
     ])
     if (seq !== requestSeq) return
     templates.value = tplRes.templates
-    channels.value = chRes.channels
-    feishuAppConfigured.value = Boolean(chRes.feishu_app_configured)
+    recipients.value = recRes.recipients || []
+    feishuAppConfigured.value = Boolean(recRes.feishu_app_configured)
     rules.value = rRes.rules
     events.value = evRes.events
-    if (manageChannels.value && authMode() === 'sso') {
-      try {
-        const uRes = await userApi.list()
-        if (seq === requestSeq) ssoUsers.value = uRes.users || []
-      } catch {
-        // 渠道列表仍可正常展示
-      }
-    }
   } catch (err) {
     if (seq !== requestSeq) return
     const msg = extractErrorMessage(err, '加载监控中心失败')
@@ -167,8 +185,8 @@ function ruleDraftFrom(r: MonitorRule, patch: Partial<MonitorRuleDraft>): Monito
     consecutive_hits: r.consecutive_hits,
     cooldown_minutes: r.cooldown_minutes,
     notify_on_recover: r.notify_on_recover,
-    notify_channel_ids: r.notify_channel_ids,
-    notify_sso_user_id: r.notify_sso_user_id || 0,
+    notify_sso_user_ids: [...(r.notify_sso_user_ids || [])],
+    notify_extra_mobiles: isSuperAdmin.value ? [...(r.notify_extra_mobiles || [])] : [],
     enabled: r.enabled,
     muted_until: r.muted_until,
     ...patch
@@ -217,6 +235,18 @@ async function removeRule(r: MonitorRule) {
   }
 }
 
+async function testNotifySelf() {
+  testingSelf.value = true
+  try {
+    await mcpMonitorApi.testNotifySelf()
+    ElMessage.success('已向您的飞书发送「BI 数据后台」测试卡片')
+  } catch (err) {
+    ElMessage.error(extractErrorMessage(err, '测试通知发送失败'))
+  } finally {
+    testingSelf.value = false
+  }
+}
+
 defineExpose({ reload: loadAll })
 </script>
 
@@ -231,7 +261,16 @@ defineExpose({ reload: loadAll })
       :title="tableNotReady"
     />
 
-    <div class="aw-ledger aw-ledger--compact" :class="manageRules ? 'aw-ledger--4' : 'aw-ledger--3'" style="flex-shrink: 0;">
+    <el-alert
+      v-if="manageRules && !feishuAppConfigured"
+      type="warning"
+      show-icon
+      :closable="false"
+      style="flex-shrink: 0;"
+      title="当前服务未配置飞书企业自建应用凭据（monitor.feishuApp.appId / appSecret），告警通知暂无法发送。"
+    />
+
+    <div class="aw-ledger aw-ledger--compact aw-ledger--3" style="flex-shrink: 0;">
       <div class="aw-ledger-cell">
         <div class="aw-ledger-label">启用规则</div>
         <div class="aw-ledger-value">{{ enabledCount }}</div>
@@ -244,11 +283,6 @@ defineExpose({ reload: loadAll })
         </div>
         <div class="aw-ledger-value" :style="{ color: firingCount > 0 ? 'var(--aw-danger)' : 'var(--aw-verify)' }">{{ firingCount }}</div>
         <div class="aw-ledger-meta"><span>确定性巡检 · 零 Token 消耗</span></div>
-      </div>
-      <div v-if="manageRules" class="aw-ledger-cell">
-        <div class="aw-ledger-label">通知渠道</div>
-        <div class="aw-ledger-value">{{ enabledChannelCount }}</div>
-        <div class="aw-ledger-meta"><span>应用私聊 / 群 Webhook</span></div>
       </div>
       <div class="aw-ledger-cell">
         <div class="aw-ledger-label">近期事件记录</div>
@@ -265,14 +299,16 @@ defineExpose({ reload: loadAll })
         <button type="button" class="aw-tab-btn" :class="{ 'is-active': activeTab === 'events' }" @click="activeTab = 'events'">
           告警历史（{{ events.length }}）
         </button>
-        <button v-if="manageChannels" type="button" class="aw-tab-btn" :class="{ 'is-active': activeTab === 'channels' }" @click="activeTab = 'channels'">
-          通知渠道（{{ channels.length }}）
-        </button>
       </div>
       <div class="aw-toolbar">
-        <el-checkbox v-if="activeTab !== 'channels'" v-model="onlyCurrentGame" size="small">仅当前游戏</el-checkbox>
+        <el-checkbox v-model="onlyCurrentGame" size="small">仅当前游戏</el-checkbox>
+        <el-button
+          v-if="manageRules && isSSO && activeTab === 'rules'"
+          size="small"
+          :loading="testingSelf"
+          @click="testNotifySelf"
+        >测试通知（发给我）</el-button>
         <el-button v-if="manageRules && activeTab === 'rules'" type="primary" size="small" @click="ruleDialogRef?.openCreate(ctx)">新建监控规则</el-button>
-        <el-button v-if="manageChannels && activeTab === 'channels'" type="primary" size="small" @click="channelsTabRef?.openCreate()">新增通知渠道</el-button>
       </div>
     </div>
 
@@ -359,16 +395,27 @@ defineExpose({ reload: loadAll })
               <div style="font-size: 11px; color: var(--aw-ink-3); margin-top: 3px;">{{ fmtTime(row.last_eval_at) }}</div>
             </template>
           </el-table-column>
-          <el-table-column v-if="manageRules" label="通知目标" min-width="140">
+          <el-table-column v-if="manageRules" label="通知人" min-width="160">
             <template #default="{ row }">
               <div style="font-size: 11.5px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center;">
-                <span v-if="(row.notify_channel_ids || []).length">
-                  {{ (row.notify_channel_ids || []).map((id: number) => channelMap[id]?.name || `#${id}`).join('、') }}
-                </span>
-                <el-tag v-if="row.notify_sso_user_id > 0" size="small" type="primary">
-                  {{ currentUser?.sso_user_id === row.notify_sso_user_id ? '本人私聊' : `私聊 #${row.notify_sso_user_id}` }}
+                <el-tag
+                  v-for="id in (row.notify_sso_user_ids || [])"
+                  :key="id"
+                  size="small"
+                  :type="recipientHasWarning(id) ? 'warning' : 'primary'"
+                  :title="recipientTip(id)"
+                >
+                  {{ recipientDisplayName(id) }}
                 </el-tag>
-                <span v-if="!(row.notify_channel_ids || []).length && !(row.notify_sso_user_id > 0)" style="color: var(--aw-ink-3);">未绑定</span>
+                <el-tag
+                  v-if="(row.notify_extra_mobiles?.length || row.notify_extra_mobile_count || 0) > 0"
+                  size="small"
+                  type="info"
+                  :title="isSuperAdmin && row.notify_extra_mobiles?.length ? row.notify_extra_mobiles.join('、') : '仅超级管理员可查看系统外手机号'"
+                >
+                  系统外 +{{ row.notify_extra_mobiles?.length || row.notify_extra_mobile_count }} 人
+                </el-tag>
+                <span v-if="!(row.notify_sso_user_ids || []).length && !(row.notify_extra_mobiles?.length || row.notify_extra_mobile_count)" style="color: var(--aw-ink-3);">未绑定</span>
               </div>
             </template>
           </el-table-column>
@@ -410,23 +457,13 @@ defineExpose({ reload: loadAll })
     </section>
 
     <MonitorEventsTab
-      v-else-if="activeTab === 'events'"
+      v-else
       :events="events"
       :loading="loading"
       :target-label="targetLabel"
       :fmt-time="fmtTime"
       :plain-summary="plainSummary"
       :readable-summary="readableSummary"
-    />
-
-    <MonitorChannelsTab
-      v-else-if="manageChannels"
-      ref="channelsTabRef"
-      :channels="channels"
-      :loading="loading"
-      :users="ssoUsers"
-      :feishu-app-configured="feishuAppConfigured"
-      @changed="loadAll"
     />
 
     <MonitorRuleDialog
@@ -436,7 +473,7 @@ defineExpose({ reload: loadAll })
       :regions="regions"
       :server-groups="serverGroups"
       :templates="templates"
-      :channels="channels"
+      :feishu-app-configured="feishuAppConfigured"
       @saved="loadAll"
     />
   </div>

@@ -42,7 +42,7 @@ func TestPersonalTools(t *testing.T) {
 			t.Errorf("missing %s", name)
 		}
 	}
-	for _, name := range []string{"list_monitor_templates", "list_notify_channels", "create_monitor_rule", "delete_monitor_rule"} {
+	for _, name := range []string{"list_monitor_templates", "list_monitor_recipients", "create_monitor_rule", "delete_monitor_rule"} {
 		if strings.Contains(tools, `"name":"`+name+`"`) {
 			t.Errorf("unexpected %s", name)
 		}

@@ -198,11 +198,11 @@ func requiredPermission(method, path string) string {
 			return "mcp.manage"
 		}
 	case "monitor":
-		if path == "monitor/channels" && read {
-			return "monitor.manage"
+		if path == "monitor/recipients/check-mobiles" {
+			return "users.manage"
 		}
-		if strings.HasPrefix(path, "monitor/channels") {
-			return "channels.manage"
+		if path == "monitor/recipients" && read {
+			return "monitor.manage"
 		}
 		if read {
 			return "monitor.read"

@@ -136,7 +136,7 @@ func TestSSOPolicy(t *testing.T) {
 		{"GET", "export/ai-bundle", 403, 204, 204}, {"POST", "ai/chat/stream", 403, 403, 403}, {"GET", "workspace/sessions", 403, 403, 403},
 		{"POST", "mcp/me", 204, 204, 204}, {"POST", "mcp/me/reset", 204, 204, 204}, {"GET", "mcp/me/audit", 204, 204, 204}, {"POST", "mcp/me/audit", 403, 403, 403}, {"GET", "mcp/audit", 403, 403, 204},
 		{"PUT", "users/1/mcp-key", 403, 403, 204}, {"POST", "mcp/keys", 403, 403, 403}, {"PUT", "mcp/keys/1", 403, 403, 403},
-		{"GET", "monitor/events", 204, 204, 204}, {"GET", "monitor/channels", 403, 204, 204}, {"PUT", "monitor/channels/1", 403, 403, 204},
+		{"GET", "monitor/events", 204, 204, 204}, {"GET", "monitor/recipients", 403, 204, 204}, {"POST", "monitor/recipients/check-mobiles", 403, 403, 204}, {"POST", "monitor/test-self", 403, 204, 204},
 		{"POST", "monitor/rules/5/run", 403, 204, 204}, {"GET", "mcp/keys", 403, 403, 403}, {"HEAD", "mcp/keys", 403, 403, 403}, {"DELETE", "mcp/keys/1", 403, 403, 403},
 		{"GET", "meta/schema-guide", 204, 204, 204}, {"GET", "workspace/pinned", 403, 403, 403},
 		{"GET", "unknown", 403, 403, 403},

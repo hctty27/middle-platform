@@ -46,7 +46,7 @@ func (u *User) applyRole() {
 		u.Permissions = append(u.Permissions, "monitor.manage", "raw.export")
 	}
 	if u.Role == SuperAdmin {
-		u.Permissions = append(u.Permissions, "users.manage", "mcp.manage", "channels.manage")
+		u.Permissions = append(u.Permissions, "users.manage", "mcp.manage")
 	}
 }
 

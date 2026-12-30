@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { currentUser } from '../../auth/authStore'
+import { authMode, can, currentUser } from '../../auth/authStore'
 import { canTargetScope } from '../../auth/dataScopes'
 import { analyticsApi, extractErrorMessage } from '../../api/client'
 import { mcpMonitorApi } from '../../api/mcpMonitorClient'
@@ -11,16 +11,18 @@ import {
 } from '../../utils/filters'
 import type { ChannelAppOption, GlobalContextState, ScopeOptions, ServerOption } from '../../types/analytics'
 import type {
+  FeishuReachabilityStatus,
+  MobileCheckResult,
   MonitorPreviewResult,
+  MonitorRecipient,
   MonitorRule,
   MonitorRuleDraft,
-  MonitorTemplateInfo,
-  NotifyChannel
+  MonitorTemplateInfo
 } from '../../types/mcpMonitor'
 
 const props = defineProps<ScopeOptions & {
   templates: MonitorTemplateInfo[]
-  channels: NotifyChannel[]
+  feishuAppConfigured?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -34,6 +36,14 @@ const clearedFiltersConfirmed = ref(false)
 const savingRule = ref(false)
 const previewing = ref(false)
 const previewResult = ref<MonitorPreviewResult | null>(null)
+
+const isSSO = computed(() => authMode() === 'sso')
+const canEditExtraMobiles = computed(() => !isSSO.value || can('users.manage'))
+const scopedRecipients = ref<MonitorRecipient[]>([])
+const recipientsLoading = ref(false)
+const localFeishuConfigured = ref(true)
+const mobileChecks = ref<MobileCheckResult[]>([])
+const mobileChecking = ref(false)
 
 const ruleForm = reactive<MonitorRuleDraft>({
   name: '',
@@ -55,10 +65,106 @@ const ruleForm = reactive<MonitorRuleDraft>({
   consecutive_hits: 1,
   cooldown_minutes: 30,
   notify_on_recover: true,
-  notify_channel_ids: [],
-  notify_sso_user_id: 0,
+  notify_sso_user_ids: [],
+  notify_extra_mobiles: [],
   enabled: true
 })
+
+function statusLabel(st?: FeishuReachabilityStatus): string {
+  switch (st) {
+    case 'ok': return '可触达'
+    case 'out_of_scope': return '不在飞书范围'
+    case 'no_mobile': return '暂无手机号'
+    case 'unconfigured': return '未配置飞书'
+    case 'check_failed': return '探测失败'
+    case 'invalid': return '格式有误'
+    default: return ''
+  }
+}
+
+function recipientOptionName(r: MonitorRecipient): string {
+  return currentUser.value?.sso_user_id === r.sso_user_id ? `${r.name}（我）` : r.name
+}
+
+const unlistedRecipientIds = computed(() =>
+  ruleForm.notify_sso_user_ids.filter(id => !scopedRecipients.value.some(r => r.sso_user_id === id))
+)
+
+const selectedWarningRecipients = computed(() =>
+  ruleForm.notify_sso_user_ids
+    .map(id => scopedRecipients.value.find(r => r.sso_user_id === id))
+    .filter((r): r is MonitorRecipient => Boolean(r && r.feishu_status !== 'ok'))
+)
+
+const hasInvalidExtraMobile = computed(() =>
+  mobileChecks.value.some(c => c.feishu_status === 'invalid')
+)
+
+const extraMobileWarningCount = computed(() =>
+  mobileChecks.value.filter(c => c.feishu_status !== 'ok' && c.feishu_status !== 'invalid').length
+)
+
+let recipientsSeq = 0
+async function loadRecipients(refresh = false) {
+  if (!visible.value || !isSSO.value) return
+  const seq = ++recipientsSeq
+  recipientsLoading.value = true
+  try {
+    const res = await mcpMonitorApi.listRecipients({
+      ...(ruleForm.game_id > 0 && targetValid.value ? {
+        game_id: ruleForm.game_id,
+        region_id: ruleForm.region_id || undefined,
+        server_group_id: ruleForm.server_group_id || undefined
+      } : {}),
+      refresh
+    })
+    if (seq !== recipientsSeq) return
+    scopedRecipients.value = res.recipients || []
+    localFeishuConfigured.value = Boolean(res.feishu_app_configured)
+    if (refresh) ElMessage.success('已刷新飞书可用范围状态')
+  } catch (err) {
+    if (seq === recipientsSeq) ElMessage.error(extractErrorMessage(err, '加载通知人列表失败'))
+  } finally {
+    if (seq === recipientsSeq) recipientsLoading.value = false
+  }
+}
+
+let mobileCheckSeq = 0
+async function checkMobiles(refresh = false) {
+  if (!canEditExtraMobiles.value) return
+  const list = ruleForm.notify_extra_mobiles.map(m => m.trim()).filter(Boolean)
+  if (!list.length) {
+    mobileChecks.value = []
+    return
+  }
+  const seq = ++mobileCheckSeq
+  mobileChecking.value = true
+  try {
+    const res = await mcpMonitorApi.checkExtraMobiles(list, refresh)
+    if (seq !== mobileCheckSeq) return
+    mobileChecks.value = res.results || []
+    localFeishuConfigured.value = Boolean(res.feishu_app_configured)
+    if (refresh) ElMessage.success('已刷新手机号飞书状态')
+  } catch (err) {
+    if (seq === mobileCheckSeq) ElMessage.error(extractErrorMessage(err, '检测手机号飞书状态失败'))
+  } finally {
+    if (seq === mobileCheckSeq) mobileChecking.value = false
+  }
+}
+
+watch(
+  () => [visible.value, ruleForm.game_id, ruleForm.region_id, ruleForm.server_group_id, targetValid.value] as const,
+  ([isOpen]) => {
+    if (isOpen && isSSO.value) void loadRecipients(false)
+  }
+)
+
+watch(
+  () => [...ruleForm.notify_extra_mobiles],
+  () => {
+    if (visible.value && canEditExtraMobiles.value) void checkMobiles(false)
+  }
+)
 
 let previewSeq = 0
 watch(ruleForm, () => {
@@ -177,9 +283,11 @@ function openCreate(ctx: GlobalContextState) {
   ruleForm.consecutive_hits = 1
   ruleForm.cooldown_minutes = 30
   ruleForm.notify_on_recover = true
-  ruleForm.notify_channel_ids = props.channels.filter(c => c.enabled).slice(0, 1).map(c => c.id)
-  ruleForm.notify_sso_user_id = 0
+  ruleForm.notify_sso_user_ids = isSSO.value && currentUser.value?.sso_user_id ? [currentUser.value.sso_user_id] : []
+  ruleForm.notify_extra_mobiles = []
   ruleForm.enabled = true
+  mobileChecks.value = []
+  localFeishuConfigured.value = props.feishuAppConfigured !== false
   applyTemplateDefaults('burst_registration')
   visible.value = true
 }
@@ -207,10 +315,12 @@ function openEdit(r: MonitorRule) {
   ruleForm.consecutive_hits = r.consecutive_hits
   ruleForm.cooldown_minutes = r.cooldown_minutes
   ruleForm.notify_on_recover = r.notify_on_recover
-  ruleForm.notify_channel_ids = [...(r.notify_channel_ids || [])]
-  ruleForm.notify_sso_user_id = r.notify_sso_user_id || 0
+  ruleForm.notify_sso_user_ids = [...(r.notify_sso_user_ids || [])]
+  ruleForm.notify_extra_mobiles = canEditExtraMobiles.value ? [...(r.notify_extra_mobiles || [])] : []
   ruleForm.enabled = r.enabled
   ruleForm.muted_until = r.muted_until
+  mobileChecks.value = []
+  localFeishuConfigured.value = props.feishuAppConfigured !== false
   visible.value = true
 }
 
@@ -235,6 +345,10 @@ async function doPreviewRule() {
 async function saveRule() {
   if (!ruleScopeReady.value) return
   if (!ruleForm.name.trim()) { ElMessage.warning('请填写规则名称'); return }
+  if (canEditExtraMobiles.value && hasInvalidExtraMobile.value) {
+    ElMessage.warning('请先修正或移除格式有误的系统外手机号')
+    return
+  }
   savingRule.value = true
   try {
     if (editingRuleId.value) {
@@ -368,28 +482,98 @@ defineExpose({ openCreate, openEdit })
           <span>冷却</span><el-input-number v-model="ruleForm.cooldown_minutes" :min="1" :max="1440" style="width: 90px;" /><span>分</span>
         </div>
       </el-form-item>
-      <el-form-item label="通知渠道">
-        <el-select v-model="ruleForm.notify_channel_ids" multiple placeholder="选择已配置的通知渠道（应用私聊 / 飞书群）" style="width: 100%;">
-          <el-option
-            v-for="c in channels"
-            :key="c.id"
-            :value="c.id"
-            :label="c.channel_type ? `${c.name} [${c.channel_type === 'feishu_app' ? '应用私聊' : '飞书群'}]` : c.name"
-            :disabled="!c.enabled && !ruleForm.notify_channel_ids.includes(c.id)"
+      <el-form-item v-if="isSSO" label="通知人">
+        <div style="width: 100%; display: flex; flex-direction: column; gap: 6px;">
+          <div style="display: flex; gap: 8px; align-items: center;">
+            <el-select
+              v-model="ruleForm.notify_sso_user_ids"
+              multiple
+              filterable
+              collapse-tags
+              collapse-tags-tooltip
+              :loading="recipientsLoading"
+              placeholder="选择接收飞书应用私聊通知的同事（仅展示当前范围有权限成员）"
+              style="flex: 1;"
+            >
+              <el-option
+                v-for="id in unlistedRecipientIds"
+                :key="'legacy-' + id"
+                :value="id"
+                :label="`SSO #${id}`"
+              >
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+                  <span>SSO #{{ id }}</span>
+                  <el-tag size="small" type="warning">不在当前范围或已停用</el-tag>
+                </div>
+              </el-option>
+              <el-option
+                v-for="r in scopedRecipients"
+                :key="r.sso_user_id"
+                :value="r.sso_user_id"
+                :label="recipientOptionName(r)"
+              >
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+                  <span>{{ recipientOptionName(r) }}</span>
+                  <el-tag v-if="r.feishu_status !== 'ok'" size="small" type="warning">
+                    {{ statusLabel(r.feishu_status) }}
+                  </el-tag>
+                </div>
+              </el-option>
+            </el-select>
+            <el-button size="small" :loading="recipientsLoading" @click="loadRecipients(true)">刷新飞书状态</el-button>
+          </div>
+          <el-alert
+            v-if="selectedWarningRecipients.length"
+            type="warning"
+            show-icon
+            :closable="false"
+            style="padding: 6px 10px;"
+            :title="`以下已选通知人当前无法通过飞书收到私聊：${selectedWarningRecipients.map(r => `${r.name}（${statusLabel(r.feishu_status)}）`).join('、')}。仍可先保存规则，请联系管理员在飞书管理后台将「BI 数据后台」可用范围调整至包含对方（或等待对方首次登录）。`"
           />
-        </el-select>
-      </el-form-item>
-      <el-form-item v-if="currentUser?.sso_user_id" label="本人私聊">
-        <el-checkbox
-          :model-value="ruleForm.notify_sso_user_id === currentUser.sso_user_id"
-          @change="(v: any) => ruleForm.notify_sso_user_id = v ? currentUser!.sso_user_id : (ruleForm.notify_sso_user_id === currentUser!.sso_user_id ? 0 : ruleForm.notify_sso_user_id)"
-        >
-          同时通过飞书应用私聊通知我本人
-        </el-checkbox>
-        <div v-if="(ruleForm.notify_sso_user_id || 0) > 0 && ruleForm.notify_sso_user_id !== currentUser.sso_user_id" class="aw-panel-sub">
-          当前规则还设置了私聊通知 SSO #{{ ruleForm.notify_sso_user_id }}
-          <el-button link type="danger" size="small" style="margin-left: 6px;" @click="ruleForm.notify_sso_user_id = 0">清除</el-button>
+          <div v-else-if="!localFeishuConfigured" class="aw-panel-sub" style="color: var(--aw-warn);">
+            服务端尚未配置飞书应用凭据，配置生效前无法实际发送私聊卡片。
+          </div>
         </div>
+      </el-form-item>
+      <el-form-item v-if="canEditExtraMobiles" label="系统外手机号">
+        <div style="width: 100%; display: flex; flex-direction: column; gap: 6px;">
+          <div style="display: flex; gap: 8px; align-items: center;">
+            <el-select
+              v-model="ruleForm.notify_extra_mobiles"
+              multiple
+              filterable
+              allow-create
+              default-first-option
+              :reserve-keyword="false"
+              placeholder="输入公司同事手机号回车添加（仅超管可配置）"
+              style="flex: 1;"
+            />
+            <el-button size="small" :loading="mobileChecking" :disabled="!ruleForm.notify_extra_mobiles.length" @click="checkMobiles(true)">检测飞书状态</el-button>
+          </div>
+          <div v-if="mobileChecks.length" style="display: flex; flex-wrap: wrap; gap: 4px;">
+            <el-tag
+              v-for="c in mobileChecks"
+              :key="c.mobile"
+              size="small"
+              :type="c.feishu_status === 'ok' ? 'success' : c.feishu_status === 'invalid' ? 'danger' : 'warning'"
+              :title="c.feishu_message || '飞书应用私聊可达'"
+            >
+              {{ c.mobile }} · {{ statusLabel(c.feishu_status) }}
+            </el-tag>
+          </div>
+          <el-alert
+            v-if="extraMobileWarningCount > 0"
+            type="warning"
+            show-icon
+            :closable="false"
+            style="padding: 6px 10px;"
+            title="部分系统外手机号当前不在飞书应用「BI 数据后台」可用范围内，仍可保存规则，飞书管理员调整范围后将自动恢复触达。"
+          />
+          <div class="aw-panel-sub">适用于不登录 BI 后台、仅接收飞书摘要卡片的公司同事（如制作人/负责人）。对方离职后自动停发。</div>
+        </div>
+      </el-form-item>
+      <el-form-item v-else-if="originalRule && (originalRule.notify_extra_mobile_count || 0) > 0" label="系统外手机号">
+        <div class="aw-panel-sub">此规则另含 {{ originalRule.notify_extra_mobile_count }} 个系统外手机号通知，仅超级管理员可查看或修改（保存其他修改不会清除）。</div>
       </el-form-item>
       <el-form-item label="其他选项">
         <el-checkbox v-model="ruleForm.notify_on_recover">恢复后自动发送恢复绿卡</el-checkbox>

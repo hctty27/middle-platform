@@ -12,7 +12,6 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 	"hitall.com/middle-platform/analytics-service/internal/auth"
-	"hitall.com/middle-platform/analytics-service/internal/notify"
 )
 
 type Store struct {
@@ -37,270 +36,9 @@ func mapDBError(err error) error {
 	return err
 }
 
-type channelTargetConfig struct {
-	SSOUserIDs []int64 `json:"sso_user_ids,omitempty"`
-}
-
-func normalizeSSOUserIDs(ids []int64) ([]int64, error) {
-	if len(ids) == 0 {
-		return nil, badReq("飞书应用私聊渠道至少需要选择 1 位接收人")
-	}
-	out := make([]int64, 0, len(ids))
-	for _, id := range ids {
-		if id <= 0 {
-			return nil, badReq("接收人 SSO ID 必须为正整数")
-		}
-		out = append(out, id)
-	}
-	slices.Sort(out)
-	out = slices.Compact(out)
-	if len(out) > 100 {
-		return nil, badReq("单个通知渠道最多支持 100 位接收人")
-	}
-	return out, nil
-}
-
-func encodeTargetConfig(channelType string, ssoUserIDs []int64) (any, error) {
-	if channelType != ChannelTypeFeishuApp {
-		return nil, nil
-	}
-	ids, err := normalizeSSOUserIDs(ssoUserIDs)
-	if err != nil {
-		return nil, err
-	}
-	raw, err := json.Marshal(channelTargetConfig{SSOUserIDs: ids})
-	if err != nil {
-		return nil, err
-	}
-	return string(raw), nil
-}
-
-func decodeTargetConfig(channelType string, raw sql.NullString) []int64 {
-	if channelType != ChannelTypeFeishuApp || !raw.Valid || strings.TrimSpace(raw.String) == "" {
-		return nil
-	}
-	var cfg channelTargetConfig
-	if err := json.Unmarshal([]byte(raw.String), &cfg); err != nil {
-		return nil
-	}
-	return cfg.SSOUserIDs
-}
-
-func MaskChannel(c NotifyChannel) NotifyChannel {
-	if c.ChannelType == ChannelTypeFeishuApp {
-		c.HasSecret = false
-		c.SigningSecret = ""
-		c.WebhookURL = ""
-		return c
-	}
-	c.HasSecret = strings.TrimSpace(c.SigningSecret) != ""
-	c.SigningSecret = ""
-	c.WebhookURL = notify.MaskWebhookURL(c.WebhookURL)
-	return c
-}
-
-func (s *Store) ListChannels(ctx context.Context) ([]NotifyChannel, error) {
-	if s == nil || s.db == nil {
-		return nil, ErrMonitorNotInitialized
-	}
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, code, name, channel_type, webhook_url, signing_secret, target_config_json, enabled, description, created_at, updated_at
-		FROM analytics_notify_channel
-		ORDER BY id ASC`)
-	if err != nil {
-		return nil, mapDBError(err)
-	}
-	defer rows.Close()
-
-	var out []NotifyChannel
-	for rows.Next() {
-		var c NotifyChannel
-		var enabled int
-		var targetRaw sql.NullString
-		if err := rows.Scan(&c.ID, &c.Code, &c.Name, &c.ChannelType, &c.WebhookURL, &c.SigningSecret, &targetRaw, &enabled, &c.Description, &c.CreatedAt, &c.UpdatedAt); err != nil {
-			return nil, err
-		}
-		c.Enabled = enabled == 1
-		c.HasSecret = c.ChannelType != ChannelTypeFeishuApp && strings.TrimSpace(c.SigningSecret) != ""
-		c.SSOUserIDs = decodeTargetConfig(c.ChannelType, targetRaw)
-		out = append(out, c)
-	}
-	if out == nil {
-		out = []NotifyChannel{}
-	}
-	return out, rows.Err()
-}
-
-func (s *Store) GetChannel(ctx context.Context, id uint64) (NotifyChannel, error) {
-	if s == nil || s.db == nil {
-		return NotifyChannel{}, ErrMonitorNotInitialized
-	}
-	var c NotifyChannel
-	var enabled int
-	var targetRaw sql.NullString
-	err := s.db.QueryRowContext(ctx, `
-		SELECT id, code, name, channel_type, webhook_url, signing_secret, target_config_json, enabled, description, created_at, updated_at
-		FROM analytics_notify_channel
-		WHERE id = ?`, id).
-		Scan(&c.ID, &c.Code, &c.Name, &c.ChannelType, &c.WebhookURL, &c.SigningSecret, &targetRaw, &enabled, &c.Description, &c.CreatedAt, &c.UpdatedAt)
-	if err != nil {
-		return NotifyChannel{}, mapDBError(err)
-	}
-	c.Enabled = enabled == 1
-	c.HasSecret = c.ChannelType != ChannelTypeFeishuApp && strings.TrimSpace(c.SigningSecret) != ""
-	c.SSOUserIDs = decodeTargetConfig(c.ChannelType, targetRaw)
-	return c, nil
-}
-
-func (s *Store) GetChannelsByIDs(ctx context.Context, ids []uint64) ([]NotifyChannel, error) {
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	all, err := s.ListChannels(ctx)
-	if err != nil {
-		return nil, err
-	}
-	want := make(map[uint64]bool, len(ids))
-	for _, id := range ids {
-		want[id] = true
-	}
-	out := make([]NotifyChannel, 0, len(ids))
-	for _, c := range all {
-		if want[c.ID] && c.Enabled {
-			out = append(out, c)
-		}
-	}
-	return out, nil
-}
-
-func (s *Store) CreateChannel(ctx context.Context, c NotifyChannel) (NotifyChannel, error) {
-	if s == nil || s.db == nil {
-		return NotifyChannel{}, ErrMonitorNotInitialized
-	}
-	c.Code = strings.TrimSpace(c.Code)
-	c.Name = strings.TrimSpace(c.Name)
-	c.WebhookURL = strings.TrimSpace(c.WebhookURL)
-	c.SigningSecret = strings.TrimSpace(c.SigningSecret)
-	c.Description = strings.TrimSpace(c.Description)
-	if c.ChannelType == "" {
-		c.ChannelType = ChannelTypeFeishuWebhook
-	}
-	if c.Code == "" || c.Name == "" {
-		return NotifyChannel{}, badReq("渠道 code 与 name 不能为空")
-	}
-	var targetConfig any
-	var err error
-	switch c.ChannelType {
-	case ChannelTypeFeishuWebhook:
-		if err = notify.ValidateFeishuWebhookURL(c.WebhookURL); err != nil {
-			return NotifyChannel{}, badReq(err.Error())
-		}
-	case ChannelTypeFeishuApp:
-		c.WebhookURL = ""
-		c.SigningSecret = ""
-		targetConfig, err = encodeTargetConfig(c.ChannelType, c.SSOUserIDs)
-		if err != nil {
-			return NotifyChannel{}, err
-		}
-	default:
-		return NotifyChannel{}, badReq("不支持的渠道类型: " + c.ChannelType)
-	}
-	enabled := 0
-	if c.Enabled {
-		enabled = 1
-	}
-	res, err := s.db.ExecContext(ctx, `
-		INSERT INTO analytics_notify_channel (code, name, channel_type, webhook_url, signing_secret, target_config_json, enabled, description)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		c.Code, c.Name, c.ChannelType, c.WebhookURL, c.SigningSecret, targetConfig, enabled, c.Description)
-	if err != nil {
-		var mysqlErr *mysql.MySQLError
-		if errors.As(err, &mysqlErr) && mysqlErr.Number == 1062 {
-			return NotifyChannel{}, badReq("渠道别名 code 已存在")
-		}
-		return NotifyChannel{}, mapDBError(err)
-	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return NotifyChannel{}, err
-	}
-	return s.GetChannel(ctx, uint64(id))
-}
-
-func (s *Store) UpdateChannel(ctx context.Context, id uint64, c NotifyChannel, keepWebhook, keepSecret bool) (NotifyChannel, error) {
-	if s == nil || s.db == nil {
-		return NotifyChannel{}, ErrMonitorNotInitialized
-	}
-	existing, err := s.GetChannel(ctx, id)
-	if err != nil {
-		return NotifyChannel{}, err
-	}
-	code := strings.TrimSpace(c.Code)
-	if code == "" {
-		code = existing.Code
-	}
-	name := strings.TrimSpace(c.Name)
-	if name == "" {
-		name = existing.Name
-	}
-	webhook := strings.TrimSpace(c.WebhookURL)
-	secret := strings.TrimSpace(c.SigningSecret)
-	var targetConfig any
-	if existing.ChannelType == ChannelTypeFeishuApp {
-		webhook = ""
-		secret = ""
-		targetConfig, err = encodeTargetConfig(existing.ChannelType, c.SSOUserIDs)
-		if err != nil {
-			return NotifyChannel{}, err
-		}
-	} else {
-		if keepWebhook || webhook == "" {
-			webhook = existing.WebhookURL
-		} else if existing.ChannelType == ChannelTypeFeishuWebhook {
-			if err := notify.ValidateFeishuWebhookURL(webhook); err != nil {
-				return NotifyChannel{}, badReq(err.Error())
-			}
-		}
-		if keepSecret {
-			secret = existing.SigningSecret
-		}
-	}
-	enabled := 0
-	if c.Enabled {
-		enabled = 1
-	}
-	_, err = s.db.ExecContext(ctx, `
-		UPDATE analytics_notify_channel
-		SET code = ?, name = ?, webhook_url = ?, signing_secret = ?, target_config_json = ?, enabled = ?, description = ?
-		WHERE id = ?`,
-		code, name, webhook, secret, targetConfig, enabled, strings.TrimSpace(c.Description), id)
-	if err != nil {
-		var mysqlErr *mysql.MySQLError
-		if errors.As(err, &mysqlErr) && mysqlErr.Number == 1062 {
-			return NotifyChannel{}, badReq("渠道别名 code 已存在")
-		}
-		return NotifyChannel{}, mapDBError(err)
-	}
-	return s.GetChannel(ctx, id)
-}
-
-func (s *Store) DeleteChannel(ctx context.Context, id uint64) error {
-	if s == nil || s.db == nil {
-		return ErrMonitorNotInitialized
-	}
-	res, err := s.db.ExecContext(ctx, `DELETE FROM analytics_notify_channel WHERE id = ?`, id)
-	if err != nil {
-		return mapDBError(err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
-	return nil
-}
-
 func scanRule(scanner interface{ Scan(...any) error }) (MonitorRule, error) {
 	var r MonitorRule
-	var chAppJSON, srvJSON, cfgJSON, notifyJSON string
+	var chAppJSON, srvJSON, cfgJSON, notifySSOJSON, notifyMobileJSON string
 	var notifyRecover, enabled int
 	var maxLookback sql.NullInt64
 	var mutedAt, lastEvalAt, lastFiredAt, lastNotifiedAt sql.NullTime
@@ -309,7 +47,7 @@ func scanRule(scanner interface{ Scan(...any) error }) (MonitorRule, error) {
 		&r.ID, &r.Name, &r.Description, &r.GameID, &r.RegionID, &r.ServerGroupID, &r.Env,
 		&chAppJSON, &srvJSON, &r.RuleType, &r.TemplateCode, &cfgJSON, &r.CustomSQL, &maxLookback,
 		&r.Comparator, &r.Threshold, &r.Severity, &r.IntervalSeconds,
-		&r.ConsecutiveHits, &r.CooldownMinutes, &notifyRecover, &notifyJSON, &r.NotifySSOUserID,
+		&r.ConsecutiveHits, &r.CooldownMinutes, &notifyRecover, &notifySSOJSON, &notifyMobileJSON,
 		&enabled, &mutedAt, &r.State, &r.ConsecutiveCount,
 		&lastEvalAt, &lastValue, &r.LastSummary, &r.LastError,
 		&lastFiredAt, &lastNotifiedAt, &r.CreatedBy, &r.CreatedAt, &r.UpdatedAt,
@@ -325,7 +63,8 @@ func scanRule(scanner interface{ Scan(...any) error }) (MonitorRule, error) {
 	r.Enabled = enabled == 1
 	r.ChannelAppIDs = []int64{}
 	r.ServerIDs = []string{}
-	r.NotifyChannelIDs = []uint64{}
+	r.NotifySSOUserIDs = []int64{}
+	r.NotifyExtraMobiles = []string{}
 	r.Config = map[string]any{}
 	if chAppJSON != "" {
 		_ = json.Unmarshal([]byte(chAppJSON), &r.ChannelAppIDs)
@@ -336,9 +75,19 @@ func scanRule(scanner interface{ Scan(...any) error }) (MonitorRule, error) {
 	if cfgJSON != "" {
 		_ = json.Unmarshal([]byte(cfgJSON), &r.Config)
 	}
-	if notifyJSON != "" {
-		_ = json.Unmarshal([]byte(notifyJSON), &r.NotifyChannelIDs)
+	if notifySSOJSON != "" {
+		_ = json.Unmarshal([]byte(notifySSOJSON), &r.NotifySSOUserIDs)
 	}
+	if r.NotifySSOUserIDs == nil {
+		r.NotifySSOUserIDs = []int64{}
+	}
+	if notifyMobileJSON != "" {
+		_ = json.Unmarshal([]byte(notifyMobileJSON), &r.NotifyExtraMobiles)
+	}
+	if r.NotifyExtraMobiles == nil {
+		r.NotifyExtraMobiles = []string{}
+	}
+	r.NotifyExtraMobileCount = len(r.NotifyExtraMobiles)
 	if mutedAt.Valid {
 		t := mutedAt.Time
 		r.MutedUntil = &t
@@ -366,7 +115,7 @@ const ruleSelectCols = `
 	id, name, description, game_id, region_id, server_group_id, env,
 	channel_app_ids_json, server_ids_json, rule_type, template_code, config_json, custom_sql, max_lookback_days,
 	comparator, threshold, severity, interval_seconds,
-	consecutive_hits, cooldown_minutes, notify_on_recover, notify_channel_ids_json, notify_sso_user_id,
+	consecutive_hits, cooldown_minutes, notify_on_recover, notify_sso_user_ids_json, notify_extra_mobiles_json,
 	enabled, muted_until, state, consecutive_count,
 	last_eval_at, last_metric_value, last_summary, last_error,
 	last_fired_at, last_notified_at, created_by, created_at, updated_at`
@@ -506,10 +255,19 @@ func (s *Store) CreateRule(ctx context.Context, r MonitorRule) (MonitorRule, err
 	if err := r.validateBinding(); err != nil {
 		return MonitorRule{}, err
 	}
+	ssoIDs := r.NotifySSOUserIDs
+	if ssoIDs == nil {
+		ssoIDs = []int64{}
+	}
+	mobiles := r.NotifyExtraMobiles
+	if mobiles == nil {
+		mobiles = []string{}
+	}
 	chAppJSON, _ := json.Marshal(r.ChannelAppIDs)
 	srvJSON, _ := json.Marshal(r.ServerIDs)
 	cfgJSON, _ := json.Marshal(r.Config)
-	notifyJSON, _ := json.Marshal(r.NotifyChannelIDs)
+	notifySSOJSON, _ := json.Marshal(ssoIDs)
+	notifyMobileJSON, _ := json.Marshal(mobiles)
 	notifyRecover := 0
 	if r.NotifyOnRecover {
 		notifyRecover = 1
@@ -530,13 +288,13 @@ func (s *Store) CreateRule(ctx context.Context, r MonitorRule) (MonitorRule, err
 			name, description, game_id, region_id, server_group_id, env,
 			channel_app_ids_json, server_ids_json, rule_type, template_code, config_json, custom_sql, max_lookback_days,
 			comparator, threshold, severity, interval_seconds,
-			consecutive_hits, cooldown_minutes, notify_on_recover, notify_channel_ids_json, notify_sso_user_id,
+			consecutive_hits, cooldown_minutes, notify_on_recover, notify_sso_user_ids_json, notify_extra_mobiles_json,
 			enabled, muted_until, created_by
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.Name, r.Description, r.GameID, r.RegionID, r.ServerGroupID, r.Env,
 		string(chAppJSON), string(srvJSON), r.RuleType, r.TemplateCode, string(cfgJSON), r.CustomSQL, maxLookback,
 		r.Comparator, r.Threshold, r.Severity, r.IntervalSeconds,
-		r.ConsecutiveHits, r.CooldownMinutes, notifyRecover, string(notifyJSON), r.NotifySSOUserID,
+		r.ConsecutiveHits, r.CooldownMinutes, notifyRecover, string(notifySSOJSON), string(notifyMobileJSON),
 		enabled, muted, truncate(r.CreatedBy, 128),
 	)
 	if err != nil {
@@ -551,6 +309,10 @@ func (s *Store) CreateRule(ctx context.Context, r MonitorRule) (MonitorRule, err
 }
 
 const ruleBindingWhere = " WHERE id = ? AND game_id = ? AND region_id = ? AND server_group_id = ?"
+
+func (s *Store) GetBoundRule(ctx context.Context, binding MonitorRule) (MonitorRule, error) {
+	return s.getBoundRule(ctx, binding)
+}
 
 func (s *Store) getBoundRule(ctx context.Context, binding MonitorRule) (MonitorRule, error) {
 	if s == nil || s.db == nil {
@@ -570,10 +332,19 @@ func (s *Store) UpdateRule(ctx context.Context, r MonitorRule) (MonitorRule, err
 	if err := r.validateBinding(); err != nil {
 		return MonitorRule{}, err
 	}
+	ssoIDs := r.NotifySSOUserIDs
+	if ssoIDs == nil {
+		ssoIDs = []int64{}
+	}
+	mobiles := r.NotifyExtraMobiles
+	if mobiles == nil {
+		mobiles = []string{}
+	}
 	chAppJSON, _ := json.Marshal(r.ChannelAppIDs)
 	srvJSON, _ := json.Marshal(r.ServerIDs)
 	cfgJSON, _ := json.Marshal(r.Config)
-	notifyJSON, _ := json.Marshal(r.NotifyChannelIDs)
+	notifySSOJSON, _ := json.Marshal(ssoIDs)
+	notifyMobileJSON, _ := json.Marshal(mobiles)
 	notifyRecover := 0
 	if r.NotifyOnRecover {
 		notifyRecover = 1
@@ -594,12 +365,12 @@ func (s *Store) UpdateRule(ctx context.Context, r MonitorRule) (MonitorRule, err
 			name = ?, description = ?, env = ?,
 			channel_app_ids_json = ?, server_ids_json = ?, rule_type = ?, template_code = ?, config_json = ?, custom_sql = ?, max_lookback_days = ?,
 			comparator = ?, threshold = ?, severity = ?, interval_seconds = ?,
-			consecutive_hits = ?, cooldown_minutes = ?, notify_on_recover = ?, notify_channel_ids_json = ?, notify_sso_user_id = ?,
+			consecutive_hits = ?, cooldown_minutes = ?, notify_on_recover = ?, notify_sso_user_ids_json = ?, notify_extra_mobiles_json = ?,
 			enabled = ?, muted_until = ?`+ruleBindingWhere,
 		r.Name, r.Description, r.Env,
 		string(chAppJSON), string(srvJSON), r.RuleType, r.TemplateCode, string(cfgJSON), r.CustomSQL, maxLookback,
 		r.Comparator, r.Threshold, r.Severity, r.IntervalSeconds,
-		r.ConsecutiveHits, r.CooldownMinutes, notifyRecover, string(notifyJSON), r.NotifySSOUserID,
+		r.ConsecutiveHits, r.CooldownMinutes, notifyRecover, string(notifySSOJSON), string(notifyMobileJSON),
 		enabled, muted, r.ID, r.GameID, r.RegionID, r.ServerGroupID,
 	)
 	if err != nil {

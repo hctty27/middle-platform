@@ -4,7 +4,7 @@ import type { DataGrant, DataScope } from './dataScopes'
 
 export type Role = 'super_admin' | 'operator' | 'viewer'
 export type Permission = 'dashboard.read' | 'monitor.read' | 'monitor.manage' | 'report.export'
-  | 'ai.use' | 'users.manage' | 'mcp.manage' | 'channels.manage' | 'raw.export'
+  | 'ai.use' | 'users.manage' | 'mcp.manage' | 'raw.export'
 
 export const DEFAULT_MAX_LOOKBACK_DAYS = 45
 export const MAX_ALLOWED_LOOKBACK_DAYS = 3650
@@ -197,8 +197,8 @@ function requiredPermission(path: string, method: string): Permission {
   if (route === 'meta/schema-guide' || (read && route === 'mcp/me/audit') || (method === 'POST' && (route === 'mcp/me' || route === 'mcp/me/reset'))) return 'dashboard.read'
   if (route === 'mcp/audit' && read) return 'mcp.manage'
   if (route.startsWith('mcp/')) throw new Error('无权执行此操作')
-  if (route === 'monitor/channels' && read) return 'monitor.manage'
-  if (route.startsWith('monitor/channels')) return 'channels.manage'
+  if (route === 'monitor/recipients/check-mobiles') return 'users.manage'
+  if (route === 'monitor/recipients' && read) return 'monitor.manage'
   if (route.startsWith('monitor/')) return read ? 'monitor.read' : 'monitor.manage'
   if (route.startsWith('export/')) return route === 'export/csv' ? 'report.export' : 'raw.export'
   return 'dashboard.read'

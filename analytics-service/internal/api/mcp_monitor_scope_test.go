@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -59,7 +58,7 @@ func monitorTestRoutes(t *testing.T, stub *monitorTestDB) (*http.ServeMux, *moni
 	eval := monitor.NewEvaluator(nil, nil, nil, nil)
 	mux := http.NewServeMux()
 	registerMCPMonitorRoutes(mux, StatusProvider{MonitorStore: store, MonitorEval: eval,
-		Monitor: monitor.NewEngine(store, eval, nil, nil, monitor.EngineConfig{})})
+		Monitor: monitor.NewEngine(store, eval, nil, monitor.EngineConfig{})})
 	return mux, store
 }
 
@@ -114,7 +113,7 @@ func TestMonitorResourceAccess(t *testing.T) {
 func monitorRuleRow(game, region, group int64, customSQL string) []driver.Value {
 	now := time.Now()
 	return []driver.Value{int64(9), "rule", "", game, region, group, "all", "[]", "[]", "semantic_sql", "", "{}", customSQL, nil,
-		"gt", 0, "info", 300, 1, 30, 0, "[]", int64(0), 1, nil, "ok", 0, nil, nil, "", "", nil, nil, "", now, now}
+		"gt", 0, "info", 300, 1, 30, 0, "[]", "[]", 1, nil, "ok", 0, nil, nil, "", "", nil, nil, "", now, now}
 }
 
 func monitorEventRow(game, region, group int64, msg string) []driver.Value {
@@ -154,31 +153,6 @@ func TestMonitorAllGamesAndHMAC(t *testing.T) {
 			if err != nil || scope.All != (filter == "") || !scope.All && (len(scope.IDs) != 1 || scope.IDs[0] != 7) {
 				t.Errorf("filter %q: %+v, %v", filter, scope, err)
 			}
-		}
-	}
-}
-
-func TestMonitorOperatorChannelProjection(t *testing.T) {
-	mux, _ := monitorTestRoutes(t, &monitorTestDB{query: func(string, []driver.NamedValue) (driver.Rows, error) {
-		return &monitorRows{{int64(4), "alias", "channel", "feishu_webhook", "https://example.com/open-apis/bot/v2/hook/private-token", "private-key", nil, 1, "notes", time.Now(), time.Now()}}, nil
-	}})
-	for _, p := range []auth.Principal{monitorPrincipal(auth.Operator), monitorPrincipal(auth.SuperAdmin), {}} {
-		rec := monitorRequest(mux, p, "GET", "channels", "")
-		var res struct {
-			Data struct {
-				Channels []map[string]any `json:"channels"`
-			} `json:"data"`
-		}
-		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &res) != nil || len(res.Data.Channels) != 1 || strings.Contains(rec.Body.String(), "private-") {
-			t.Fatalf("unsafe channel response: %s", rec.Body)
-		}
-		c := res.Data.Channels[0]
-		if p.User != nil && p.User.Role == auth.Operator {
-			if len(c) != 3 || c["id"] != float64(4) || c["name"] != "channel" || c["enabled"] != true {
-				t.Errorf("operator: %v", c)
-			}
-		} else if c["code"] != "alias" || c["has_secret"] != true {
-			t.Errorf("admin: %v", c)
 		}
 	}
 }
@@ -361,7 +335,7 @@ func TestMonitorScopeFromCreationThroughExecution(t *testing.T) {
 	probe := &monitorSQLProbe{}
 	eval := monitor.NewEvaluator(nil, nil, cache, probe)
 	mux := http.NewServeMux()
-	registerMCPMonitorRoutes(mux, StatusProvider{MetaCache: cache, MonitorStore: store, MonitorEval: eval, Monitor: monitor.NewEngine(store, eval, cache, nil, monitor.EngineConfig{})})
+	registerMCPMonitorRoutes(mux, StatusProvider{MetaCache: cache, MonitorStore: store, MonitorEval: eval, Monitor: monitor.NewEngine(store, eval, cache, monitor.EngineConfig{})})
 	p := monitorPrincipal(auth.Operator, 1)
 	p.User.DataScopes = []auth.DataScope{{GameID: 1, ServerGroupIDs: []int64{101}}}
 	body := `{"name":"rule","game_id":1,"region_id":10,"server_group_id":101,"env":"all","rule_type":"semantic_sql","custom_sql":"` + customSQL + `","comparator":"gt"}`
@@ -427,7 +401,7 @@ func TestMonitorLookbackEnforcement(t *testing.T) {
 	store := monitor.NewStore(db)
 	eval := monitor.NewEvaluator(nil, nil, cache, probe)
 	mux := http.NewServeMux()
-	registerMCPMonitorRoutes(mux, StatusProvider{MetaCache: cache, MonitorStore: store, MonitorEval: eval, Monitor: monitor.NewEngine(store, eval, cache, nil, monitor.EngineConfig{})})
+	registerMCPMonitorRoutes(mux, StatusProvider{MetaCache: cache, MonitorStore: store, MonitorEval: eval, Monitor: monitor.NewEngine(store, eval, cache, monitor.EngineConfig{})})
 
 	p := monitorPrincipal(auth.Operator, 1)
 	p.User.MaxLookbackDays = auth.IntPtr(45)
@@ -457,13 +431,15 @@ func TestMonitorLookbackEnforcement(t *testing.T) {
 	}
 }
 
-func TestMonitorNotifySSOUserAuthorization(t *testing.T) {
+func TestMonitorDirectRecipientsAuthorization(t *testing.T) {
 	mux, _ := monitorTestRoutes(t, &monitorTestDB{
 		query: func(q string, args []driver.NamedValue) (driver.Rows, error) {
 			if strings.HasPrefix(q, "SELECT game_id, region_id, server_group_id FROM analytics_monitor_rule") {
 				return &monitorRows{{int64(1), 0, 0}}, nil
 			}
-			return &monitorRows{monitorRuleRow(1, 0, 0, "SELECT 1 AS metric_value")}, nil
+			row := monitorRuleRow(1, 0, 0, "SELECT 1 AS metric_value")
+			row[22] = `["13900000088"]` // notify_extra_mobiles_json
+			return &monitorRows{row}, nil
 		},
 		exec: func(q string, args []driver.NamedValue) (driver.Result, error) {
 			return monitorInsert{}, nil
@@ -471,25 +447,46 @@ func TestMonitorNotifySSOUserAuthorization(t *testing.T) {
 	})
 	op := monitorPrincipal(auth.Operator, 1)
 	op.User.SSOUserID = 42
+	admin := monitorPrincipal(auth.SuperAdmin, 1)
+	admin.User.AllGames = true
+	admin.User.SSOUserID = 1
 
-	// Operator cannot target someone else on create.
-	rec := monitorRequest(mux, op, "POST", "rules", `{"name":"r","game_id":1,"env":"prod","rule_type":"template","template_code":"big_order","comparator":"gt","threshold":100,"notify_sso_user_id":99}`)
+	// Operator cannot see raw extra mobiles on GET rules, only count.
+	rec := monitorRequest(mux, op, "GET", "rules?game_id=1", "")
+	if rec.Code != 200 || strings.Contains(rec.Body.String(), "13900000088") || !strings.Contains(rec.Body.String(), `"notify_extra_mobile_count":1`) {
+		t.Fatalf("operator rule projection leaked or dropped count: code=%d body=%s", rec.Code, rec.Body)
+	}
+	// Super admin sees raw extra mobiles.
+	rec = monitorRequest(mux, admin, "GET", "rules?game_id=1", "")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "13900000088") {
+		t.Fatalf("super admin should see extra mobiles: code=%d body=%s", rec.Code, rec.Body)
+	}
+	// Operator cannot set extra mobiles on create or call check-mobiles.
+	rec = monitorRequest(mux, op, "POST", "rules", `{"name":"r","game_id":1,"env":"prod","rule_type":"template","template_code":"big_order","comparator":"gt","threshold":100,"notify_extra_mobiles":["13900000099"]}`)
 	if rec.Code != 403 {
-		t.Fatalf("expected 403 when operator notifies another user, got %d: %s", rec.Code, rec.Body)
+		t.Fatalf("expected 403 when operator sets extra mobiles, got %d: %s", rec.Code, rec.Body)
 	}
-	// Operator can notify self.
-	rec = monitorRequest(mux, op, "POST", "rules", `{"name":"r","game_id":1,"env":"prod","rule_type":"template","template_code":"big_order","comparator":"gt","threshold":100,"notify_sso_user_id":42}`)
-	if rec.Code != 200 {
-		t.Fatalf("expected 200 when operator notifies self, got %d: %s", rec.Code, rec.Body)
+	rec = monitorRequest(mux, op, "POST", "recipients/check-mobiles", `{"mobiles":["13900000099"]}`)
+	if rec.Code != 403 {
+		t.Fatalf("expected 403 when operator calls check-mobiles, got %d: %s", rec.Code, rec.Body)
 	}
-	// HMAC mode cannot set notify_sso_user_id.
-	rec = monitorRequest(mux, auth.Principal{}, "POST", "rules", `{"name":"r","game_id":1,"env":"prod","rule_type":"template","template_code":"big_order","comparator":"gt","threshold":100,"notify_sso_user_id":42}`)
+	// Super admin can call check-mobiles and save valid extra mobiles.
+	rec = monitorRequest(mux, admin, "POST", "recipients/check-mobiles", `{"mobiles":["13900000099","invalid"]}`)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"invalid"`) {
+		t.Fatalf("expected 200 check-mobiles for super admin, got %d: %s", rec.Code, rec.Body)
+	}
+	// HMAC mode cannot set notify_sso_user_ids, and cannot call test-self.
+	rec = monitorRequest(mux, auth.Principal{}, "POST", "rules", `{"name":"r","game_id":1,"env":"prod","rule_type":"template","template_code":"big_order","comparator":"gt","threshold":100,"notify_sso_user_ids":[42]}`)
 	if rec.Code != 400 {
-		t.Fatalf("expected 400 in HMAC mode for notify_sso_user_id, got %d: %s", rec.Code, rec.Body)
+		t.Fatalf("expected 400 in HMAC mode for notify_sso_user_ids, got %d: %s", rec.Code, rec.Body)
 	}
-	// feishu_app channel requires SSO mode user store.
-	rec = monitorRequest(mux, monitorPrincipal(auth.SuperAdmin, 1), "POST", "channels", `{"code":"app_ops","name":"运营私聊","channel_type":"feishu_app","sso_user_ids":[42]}`)
+	rec = monitorRequest(mux, auth.Principal{}, "POST", "test-self", "")
 	if rec.Code != 400 {
-		t.Fatalf("expected 400 without SSO user store, got %d: %s", rec.Code, rec.Body)
+		t.Fatalf("expected 400 in HMAC mode for test-self, got %d: %s", rec.Code, rec.Body)
+	}
+	// GET recipients works without leaking phones.
+	rec = monitorRequest(mux, op, "GET", "recipients?game_id=1", "")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"recipients":[]`) {
+		t.Fatalf("expected 200 empty recipients without user store, got %d: %s", rec.Code, rec.Body)
 	}
 }

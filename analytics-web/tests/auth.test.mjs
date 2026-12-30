@@ -26,7 +26,7 @@ hooks.deregister()
 
 const viewer = ['dashboard.read', 'monitor.read', 'report.export', 'ai.use']
 const operator = [...viewer, 'monitor.manage', 'raw.export']
-const admin = [...operator, 'users.manage', 'channels.manage', 'mcp.manage']
+const admin = [...operator, 'users.manage', 'mcp.manage']
 const account = { id: 4, sso_user_id: 31, role: 'viewer', status: 'active', sso_status: 'normal', permissions: viewer, all_games: false, allowed_game_ids: [8], mcp_key_status: 'none' }
 const filter = { game_id: 8, report: 'overview_daily' }
 const me = '/v1/auth/me'
@@ -155,7 +155,9 @@ test('查询可读看板、监控、字段指南，可用 AI 和汇总导出；�
   await mcpMonitorApi.listEvents({ game_id: 8 })
   await mcpMonitorApi.getSchemaGuide()
   await analyticsApi.downloadExportCSV(filter)
-  await assert.rejects(mcpMonitorApi.listChannels(), /无权/)
+  await assert.rejects(mcpMonitorApi.listRecipients(), /无权/)
+  await assert.rejects(mcpMonitorApi.checkExtraMobiles(['13800001234']), /无权/)
+  await assert.rejects(mcpMonitorApi.testNotifySelf(), /无权/)
   await assert.rejects(mcpMonitorApi.runRule(8), /无权/)
   await assert.rejects(mcpMonitorApi.listKeys(), /无权/)
   await assert.rejects(mcpMonitorApi.listAudit(), /无权/)
@@ -166,23 +168,25 @@ test('查询可读看板、监控、字段指南，可用 AI 和汇总导出；�
   for (const call of calls.slice(1)) assertHeaders(call.headers)
 })
 
-test('查询+监控可以选择渠道、编辑 SQL 规则和下载汇总/明细底表与分析包，不能写渠道、管 MCP 或管理用户', async () => {
+test('查询+监控可以选择通知人、自测私聊、编辑 SQL 规则和下载汇总/明细底表与分析包，不能校验系统外手机号、管 MCP 或管理用户', async () => {
   const calls = mockApi({ ...account, role: 'operator', permissions: operator })
   await checkSession()
-  await mcpMonitorApi.listChannels()
+  await mcpMonitorApi.listRecipients({ game_id: 8 })
   await mcpMonitorApi.updateRule(8, { rule_type: 'semantic_sql', enabled: true })
+  await mcpMonitorApi.testNotifySelf()
   await analyticsApi.downloadExportCSV(filter)
   await analyticsApi.downloadRawCSV(filter)
   await analyticsApi.downloadAiBundle(filter)
-  await assert.rejects(mcpMonitorApi.testChannel(9), /无权/)
+  await assert.rejects(mcpMonitorApi.checkExtraMobiles(['13800001234']), /无权/)
   await assert.rejects(analyticsApi.getIngestStatus(), /无权/)
   await assert.rejects(mcpMonitorApi.listKeys(), /无权/)
   await assert.rejects(mcpMonitorApi.listAudit(), /无权/)
   await assert.rejects(userApi.list(), /无权/)
-  assert.equal(calls.length, 6)
+  assert.equal(calls.length, 7)
   assertHeaders(calls[1].headers)
   assertHeaders(calls[2].headers, true)
-  for (const call of calls.slice(3)) {
+  assertHeaders(calls[3].headers, true)
+  for (const call of calls.slice(4)) {
     assert.equal(call.responseType, 'blob')
     assertHeaders(call.headers)
   }
@@ -208,12 +212,12 @@ test('超管用户接口使用本地用户 ID，所有写操作都携带当前 S
   await userApi.status(42, 'disabled')
   await userApi.revoke(42)
   await userApi.audits()
-  await mcpMonitorApi.deleteChannel(5)
+  await mcpMonitorApi.checkExtraMobiles(['13800001234'])
   await logout()
   assert.deepEqual(calls.map(c => [c.method, c.url]), [
     ['get', me], ['get', '/v1/users'], ['post', '/v1/users/preauthorize'], ['delete', '/v1/users/42/preauth'],
     ['put', '/v1/users/42/permissions'], ['put', '/v1/users/42/status'],
-    ['post', '/v1/users/42/revoke'], ['get', '/v1/auth/audits'], ['delete', '/v1/monitor/channels/5'], ['post', '/v1/auth/logout']
+    ['post', '/v1/users/42/revoke'], ['get', '/v1/auth/audits'], ['post', '/v1/monitor/recipients/check-mobiles'], ['post', '/v1/auth/logout']
   ])
   assert.deepEqual(JSON.parse(calls[2].data), preauthPayload)
   assert.deepEqual(JSON.parse(calls[4].data), payload)
@@ -418,14 +422,14 @@ test('HMAC 保持签名和自定义地址，不调用 SSO，不展示用户管�
   await checkSession()
   assert.equal(auth.can('mcp.manage'), true)
   assert.equal(auth.can('users.manage'), false)
-  await mcpMonitorApi.listChannels()
+  await mcpMonitorApi.listRecipients()
   await usePersonalMcp(() => true, () => true).load()
   await mcpMonitorApi.createKey({ name: 'test' })
   await mcpMonitorApi.updateKey(8, { enabled: false })
   await mcpMonitorApi.deleteKey(8)
   await logout()
   assert.deepEqual(calls.map(c => [c.method, c.url]), [
-    ['get', '/v1/monitor/channels'], ['post', '/v1/mcp/keys'], ['put', '/v1/mcp/keys/8'], ['delete', '/v1/mcp/keys/8']
+    ['get', '/v1/monitor/recipients'], ['post', '/v1/mcp/keys'], ['put', '/v1/mcp/keys/8'], ['delete', '/v1/mcp/keys/8']
   ])
   assert.equal(calls[0].baseURL, 'https://other.invalid')
   assert.ok(calls[0].headers['X-Signature'])

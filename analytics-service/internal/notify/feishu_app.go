@@ -17,6 +17,8 @@ const (
 	defaultFeishuBaseURL = "https://open.feishu.cn"
 	openIDCacheTTL       = 6 * time.Hour
 	batchGetIDChunkSize  = 50
+
+	outOfScopeMsg = "不在飞书应用「BI 数据后台」可用范围内，请联系管理员在飞书管理后台调整应用可用范围"
 )
 
 var ErrFeishuAppNotConfigured = errors.New("未配置飞书企业自建应用凭据")
@@ -68,6 +70,15 @@ func (c *FeishuAppClient) Configured() bool {
 	return c != nil && c.appID != "" && c.appSecret != ""
 }
 
+func (c *FeishuAppClient) InvalidateOpenIDCache() {
+	if c == nil {
+		return
+	}
+	c.openIDMu.Lock()
+	c.openIDCache = make(map[string]cachedOpenID)
+	c.openIDMu.Unlock()
+}
+
 func (c *FeishuAppClient) now() time.Time {
 	if c != nil && c.NowFunc != nil {
 		return c.NowFunc()
@@ -89,6 +100,17 @@ func isTokenInvalidCode(code int) bool {
 	default:
 		return false
 	}
+}
+
+func isOutOfScopeCode(code int) bool {
+	return code == 230013 || code == 232024
+}
+
+func formatFeishuCodeErr(code int, msg string) error {
+	if isOutOfScopeCode(code) {
+		return errors.New(outOfScopeMsg)
+	}
+	return fmt.Errorf("飞书返回错误 code=%d msg=%s", code, msg)
 }
 
 func (c *FeishuAppClient) getTenantAccessToken(ctx context.Context, forceRefresh bool) (string, error) {
@@ -162,10 +184,10 @@ func (c *FeishuAppClient) getTenantAccessToken(ctx context.Context, forceRefresh
 	return c.cachedToken, nil
 }
 
-func (c *FeishuAppClient) invalidateToken(token string) {
+func (c *FeishuAppClient) invalidateToken(bad string) {
 	c.tokenMu.Lock()
 	defer c.tokenMu.Unlock()
-	if c.cachedToken == token {
+	if c.cachedToken == bad {
 		c.cachedToken = ""
 		c.tokenExpiresAt = time.Time{}
 	}
@@ -176,7 +198,6 @@ func (c *FeishuAppClient) doAuthedJSON(ctx context.Context, method, path string,
 	if err != nil {
 		return 0, "", fmt.Errorf("序列化飞书请求失败: %w", err)
 	}
-
 	for attempt := 0; attempt < 2; attempt++ {
 		token, err := c.getTenantAccessToken(ctx, attempt > 0)
 		if err != nil {
@@ -209,6 +230,9 @@ func (c *FeishuAppClient) doAuthedJSON(ctx context.Context, method, path string,
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			if env.Code != 0 {
+				if isOutOfScopeCode(env.Code) {
+					return env.Code, strings.TrimSpace(env.Msg), errors.New(outOfScopeMsg)
+				}
 				return env.Code, strings.TrimSpace(env.Msg), fmt.Errorf("飞书返回错误 HTTP %d code=%d msg=%s", resp.StatusCode, env.Code, strings.TrimSpace(env.Msg))
 			}
 			return 0, "", fmt.Errorf("飞书返回 HTTP %d", resp.StatusCode)
@@ -281,7 +305,7 @@ func (c *FeishuAppClient) ResolveOpenIDsByMobile(ctx context.Context, mobiles []
 			return nil, err
 		}
 		if code != 0 {
-			return nil, fmt.Errorf("飞书返回错误 code=%d msg=%s", code, msg)
+			return nil, formatFeishuCodeErr(code, msg)
 		}
 
 		c.openIDMu.Lock()
@@ -310,7 +334,7 @@ func (c *FeishuAppClient) SendCardToOpenID(ctx context.Context, openID string, c
 	if openID == "" {
 		return errors.New("飞书接收人 open_id 不能为空")
 	}
-	cardObj := BuildCardObject(card, false)
+	cardObj := BuildCardObject(card)
 	cardBytes, err := json.Marshal(cardObj)
 	if err != nil {
 		return fmt.Errorf("序列化飞书私聊卡片失败: %w", err)
@@ -332,7 +356,7 @@ func (c *FeishuAppClient) SendCardToOpenID(ctx context.Context, openID string, c
 		return err
 	}
 	if code != 0 {
-		return fmt.Errorf("飞书返回错误 code=%d msg=%s", code, msg)
+		return formatFeishuCodeErr(code, msg)
 	}
 	return nil
 }

@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
 	"hitall.com/middle-platform/analytics-service/internal/auth"
 	"hitall.com/middle-platform/analytics-service/internal/meta"
+	"hitall.com/middle-platform/analytics-service/internal/notify"
 	"hitall.com/middle-platform/analytics-service/internal/query"
 	"hitall.com/middle-platform/analytics-service/internal/sqlguard"
 )
@@ -51,33 +53,71 @@ const (
 	NotifySkippedMuted    = "skipped_muted"
 	NotifySkippedCooldown = "skipped_cooldown"
 
-	ChannelTypeFeishuWebhook = "feishu_webhook"
-	ChannelTypeFeishuApp     = "feishu_app"
+	FeishuStatusOK           = "ok"
+	FeishuStatusOutOfScope   = "out_of_scope"
+	FeishuStatusNoMobile     = "no_mobile"
+	FeishuStatusUnconfigured = "unconfigured"
+	FeishuStatusCheckFailed  = "check_failed"
+	FeishuStatusInvalid      = "invalid"
+
+	MaxNotifySSOUsers     = 100
+	MaxNotifyExtraMobiles = 50
 )
 
-type NotifyChannel struct {
-	ID            uint64    `json:"id"`
-	Code          string    `json:"code"`
-	Name          string    `json:"name"`
-	ChannelType   string    `json:"channel_type"`
-	WebhookURL    string    `json:"webhook_url,omitempty"`
-	SigningSecret string    `json:"-"`
-	HasSecret     bool      `json:"has_secret"`
-	SSOUserIDs    []int64   `json:"sso_user_ids,omitempty"`
-	Enabled       bool      `json:"enabled"`
-	Description   string    `json:"description"`
-	CreatedAt     time.Time `json:"created_at"`
-	UpdatedAt     time.Time `json:"updated_at"`
+// RecipientOption 供监控中心与 MCP 选择系统内通知人，不含手机号与角色明细。
+type RecipientOption struct {
+	SSOUserID     int64  `json:"sso_user_id"`
+	Name          string `json:"name"`
+	FeishuStatus  string `json:"feishu_status"`
+	FeishuMessage string `json:"feishu_message,omitempty"`
 }
 
-// PublicChannelInfo 供 MCP 返回给 AI，绝不含 Webhook URL 与密钥。
-type PublicChannelInfo struct {
-	ID          uint64 `json:"id"`
-	Code        string `json:"code"`
-	Name        string `json:"name"`
-	ChannelType string `json:"channel_type"`
-	Enabled     bool   `json:"enabled"`
-	Description string `json:"description"`
+// MobileCheckResult 描述超管输入的系统外飞书手机号校验与探测结果。
+type MobileCheckResult struct {
+	Mobile        string `json:"mobile"`
+	FeishuStatus  string `json:"feishu_status"`
+	FeishuMessage string `json:"feishu_message,omitempty"`
+}
+
+// NormalizeNotifySSOUserIDs 校验并去重排序系统内通知人 SSO ID。
+func NormalizeNotifySSOUserIDs(ids []int64) ([]int64, error) {
+	if len(ids) == 0 {
+		return []int64{}, nil
+	}
+	out := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if id <= 0 {
+			return nil, badReq("通知人 SSO ID 必须为正整数")
+		}
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	out = slices.Compact(out)
+	if len(out) > MaxNotifySSOUsers {
+		return nil, badReq(fmt.Sprintf("单条规则最多支持 %d 位系统通知人", MaxNotifySSOUsers))
+	}
+	return out, nil
+}
+
+// NormalizeNotifyExtraMobiles 校验、规范化并去重排序系统外飞书手机号。
+func NormalizeNotifyExtraMobiles(mobiles []string) ([]string, error) {
+	if len(mobiles) == 0 {
+		return []string{}, nil
+	}
+	out := make([]string, 0, len(mobiles))
+	for _, raw := range mobiles {
+		m, err := notify.NormalizeMobile(raw)
+		if err != nil {
+			return nil, badReq(err.Error())
+		}
+		out = append(out, m)
+	}
+	slices.Sort(out)
+	out = slices.Compact(out)
+	if len(out) > MaxNotifyExtraMobiles {
+		return nil, badReq(fmt.Sprintf("单条规则最多支持 %d 个系统外手机号", MaxNotifyExtraMobiles))
+	}
+	return out, nil
 }
 
 type MonitorRule struct {
@@ -101,10 +141,11 @@ type MonitorRule struct {
 	IntervalSeconds  int            `json:"interval_seconds"`
 	ConsecutiveHits  int            `json:"consecutive_hits"`
 	CooldownMinutes  int            `json:"cooldown_minutes"`
-	NotifyOnRecover  bool           `json:"notify_on_recover"`
-	NotifyChannelIDs []uint64       `json:"notify_channel_ids"`
-	NotifySSOUserID  int64          `json:"notify_sso_user_id"`
-	Enabled          bool           `json:"enabled"`
+	NotifyOnRecover        bool           `json:"notify_on_recover"`
+	NotifySSOUserIDs       []int64        `json:"notify_sso_user_ids"`
+	NotifyExtraMobiles     []string       `json:"notify_extra_mobiles"`
+	NotifyExtraMobileCount int            `json:"notify_extra_mobile_count"`
+	Enabled                bool           `json:"enabled"`
 	MutedUntil       *time.Time     `json:"muted_until"`
 	State            string         `json:"state"`
 	ConsecutiveCount int            `json:"consecutive_count"`
@@ -393,12 +434,17 @@ func ValidateRule(r *MonitorRule, minIntervalSec int, allowedViews []string) err
 	if r.ServerIDs == nil {
 		r.ServerIDs = []string{}
 	}
-	if r.NotifyChannelIDs == nil {
-		r.NotifyChannelIDs = []uint64{}
+	ssoIDs, err := NormalizeNotifySSOUserIDs(r.NotifySSOUserIDs)
+	if err != nil {
+		return err
 	}
-	if r.NotifySSOUserID < 0 {
-		return badReq("notify_sso_user_id 不能为负数")
+	r.NotifySSOUserIDs = ssoIDs
+	mobiles, err := NormalizeNotifyExtraMobiles(r.NotifyExtraMobiles)
+	if err != nil {
+		return err
 	}
+	r.NotifyExtraMobiles = mobiles
+	r.NotifyExtraMobileCount = len(r.NotifyExtraMobiles)
 
 	switch r.RuleType {
 	case RuleTypeTemplate:

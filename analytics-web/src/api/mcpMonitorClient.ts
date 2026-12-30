@@ -3,12 +3,13 @@ import type {
   McpApiKey,
   McpAuditLog,
   McpRole,
+  MobileCheckResult,
   MonitorEvent,
   MonitorPreviewResult,
+  MonitorRecipient,
   MonitorRule,
   MonitorRuleDraft,
   MonitorTemplateInfo,
-  NotifyChannel,
   PersonalMcpPayload,
   SchemaGuidePayload
 } from '../types/mcpMonitor'
@@ -56,28 +57,20 @@ export const mcpMonitorApi = {
     unwrap<{ logs: McpAuditLog[] }>(apiClient.get('/v1/mcp/audit', { params })),
 
   listTemplates: () => unwrap<{ templates: MonitorTemplateInfo[] }>(apiClient.get('/v1/monitor/templates')),
-  listChannels: () => unwrap<{ channels: NotifyChannel[]; feishu_app_configured?: boolean }>(apiClient.get('/v1/monitor/channels')),
-  createChannel: (payload: {
-    code: string
-    name: string
-    channel_type?: string
-    webhook_url?: string
-    signing_secret?: string
-    sso_user_ids?: number[]
-    enabled: boolean
-    description: string
-  }) => unwrap<{ channel: NotifyChannel }>(apiClient.post('/v1/monitor/channels', payload)),
-  updateChannel: (id: number, payload: {
-    code: string
-    name: string
-    webhook_url?: string
-    signing_secret?: string
-    sso_user_ids?: number[]
-    enabled: boolean
-    description: string
-  }) => unwrap<{ channel: NotifyChannel }>(apiClient.put(`/v1/monitor/channels/${id}`, payload)),
-  deleteChannel: (id: number) => unwrap<{ deleted: boolean }>(apiClient.delete(`/v1/monitor/channels/${id}`)),
-  testChannel: (id: number) => unwrap<{ sent: boolean }>(apiClient.post(`/v1/monitor/channels/${id}/test`)),
+  listRecipients: (params?: { game_id?: number; region_id?: number; server_group_id?: number; refresh?: boolean }) =>
+    unwrap<{ recipients: MonitorRecipient[]; feishu_app_configured: boolean }>(apiClient.get('/v1/monitor/recipients', {
+      params: {
+        ...(params?.game_id ? { game_id: params.game_id } : {}),
+        ...(params?.region_id ? { region_id: params.region_id } : {}),
+        ...(params?.server_group_id ? { server_group_id: params.server_group_id } : {}),
+        ...(params?.refresh ? { refresh: 'true' } : {})
+      }
+    })),
+  checkExtraMobiles: (mobiles: string[], refresh = false) =>
+    unwrap<{ results: MobileCheckResult[]; feishu_app_configured: boolean }>(
+      apiClient.post('/v1/monitor/recipients/check-mobiles', { mobiles, refresh })
+    ),
+  testNotifySelf: () => unwrap<{ sent: boolean }>(apiClient.post('/v1/monitor/test-self')),
 
   listRules: (filter: MonitorFilter = {}) =>
     unwrap<{ rules: MonitorRule[] }>(apiClient.get('/v1/monitor/rules', { params: monitorParams(filter) })),

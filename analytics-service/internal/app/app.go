@@ -142,9 +142,9 @@ func Run(configPath string) error {
 			return fmt.Errorf("请在运营分析库执行 db/ops_analytics/migrations/V0004__query_window.sql: %w", err)
 		}
 		rows.Close()
-		rows, err = analyticsDB.QueryContext(initCtx, `SELECT c.target_config_json, r.notify_sso_user_id FROM analytics_notify_channel c LEFT JOIN analytics_monitor_rule r ON 1=0 LIMIT 0`)
+		rows, err = analyticsDB.QueryContext(initCtx, `SELECT notify_sso_user_ids_json, notify_extra_mobiles_json FROM analytics_monitor_rule LIMIT 0`)
 		if err != nil {
-			return fmt.Errorf("请在运营分析库执行 db/ops_analytics/migrations/V0006__feishu_app_notify.sql: %w", err)
+			return fmt.Errorf("请在运营分析库执行 db/ops_analytics/migrations/V0007__monitor_direct_recipients.sql: %w", err)
 		}
 		rows.Close()
 	}
@@ -152,7 +152,7 @@ func Run(configPath string) error {
 	monEval := monitor.NewEvaluator(chClient, querySvc, metaCache, sqlExec)
 	tickDur, _ := time.ParseDuration(cfg.Monitor.TickInterval)
 	evalDur, _ := time.ParseDuration(cfg.Monitor.EvalTimeout)
-	monEngine := monitor.NewEngine(monStore, monEval, metaCache, notify.NewSender(), monitor.EngineConfig{
+	monEngine := monitor.NewEngine(monStore, monEval, metaCache, monitor.EngineConfig{
 		Enabled:            cfg.Monitor.Enabled,
 		TickInterval:       tickDur,
 		EvalTimeout:        evalDur,

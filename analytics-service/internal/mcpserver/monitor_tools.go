@@ -31,7 +31,7 @@ func (s *Service) registerMonitorReadTools(srv *mcp.Server) {
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "list_monitor_rules",
-		Description: "查询当前生效或已暂停的监控规则列表（含状态、最近检测值、阈值、通知渠道 ID）。",
+		Description: "查询当前生效或已暂停的监控规则列表（含状态、最近检测值、阈值、通知人 SSO ID）。",
 		Annotations: readOnlyAnnotations("查询监控规则列表"),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args listRulesArgs) (*mcp.CallToolResult, any, error) {
 		started := time.Now()
@@ -61,7 +61,7 @@ func (s *Service) registerMonitorReadTools(srv *mcp.Server) {
 		filtered := make([]monitor.MonitorRule, 0, len(rules))
 		for _, r := range rules {
 			if p.allowsNode(r.GameID, r.RegionID, r.ServerGroupID) {
-				filtered = append(filtered, r)
+				filtered = append(filtered, projectRuleForMCP(p, r))
 			}
 		}
 		s.audit(ctx, p, "list_monitor_rules", args.GameID, args, "ok", started, "")
@@ -145,9 +145,18 @@ type ruleInputArgs struct {
 	IntervalSeconds  int            `json:"interval_seconds,omitempty" jsonschema:"检测周期（秒），最小 60，默认 300"`
 	ConsecutiveHits  int            `json:"consecutive_hits,omitempty" jsonschema:"连续命中几次才触发（1~10），默认 1"`
 	CooldownMinutes  int            `json:"cooldown_minutes,omitempty" jsonschema:"冷却静默期（分钟），默认 30"`
-	NotifyOnRecover  *bool          `json:"notify_on_recover,omitempty" jsonschema:"恢复时是否发飞书绿卡（默认 true）"`
-	NotifyChannelIDs []uint64       `json:"notify_channel_ids,omitempty" jsonschema:"飞书通知渠道 ID 列表（含应用私聊与飞书群，先调 list_notify_channels 获取）"`
-	Enabled          *bool          `json:"enabled,omitempty" jsonschema:"是否立即启用（默认 true）"`
+	NotifyOnRecover    *bool          `json:"notify_on_recover,omitempty" jsonschema:"恢复时是否发飞书绿卡（默认 true）"`
+	NotifySSOUserIDs   []int64        `json:"notify_sso_user_ids,omitempty" jsonschema:"飞书应用私聊通知人 SSO ID 列表（先调 list_monitor_recipients 获取；个人 Key 留空默认通知本人）"`
+	NotifyExtraMobiles []string       `json:"notify_extra_mobiles,omitempty" jsonschema:"仅超级管理员可用：额外通知的系统外公司飞书手机号列表"`
+	Enabled            *bool          `json:"enabled,omitempty" jsonschema:"是否立即启用（默认 true）"`
+}
+
+func projectRuleForMCP(p KeyPrincipal, r monitor.MonitorRule) monitor.MonitorRule {
+	r.NotifyExtraMobileCount = len(r.NotifyExtraMobiles)
+	if !p.IsSuperAdmin {
+		r.NotifyExtraMobiles = []string{}
+	}
+	return r
 }
 
 func (a ruleInputArgs) toRule(createdBy string) monitor.MonitorRule {
@@ -163,28 +172,29 @@ func (a ruleInputArgs) toRule(createdBy string) monitor.MonitorRule {
 		enabled = *a.Enabled
 	}
 	return monitor.MonitorRule{
-		Name:             a.Name,
-		Description:      a.Description,
-		GameID:           a.GameID,
-		RegionID:         a.RegionID,
-		ServerGroupID:    a.ServerGroupID,
-		Env:              a.Env,
-		ChannelAppIDs:    a.ChannelAppIDs,
-		ServerIDs:        a.ServerIDs,
-		RuleType:         a.RuleType,
-		TemplateCode:     a.TemplateCode,
-		Config:           a.Config,
-		CustomSQL:        a.CustomSQL,
-		Comparator:       a.Comparator,
-		Threshold:        a.Threshold,
-		Severity:         a.Severity,
-		IntervalSeconds:  a.IntervalSeconds,
-		ConsecutiveHits:  a.ConsecutiveHits,
-		CooldownMinutes:  a.CooldownMinutes,
-		NotifyOnRecover:  notifyRec,
-		NotifyChannelIDs: a.NotifyChannelIDs,
-		Enabled:          enabled,
-		CreatedBy:        createdBy,
+		Name:               a.Name,
+		Description:        a.Description,
+		GameID:             a.GameID,
+		RegionID:           a.RegionID,
+		ServerGroupID:      a.ServerGroupID,
+		Env:                a.Env,
+		ChannelAppIDs:      a.ChannelAppIDs,
+		ServerIDs:          a.ServerIDs,
+		RuleType:           a.RuleType,
+		TemplateCode:       a.TemplateCode,
+		Config:             a.Config,
+		CustomSQL:          a.CustomSQL,
+		Comparator:         a.Comparator,
+		Threshold:          a.Threshold,
+		Severity:           a.Severity,
+		IntervalSeconds:    a.IntervalSeconds,
+		ConsecutiveHits:    a.ConsecutiveHits,
+		CooldownMinutes:    a.CooldownMinutes,
+		NotifyOnRecover:    notifyRec,
+		NotifySSOUserIDs:   a.NotifySSOUserIDs,
+		NotifyExtraMobiles: a.NotifyExtraMobiles,
+		Enabled:            enabled,
+		CreatedBy:          createdBy,
 	}
 }
 
@@ -256,9 +266,30 @@ func (s *Service) registerMonitorWriteTools(srv *mcp.Server) {
 			s.audit(ctx, p, "create_monitor_rule", args.GameID, args, "denied", started, msg)
 			return errTextResult(msg), nil, nil
 		}
+		if p.SSOUserID > 0 && len(rule.NotifySSOUserIDs) == 0 && len(rule.NotifyExtraMobiles) == 0 {
+			rule.NotifySSOUserIDs = []int64{p.SSOUserID}
+		}
+		if !p.IsSuperAdmin && len(rule.NotifyExtraMobiles) > 0 {
+			msg := "仅超级管理员可配置系统外飞书手机号通知"
+			s.audit(ctx, p, "create_monitor_rule", args.GameID, args, "denied", started, msg)
+			return errTextResult(msg), nil, nil
+		}
 		if err := monitor.ValidateRule(&rule, minInt, s.AllowedViews()); err != nil {
 			s.audit(ctx, p, "create_monitor_rule", args.GameID, args, "error", started, err.Error())
 			return errTextResult(err.Error()), nil, nil
+		}
+		if len(rule.NotifySSOUserIDs) > 0 {
+			if p.SSOUserID == 0 {
+				msg := "仅 SSO 模式支持配置系统用户通知人"
+				s.audit(ctx, p, "create_monitor_rule", args.GameID, args, "error", started, msg)
+				return errTextResult(msg), nil, nil
+			}
+			if s.monitorEngine != nil {
+				if err := s.monitorEngine.ValidateRecipientIDs(ctx, rule.NotifySSOUserIDs, rule, !p.IsSuperAdmin, nil); err != nil {
+					s.audit(ctx, p, "create_monitor_rule", args.GameID, args, "denied", started, err.Error())
+					return errTextResult(err.Error()), nil, nil
+				}
+			}
 		}
 		if rule.RuleType == monitor.RuleTypeSemanticSQL && !p.AllowSemanticSQL {
 			msg := "当前 API Key 未授权创建自定义语义 SQL 规则"
@@ -276,7 +307,7 @@ func (s *Service) registerMonitorWriteTools(srv *mcp.Server) {
 			return errTextResult(err.Error()), nil, nil
 		}
 		s.audit(ctx, p, "create_monitor_rule", args.GameID, args, "ok", started, "")
-		return jsonTextResult(created), nil, nil
+		return jsonTextResult(projectRuleForMCP(p, created)), nil, nil
 	})
 
 	type updateRuleArgs struct {
@@ -290,13 +321,14 @@ func (s *Service) registerMonitorWriteTools(srv *mcp.Server) {
 		ConsecutiveHits  *int           `json:"consecutive_hits,omitempty"`
 		CooldownMinutes  *int           `json:"cooldown_minutes,omitempty"`
 		Enabled          *bool          `json:"enabled,omitempty"`
-		MuteMinutes      *int           `json:"mute_minutes,omitempty" jsonschema:"可选：临时静默多少分钟（传 0 解除静默）"`
-		NotifyChannelIDs []uint64       `json:"notify_channel_ids,omitempty"`
-		Config           map[string]any `json:"config,omitempty"`
+		MuteMinutes        *int           `json:"mute_minutes,omitempty" jsonschema:"可选：临时静默多少分钟（传 0 解除静默）"`
+		NotifySSOUserIDs   []int64        `json:"notify_sso_user_ids,omitempty" jsonschema:"飞书应用私聊通知人 SSO ID 列表"`
+		NotifyExtraMobiles []string       `json:"notify_extra_mobiles,omitempty" jsonschema:"仅超级管理员可用：额外通知的系统外公司飞书手机号列表"`
+		Config             map[string]any `json:"config,omitempty"`
 	}
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "update_monitor_rule",
-		Description: "修改现有监控规则（如调整阈值、改推送群、暂停/恢复启用、临时静默 X 分钟）。",
+		Description: "修改现有监控规则（如调整阈值、改通知人、暂停/恢复启用、临时静默 X 分钟）。",
 		Annotations: updateAnnotations("更新监控规则"),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args updateRuleArgs) (*mcp.CallToolResult, any, error) {
 		started := time.Now()
@@ -342,8 +374,17 @@ func (s *Service) registerMonitorWriteTools(srv *mcp.Server) {
 		if args.Enabled != nil {
 			r.Enabled = *args.Enabled
 		}
-		if args.NotifyChannelIDs != nil {
-			r.NotifyChannelIDs = args.NotifyChannelIDs
+		existingIDs := append([]int64(nil), r.NotifySSOUserIDs...)
+		if args.NotifySSOUserIDs != nil {
+			r.NotifySSOUserIDs = args.NotifySSOUserIDs
+		}
+		if args.NotifyExtraMobiles != nil {
+			if !p.IsSuperAdmin {
+				msg := "仅超级管理员可修改系统外飞书手机号通知"
+				s.audit(ctx, p, "update_monitor_rule", r.GameID, args, "denied", started, msg)
+				return errTextResult(msg), nil, nil
+			}
+			r.NotifyExtraMobiles = args.NotifyExtraMobiles
 		}
 		if args.Config != nil {
 			r.Config = args.Config
@@ -364,13 +405,24 @@ func (s *Service) registerMonitorWriteTools(srv *mcp.Server) {
 		if err := monitor.ValidateRule(&r, minInt, s.AllowedViews()); err != nil {
 			return errTextResult(err.Error()), nil, nil
 		}
+		if args.NotifySSOUserIDs != nil && len(r.NotifySSOUserIDs) > 0 {
+			if p.SSOUserID == 0 {
+				return errTextResult("仅 SSO 模式支持配置系统用户通知人"), nil, nil
+			}
+			if s.monitorEngine != nil {
+				if err := s.monitorEngine.ValidateRecipientIDs(ctx, r.NotifySSOUserIDs, r, !p.IsSuperAdmin, existingIDs); err != nil {
+					s.audit(ctx, p, "update_monitor_rule", r.GameID, args, "denied", started, err.Error())
+					return errTextResult(err.Error()), nil, nil
+				}
+			}
+		}
 		updated, err := s.monitorStore.UpdateRule(ctx, r)
 		if err != nil {
 			s.audit(ctx, p, "update_monitor_rule", r.GameID, args, "error", started, err.Error())
 			return errTextResult(err.Error()), nil, nil
 		}
 		s.audit(ctx, p, "update_monitor_rule", r.GameID, args, "ok", started, "")
-		return jsonTextResult(updated), nil, nil
+		return jsonTextResult(projectRuleForMCP(p, updated)), nil, nil
 	})
 
 	type deleteRuleArgs struct {

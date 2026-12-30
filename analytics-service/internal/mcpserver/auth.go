@@ -27,6 +27,7 @@ type KeyPrincipal struct {
 	AllowedGameIDs   []int64
 	AllowSemanticSQL bool
 	CanViewIngest    bool
+	IsSuperAdmin     bool
 	RateLimitPerMin  int
 	ClientIP         string
 }
@@ -213,6 +214,7 @@ func authMiddleware(resolver KeyResolver, limiter *RateLimiter, touch *usageThro
 			AllowedGameIDs:   key.AllowedGameIDs,
 			AllowSemanticSQL: key.AllowSemanticSQL,
 			CanViewIngest:    canViewIngest,
+			IsSuperAdmin:     key.IsSuperAdmin,
 			RateLimitPerMin:  key.RateLimitPerMin,
 			ClientIP:         ip,
 		}

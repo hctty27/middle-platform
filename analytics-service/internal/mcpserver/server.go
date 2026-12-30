@@ -198,7 +198,7 @@ func destructiveAnnotations(title string) *mcp.ToolAnnotations {
 func (s *Service) buildServer(prof serverProfile) *mcp.Server {
 	instructions := "研发中台游戏运营分析 MCP 服务。请先调用 list_games / get_filters 确认游戏、大区、区服组、环境、渠道包与区服 ID；优先使用标准聚合工具以确保与看板口径 100% 同源。"
 	if prof.monitorWrite {
-		instructions += "创建监控规则前务必先调用 list_notify_channels 与 preview_monitor_rule（24h 回测）。"
+		instructions += "创建监控规则前务必先调用 list_monitor_recipients 与 preview_monitor_rule（24h 回测）。"
 	}
 	srv := mcp.NewServer(&mcp.Implementation{
 		Name:    "ops-analytics-mcp",
@@ -356,7 +356,7 @@ func (s *Service) registerPrompts(srv *mcp.Server, includeMonitorWrite bool) {
 			},
 		}, func(_ context.Context, req *mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
 			requirement := promptTarget(req.Params.Arguments, "requirement", "核心指标异常监控")
-			text := fmt.Sprintf("请帮我按标准 4 步流程落地以下监控需求：「%s」。1) 先调用 list_games、get_filters 和 list_notify_channels 消歧范围与飞书群；2) 调用 list_monitor_templates 优先匹配内置模板；3) 调用 preview_monitor_rule 做 24 小时回测并评估误报/刷屏风险；4) 确认合理后调用 create_monitor_rule 创建并清晰回显规则摘要。", requirement)
+			text := fmt.Sprintf("请帮我按标准 4 步流程落地以下监控需求：「%s」。1) 先调用 list_games、get_filters 和 list_monitor_recipients 消歧范围与飞书应用私聊通知人；2) 调用 list_monitor_templates 优先匹配内置模板；3) 调用 preview_monitor_rule 做 24 小时回测并评估误报/刷屏风险；4) 确认合理后调用 create_monitor_rule 创建并清晰回显规则摘要。", requirement)
 			return &mcp.GetPromptResult{
 				Description: "监控规则标准创建工作流",
 				Messages: []*mcp.PromptMessage{{
@@ -604,31 +604,35 @@ func (s *Service) registerMonitorDiscovery(srv *mcp.Server) {
 			}},
 		}, nil
 	})
+	type listRecipientsArgs struct {
+		GameID        int64 `json:"game_id,omitempty" jsonschema:"可选：按目标游戏过滤有权限接收通知的在职同事"`
+		RegionID      int64 `json:"region_id,omitempty" jsonschema:"可选：大区 ID"`
+		ServerGroupID int64 `json:"server_group_id,omitempty" jsonschema:"可选：区服组 ID"`
+		Refresh       bool  `json:"refresh,omitempty" jsonschema:"可选：是否强制刷新飞书可用范围状态缓存"`
+	}
 	mcp.AddTool(srv, &mcp.Tool{
-		Name:        "list_notify_channels",
-		Description: "列出平台已配置好的飞书通知渠道（应用私聊 / 飞书群）别名（不含密钥与接收人明细），创建监控规则时通过 notify_channel_ids 引用。",
-		Annotations: readOnlyAnnotations("列出飞书通知渠道"),
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
+		Name:        "list_monitor_recipients",
+		Description: "列出可接收监控飞书应用私聊通知的系统用户（仅返回姓名、sso_user_id 与飞书可用范围状态，不含手机号），创建或修改规则时通过 notify_sso_user_ids 引用。",
+		Annotations: readOnlyAnnotations("列出监控飞书通知人"),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args listRecipientsArgs) (*mcp.CallToolResult, any, error) {
 		started := time.Now()
 		p, _ := PrincipalFromContext(ctx)
-		if s.monitorStore == nil {
-			return errTextResult("监控存储未初始化"), nil, nil
+		if args.GameID != 0 && !p.allowsNode(args.GameID, args.RegionID, args.ServerGroupID) {
+			msg := fmt.Sprintf("无权查看 game_id=%d 范围的通知人", args.GameID)
+			s.audit(ctx, p, "list_monitor_recipients", args.GameID, args, "denied", started, msg)
+			return errTextResult(msg), nil, nil
 		}
-		chs, err := s.monitorStore.ListChannels(ctx)
+		if s.monitorEngine == nil {
+			return errTextResult("监控引擎未初始化"), nil, nil
+		}
+		scopeRule := monitor.MonitorRule{GameID: args.GameID, RegionID: args.RegionID, ServerGroupID: args.ServerGroupID}
+		recipients, configured, err := s.monitorEngine.ListRecipients(ctx, scopeRule, args.Refresh)
 		if err != nil {
-			s.audit(ctx, p, "list_notify_channels", 0, nil, "error", started, err.Error())
+			s.audit(ctx, p, "list_monitor_recipients", args.GameID, args, "error", started, err.Error())
 			return errTextResult(err.Error()), nil, nil
 		}
-		pub := make([]monitor.PublicChannelInfo, 0, len(chs))
-		for _, c := range chs {
-			option := monitor.PublicChannelInfo{ID: c.ID, Name: c.Name, Enabled: c.Enabled}
-			if p.SSOUserID == 0 {
-				option.Code, option.ChannelType, option.Description = c.Code, c.ChannelType, c.Description
-			}
-			pub = append(pub, option)
-		}
-		s.audit(ctx, p, "list_notify_channels", 0, nil, "ok", started, "")
-		return jsonTextResult(map[string]any{"channels": pub}), nil, nil
+		s.audit(ctx, p, "list_monitor_recipients", args.GameID, args, "ok", started, "")
+		return jsonTextResult(map[string]any{"recipients": recipients, "feishu_app_configured": configured}), nil, nil
 	})
 
 	mcp.AddTool(srv, &mcp.Tool{
