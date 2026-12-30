@@ -44,12 +44,20 @@ func (a *Standard) Query(ctx context.Context, target model.Target, in model.Serv
 		int64(len(*output.Data.List)) > *output.Data.Total {
 		return model.ServerQueryResult{}, fmt.Errorf("%w: 游戏区服查询响应不符合标准协议", model.ErrUpstream)
 	}
-	for _, server := range *output.Data.List {
-		if !server.Valid() {
+	list := *output.Data.List
+	for i := range list {
+		// 待开服或预约合服使用未来时间戳时，游戏侧可能算出负数天数，统一归一化为 0 以符合对外非负契约。
+		if list[i].OpenDays != nil && *list[i].OpenDays < 0 {
+			*list[i].OpenDays = 0
+		}
+		if list[i].MergeDays != nil && *list[i].MergeDays < 0 {
+			*list[i].MergeDays = 0
+		}
+		if !list[i].Valid() {
 			return model.ServerQueryResult{}, fmt.Errorf("%w: 游戏区服信息缺少必填字段或类型不合法", model.ErrUpstream)
 		}
 	}
-	return model.ServerQueryResult{Total: *output.Data.Total, List: *output.Data.List}, nil
+	return model.ServerQueryResult{Total: *output.Data.Total, List: list}, nil
 }
 
 var _ Adapter = (*Standard)(nil)
