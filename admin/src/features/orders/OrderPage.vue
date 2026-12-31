@@ -30,9 +30,7 @@ interface Detail extends Order {
   lastNotifyError: string
 }
 interface Stats {
-  registered: number
   paid: number
-  paidAmount: string
   pending: number
   failed: number
   manualPending: number
@@ -80,9 +78,6 @@ function canRetry(o: Detail) {
   return o.paymentStatus === 1 && o.notifyStatus === 2 && !!o.nextNotifyAt
 }
 const cards = computed(() => [
-  { label: '今日登记订单', value: stats.value?.registered ?? '—' },
-  { label: '今日支付订单', value: stats.value?.paid ?? '—' },
-  { label: '今日支付金额', value: stats.value ? money(stats.value.paidAmount) : '—' },
   { label: '已支付待通知', value: stats.value?.pending ?? '—' },
   { label: '待人工发货', value: stats.value?.manualPending ?? '—' },
   { label: '通知失败（含历史）', value: stats.value?.failed ?? '—' },
@@ -381,7 +376,7 @@ onBeforeUnmount(() => { ++listSeq; ++statSeq; ++detailSeq; listController?.abort
 
 <style scoped>
 .order-hint { margin: 0 0 14px; color: var(--mp-ink-muted); font-size: 12px; line-height: 1.55; }
-.order-stats { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+.order-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
 .order-stat {
   display: flex;
   flex-direction: column;
@@ -396,7 +391,7 @@ onBeforeUnmount(() => { ++listSeq; ++statSeq; ++detailSeq; listController?.abort
 .order-stat span { font-size: 12px; color: var(--mp-ink-muted); line-height: 1.35; }
 .order-stat strong { font-size: 20px; font-weight: 700; color: var(--mp-ink); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 @media (max-width: 1320px) {
-  .order-stats { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+  .order-stats { grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr)); }
 }
 @media (min-width: 851px) and (max-width: 1320px) and (max-height: 820px) {
   .order-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-bottom: 8px; }

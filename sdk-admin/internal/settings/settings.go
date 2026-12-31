@@ -5,19 +5,12 @@ import (
  "errors"
  "fmt"
  "strings"
- "strconv"
 
  "hitall.com/middle-platform/shared/bootstrap"
  "hitall.com/middle-platform/shared/logging"
 )
 
 type Config struct {
- Archive struct {
-  Storage string `yaml:"storage"`
-  ClickHouseDSN string `yaml:"clickhouseDSN"`
-  ChatSyncEpoch string `yaml:"chatSyncEpoch"`
-  BackfillNotice string `yaml:"backfillNotice"`
- } `yaml:"archive"`
  Log logging.Config `yaml:"log"`
  Server struct { Address string `yaml:"address"` } `yaml:"server"`
  Database struct {
@@ -36,24 +29,12 @@ func Load(path string) (Config,error) {
  cfg.Database.MaxOpenConns = 10
  cfg.Database.MaxIdleConns = 5
  if path == "" { path="configs/config.yaml" }
- if err := bootstrap.ReadYAML(path,&cfg); err != nil { return Config{},err }
- bootstrap.OverrideString("SDK_ADMIN_ARCHIVE_STORAGE", &cfg.Archive.Storage)
- if cfg.Archive.Storage=="" { cfg.Archive.Storage="mysql" }
- bootstrap.OverrideString("SDK_ADMIN_CLICKHOUSE_DSN", &cfg.Archive.ClickHouseDSN)
- switch cfg.Archive.Storage {
- case "mysql":
-  cfg.Archive.ChatSyncEpoch = ""
-  cfg.Archive.BackfillNotice = ""
- case "clickhouse":
-  bootstrap.OverrideString("SDK_ADMIN_ARCHIVE_BACKFILL_NOTICE", &cfg.Archive.BackfillNotice)
-  bootstrap.OverrideString("SDK_ADMIN_CHAT_SYNC_EPOCH", &cfg.Archive.ChatSyncEpoch)
-  if cfg.Archive.ChatSyncEpoch!="" {
-   if _,err:=strconv.ParseUint(cfg.Archive.ChatSyncEpoch,10,64);err!=nil || len(cfg.Archive.ChatSyncEpoch)>20 { return Config{},errors.New("archive.chatSyncEpoch 或 SDK_ADMIN_CHAT_SYNC_EPOCH 必须是无符号整数") }
-  }
-  if strings.TrimSpace(cfg.Archive.ClickHouseDSN)=="" { return Config{},errors.New("必须配置 archive.clickhouseDSN 或 SDK_ADMIN_CLICKHOUSE_DSN") }
- default:
-  return Config{},errors.New("archive.storage 或 SDK_ADMIN_ARCHIVE_STORAGE 必须为 mysql 或 clickhouse")
- }
+ // Accept the retired archive section so existing deployments can still load their YAML.
+ file := struct {
+  *Config `yaml:",inline"`
+  Archive any `yaml:"archive"`
+ }{Config: &cfg}
+ if err := bootstrap.ReadYAML(path,&file); err != nil { return Config{},err }
  bootstrap.OverrideString("SDK_ADMIN_ADDR", &cfg.Server.Address)
  bootstrap.OverrideString("SDK_ADMIN_DB_DSN", &cfg.Database.DSN)
  bootstrap.OverrideString("ADMIN_AUTH_SECRET", &cfg.AdminAuth.Secret)

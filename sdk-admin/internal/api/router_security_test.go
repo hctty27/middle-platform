@@ -28,6 +28,23 @@ func TestAdminRoutesRejectUnsignedRequests(t *testing.T) {
  if rec.Code != http.StatusOK { t.Fatalf("liveness: %d",rec.Code) }
 }
 
+func TestRetiredAdminChatRoutes(t *testing.T) {
+ const secret = "0123456789abcdef0123456789abcdef"
+ router := Router(nil, secret)
+ for i, suffix := range []string{"", "/export", "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/context"} {
+  path := "/api/sdk/admin/chat-records" + suffix
+  req := httptest.NewRequest(http.MethodGet, path, nil)
+  stamp := strconv.FormatInt(time.Now().Unix(), 10)
+  nonce := strconv.FormatInt(int64(1000000000000000+i), 10)
+  req.Header.Set("X-Timestamp", stamp)
+  req.Header.Set("X-Nonce", nonce)
+  req.Header.Set("X-Signature", signature.SignAdmin(secret, http.MethodGet, path, "", stamp, nonce, nil))
+  rec := httptest.NewRecorder()
+  router.ServeHTTP(rec, req)
+  if rec.Code != http.StatusNotFound { t.Fatalf("%s: want 404, got %d", path, rec.Code) }
+ }
+}
+
 func TestAdminSignedSchemaRoute(t *testing.T) {
  const secret = "0123456789abcdef0123456789abcdef"
  path := "/api/sdk/admin/config-schema/region"

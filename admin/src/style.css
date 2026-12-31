@@ -345,14 +345,6 @@ button { font: inherit; }
   flex: 1;
 }
 
-.main:has(> .page-content > .chat-monitor-page) {
-  height: 100dvh;
-}
-
-.page-content:has(> .chat-monitor-page) {
-  overflow: auto;
-}
-
 /* ==========================================================================
    Unified Page Primitives
    ========================================================================== */
@@ -931,7 +923,7 @@ button { font: inherit; }
   margin-top: 14px;
   display: grid;
   gap: 12px;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .quick-links button {

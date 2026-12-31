@@ -8,7 +8,7 @@ import { regionEnvLabels } from '../nodes/types'
 import type { NodeSummary, RegionEnvType } from '../nodes/types'
 
 const props = defineProps<{ gameId: number | null }>()
-const emit = defineEmits<{ navigate: [page: 'nodes' | 'channel_apps' | 'chat_monitor' | 'orders'] }>()
+const emit = defineEmits<{ navigate: [page: 'nodes' | 'channel_apps' | 'orders'] }>()
 const regions = ref<NodeSummary[]>([])
 const total = ref(0)
 const busy = ref(false)
@@ -102,10 +102,6 @@ watch(() => props.gameId, () => void load(), { immediate: true })
       <button @click="emit('navigate', 'channel_apps')">
         <strong>渠道应用</strong>
         <span>渠道参数、环境绑定与服务开关</span>
-      </button>
-      <button @click="emit('navigate', 'chat_monitor')">
-        <strong>聊天监控</strong>
-        <span>玩家发言实时盯屏、溯源与导出</span>
       </button>
       <button @click="emit('navigate', 'orders')">
         <strong>订单管理</strong>

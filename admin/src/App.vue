@@ -13,14 +13,13 @@ import GameOverview from './features/dashboard/GameOverview.vue'
 import ChannelAppPage from './features/nodes/ChannelAppPage.vue'
 import SDKServicePage from './features/services/SDKServicePage.vue'
 import EventCatalogPage from './features/events/EventCatalogPage.vue'
-import ChatMonitorPage from './features/chat/ChatMonitorPage.vue'
 import SDKNodeConfigPage from './features/services/SDKNodeConfigPage.vue'
 import SubscriberPage from './features/subscribers/SubscriberPage.vue'
 import OrderPage from './features/orders/OrderPage.vue'
 import PlatformSimulatorPage from './features/platform/PlatformSimulatorPage.vue'
 
-type Page = 'overview' | 'nodes' | 'channel_apps' | 'sdk_node_config' | 'sdk_services' | 'event_catalog' | 'chat_monitor' | 'orders' | 'subscribers' | 'platform_simulator' | 'about'
-const pageSet: Page[] = ['overview', 'nodes', 'channel_apps', 'sdk_node_config', 'sdk_services', 'event_catalog', 'chat_monitor', 'orders', 'subscribers', 'platform_simulator', 'about']
+type Page = 'overview' | 'nodes' | 'channel_apps' | 'sdk_node_config' | 'sdk_services' | 'event_catalog' | 'orders' | 'subscribers' | 'platform_simulator' | 'about'
+const pageSet: Page[] = ['overview', 'nodes', 'channel_apps', 'sdk_node_config', 'sdk_services', 'event_catalog', 'orders', 'subscribers', 'platform_simulator', 'about']
 const panelPages: Page[] = [
   'nodes', 'channel_apps', 'sdk_node_config', 'sdk_services', 'event_catalog', 'orders', 'subscribers'
 ]
@@ -28,11 +27,11 @@ const navigation = ref<Page>('overview')
 const sdkFocusNodeId = ref<number | null>(null)
 const sidebarCollapsed = ref(false)
 const titles: Record<Page, string> = {
-  overview: '工作台', nodes: '配置管理', channel_apps: '渠道应用', sdk_node_config: 'SDK 配置', sdk_services: '服务管理', event_catalog: '事件管理', chat_monitor: '聊天监控', orders: '订单管理',
+  overview: '工作台', nodes: '配置管理', channel_apps: '渠道应用', sdk_node_config: 'SDK 配置', sdk_services: '服务管理', event_catalog: '事件管理', orders: '订单管理',
   subscribers: '接入同步', platform_simulator: '发行平台模拟', about: '系统说明'
 }
 const currentTitle = computed(() => titles[navigation.value])
-const currentSection = computed(() => ['sdk_node_config', 'sdk_services', 'event_catalog', 'chat_monitor', 'channel_apps', 'orders', 'platform_simulator'].includes(navigation.value)
+const currentSection = computed(() => ['sdk_node_config', 'sdk_services', 'event_catalog', 'channel_apps', 'orders', 'platform_simulator'].includes(navigation.value)
   ? 'SDK 管理' : ['nodes', 'subscribers'].includes(navigation.value) ? '配置中心' : '工作空间')
 const activeGame = computed(() => games.value.find(game => game.id === currentGameId.value))
 const updating = ref(false)
@@ -166,9 +165,6 @@ onUnmounted(() => {
         <button class="nav-item" title="事件管理" :class="{ active: navigation === 'event_catalog' }" @click="navigate('event_catalog')">
           <span class="nav-symbol"><NavIcon name="event_catalog" /></span><span v-if="!sidebarCollapsed">事件管理</span>
         </button>
-        <button class="nav-item" title="聊天监控" :class="{ active: navigation === 'chat_monitor' }" @click="navigate('chat_monitor')">
-          <span class="nav-symbol"><NavIcon name="chat_monitor" /></span><span v-if="!sidebarCollapsed">聊天监控</span>
-        </button>
         <button class="nav-item" title="订单管理" :class="{ active: navigation === 'orders' }" @click="navigate('orders')">
           <span class="nav-symbol"><NavIcon name="orders" /></span><span v-if="!sidebarCollapsed">订单管理</span>
         </button>
@@ -220,7 +216,6 @@ onUnmounted(() => {
         <SDKNodeConfigPage v-if="navigation === 'sdk_node_config'" :game-id="currentGameId" :focus-node-id="sdkFocusNodeId" />
         <SDKServicePage v-if="navigation === 'sdk_services'" />
         <EventCatalogPage v-if="navigation === 'event_catalog'" />
-        <ChatMonitorPage v-if="navigation === 'chat_monitor'" :game-id="currentGameId" @navigate="navigate" />
         <SubscriberPage v-if="navigation === 'subscribers'" />
         <OrderPage v-if="navigation === 'orders'" :game-id="currentGameId" />
         <PlatformSimulatorPage v-if="navigation === 'platform_simulator'" :game-id="currentGameId" />
@@ -236,7 +231,6 @@ onUnmounted(() => {
               <el-descriptions-item label="当前游戏">{{ activeGame?.name ?? '未选择' }}</el-descriptions-item>
               <el-descriptions-item label="运营地区">{{ activeGame?.marketType ? gameMarketLabels[activeGame.marketType] : '—' }}</el-descriptions-item>
               <el-descriptions-item label="配置树层级">游戏 → 大区 → 区服组；渠道应用归属游戏，通过绑定关联区服组，公共配置支持环境覆盖。</el-descriptions-item>
-              <el-descriptions-item label="聊天归档与监控">role_chat 事件独立归档至专用聊天表，支持多维检索、实时盯屏与 CSV 导出。</el-descriptions-item>
             </el-descriptions>
             <el-alert title="管理页面使用密钥签名认证；仍需通过 HTTPS 和受控网关访问。"
                       type="warning" show-icon :closable="false" style="margin-top: 16px" />

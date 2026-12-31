@@ -20,6 +20,8 @@ go run ./cmd/sdk-admin -config configs/config-dev.yaml
 
 默认监听 `:8231`，健康探针：`GET /health/live`、`GET /health/ready`。
 
+聊天监控由运营分析提供。SDK Admin 不再使用旧的 `archive` 配置段和对应环境变量，升级时可以移除它们。
+
 ```bash
 go test -race ./...
 go vet ./...
