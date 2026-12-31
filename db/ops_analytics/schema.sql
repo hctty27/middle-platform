@@ -160,6 +160,7 @@ CREATE TABLE IF NOT EXISTS analytics_user (
     data_scopes_json JSON NULL COMMENT '部分游戏的大区和区服组授权',
     max_lookback_days INT NULL COMMENT '最多可查最近天数（含今日），NULL 表示不限',
     feature_permissions_json JSON NULL COMMENT '功能模块权限 JSON 数组：query/monitor/chat；NULL 按历史 role 兼容映射',
+    expires_at DATE NULL COMMENT '账号有效截止日期（含当天，Asia/Shanghai），NULL 表示永久有效',
     last_login_at DATETIME NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,

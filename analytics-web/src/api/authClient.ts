@@ -20,7 +20,7 @@ export async function checkSession(callback?: string | null) {
   if (authMode() !== 'sso') return
   currentUser.value = null
   clearLookbackWindow()
-  if (callback === 'denied' || callback === 'failed') {
+  if (callback === 'denied' || callback === 'expired' || callback === 'failed') {
     ssoState.value = callback
     return
   }
@@ -30,6 +30,7 @@ export async function checkSession(callback?: string | null) {
     if (!user?.sso_user_id) throw new Error('无效的登录信息')
     currentUser.value = user
     if (user.sso_status !== 'normal' || user.status === 'disabled') ssoState.value = 'denied'
+    else if (user.expired) ssoState.value = 'expired'
     else if (user.status === 'pending') ssoState.value = 'pending'
     else {
       const hasAny = ['dashboard.read', 'monitor.read', 'chat.read'].some(p => user.permissions?.includes(p))
@@ -37,7 +38,10 @@ export async function checkSession(callback?: string | null) {
     }
   } catch (error) {
     const status = axios.isAxiosError(error) ? error.response?.status : undefined
-    ssoState.value = status === 401 ? 'anonymous' : status === 403 ? 'denied' : 'failed'
+    const msg = axios.isAxiosError(error) ? String((error.response?.data as { message?: string } | undefined)?.message ?? '') : ''
+    if (status === 401) ssoState.value = 'anonymous'
+    else if (status === 403) ssoState.value = msg.includes('过期') ? 'expired' : 'denied'
+    else ssoState.value = 'failed'
   }
 }
 

@@ -73,7 +73,7 @@ func (p Principal) MinQueryDate(now time.Time) (string, int, bool) {
 	return MinQueryDateForDays(p.MaxLookbackDays(), now)
 }
 
-// UnmarshalJSON 区分调用方是否显式传入了 max_lookback_days 字段，避免旧前端静默清空期限限制。
+// UnmarshalJSON 区分调用方是否显式传入了 max_lookback_days / expires_at 字段，避免旧前端静默清空限制。
 func (g *Grant) UnmarshalJSON(data []byte) error {
 	type alias Grant
 	var aux alias
@@ -86,5 +86,38 @@ func (g *Grant) UnmarshalJSON(data []byte) error {
 	}
 	*g = Grant(aux)
 	_, g.MaxLookbackDaysSet = raw["max_lookback_days"]
+	_, g.ExpiresAtSet = raw["expires_at"]
 	return nil
+}
+
+func CloneStringPtr(v *string) *string {
+	if v == nil {
+		return nil
+	}
+	c := *v
+	return &c
+}
+
+func StringPtr(v string) *string { return &v }
+
+// ValidExpiresAt 校验账号有效截止日期格式；nil 表示永久有效，非 nil 须为合法的 YYYY-MM-DD。
+func ValidExpiresAt(date *string) bool {
+	if date == nil {
+		return true
+	}
+	raw := *date
+	if len(raw) != 10 {
+		return false
+	}
+	parsed, err := time.Parse("2006-01-02", raw)
+	return err == nil && parsed.Format("2006-01-02") == raw
+}
+
+// IsDateExpired 按 Asia/Shanghai 自然日判定账号是否已过期；截止日期当天含当天有效。
+func IsDateExpired(expiresAt *string, now time.Time) bool {
+	if expiresAt == nil || *expiresAt == "" {
+		return false
+	}
+	today := now.In(shanghaiLoc).Format("2006-01-02")
+	return *expiresAt < today
 }

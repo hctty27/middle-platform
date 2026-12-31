@@ -83,3 +83,72 @@ func TestGrantUnmarshalMaxLookbackDaysPresence(t *testing.T) {
 		t.Fatalf("expected explicit 45, got set=%v val=%v", explicit45.MaxLookbackDaysSet, explicit45.MaxLookbackDays)
 	}
 }
+
+func TestExpiresAtHelpersAndApplyRole(t *testing.T) {
+	// ValidExpiresAt
+	if !ValidExpiresAt(nil) || !ValidExpiresAt(StringPtr("2026-12-31")) || !ValidExpiresAt(StringPtr("2028-02-29")) {
+		t.Fatal("valid expires_at rejected")
+	}
+	for _, bad := range []string{"", "2026-13-01", "2026-02-29", "2026/12/31", "2026-12-31 23:59:59", "26-12-31"} {
+		if ValidExpiresAt(StringPtr(bad)) {
+			t.Fatalf("invalid expires_at accepted: %q", bad)
+		}
+	}
+
+	// IsDateExpired: inclusive of the date in Asia/Shanghai
+	expiry := StringPtr("2026-12-31")
+	lastSec := time.Date(2026, 12, 31, 23, 59, 59, 0, shanghaiLoc)
+	if IsDateExpired(expiry, lastSec) {
+		t.Fatal("must be valid through 23:59:59 Asia/Shanghai")
+	}
+	// In UTC it's still 2026-12-31 16:00:00, but in Asia/Shanghai it is 2027-01-01 00:00:00.
+	nextDayUTC := time.Date(2026, 12, 31, 16, 0, 0, 0, time.UTC)
+	if !IsDateExpired(expiry, nextDayUTC) {
+		t.Fatal("must expire at 00:00:00 next day Asia/Shanghai")
+	}
+	if IsDateExpired(nil, nextDayUTC) {
+		t.Fatal("nil expires_at must never expire")
+	}
+
+	// applyRoleAt clears permissions when expired and ignores expiry for super_admin
+	viewer := User{Role: Viewer, Status: "active", SSOStatus: "normal", ExpiresAt: expiry}
+	viewer.applyRoleAt(lastSec)
+	if viewer.Expired || !viewer.Can("dashboard.read") {
+		t.Fatalf("viewer should be active before expiry: %+v", viewer)
+	}
+	viewer.applyRoleAt(nextDayUTC)
+	if !viewer.Expired || len(viewer.Permissions) != 0 || len(viewer.Features) != 0 {
+		t.Fatalf("viewer should be blocked after expiry: %+v", viewer)
+	}
+	admin := User{Role: SuperAdmin, Status: "active", SSOStatus: "normal", ExpiresAt: expiry}
+	admin.applyRoleAt(nextDayUTC)
+	if admin.Expired || admin.ExpiresAt != nil || !admin.Can("users.manage") {
+		t.Fatalf("super_admin must never expire: %+v", admin)
+	}
+}
+
+func TestGrantUnmarshalExpiresAtPresence(t *testing.T) {
+	var omitted Grant
+	if err := json.Unmarshal([]byte(`{"role":"viewer","all_games":true}`), &omitted); err != nil {
+		t.Fatal(err)
+	}
+	if omitted.ExpiresAtSet || omitted.ExpiresAt != nil {
+		t.Fatalf("expected omitted, got set=%v val=%v", omitted.ExpiresAtSet, omitted.ExpiresAt)
+	}
+
+	var explicitNull Grant
+	if err := json.Unmarshal([]byte(`{"role":"viewer","all_games":true,"expires_at":null}`), &explicitNull); err != nil {
+		t.Fatal(err)
+	}
+	if !explicitNull.ExpiresAtSet || explicitNull.ExpiresAt != nil {
+		t.Fatalf("expected explicit null, got set=%v val=%v", explicitNull.ExpiresAtSet, explicitNull.ExpiresAt)
+	}
+
+	var explicitDate Grant
+	if err := json.Unmarshal([]byte(`{"role":"viewer","all_games":true,"expires_at":"2027-01-31"}`), &explicitDate); err != nil {
+		t.Fatal(err)
+	}
+	if !explicitDate.ExpiresAtSet || explicitDate.ExpiresAt == nil || *explicitDate.ExpiresAt != "2027-01-31" {
+		t.Fatalf("expected explicit date, got set=%v val=%v", explicitDate.ExpiresAtSet, explicitDate.ExpiresAt)
+	}
+}

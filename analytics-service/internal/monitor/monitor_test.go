@@ -336,6 +336,11 @@ func TestCanReceiveRule(t *testing.T) {
 	if ok, _ := CanReceiveRule(pending, rule); ok {
 		t.Fatal("pending user must be blocked")
 	}
+	expired := activeUser
+	expired.Expired = true
+	if ok, reason := CanReceiveRule(expired, rule); ok || reason != "账号已过期" {
+		t.Fatalf("expired user must be blocked with reason, got ok=%v reason=%q", ok, reason)
+	}
 	wrongRegion := activeUser
 	wrongRegion.DataScopes = []auth.DataScope{{GameID: 1, RegionIDs: []int64{20}}}
 	if ok, _ := CanReceiveRule(wrongRegion, rule); ok {

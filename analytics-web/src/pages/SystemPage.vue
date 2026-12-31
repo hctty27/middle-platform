@@ -4,12 +4,13 @@ import { ElMessage, ElMessageBox, type TreeInstance } from 'element-plus'
 import { userApi, type AuditLog } from '../api/authClient'
 import { extractErrorMessage } from '../api/client'
 import {
-  ALL_FEATURES, can, currentUser, DEFAULT_MAX_LOOKBACK_DAYS, effectiveFeatures, featureLabels,
-  formatLookbackDays, formatUserAccess, MAX_ALLOWED_LOOKBACK_DAYS, permissionGrant,
+  ALL_FEATURES, can, currentUser, daysUntilExpiry, DEFAULT_MAX_LOOKBACK_DAYS, effectiveFeatures, featureLabels,
+  formatExpiresAt, formatLookbackDays, formatUserAccess, isDateBeforeMin, MAX_ALLOWED_LOOKBACK_DAYS, permissionGrant,
   type Feature, type User
 } from '../auth/authStore'
 import { checkedScopes, describeGrant, scopeTree, selectedScopes, toggleScope, type ScopeNode } from '../auth/dataScopes'
 import type { ScopeOptions } from '../types/analytics'
+import { shanghaiDateString } from '../utils/format'
 
 const props = defineProps<ScopeOptions>()
 const emit = defineEmits<{ (e: 'session-changed'): void }>()
@@ -19,7 +20,7 @@ const logs = ref<AuditLog[]>([])
 const loading = ref(false)
 const error = ref('')
 const keyword = ref('')
-const status = ref<User['status'] | 'all' | 'preauth' | 'banned' | 'resigned'>('all')
+const status = ref<User['status'] | 'all' | 'preauth' | 'expired' | 'banned' | 'resigned'>('all')
 const roleFilter = ref<Feature | 'super_admin' | 'all'>('all')
 const statusLabels = { pending: '待授权', active: '已启用', disabled: '已禁用' }
 const ssoLabels = { normal: '正常', banned: '已封禁', resigned: '已离职' }
@@ -45,7 +46,8 @@ function auditDetail(log: AuditLog) {
     try {
       const grant = JSON.parse(log.detail) as User & { name?: string }
       const prefix = log.action === 'preauth' && grant.name ? `${grant.name} · ` : ''
-      return `${prefix}${formatUserAccess(grant)} · ${gameScope(grant)} · ${formatLookbackDays(grant.max_lookback_days, grant.role)}`
+      const expiryText = grant.role === 'super_admin' ? '永久' : (grant.expires_at ? `有效至 ${grant.expires_at}` : '永久')
+      return `${prefix}${formatUserAccess(grant)} · ${gameScope(grant)} · ${formatLookbackDays(grant.max_lookback_days, grant.role)} · ${expiryText}`
     } catch { return log.detail }
   }
   if (log.action === 'preauth_revoke') return log.detail ? `已撤销（${log.detail}）` : '已撤销未登录预授权'
@@ -56,7 +58,10 @@ const pendingCount = computed(() => users.value.filter(u => u.status === 'pendin
 const filteredUsers = computed(() => {
   const q = keyword.value.trim().toLowerCase()
   return users.value.filter(u => (status.value === 'all'
-    || (status.value === 'preauth' ? isPreauthorized(u) : (u.sso_status === 'normal' ? u.status : u.sso_status) === status.value))
+    || (status.value === 'preauth' ? isPreauthorized(u)
+      : status.value === 'expired' ? u.sso_status === 'normal' && !!u.expired
+      : status.value === 'active' ? u.sso_status === 'normal' && u.status === 'active' && !u.expired
+      : (u.sso_status === 'normal' ? u.status : u.sso_status) === status.value))
     && (roleFilter.value === 'all'
       || (roleFilter.value === 'super_admin' ? u.role === 'super_admin' : effectiveFeatures(u).includes(roleFilter.value)))
     && `${u.name} ${u.username} ${u.sso_user_id}`.toLowerCase().includes(q))
@@ -104,6 +109,25 @@ const preauthSsoId = ref('')
 const preauthName = ref('')
 const saving = ref(false)
 const lookbackPresets = [7, 30, 45, 90, 180, 365]
+const expiresPresets = [
+  { label: '7 天', days: 7 },
+  { label: '30 天', days: 30 },
+  { label: '90 天', days: 90 },
+  { label: '1 年', days: 365 }
+]
+const shanghaiToday = () => shanghaiDateString(0)
+function isPastExpiryDate(date: Date): boolean {
+  return isDateBeforeMin(date, shanghaiToday())
+}
+function expiryRemainText(user: User): string {
+  if (user.role === 'super_admin' || !user.expires_at || user.expired) return ''
+  const diff = daysUntilExpiry(user.expires_at, shanghaiToday())
+  if (diff === null || diff > 7) return ''
+  return diff === 0 ? '今日到期' : `剩 ${diff} 天`
+}
+function onExpiresLimitedChange(val: string | number | boolean | undefined) {
+  if (val && !form.expiresAt) form.expiresAt = shanghaiDateString(29)
+}
 const form = reactive({
   superAdmin: false,
   query: true,
@@ -111,7 +135,9 @@ const form = reactive({
   chat: false,
   allGames: false,
   lookbackLimited: true,
-  maxLookbackDays: DEFAULT_MAX_LOOKBACK_DAYS
+  maxLookbackDays: DEFAULT_MAX_LOOKBACK_DAYS,
+  expiresLimited: false,
+  expiresAt: ''
 })
 const parsedPreauthSsoId = computed(() => {
   const raw = preauthSsoId.value.trim()
@@ -138,11 +164,19 @@ const grant = computed(() => {
     ...form,
     superAdmin: isSuper,
     ...selection.value,
-    maxLookbackDays: isSuper ? null : (form.lookbackLimited ? form.maxLookbackDays : null)
+    maxLookbackDays: isSuper ? null : (form.lookbackLimited ? form.maxLookbackDays : null),
+    expiresAt: isSuper ? null : (form.expiresLimited ? form.expiresAt : null)
   })
 })
+const expiresDateError = computed(() => {
+  if ((dialogMode.value === 'edit' && form.superAdmin) || !form.expiresLimited) return ''
+  if (!form.expiresAt) return '请选择有效截止日期'
+  const unchangedExpired = dialogMode.value === 'edit' && editing.value?.expires_at === form.expiresAt
+  if (!unchangedExpired && form.expiresAt < shanghaiToday()) return '截止日期不能早于今天'
+  return ''
+})
 const canSubmitDialog = computed(() => {
-  if (!grant.value) return false
+  if (!grant.value || expiresDateError.value) return false
   if (dialogMode.value === 'preauth') {
     return parsedPreauthSsoId.value >= 1 && !existingPreauthUser.value && grant.value.role !== 'super_admin'
   }
@@ -174,6 +208,8 @@ function openPreauth() {
   form.allGames = false
   form.lookbackLimited = true
   form.maxLookbackDays = DEFAULT_MAX_LOOKBACK_DAYS
+  form.expiresLimited = false
+  form.expiresAt = ''
   scopeSearch.value = ''
   checked.value = new Set()
   dialogMode.value = 'preauth'
@@ -194,6 +230,13 @@ function openEditor(user: User) {
   } else {
     form.lookbackLimited = false
     form.maxLookbackDays = DEFAULT_MAX_LOOKBACK_DAYS
+  }
+  if (user.role !== 'super_admin' && user.expires_at) {
+    form.expiresLimited = true
+    form.expiresAt = user.expires_at
+  } else {
+    form.expiresLimited = false
+    form.expiresAt = ''
   }
   scopeSearch.value = ''
   checked.value = checkedScopes(user)
@@ -296,6 +339,7 @@ async function confirmAction(user: User, action: 'active' | 'disabled' | 'revoke
             <el-option value="all" label="全部状态" />
             <el-option v-for="(label, code) in statusLabels" :key="code" :value="code" :label="label" />
             <el-option value="preauth" label="已预授权(未登录)" />
+            <el-option value="expired" label="已过期" />
             <el-option value="banned" label="已封禁" />
             <el-option value="resigned" label="已离职" />
           </el-select>
@@ -326,6 +370,16 @@ async function confirmAction(user: User, action: 'active' | 'disabled' | 'revoke
           </el-table-column>
           <el-table-column label="数据期限" width="104">
             <template #default="{ row }: { row: User }">{{ row.role ? formatLookbackDays(row.max_lookback_days, row.role) : '默认 45 天' }}</template>
+          </el-table-column>
+          <el-table-column label="有效期" width="146">
+            <template #default="{ row }: { row: User }">
+              <div v-if="row.role !== 'super_admin' && row.expires_at" class="expiry-cell">
+                <span class="aw-num" :class="{ blocked: row.expired }">{{ row.expires_at }}</span>
+                <span v-if="row.expired" class="aw-status-pill is-danger">已过期</span>
+                <span v-else-if="expiryRemainText(row)" class="aw-status-pill pending">{{ expiryRemainText(row) }}</span>
+              </div>
+              <span v-else>{{ formatExpiresAt(row.expires_at, row.role) }}</span>
+            </template>
           </el-table-column>
           <el-table-column v-if="can('mcp.manage')" label="个人 MCP Key" width="146">
             <template #default="{ row }: { row: User }">
@@ -477,6 +531,35 @@ async function confirmAction(user: User, action: 'active' | 'disabled' | 'revoke
             <div v-else class="aw-panel-sub">该账号可查询授权范围内的全部历史数据。</div>
           </div>
         </el-form-item>
+        <el-form-item v-if="dialogMode === 'edit' && form.superAdmin" label="账号有效期">超级管理员永久有效</el-form-item>
+        <el-form-item v-else label="账号有效期" required>
+          <div class="lookback-picker">
+            <el-radio-group v-model="form.expiresLimited" size="small" @change="onExpiresLimitedChange">
+              <el-radio-button :value="false">永久有效</el-radio-button>
+              <el-radio-button :value="true">指定截止日期</el-radio-button>
+            </el-radio-group>
+            <template v-if="form.expiresLimited">
+              <div class="lookback-row">
+                <el-date-picker v-model="form.expiresAt" type="date" value-format="YYYY-MM-DD" format="YYYY-MM-DD"
+                  placeholder="选择截止日期" :disabled-date="isPastExpiryDate" :clearable="false" style="width: 158px;" />
+                <span class="aw-panel-sub" style="margin: 0;">含当天（Asia/Shanghai）</span>
+              </div>
+              <div class="lookback-presets">
+                <el-button v-for="preset in expiresPresets" :key="preset.days" size="small"
+                  :type="form.expiresAt === shanghaiDateString(preset.days - 1) ? 'primary' : 'default'" plain
+                  @click="form.expiresAt = shanghaiDateString(preset.days - 1)">
+                  {{ preset.label }}
+                </el-button>
+              </div>
+              <div v-if="expiresDateError" class="blocked">{{ expiresDateError }}</div>
+              <div v-else-if="dialogMode === 'edit' && editing?.expired && editing.expires_at === form.expiresAt" class="blocked">
+                当前已过期（{{ editing.expires_at }}），延长日期或改为永久有效后自动恢复。
+              </div>
+              <div class="aw-panel-sub">到期后自动拦截登录、现有会话、个人 MCP Key 与告警通知；延长日期后立即恢复，无需重新启用或重开 Key。</div>
+            </template>
+            <div v-else class="aw-panel-sub">不设截止日期，除非手动禁用或 SSO 停用。</div>
+          </div>
+        </el-form-item>
         <el-alert v-if="dialogMode === 'edit' && editing?.role === 'super_admin' && !form.superAdmin" type="warning" :closable="false" title="降级后个人 MCP Key 将按新权限生效。" />
       </el-form>
       <template #footer>
@@ -506,6 +589,7 @@ async function confirmAction(user: User, action: 'active' | 'disabled' | 'revoke
 .lookback-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .lookback-presets { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .lookback-presets .el-button + .el-button { margin-left: 0; }
+.expiry-cell { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 @media (max-width: 820px) {
   .system-page .aw-panel-fill { flex: none; height: 70vh; }
 }

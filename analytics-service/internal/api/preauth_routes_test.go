@@ -12,6 +12,11 @@ import (
 )
 
 func TestWriteAuthErrPreauthStatuses(t *testing.T) {
+	recExp := httptest.NewRecorder()
+	writeAuthErr(recExp, auth.ErrExpired)
+	if recExp.Code != http.StatusForbidden {
+		t.Fatalf("ErrExpired -> status %d, want 403", recExp.Code)
+	}
 	for _, err := range []error{
 		auth.ErrUserExists,
 		auth.UserExistsError{User: auth.User{SSOUserID: 260, Name: "玩心-王东成", Status: "active", SSOStatus: "normal"}},

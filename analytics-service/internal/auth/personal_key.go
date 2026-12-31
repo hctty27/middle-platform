@@ -47,7 +47,8 @@ func (s *Store) PersonalKey(ctx context.Context, actor User, expectedPrefix stri
 	var role string
 	var all bool
 	var rawFeatures []byte
-	err = tx.QueryRowContext(ctx, `SELECT role,(all_games OR data_scopes_json IS NOT NULL),feature_permissions_json FROM analytics_user WHERE id=? AND sso_user_id=? AND status='active' AND sso_status='normal' FOR UPDATE`, actor.ID, actor.SSOUserID).Scan(&role, &all, &rawFeatures)
+	var expiresAt sql.NullString
+	err = tx.QueryRowContext(ctx, `SELECT role,(all_games OR data_scopes_json IS NOT NULL),feature_permissions_json,DATE_FORMAT(expires_at,'%Y-%m-%d') FROM analytics_user WHERE id=? AND sso_user_id=? AND status='active' AND sso_status='normal' FOR UPDATE`, actor.ID, actor.SSOUserID).Scan(&role, &all, &rawFeatures, &expiresAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return PersonalKeyResult{}, ErrDenied
 	}
@@ -58,6 +59,10 @@ func (s *Store) PersonalKey(ctx context.Context, actor User, expectedPrefix stri
 		return PersonalKeyResult{}, ErrDenied
 	}
 	u := User{Role: role, Status: "active", SSOStatus: "normal"}
+	if role != SuperAdmin && expiresAt.Valid && expiresAt.String != "" {
+		v := expiresAt.String
+		u.ExpiresAt = &v
+	}
 	if rawFeatures != nil {
 		var parsed []string
 		if json.Unmarshal(rawFeatures, &parsed) != nil {
@@ -66,6 +71,9 @@ func (s *Store) PersonalKey(ctx context.Context, actor User, expectedPrefix stri
 		u.Features = parsed
 	}
 	u.applyRole()
+	if u.Expired {
+		return PersonalKeyResult{}, ErrExpired
+	}
 	if !u.Can("dashboard.read") {
 		return PersonalKeyResult{}, ErrDenied
 	}
@@ -120,7 +128,7 @@ func (s *Store) MCPUser(ctx context.Context, id uint64, hash string) (User, erro
 	if err != nil {
 		return User{}, err
 	}
-	if len(users) != 1 || !users[0].Can("dashboard.read") || (!users[0].AllGames && len(users[0].AllowedGameIDs) == 0) {
+	if len(users) != 1 || users[0].Expired || !users[0].Can("dashboard.read") || (!users[0].AllGames && len(users[0].AllowedGameIDs) == 0) {
 		return User{}, ErrDenied
 	}
 	return users[0], nil

@@ -176,6 +176,9 @@ func CanReceiveRule(u auth.User, r MonitorRule) (bool, string) {
 	if u.Status != "active" {
 		return false, "账号未启用"
 	}
+	if u.Expired {
+		return false, "账号已过期"
+	}
 	if !u.Can("monitor.read") {
 		return false, "无监控读取权限"
 	}
@@ -418,8 +421,12 @@ func (e *Engine) resolveRuleTargets(ctx context.Context, ssoIDs []int64, extraMo
 							errs = append(errs, fmt.Sprintf("%s: 已跳过(%s)", userDisplayLabel(u, id), reason))
 							continue
 						}
-					} else if u.SSOStatus != "normal" || u.Status != "active" {
-						errs = append(errs, fmt.Sprintf("%s: 已跳过(账号未启用或已离职)", userDisplayLabel(u, id)))
+					} else if u.SSOStatus != "normal" || u.Status != "active" || u.Expired {
+						reason := "账号未启用或已离职"
+						if u.Expired {
+							reason = "账号已过期"
+						}
+						errs = append(errs, fmt.Sprintf("%s: 已跳过(%s)", userDisplayLabel(u, id), reason))
 						continue
 					}
 					mobile := strings.TrimSpace(u.Username)

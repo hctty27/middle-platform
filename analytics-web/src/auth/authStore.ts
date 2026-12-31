@@ -28,6 +28,8 @@ export interface User extends DataGrant {
   status: 'pending' | 'active' | 'disabled'
   sso_status: 'normal' | 'banned' | 'resigned'
   max_lookback_days?: number | null
+  expires_at?: string | null
+  expired?: boolean
   permissions: string[]
   mcp_key_status: 'none' | 'enabled' | 'disabled'
   last_login_at: string
@@ -62,6 +64,15 @@ export type PermissionGrant = Required<DataGrant> & {
   role: Role
   features: Feature[]
   max_lookback_days: number | null
+  expires_at: string | null
+}
+
+export function isValidDateString(dateStr: string | null | undefined): boolean {
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return false
+  const [y, m, d] = dateStr.split('-').map(Number)
+  if (!y || !m || !d) return false
+  const dt = new Date(Date.UTC(y, m - 1, d))
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d
 }
 
 export function permissionGrant(form: {
@@ -73,6 +84,7 @@ export function permissionGrant(form: {
   gameIds: number[]
   dataScopes: DataScope[]
   maxLookbackDays?: number | null
+  expiresAt?: string | null
 }): PermissionGrant | null {
   const features: Feature[] = form.superAdmin
     ? [...ALL_FEATURES]
@@ -89,14 +101,32 @@ export function permissionGrant(form: {
       max_lookback_days = raw
     }
   }
+  let expires_at: string | null = null
+  if (!form.superAdmin && form.expiresAt !== undefined && form.expiresAt !== null) {
+    if (!isValidDateString(form.expiresAt)) return null
+    expires_at = form.expiresAt
+  }
   return {
     role,
     features,
     all_games,
     allowed_game_ids: all_games ? [] : [...form.gameIds],
     data_scopes: all_games ? [] : form.dataScopes,
-    max_lookback_days
+    max_lookback_days,
+    expires_at
   }
+}
+
+export function formatExpiresAt(expiresAt: string | null | undefined, role?: Role | ''): string {
+  if (role === 'super_admin' || !expiresAt) return '永久'
+  return expiresAt
+}
+
+export function daysUntilExpiry(expiresAt: string | null | undefined, today: string): number | null {
+  if (!isValidDateString(expiresAt) || !isValidDateString(today)) return null
+  const [ey, em, ed] = expiresAt!.split('-').map(Number)
+  const [ty, tm, td] = today.split('-').map(Number)
+  return Math.round((Date.UTC(ey, em - 1, ed) - Date.UTC(ty, tm - 1, td)) / 86_400_000)
 }
 
 export function userMaxLookbackDays(user: User | null | undefined = currentUser.value): number | null {
@@ -190,10 +220,10 @@ if (authMode() === 'sso' && typeof sessionStorage !== 'undefined') {
 }
 const secretRef = ref(authMode() === 'hmac' ? sessionStorage.getItem(SECRET_KEY) ?? '' : '')
 export const currentUser = ref<User | null>(null)
-export const ssoState = ref<'checking' | 'anonymous' | 'pending' | 'denied' | 'failed' | 'active'>('checking')
+export const ssoState = ref<'checking' | 'anonymous' | 'pending' | 'denied' | 'expired' | 'failed' | 'active'>('checking')
 
 export const isAuthenticated = computed(() => authMode() === 'sso'
-  ? ssoState.value === 'active' && currentUser.value?.status === 'active' && currentUser.value.sso_status === 'normal'
+  ? ssoState.value === 'active' && currentUser.value?.status === 'active' && currentUser.value.sso_status === 'normal' && !currentUser.value.expired
   : new TextEncoder().encode(secretRef.value).length >= 32)
 
 export function can(permission: Permission): boolean {

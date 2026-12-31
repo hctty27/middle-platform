@@ -3,6 +3,7 @@ package auth
 import (
 	"slices"
 	"strconv"
+	"time"
 )
 
 const (
@@ -70,6 +71,8 @@ func DeriveRoleFromFeatures(features []string) string {
 type User struct {
 	DataScopes      []DataScope `json:"data_scopes"`
 	MaxLookbackDays *int        `json:"max_lookback_days"`
+	ExpiresAt       *string     `json:"expires_at"`
+	Expired         bool        `json:"expired"`
 	Features        []string    `json:"features"`
 	ID              int64       `json:"id"`
 	SSOUserID       int64       `json:"sso_user_id"`
@@ -93,8 +96,18 @@ func (u User) principal() Principal {
 }
 
 func (u *User) applyRole() {
+	u.applyRoleAt(time.Now())
+}
+
+func (u *User) applyRoleAt(now time.Time) {
 	u.Permissions = []string{}
-	if u.Status != "active" || u.SSOStatus != "normal" || !validRole(u.Role) {
+	if u.Role == SuperAdmin {
+		u.ExpiresAt = nil
+		u.Expired = false
+	} else {
+		u.Expired = IsDateExpired(u.ExpiresAt, now)
+	}
+	if u.Status != "active" || u.SSOStatus != "normal" || u.Expired || !validRole(u.Role) {
 		u.Features = []string{}
 		return
 	}
@@ -136,6 +149,8 @@ type Grant struct {
 	DataScopes         []DataScope `json:"data_scopes"`
 	MaxLookbackDays    *int        `json:"max_lookback_days"`
 	MaxLookbackDaysSet bool        `json:"-"`
+	ExpiresAt          *string     `json:"expires_at"`
+	ExpiresAtSet       bool        `json:"-"`
 	Features           []string    `json:"features,omitempty"`
 	Role               string      `json:"role"`
 	AllGames           bool        `json:"all_games"`

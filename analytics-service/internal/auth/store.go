@@ -15,6 +15,7 @@ import (
 
 var (
 	ErrDenied        = errors.New("账号已停用或未获授权")
+	ErrExpired       = errors.New("账号已过期，请联系管理员延长有效期")
 	ErrLastAdmin     = errors.New("请至少保留一名可用的超级管理员")
 	ErrPending       = errors.New("请先分配业务权限和游戏范围")
 	ErrUserExists    = errors.New("该 SSO ID 已存在")
@@ -85,6 +86,11 @@ func (s *Store) Check(ctx context.Context) error {
 		return fmt.Errorf("请先在运营分析库执行 db/ops_analytics/migrations/V0008__user_feature_permissions.sql: %w", err)
 	}
 	rows.Close()
+	rows, err = s.db.QueryContext(ctx, `SELECT expires_at FROM analytics_user LIMIT 0`)
+	if err != nil {
+		return fmt.Errorf("请先在运营分析库执行 db/ops_analytics/migrations/V0009__user_expires_at.sql: %w", err)
+	}
+	rows.Close()
 	var uniqueOwner bool
 	err = s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM information_schema.STATISTICS
 		WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='analytics_mcp_key' AND INDEX_NAME='uk_mcp_owner'
@@ -137,8 +143,9 @@ func (s *Store) Login(ctx context.Context, profile Profile, hash, ticketHash, ol
 		return err
 	}
 	var id int64
-	var local, remote string
-	if err = tx.QueryRowContext(ctx, `SELECT id,status,sso_status FROM analytics_user WHERE sso_user_id=? FOR UPDATE`, profile.ID).Scan(&id, &local, &remote); err != nil {
+	var userRole, local, remote string
+	var expiresAt sql.NullString
+	if err = tx.QueryRowContext(ctx, `SELECT id,role,status,sso_status,DATE_FORMAT(expires_at,'%Y-%m-%d') FROM analytics_user WHERE sso_user_id=? FOR UPDATE`, profile.ID).Scan(&id, &userRole, &local, &remote, &expiresAt); err != nil {
 		return err
 	}
 	actor := subject(profile.ID)
@@ -150,6 +157,15 @@ func (s *Store) Login(ctx context.Context, profile Profile, hash, ticketHash, ol
 			return err
 		}
 		return ErrDenied
+	}
+	if userRole != SuperAdmin && expiresAt.Valid && IsDateExpired(&expiresAt.String, time.Now()) {
+		if err = audit(ctx, tx, actor, "login_denied", profile.ID, "expired:"+expiresAt.String); err != nil {
+			return err
+		}
+		if err = tx.Commit(); err != nil {
+			return err
+		}
+		return ErrExpired
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE analytics_user SET username=?,display_name=?,avatar=?,last_login_at=NOW() WHERE id=?`, profile.Username, profile.Name, profile.Avatar, id); err != nil {
 		return err
@@ -174,7 +190,7 @@ func (s *Store) Login(ctx context.Context, profile Profile, hash, ticketHash, ol
 	return nil
 }
 
-const selectUser = `SELECT u.id,u.sso_user_id,u.username,u.display_name,u.avatar,u.role,u.status,u.sso_status,u.all_games,u.last_login_at,g.game_id,u.data_scopes_json,u.max_lookback_days,u.feature_permissions_json,
+const selectUser = `SELECT u.id,u.sso_user_id,u.username,u.display_name,u.avatar,u.role,u.status,u.sso_status,u.all_games,u.last_login_at,g.game_id,u.data_scopes_json,u.max_lookback_days,u.feature_permissions_json,DATE_FORMAT(u.expires_at,'%Y-%m-%d'),
  CASE WHEN k.enabled=0 THEN 'disabled' WHEN k.key_prefix<>'' THEN 'enabled' ELSE 'none' END
  FROM analytics_user u LEFT JOIN analytics_user_game g ON g.user_id=u.id
  LEFT JOIN analytics_mcp_key k ON k.owner_user_id=u.id `
@@ -193,7 +209,8 @@ func (s *Store) users(ctx context.Context, suffix string, args ...any) ([]User, 
 		var scopes []byte
 		var rawFeatures []byte
 		var maxDays sql.NullInt64
-		if err := rows.Scan(&u.ID, &u.SSOUserID, &u.Username, &u.Name, &u.Avatar, &u.Role, &u.Status, &u.SSOStatus, &u.AllGames, &last, &game, &scopes, &maxDays, &rawFeatures, &u.MCPKeyStatus); err != nil {
+		var expiresAt sql.NullString
+		if err := rows.Scan(&u.ID, &u.SSOUserID, &u.Username, &u.Name, &u.Avatar, &u.Role, &u.Status, &u.SSOStatus, &u.AllGames, &last, &game, &scopes, &maxDays, &rawFeatures, &expiresAt, &u.MCPKeyStatus); err != nil {
 			return nil, err
 		}
 		if len(out) == 0 || out[len(out)-1].ID != u.ID {
@@ -202,6 +219,10 @@ func (s *Store) users(ctx context.Context, suffix string, args ...any) ([]User, 
 			if u.Role != SuperAdmin && maxDays.Valid && maxDays.Int64 > 0 {
 				v := int(maxDays.Int64)
 				u.MaxLookbackDays = &v
+			}
+			if u.Role != SuperAdmin && expiresAt.Valid && expiresAt.String != "" {
+				v := expiresAt.String
+				u.ExpiresAt = &v
 			}
 			if rawFeatures != nil {
 				var parsed []string
@@ -276,6 +297,9 @@ func (s *Store) Session(ctx context.Context, hash []byte) (User, error) {
 	u := users[0]
 	if u.SSOStatus != "normal" || (u.Status != "active" && u.Status != "pending") {
 		return User{}, ErrDenied
+	}
+	if u.Expired {
+		return User{}, ErrExpired
 	}
 	_, err = s.db.ExecContext(ctx, `UPDATE analytics_auth_session SET last_active_at=NOW() WHERE session_hash=? AND revoked_at IS NULL AND last_active_at<NOW()-INTERVAL 10 SECOND`, hash)
 	return u, err

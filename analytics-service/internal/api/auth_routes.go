@@ -20,6 +20,8 @@ func writeAuthErr(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		code, msg = 404, "用户不存在"
+	case errors.Is(err, auth.ErrExpired):
+		code, msg = 403, auth.ErrExpired.Error()
 	case errors.Is(err, auth.ErrDenied):
 		code, msg = 403, auth.ErrDenied.Error()
 	case errors.Is(err, auth.ErrLastAdmin), errors.Is(err, auth.ErrPending), errors.Is(err, auth.ErrKeyChanged), errors.Is(err, auth.ErrUserExists), errors.Is(err, auth.ErrPreauthLogged):
@@ -247,6 +249,7 @@ func (s StatusProvider) validGrant(g *auth.Grant) bool {
 		g.Features = auth.AllFeatures()
 		g.AllGames = true
 		g.MaxLookbackDays = nil
+		g.ExpiresAt = nil
 	} else {
 		if g.Features != nil {
 			norm, ok := auth.NormalizeFeatures(g.Features)
@@ -258,7 +261,7 @@ func (s StatusProvider) validGrant(g *auth.Grant) bool {
 		} else if g.Role != auth.Operator && g.Role != auth.Viewer {
 			return false
 		}
-		if !auth.ValidLookbackDays(g.MaxLookbackDays) {
+		if !auth.ValidLookbackDays(g.MaxLookbackDays) || !auth.ValidExpiresAt(g.ExpiresAt) {
 			return false
 		}
 	}

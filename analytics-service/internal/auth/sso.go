@@ -95,7 +95,9 @@ func (a *SSO) finish(w http.ResponseWriter, r *http.Request, p Profile, ticketHa
 	err := a.store.Login(r.Context(), p, digest(token), ticketHash, oldHash)
 	if err != nil {
 		target := "/analytics/?sso=failed"
-		if errors.Is(err, ErrDenied) {
+		if errors.Is(err, ErrExpired) {
+			target = "/analytics/?sso=expired"
+		} else if errors.Is(err, ErrDenied) {
 			target = "/analytics/?sso=denied"
 		}
 		http.Redirect(w, r, target, http.StatusSeeOther)
@@ -164,6 +166,9 @@ func (a *SSO) authorize(w http.ResponseWriter, r *http.Request, next http.Handle
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		authError(w, 401, "登录已失效，请重新登录")
+		return
+	case errors.Is(err, ErrExpired):
+		authError(w, 403, ErrExpired.Error())
 		return
 	case errors.Is(err, ErrDenied):
 		authError(w, 403, ErrDenied.Error())

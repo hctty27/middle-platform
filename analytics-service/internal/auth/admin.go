@@ -53,7 +53,8 @@ func (s *Store) Change(ctx context.Context, actor User, id int64, c Change) erro
 	var partial bool
 	var hasFeatures bool
 	var currentDays sql.NullInt64
-	if err = tx.QueryRowContext(ctx, `SELECT sso_user_id,role,status,sso_status,data_scopes_json IS NOT NULL,feature_permissions_json IS NOT NULL,max_lookback_days FROM analytics_user WHERE id=? FOR UPDATE`, id).Scan(&target.SSOUserID, &target.Role, &target.Status, &target.SSOStatus, &partial, &hasFeatures, &currentDays); err != nil {
+	var currentExpires sql.NullString
+	if err = tx.QueryRowContext(ctx, `SELECT sso_user_id,role,status,sso_status,data_scopes_json IS NOT NULL,feature_permissions_json IS NOT NULL,max_lookback_days,DATE_FORMAT(expires_at,'%Y-%m-%d') FROM analytics_user WHERE id=? FOR UPDATE`, id).Scan(&target.SSOUserID, &target.Role, &target.Status, &target.SSOStatus, &partial, &hasFeatures, &currentDays, &currentExpires); err != nil {
 		return err
 	}
 	if target.SSOStatus != "normal" && c.Action != "revoke" {
@@ -70,6 +71,7 @@ func (s *Store) Change(ctx context.Context, actor User, id int64, c Change) erro
 			g.Features = AllFeatures()
 			g.AllGames = true
 			g.MaxLookbackDays = nil
+			g.ExpiresAt = nil
 		} else {
 			if g.Features != nil {
 				norm, ok := NormalizeFeatures(g.Features)
@@ -103,6 +105,22 @@ func (s *Store) Change(ctx context.Context, actor User, id int64, c Change) erro
 			if !ValidLookbackDays(g.MaxLookbackDays) {
 				return ErrDenied
 			}
+			if !g.ExpiresAtSet {
+				if target.Role != SuperAdmin && currentExpires.Valid && currentExpires.String != "" {
+					g.ExpiresAt = StringPtr(currentExpires.String)
+				} else {
+					g.ExpiresAt = nil
+				}
+			}
+			if !ValidExpiresAt(g.ExpiresAt) {
+				return ErrDenied
+			}
+			// 新设置的截止日期不能早于今日；保留原过期日期以允许单独调整游戏范围等其他字段。
+			if g.ExpiresAt != nil && IsDateExpired(g.ExpiresAt, time.Now()) {
+				if !currentExpires.Valid || currentExpires.String != *g.ExpiresAt {
+					return ErrDenied
+				}
+			}
 		}
 		if last && g.Role != SuperAdmin {
 			return ErrLastAdmin
@@ -131,7 +149,11 @@ func (s *Store) Change(ctx context.Context, actor User, id int64, c Change) erro
 		if g.MaxLookbackDays != nil {
 			maxDaysArg = *g.MaxLookbackDays
 		}
-		if _, err = tx.ExecContext(ctx, `UPDATE analytics_user SET role=?,all_games=?,data_scopes_json=?,max_lookback_days=?,feature_permissions_json=?,status=IF(status='pending','active',status) WHERE id=?`, g.Role, g.AllGames, scopes, maxDaysArg, featuresArg, id); err != nil {
+		var expiresArg any
+		if g.ExpiresAt != nil {
+			expiresArg = *g.ExpiresAt
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE analytics_user SET role=?,all_games=?,data_scopes_json=?,max_lookback_days=?,feature_permissions_json=?,expires_at=?,status=IF(status='pending','active',status) WHERE id=?`, g.Role, g.AllGames, scopes, maxDaysArg, featuresArg, expiresArg, id); err != nil {
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, `DELETE FROM analytics_user_game WHERE user_id=?`, id); err != nil {
@@ -228,7 +250,10 @@ func (s *Store) Preauthorize(ctx context.Context, actor User, req Preauth) (User
 	if !g.MaxLookbackDaysSet && g.MaxLookbackDays == nil {
 		g.MaxLookbackDays = IntPtr(DefaultMaxLookbackDays)
 	}
-	if !ValidLookbackDays(g.MaxLookbackDays) || !validScopes(g.DataScopes) {
+	if !ValidLookbackDays(g.MaxLookbackDays) || !ValidExpiresAt(g.ExpiresAt) || !validScopes(g.DataScopes) {
+		return User{}, ErrDenied
+	}
+	if g.ExpiresAt != nil && IsDateExpired(g.ExpiresAt, time.Now()) {
 		return User{}, ErrDenied
 	}
 	var scopes any
@@ -250,6 +275,10 @@ func (s *Store) Preauthorize(ctx context.Context, actor User, req Preauth) (User
 	var maxDaysArg any
 	if g.MaxLookbackDays != nil {
 		maxDaysArg = *g.MaxLookbackDays
+	}
+	var expiresArg any
+	if g.ExpiresAt != nil {
+		expiresArg = *g.ExpiresAt
 	}
 
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -274,8 +303,8 @@ func (s *Store) Preauthorize(ctx context.Context, actor User, req Preauth) (User
 		return User{}, err
 	}
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO analytics_user (sso_user_id,username,display_name,avatar,role,status,sso_status,all_games,data_scopes_json,max_lookback_days,feature_permissions_json,last_login_at) VALUES (?,'',?,'',?,'active','normal',?,?,?,?,NULL)`,
-		req.SSOUserID, req.DisplayName, g.Role, g.AllGames, scopes, maxDaysArg, featuresArg)
+		`INSERT INTO analytics_user (sso_user_id,username,display_name,avatar,role,status,sso_status,all_games,data_scopes_json,max_lookback_days,feature_permissions_json,expires_at,last_login_at) VALUES (?,'',?,'',?,'active','normal',?,?,?,?,?,NULL)`,
+		req.SSOUserID, req.DisplayName, g.Role, g.AllGames, scopes, maxDaysArg, featuresArg, expiresArg)
 	if err != nil {
 		if check := tx.QueryRowContext(ctx, `SELECT id,sso_user_id,username,display_name,role,status,sso_status FROM analytics_user WHERE sso_user_id=?`, req.SSOUserID).
 			Scan(&existing.ID, &existing.SSOUserID, &existing.Username, &existing.Name, &existing.Role, &existing.Status, &existing.SSOStatus); check == nil {
@@ -304,6 +333,7 @@ func (s *Store) Preauthorize(ctx context.Context, actor User, req Preauth) (User
 		AllowedGameIDs  []int64     `json:"allowed_game_ids"`
 		DataScopes      []DataScope `json:"data_scopes"`
 		MaxLookbackDays *int        `json:"max_lookback_days"`
+		ExpiresAt       *string     `json:"expires_at"`
 	}{
 		Name:            req.DisplayName,
 		Role:            g.Role,
@@ -312,6 +342,7 @@ func (s *Store) Preauthorize(ctx context.Context, actor User, req Preauth) (User
 		AllowedGameIDs:  g.AllowedGameIDs,
 		DataScopes:      g.DataScopes,
 		MaxLookbackDays: g.MaxLookbackDays,
+		ExpiresAt:       g.ExpiresAt,
 	})
 	if err = audit(ctx, tx, by, "preauth", req.SSOUserID, string(detail)); err != nil {
 		return User{}, err
